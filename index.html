@@ -680,6 +680,8 @@
   .theme-choice button.is-selected{border-color:var(--primary);box-shadow:0 0 0 3px rgba(17,122,115,.13);color:var(--primary-dark)}
   #startupNotice{display:none;margin:10px 14px 0;padding:12px 14px;border:1px solid #e7d19a;border-radius:15px;background:linear-gradient(135deg,#fff8e8,#fffdf7);color:#5d471d;box-shadow:0 8px 20px rgba(141,102,23,.08)}
   #startupNotice.is-visible{display:flex;align-items:flex-start;gap:10px}
+  .menu-meta{display:flex;gap:5px;flex-wrap:wrap;margin-top:5px}
+  .menu-badge{display:inline-flex;align-items:center;padding:3px 7px;border-radius:999px;background:var(--soft);color:var(--muted);font-size:10px;font-weight:800}
   #startupNotice .startup-notice-icon{font-size:20px;line-height:1.2;flex:0 0 auto}
   #startupNotice .startup-notice-body{white-space:pre-wrap;line-height:1.65;font-weight:700;flex:1}
   #startupNotice .startup-notice-close{border:0;background:transparent;color:inherit;cursor:pointer;font-size:18px;line-height:1;padding:2px 4px;flex:0 0 auto}
@@ -774,6 +776,13 @@
         <button class="btn btn-outline barcode-camera-btn" id="scanBarcodeBtn" type="button" aria-label="مسح باركود بالكاميرا" style="flex:0 0 auto; padding:10px 14px;" title="مسح باركود بالكاميرا">📷</button>
       </div>
       <div class="chips" id="posChips"></div>
+      <div class="card" id="restaurantOrderMeta" style="margin:10px 0;padding:10px;">
+        <div class="row" style="gap:8px;align-items:end;">
+          <div class="field" style="flex:1;margin:0;"><label>نوع الطلب</label><select id="orderType"><option value="dine_in">داخل المطعم</option><option value="takeaway">سفري</option><option value="delivery">دليفري</option><option value="pickup">استلام من الفرع</option></select></div>
+          <div class="field" style="flex:1;margin:0;"><label>رقم الطاولة / العميل</label><input id="orderReference" placeholder="مثال: طاولة 4 أو اسم العميل"></div>
+        </div>
+        <div class="field" style="margin:8px 0 0;"><label>ملاحظات الطلب</label><input id="orderNote" placeholder="بدون بصل، إضافات، ملاحظات للمطبخ..."></div>
+      </div>
       <div id="parkedSection"></div>
       <div id="posList" class="product-grid pos-product-grid"></div>
       <div id="posLoadMoreWrap"></div>
@@ -930,7 +939,7 @@ function rebuildProductIndex(){
   products.forEach(product => {
     if(!product || !product.id) return;
     byId.set(String(product.id), product);
-    if(!product.deleted) active.push(product);
+    if(!product.deleted && product.active !== false) active.push(product);
   });
   productIndex = { source: products, all: products, active, byId,
     names: products.map(product => ({ product, name: String(product.name || '').toLowerCase(), barcode: String(product.barcode || '') })) };
@@ -1665,6 +1674,23 @@ async function importProductsCsv(e){
 
 /* ---------------- cart state (in-memory only) ---------------- */
 let cart = []; // {productId, name, price, buyPrice, qty, discount} — discount = خصم مبلغ ثابت على السطر كله
+let restaurantOrder = { orderType:'dine_in', reference:'', note:'' };
+function readRestaurantOrder(){
+  return {
+    orderType: document.getElementById('payOrderType')?.value || document.getElementById('orderType')?.value || restaurantOrder.orderType || 'dine_in',
+    reference: document.getElementById('payOrderReference')?.value.trim() || document.getElementById('orderReference')?.value.trim() || '',
+    note: document.getElementById('payOrderNote')?.value.trim() || document.getElementById('orderNote')?.value.trim() || ''
+  };
+}
+function restoreRestaurantOrder(meta){
+  restaurantOrder = Object.assign({orderType:'dine_in', reference:'', note:''}, meta || {});
+  const type = document.getElementById('orderType');
+  const ref = document.getElementById('orderReference');
+  const note = document.getElementById('orderNote');
+  if(type) type.value = restaurantOrder.orderType;
+  if(ref) ref.value = restaurantOrder.reference;
+  if(note) note.value = restaurantOrder.note;
+}
 let cartRenderFrame = null;
 function scheduleCartRender(){
   if(cartRenderFrame !== null) return;
@@ -1782,6 +1808,7 @@ function renderPosList(){
           <span class="product-category">${esc(p.category || 'عام')}</span>
         </span>
         <span class="product-tile-name">${esc(p.name)}</span>
+        <span class="menu-meta">${p.type==='drink' ? '<span class="menu-badge">مشروب</span>' : p.type==='dessert' ? '<span class="menu-badge">حلوى</span>' : '<span class="menu-badge">وجبة</span>'}${p.sizes?.length ? `<span class="menu-badge">${p.sizes.length} أحجام</span>` : ''}${p.modifiers?.length ? `<span class="menu-badge">${p.modifiers.length} إضافات</span>` : ''}${p.preparationTime ? `<span class="menu-badge">${p.preparationTime} د</span>` : ''}</span>
         <span class="product-tile-footer">
           <span class="product-stock ${low ? 'is-low' : ''}">${qty > 0 ? `متاح ${qty} ${esc(p.unit || '')}` : 'نفد المخزون'}</span>
           <strong class="product-price num">${money(p.sellPrice)}</strong>
@@ -1880,6 +1907,7 @@ document.getElementById('parkedSection').addEventListener('click', async e => {
       toast('تنبيه: الكمية المتاحة قلّت لبعض الأصناف من ساعة ما اتعلّقت الفاتورة — راجع السلة قبل الدفع');
     }
     cart = order.items.map(i => ({...i}));
+    restoreRestaurantOrder(order.restaurantOrder);
     state.parked = state.parked.filter(o => o.id !== id);
     await save('parked');
     window.dispatchEvent(new CustomEvent('parked-invoices-changed'));
@@ -1897,7 +1925,7 @@ document.getElementById('holdBtn').addEventListener('click', async () => {
   if(cart.length === 0) return;
   const name = prompt('اسم أو ملاحظة للفاتورة المعلّقة (مثال: طاولة 3 أو اسم العميل):', '');
   if(name === null) return;
-  state.parked.push({ id: uid(), date: Date.now(), name: name.trim() || 'فاتورة معلّقة', items: cart.map(c => ({...c})) });
+  state.parked.push({ id: uid(), date: Date.now(), name: name.trim() || 'طلب معلّق', items: cart.map(c => ({...c})), restaurantOrder: readRestaurantOrder() });
   await save('parked');
   window.dispatchEvent(new CustomEvent('parked-invoices-changed'));
   cart = [];
@@ -2059,6 +2087,11 @@ function renderPayModal(){
         </select>
       </div>
     </div>
+    <div class="field-row">
+      <div class="field"><label>نوع الطلب</label><select id="payOrderType"><option value="dine_in">داخل المطعم</option><option value="takeaway">سفري</option><option value="delivery">دليفري</option><option value="pickup">استلام من الفرع</option></select></div>
+      <div class="field"><label>الطاولة / العميل</label><input id="payOrderReference" value="${esc(readRestaurantOrder().reference)}"></div>
+    </div>
+    <div class="field"><label>ملاحظات الطلب</label><input id="payOrderNote" value="${esc(readRestaurantOrder().note)}"></div>
     <div class="receipt card" style="margin-bottom:10px;">
       <div class="rline"><span>الإجمالي الفرعي</span><span class="num" id="sumSubtotal">${money(subtotal)}</span></div>
       <div class="rline"><span>الخصم</span><span class="num" id="sumDiscount">${money(0)}</span></div>
@@ -2079,6 +2112,7 @@ function renderPayModal(){
     </div>
     <button class="btn btn-primary btn-block" id="confirmSaleBtn">تأكيد البيع وطباعة الفاتورة</button>
   `);
+  document.getElementById('payOrderType').value = readRestaurantOrder().orderType;
       function recalc(){
       const payment = MatgarSales.calculateSale({
         lines: cart,
@@ -2137,6 +2171,7 @@ async function confirmSaleViaCollections(payment){
     paymentMethod: payment.paymentMethod,
     received: payment.received,
     walletBalance: payment.walletBalance,
+    restaurantOrder: restaurantOrder,
     clientOperationId: activeOfflineOperationId || null
   }, activeOfflineOperationId || undefined);
   return MatgarCollections.processSaleRequest(requestId);
@@ -2146,6 +2181,8 @@ async function confirmSale(options = {}){
   const fromOfflineQueue = options.fromOfflineQueue === true;
   const silent = options.silent === true;
   const saleShiftId = fromOfflineQueue ? (options.payload?.shiftId || null) : (currentOpenShift()?.id || null);
+  const orderMeta = fromOfflineQueue ? Object.assign({orderType:'dine_in', reference:'', note:''}, options.payload?.restaurantOrder || {}) : readRestaurantOrder();
+  restaurantOrder = orderMeta;
   if(cart.length === 0 || saleInProgress) return null;
   if(!fromOfflineQueue && !navigator.onLine){
     if(!window.MatgarOfflineQueue){ toast('التخزين المحلي غير متاح؛ لم يتم حفظ البيع'); return null; }
@@ -2176,6 +2213,7 @@ async function confirmSale(options = {}){
       received: payment.received,
       walletBalance: payment.walletBalance,
       change: payment.change,
+      restaurantOrder: orderMeta,
       shiftId: saleShiftId
     });
     cart = [];
@@ -2227,7 +2265,7 @@ async function confirmSale(options = {}){
         date: Date.now(),
         items: cartLines.map(c => ({ productId:c.productId, name:c.name, qty:c.qty, price:c.price, discount:c.discount||0 })),
         subtotal, discount, tax, total, paymentMethod, received, walletBalance: payment.walletBalance, change,
-        cashierName: currentUser ? currentUser.name : '', returned:false
+        cashierName: currentUser ? currentUser.name : '', restaurantOrder: orderMeta, returned:false
       };
       state.sales = [sale, ...state.sales];
     } else if(db){
@@ -2273,7 +2311,7 @@ async function confirmSale(options = {}){
           id: uid(), invoiceNo, date: Date.now(), clientOperationId: activeOfflineOperationId || null,
           items: cartLines.map(c => ({ productId:c.productId, name:c.name, qty:c.qty, price:c.price, buyPrice:c.buyPrice, discount:c.discount||0 })),
           subtotal, discount, tax, total, paymentMethod, received, walletBalance: payment.walletBalance, change, shiftId:saleShiftId,
-          cashierName: currentUser ? currentUser.name : '', returned:false
+          cashierName: currentUser ? currentUser.name : '', restaurantOrder: orderMeta, returned:false
         };
         cartLines.forEach(c => {
           const p = liveProducts.find(x => x.id === c.productId);
@@ -2312,7 +2350,7 @@ async function confirmSale(options = {}){
           id: uid(), invoiceNo, date: Date.now(), clientOperationId: activeOfflineOperationId || null,
           items: cartLines.map(c => ({ productId:c.productId, name:c.name, qty:c.qty, price:c.price, buyPrice:c.buyPrice, discount:c.discount||0 })),
           subtotal, discount, tax, total, paymentMethod, received, walletBalance: payment.walletBalance, change, shiftId:saleShiftId,
-          cashierName: currentUser ? currentUser.name : '', returned:false
+          cashierName: currentUser ? currentUser.name : '', restaurantOrder: orderMeta, returned:false
         };
         cartLines.forEach(c => {
           const p = findProduct(c.productId);
@@ -2629,6 +2667,18 @@ function catOptions(selected){
   return state.categories.map(c => `<option ${c===selected?'selected':''}>${esc(c)}</option>`).join('');
 }
 const unitOptions = ['قطعة','كرتونة','كيلو','لتر','علبة','كيس'];
+function parseMenuJson(value, label){
+  const raw = String(value || '').trim();
+  if(!raw) return [];
+  let parsed;
+  try { parsed = JSON.parse(raw); } catch(e){ throw new Error(`${label} يجب أن يكون بصيغة JSON صحيحة`); }
+  if(!Array.isArray(parsed)) throw new Error(`${label} يجب أن يكون قائمة`);
+  return parsed.slice(0, 30).map(item => ({
+    id: String(item.id || uid()),
+    name: String(item.name || '').trim().slice(0, 80),
+    price: Math.max(0, Number(item.price) || 0)
+  })).filter(item => item.name);
+}
 
 function openProductForm(p, overrides){
   const editing = !!p;
@@ -2642,11 +2692,23 @@ function openProductForm(p, overrides){
     minQty: editing?p.minQty:5,
     unit: editing?p.unit:unitOptions[0],
     supplier: editing?(p.supplier||''):'',
-    expiryDate: editing?(p.expiryDate||''):''
+    expiryDate: editing?(p.expiryDate||''):'',
+    type: editing?(p.type||'food'):'food',
+    description: editing?(p.description||''):'',
+    active: editing?p.active !== false:true,
+    sizes: editing?JSON.stringify(p.sizes||[], null, 0):'',
+    modifiers: editing?JSON.stringify(p.modifiers||[], null, 0):'',
+    preparationTime: editing?(p.preparationTime||''):'',
+    kitchenStation: editing?(p.kitchenStation||''):'main'
   };
   openModal(`
     <div class="modal-title">${editing ? 'تعديل منتج' : 'إضافة منتج جديد'}</div>
     <div class="field"><label>اسم المنتج</label><input id="f_name" value="${esc(v.name)}"></div>
+    <div class="field-row">
+      <div class="field"><label>نوع الصنف</label><select id="f_type"><option value="food" ${v.type==='food'?'selected':''}>وجبة</option><option value="drink" ${v.type==='drink'?'selected':''}>مشروب</option><option value="dessert" ${v.type==='dessert'?'selected':''}>حلوى</option><option value="addon" ${v.type==='addon'?'selected':''}>إضافة</option><option value="other" ${v.type==='other'?'selected':''}>أخرى</option></select></div>
+      <div class="field"><label>محطة التحضير</label><select id="f_station"><option value="main" ${v.kitchenStation==='main'?'selected':''}>المطبخ</option><option value="grill" ${v.kitchenStation==='grill'?'selected':''}>الشواية</option><option value="bar" ${v.kitchenStation==='bar'?'selected':''}>البار</option><option value="dessert" ${v.kitchenStation==='dessert'?'selected':''}>الحلويات</option></select></div>
+    </div>
+    <div class="field"><label>وصف الصنف</label><textarea id="f_description" rows="2" maxlength="300" placeholder="وصف مختصر يظهر للكاشير...">${esc(v.description)}</textarea></div>
     <div class="field-row">
       <div class="field" style="flex:1.5;"><label>الباركود / الكود</label><div class="row"><input id="f_barcode" value="${esc(v.barcode)}" inputmode="numeric"><button class="btn btn-outline barcode-camera-btn" type="button" id="scanProductBarcodeBtn" aria-label="مسح باركود بالكاميرا" title="مسح باركود بالكاميرا" style="flex:0 0 auto; padding:10px 12px;">📷</button></div></div>
       <div class="field">
@@ -2670,6 +2732,15 @@ function openProductForm(p, overrides){
       <div class="field"><label>المورد (اختياري)</label><input id="f_supplier" list="supplierList" value="${esc(v.supplier)}"></div>
       <div class="field"><label>تاريخ الصلاحية (اختياري)</label><input id="f_expiry" type="date" value="${v.expiryDate}"></div>
     </div>
+    <div class="field-row">
+      <div class="field"><label>الأحجام (JSON اختياري)</label><input id="f_sizes" value='${esc(v.sizes)}' placeholder='[{"name":"وسط","price":120}]'></div>
+      <div class="field"><label>الإضافات (JSON اختياري)</label><input id="f_modifiers" value='${esc(v.modifiers)}' placeholder='[{"name":"جبنة","price":20}]'></div>
+    </div>
+    <div class="field-row">
+      <div class="field"><label>مدة التحضير بالدقائق</label><input id="f_prep" type="number" min="0" inputmode="numeric" value="${esc(v.preparationTime)}"></div>
+      <div class="field" style="display:flex;align-items:center;gap:8px;padding-top:24px;"><input id="f_active" type="checkbox" ${v.active?'checked':''} style="width:auto;"><label for="f_active">ظاهر للبيع</label></div>
+    </div>
+    <div class="muted" style="font-size:11px;margin:-2px 0 10px;line-height:1.5;">الأحجام والإضافات تُحفظ كبيانات Menu متوافقة مع الأصناف القديمة. اتركها فارغة إذا لم يحتج الصنف تخصيصًا.</div>
     <datalist id="supplierList">${state.suppliers.map(s=>`<option value="${esc(s)}">`).join('')}</datalist>
     <div id="prodFormError" class="login-error" style="display:none;"></div>
     <button class="btn btn-primary btn-block" id="saveProdBtn" style="margin-bottom:8px;">${editing?'حفظ التعديلات':'إضافة المنتج'}</button>
@@ -2688,7 +2759,14 @@ function openProductForm(p, overrides){
       minQty: document.getElementById('f_min').value,
       unit: document.getElementById('f_unit').value,
       supplier: document.getElementById('f_supplier').value,
-      expiryDate: document.getElementById('f_expiry').value
+      expiryDate: document.getElementById('f_expiry').value,
+      type: document.getElementById('f_type').value,
+      description: document.getElementById('f_description').value,
+      sizes: document.getElementById('f_sizes').value,
+      modifiers: document.getElementById('f_modifiers').value,
+      preparationTime: document.getElementById('f_prep').value,
+      kitchenStation: document.getElementById('f_station').value,
+      active: document.getElementById('f_active').checked
     };
     openBarcodeScanner(
       value => { snapshot.barcode = value; },
@@ -2725,7 +2803,20 @@ function openProductForm(p, overrides){
       unit: document.getElementById('f_unit').value,
       supplier: document.getElementById('f_supplier').value.trim(),
       expiryDate: document.getElementById('f_expiry').value || '',
+      type: document.getElementById('f_type').value,
+      description: document.getElementById('f_description').value.trim().slice(0, 300),
+      active: document.getElementById('f_active').checked,
+      preparationTime: Math.max(0, parseInt(document.getElementById('f_prep').value, 10) || 0),
+      kitchenStation: document.getElementById('f_station').value,
     };
+    try {
+      data.sizes = parseMenuJson(document.getElementById('f_sizes').value, 'الأحجام');
+      data.modifiers = parseMenuJson(document.getElementById('f_modifiers').value, 'الإضافات');
+    } catch(error) {
+      errEl.textContent = error.message;
+      errEl.style.display = 'block';
+      return;
+    }
     if(data.supplier && !state.suppliers.includes(data.supplier)){
       state.suppliers.push(data.supplier);
       await save('suppliers');
