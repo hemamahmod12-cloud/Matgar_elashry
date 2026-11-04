@@ -214,6 +214,22 @@
     animation: spin 0.8s linear infinite;
   }
   @keyframes spin{ to{ transform:rotate(360deg); } }
+  .welcome-tools{position:relative;z-index:2;width:min(360px,calc(100% - 32px));margin:12px auto 0;display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+  .welcome-tools button{border:1px solid rgba(232,199,118,.55);background:rgba(255,255,255,.12);color:#fff;border-radius:999px;padding:8px 13px;font-family:inherit;font-weight:800;font-size:12px;cursor:pointer;backdrop-filter:blur(8px)}
+  .welcome-tools button:hover{background:rgba(255,255,255,.2)}
+  .welcome-contact{display:none;position:relative;z-index:2;width:min(360px,calc(100% - 32px));margin:2px auto 0;padding:10px 13px;border:1px solid rgba(255,255,255,.2);border-radius:14px;background:rgba(255,255,255,.1);color:rgba(255,255,255,.9);font-size:11px;line-height:1.8;text-align:center}
+  .welcome-contact.is-visible{display:block}
+  .welcome-contact a{color:#ffe4a3;text-decoration:none;font-weight:800}
+  .welcome-contact .contact-empty{opacity:.72}
+  .login-welcome-tools{display:flex;gap:7px;justify-content:center;flex-wrap:wrap;margin:13px auto 0}
+  .login-welcome-tools button{border:1px solid rgba(232,199,118,.58);background:rgba(255,255,255,.1);color:#fff;border-radius:999px;padding:7px 11px;font-family:inherit;font-weight:800;font-size:11px;cursor:pointer}
+  .login-contact{display:none;margin:9px auto 0;max-width:340px;padding:8px 12px;border:1px solid rgba(232,199,118,.45);border-radius:12px;background:rgba(255,255,255,.1);color:#fff;font-size:11px;line-height:1.75}
+  .login-contact.is-visible{display:block}
+  .menu-option-list{display:grid;gap:7px;margin-top:7px}
+  .menu-option{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface);cursor:pointer}
+  .menu-option:has(input:checked){border-color:var(--primary);background:var(--primary-soft)}
+  .menu-option input{width:auto;margin:0}
+  .menu-option span{display:flex;justify-content:space-between;gap:16px;flex:1}
   @keyframes toastIn{
     from{ opacity:0; transform:translateX(50%) translateY(10px); }
     to{ opacity:1; transform:translateX(50%) translateY(0); }
@@ -538,7 +554,7 @@
   .last-sync-text{margin-inline-start:auto;color:#6b7280;font-size:.76rem}
   @media(max-width:600px){.offline-status-bar{gap:8px;padding:8px 10px}.offline-status-separator{display:none}.last-sync-text{width:100%;margin-inline-start:0}}
 
-  /* شبكة المنتجات الفاخرة: بطاقات هادئة، واضحة، ومناسبة للمس والماوس */
+  /* شبكة المنيو الفاخرة: بطاقات هادئة، واضحة، ومناسبة للمس والماوس */
   .product-grid{display:grid;gap:14px;align-items:stretch;}
   .pos-product-grid{grid-template-columns:repeat(auto-fill,minmax(155px,1fr));}
   .admin-product-grid{grid-template-columns:repeat(auto-fill,minmax(255px,1fr));}
@@ -698,8 +714,13 @@
 
 <div id="splash">
   <div class="logo" id="splashLogo">🏪</div>
-  <div class="splash-brand">مطعم وكافيه العشري</div>
-  <div class="splash-tag">نظام إدارة المطعم والكافيه</div>
+  <div class="splash-brand" id="splashBrand">مطعم وكافيه العشري</div>
+  <div class="splash-tag" id="splashTag">نظام إدارة المطعم والكافيه</div>
+  <div class="welcome-tools">
+    <button type="button" id="splashLangBtn">English</button>
+    <button type="button" id="splashContactBtn">بيانات الاتصال</button>
+  </div>
+  <div class="welcome-contact" id="splashContact"></div>
   <div class="spin"></div>
 </div>
 
@@ -734,6 +755,11 @@
     <div class="brand" id="loginBrand">مطعم وكافيه العشري</div>
     <div class="tag">نظام إدارة المطعم والكافيه</div>
     <div class="login-notice" id="loginNotice">اهلا بيك في مطعم وكافيه العشري</div>
+    <div class="login-welcome-tools">
+      <button type="button" id="loginLangBtn">English</button>
+      <button type="button" id="loginContactBtn">بيانات الاتصال</button>
+    </div>
+    <div class="login-contact" id="loginContact"></div>
   </div>
   <div class="login-card-wrap">
     <div class="login-card">
@@ -775,7 +801,7 @@
       </div>
     </div>
     <div class="page-context" aria-live="polite"><strong id="pageTitle">نقطة البيع</strong><span id="pageSubtitle">إنشاء الفواتير وإتمام البيع بسرعة</span></div>
-    <div class="row" style="gap:7px;flex:0 0 auto;"><button class="shift-badge" id="shiftBadge" type="button">وردية غير مفتوحة</button><button class="gear" id="settingsBtn">⚙</button></div>
+    <div class="row" style="gap:7px;flex:0 0 auto;"><button class="shift-badge" id="shiftBadge" type="button">وردية غير مفتوحة</button><button class="btn btn-ghost btn-sm" id="platformLangBtn" type="button" title="تغيير اللغة">EN</button><button class="gear" id="settingsBtn">⚙</button></div>
   </header>
 
   <section id="offlineStatusBar" class="offline-status-bar" role="status" aria-live="polite" dir="rtl">
@@ -797,7 +823,7 @@
 
     <!-- ===== CASHIER VIEW ===== -->
     <section class="view active" id="view-cashier">
-      <div class="page-head"><div><h1>نقطة البيع</h1><p>اختر المنتجات وأتمم الفاتورة من شاشة واحدة</p></div><div class="page-mark">🧾</div></div>
+      <div class="page-head"><div><h1>الطلبات والكاشير</h1><p>استقبل طلبات الصالة والسفري والدليفري من شاشة واحدة</p></div><div class="page-mark">🧾</div></div>
       <div class="search-wrap" style="display:flex; gap:8px; align-items:center;">
         <div style="position:relative; flex:1;">
           <input id="posSearch" placeholder="ابحث بالاسم أو الباركود">
@@ -821,46 +847,62 @@
 
     <!-- ===== STOCK VIEW ===== -->
     <section class="view" id="view-stock">
-      <div class="page-head"><div><h1>المخزون والحركات</h1><p>تابع الكميات وسجل الإضافات والنواقص</p></div><div class="page-mark">📦</div></div>
+      <div class="page-head"><div><h1>مخزون المكونات والحركات</h1><p>تابع مخزون المكونات وسجل التوريد والهالك والتسويات</p></div><div class="page-mark">📦</div></div>
       <div id="lowStockBanner"></div>
       <div class="row between" style="margin-bottom:10px;">
-        <div class="h2" style="margin:0;">حركة المخزون</div>
+        <div class="h2" style="margin:0;">حركة المكونات</div>
         <button class="btn btn-primary btn-sm" id="openMoveBtn">+ تسجيل حركة</button>
       </div>
       <div class="card">
-        <div class="h2">آخر الحركات</div>
+        <div class="h2">آخر حركات المخزون</div>
         <div id="movesList"></div>
       </div>
     </section>
 
     <!-- ===== PRODUCTS VIEW ===== -->
     <section class="view" id="view-products">
-      <div class="page-head"><div><h1>إدارة المنتجات</h1><p>أضف وعدّل واستورد مئات الأصناف دفعة واحدة</p></div><div class="page-mark">🏷️</div></div>
+      <div class="page-head"><div><h1>إدارة المنيو</h1><p>أنشئ منيو المطعم والكافيه وأدر الأصناف والأسعار والإضافات</p></div><div class="page-mark">🏷️</div></div>
       <div class="search-wrap">
-        <input id="prodSearch" placeholder="ابحث عن منتج">
+        <input id="prodSearch" placeholder="ابحث في المنيو">
         <span class="sic">🔍</span>
       </div>
-      <button class="btn btn-primary btn-block" id="addProdBtn" style="margin-bottom:8px;">+ إضافة منتج جديد</button>
+      <button class="btn btn-primary btn-block" id="addProdBtn" style="margin-bottom:8px;">+ إضافة صنف للمنيو</button>
+      <div class="card" style="margin:0 0 10px;padding:11px 13px;background:linear-gradient(135deg,#fffaf0,#f5fbf8);border-color:#ead9ae;">
+        <b style="color:#173b4f;">منيو المطعم والكافيه</b>
+        <div class="muted" style="font-size:11px;margin-top:4px;line-height:1.6;">نظّم الوجبات والمشروبات والحلويات، وحدد المقاسات والإضافات ومحطة التحضير ومدة تجهيز كل صنف.</div>
+      </div>
       <div class="row" style="margin-bottom:10px;">
         <label class="btn btn-outline" style="flex:1; text-align:center;">
-          استيراد ملف Excel / CSV
+          استيراد قائمة المنيو Excel / CSV
           <input type="file" id="importCsvFile" accept=".xlsx,.csv,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/plain" style="display:none;">
         </label>
         <button class="btn btn-ghost" id="downloadTemplateBtn" style="flex:0 0 auto;">نموذج الملف</button>
       </div>
-      <button class="btn btn-primary btn-block" id="exportProductsBtn" style="margin-bottom:10px;">حفظ منتجات المنصة على الهاتف</button>
+      <button class="btn btn-primary btn-block" id="exportProductsBtn" style="margin-bottom:10px;">تصدير قائمة المنيو</button>
       <div class="muted" style="margin:-4px 0 10px;line-height:1.6;">الملف المُنزّل مُجهّز تلقائيًا لـ <b>Excel وGoogle Sheets</b> على الهاتف والكمبيوتر. عند الرفع، استخدم CSV كما هو بدون تغيير الترميز.</div>
       <div class="row between" style="margin-bottom:8px;">
-        <div class="h2" style="margin:0;" id="prodMgmtTitle">المنتجات</div>
+        <div class="h2" style="margin:0;" id="prodMgmtTitle">أصناف المنيو</div>
         <button class="btn btn-ghost btn-sm" id="toggleTrashBtn">🗑️ المحذوفات</button>
       </div>
       <div id="prodMgmtList" class="product-grid admin-product-grid"></div>
       <div id="prodLoadMoreWrap"></div>
     </section>
 
+    <section class="view" id="view-kitchen">
+      <div class="page-head"><div><h1>شاشة المطبخ KDS</h1><p>تابع الطلبات حسب محطة التحضير من جديد حتى التسليم</p></div><div class="page-mark">👨‍🍳</div></div>
+      <div class="row" style="gap:8px;margin-bottom:12px;flex-wrap:wrap;"><span class="pill pill-warn">جديد</span><span class="pill pill-warn">قيد التحضير</span><span class="pill pill-ok">جاهز</span><span class="pill">تم التسليم</span></div>
+      <div id="kitchenBoard" class="dashboard-grid"></div>
+    </section>
+
+    <section class="view" id="view-tables">
+      <div class="page-head"><div><h1>إدارة الطاولات</h1><p>تابع إشغال الطاولات وطلبات الصالة بسرعة</p></div><div class="page-mark">🪑</div></div>
+      <div class="muted" style="margin-bottom:10px;">يتم التعرف على الطاولة من حقل «رقم الطاولة / العميل» داخل الطلب. يمكنك استخدام أسماء مثل: طاولة 1 أو طاولة VIP.</div>
+      <div id="tablesBoard" class="product-grid"></div>
+    </section>
+
     <!-- ===== REPORTS VIEW ===== -->
     <section class="view" id="view-reports">
-      <div class="page-head"><div><h1>التقارير والتحليلات</h1><p>قراءة المبيعات والمصروفات وحالة المتجر</p></div><div class="page-mark">📊</div></div>
+      <div class="page-head"><div><h1>تحليلات المطعم والكافيه</h1><p>تابع المبيعات والأصناف الأكثر طلبًا وأداء التشغيل</p></div><div class="page-mark">📊</div></div>
       <div class="report-hero card">
         <div>
           <div class="report-eyebrow">لوحة الإدارة · الأداء التشغيلي</div>
@@ -879,7 +921,7 @@
       <div class="card" id="shiftSummary" style="margin-bottom:12px;"></div>
       <div class="dashboard-grid" id="dashboardInsights"></div>
       <div class="card" style="margin-bottom:10px;">
-        <div class="h2">الأكثر مبيعًا</div>
+        <div class="h2">الأكثر طلبًا</div>
         <div id="topProducts"></div>
       </div>
       <div class="card" style="margin-bottom:10px;">
@@ -894,7 +936,7 @@
         <div id="expensesList"></div>
       </div>
       <div class="card" style="margin-bottom:10px;">
-        <div class="h2">نواقص المخزون الحالية</div>
+        <div class="h2">المكونات التي تحتاج توريدًا</div>
         <div id="lowStockList"></div>
       </div>
     </section>
@@ -913,10 +955,12 @@
   </div>
 
   <nav class="tabbar" aria-label="التنقل الرئيسي">
-    <button data-view="cashier" class="active" aria-label="شاشة الكاشير"><span class="ic">🧾</span>الكاشير</button>
-    <button data-view="stock" data-admin-only="1" aria-label="إدارة المخزون"><span class="ic">📦</span>المخزون</button>
-    <button data-view="products" data-admin-only="1" aria-label="إدارة المنتجات"><span class="ic">🏷️</span>المنتجات</button>
-    <button data-view="reports" data-admin-only="1" aria-label="التقارير"><span class="ic">📊</span>التقارير</button>
+    <button data-view="cashier" class="active" aria-label="شاشة الطلبات والكاشير"><span class="ic">🧾</span>الطلبات</button>
+    <button data-view="stock" data-admin-only="1" aria-label="مخزون المكونات"><span class="ic">📦</span>المكونات</button>
+    <button data-view="products" data-admin-only="1" aria-label="إدارة المنيو"><span class="ic">🍽️</span>المنيو</button>
+    <button data-view="kitchen" aria-label="شاشة المطبخ"><span class="ic">👨‍🍳</span>المطبخ</button>
+    <button data-view="tables" aria-label="إدارة الطاولات"><span class="ic">🪑</span>الطاولات</button>
+    <button data-view="reports" data-admin-only="1" aria-label="تحليلات المطعم"><span class="ic">📊</span>التحليلات</button>
   </nav>
 
 </div>
@@ -941,7 +985,7 @@
 // توافق كامل مع قاعدة البيانات القديمة — لا تغيّر أسماء هذه المفاتيح أو مساراتها.
 // كل البيانات تظل داخل storeData/{key} كما هي في Firebase الحالي.
 const KEYS = { products:'products', sales:'sales', moves:'moves', categories:'categories', settings:'settings', users:'users', suppliers:'suppliers', parked:'parked', expenses:'expenses', shifts:'shifts' };
-let state = { products: [], sales: [], moves: [], categories: [], settings: { storeName: 'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'' }, users: [], suppliers: [], parked: [], expenses: [], shifts: [] };
+let state = { products: [], sales: [], moves: [], categories: [], settings: { storeName: 'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', contactAddress:'', welcomeLanguage:'ar' }, users: [], suppliers: [], parked: [], expenses: [], shifts: [] };
 window.MatgarAppState = state;
 // يتحول إلى true فقط بعد اكتمال الترحيل واختبار Cloud Functions والـ Collections الجديدة.
 const COLLECTIONS_BACKEND_ENABLED = false;
@@ -1211,7 +1255,7 @@ async function storageGet(key){
     }
     catch(e){
       // بعض المستندات الاختيارية (الإعدادات/المصروفات) قد تكون محمية
-      // بقواعد أقدم؛ لا نسمح بفشلها أن يعطّل مزامنة المنتجات والمبيعات.
+      // بقواعد أقدم؛ لا نسمح بفشلها أن يعطّل مزامنة المنيو والمبيعات.
       if(!['settings', 'expenses'].includes(key)){
         firebaseReadFailed = true;
         storageMode = 'firebase-fallback';
@@ -1310,8 +1354,8 @@ async function loadAll(){
       state.products = next.products || [];
       state.sales = next.sales || [];
       state.moves = next.moves || [];
-      state.categories = next.categories?.length ? next.categories : ['عام'];
-      state.settings = Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'' }, next.settings || {});
+      state.categories = next.categories?.length ? next.categories : ['وجبات','مشروبات ساخنة','مشروبات باردة','حلويات','إضافات'];
+      state.settings = Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', contactAddress:'', welcomeLanguage:'ar' }, next.settings || {});
       state.users = next.users || [];
       state.suppliers = next.suppliers || [];
       state.parked = next.parked || [];
@@ -1329,8 +1373,8 @@ async function loadAll(){
     state.products   = p  ? JSON.parse(p)  : seedProducts();
     state.sales       = s  ? JSON.parse(s)  : [];
     state.moves       = m  ? JSON.parse(m)  : [];
-    state.categories = c  ? JSON.parse(c)  : ['عام'];
-    state.settings   = st ? Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'' }, JSON.parse(st)) : { storeName: 'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'' };
+    state.categories = c  ? JSON.parse(c)  : ['وجبات','مشروبات ساخنة','مشروبات باردة','حلويات','إضافات'];
+    state.settings   = st ? Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', contactAddress:'', welcomeLanguage:'ar' }, JSON.parse(st)) : { storeName: 'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', contactAddress:'', welcomeLanguage:'ar' };
     state.users       = u  ? JSON.parse(u)  : [];
     state.suppliers   = sup ? JSON.parse(sup) : [];
     state.parked       = pk ? JSON.parse(pk) : [];
@@ -1348,7 +1392,7 @@ async function loadAll(){
     storageOK = false;
     storageMode = 'none';
     state.products = seedProducts();
-    state.categories = ['عام'];
+    state.categories = ['وجبات','مشروبات ساخنة','مشروبات باردة','حلويات','إضافات'];
     invalidateProductIndex();
   } finally {
     perfEnd('loadAll');
@@ -1421,7 +1465,7 @@ function startRealtimeSync(){
       let parsed;
       try{ parsed = JSON.parse(raw); }catch(e){ return; }
       state[stateKey] = stateKey === 'settings'
-        ? Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'' }, parsed)
+        ? Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', contactAddress:'', welcomeLanguage:'ar' }, parsed)
         : parsed;
       if(stateKey === 'settings') renderStartupNotice();
       const modalOpen = document.getElementById('modalBack').classList.contains('open');
@@ -1490,9 +1534,9 @@ async function loadAutoBackups(limit){
 
 function seedProducts(){
   return [
-    { id: uid(), name:'مياه معدنية 600مل', barcode:'1001', category:'مشروبات', buyPrice:3, sellPrice:5, qty:40, minQty:10, unit:'قطعة' },
-    { id: uid(), name:'شيبسي متوسط', barcode:'1002', category:'سناكس', buyPrice:5, sellPrice:8, qty:25, minQty:8, unit:'قطعة' },
-    { id: uid(), name:'أرز 1 كيلو', barcode:'1003', category:'بقالة', buyPrice:22, sellPrice:28, qty:15, minQty:5, unit:'كيس' },
+    { id: uid(), name:'كابتشينو', barcode:'1001', category:'مشروبات ساخنة', buyPrice:15, sellPrice:45, qty:40, minQty:10, unit:'كوب', type:'drink', kitchenStation:'bar', preparationTime:5, sizes:[{name:'وسط',price:45},{name:'كبير',price:60}], modifiers:[{name:'نكهة فانيليا',price:10}] },
+    { id: uid(), name:'برجر كلاسيك', barcode:'1002', category:'وجبات', buyPrice:55, sellPrice:120, qty:25, minQty:8, unit:'وجبة', type:'food', kitchenStation:'grill', preparationTime:15, modifiers:[{name:'جبنة إضافية',price:15},{name:'بطاطس',price:25}] },
+    { id: uid(), name:'تشيز كيك', barcode:'1003', category:'حلويات', buyPrice:30, sellPrice:75, qty:15, minQty:5, unit:'قطعة', type:'dessert', kitchenStation:'dessert', preparationTime:3 },
   ];
 }
 
@@ -1506,7 +1550,7 @@ function uid(){ return Date.now().toString(36) + Math.random().toString(36).slic
     function esc(str){ return MatgarUtils.escapeHtml(str); }
     function safeLogoSrc(){ return MatgarUtils.safeImageDataUrl(state.settings.logoDataUrl); }
 function findProduct(id){ rebuildProductIndex(); return productIndex.byId.get(String(id)); }
-// المنتجات الفعّالة فقط (مش المحذوفة) — دي اللي المفروض تظهر في البيع والتقارير والبحث اليومي
+// المنيو الفعّالة فقط (مش المحذوفة) — دي اللي المفروض تظهر في البيع والتقارير والبحث اليومي
 function activeProducts(){ rebuildProductIndex(); return productIndex.active; }
 function stockPill(p){
   if(p.qty <= 0) return '<span class="pill pill-bad">نفذ من المخزون</span>';
@@ -1524,8 +1568,8 @@ function debounce(fn, ms){
     function importNumber(value, fallback=0){ return MatgarUtils.importNumber(value, fallback); }
 function downloadCsvTemplate(){
   const quoteCsv = value => `"${String(value ?? '').replace(/"/g, '""')}"`;
-  const headers = ['اسم المنتج','الباركود','الفئة','سعر الشراء','سعر البيع','الكمية','حد التنبيه','الوحدة'];
-  const sampleProduct = ['مياه معدنية 600مل','1001','مشروبات','3','5','40','10','قطعة'];
+  const headers = ['اسم الصنف','الباركود','الفئة','تكلفة الصنف','سعر البيع','الكمية','حد التنبيه','الوحدة','نوع الصنف في المنيو','الوصف','الأحجام','الإضافات','مدة التحضير','محطة التحضير','ظاهر للبيع'];
+  const sampleProduct = ['كابتشينو','1001','مشروبات','20','45','40','10','كوب','drink','قهوة بالحليب','[{"name":"وسط","price":45},{"name":"كبير","price":60}]','[{"name":"نكهة فانيليا","price":10}]','5','bar','نعم'];
   const csv = [
     'sep=;',
     headers.map(quoteCsv).join(';'),
@@ -1566,13 +1610,13 @@ async function exportProductsCsv(){
   const products = activeProducts();
   if(!products.length){ toast('لا توجد منتجات متاحة للحفظ'); return; }
   try{ await ensureXlsx(); }catch(_e){ toast('تعذر تحميل مكوّن Excel؛ جرّب مرة أخرى'); return; }
-  const headers = ['اسم المنتج','الباركود','الفئة','سعر الشراء','سعر البيع','الكمية','حد التنبيه','الوحدة'];
-  const rows = products.map(p => [p.name,p.barcode||'',p.category||'عام',p.buyPrice??0,p.sellPrice??0,p.qty??0,p.minQty??0,p.unit||'قطعة']);
+  const headers = ['اسم الصنف','الباركود','الفئة','تكلفة الصنف','سعر البيع','الكمية','حد التنبيه','الوحدة','نوع الصنف في المنيو','الوصف','الأحجام','الإضافات','مدة التحضير','محطة التحضير','ظاهر للبيع'];
+  const rows = products.map(p => [p.name,p.barcode||'',p.category||'عام',p.buyPrice??0,p.sellPrice??0,p.qty??0,p.minQty??0,p.unit||'قطعة',p.type||'food',p.description||'',JSON.stringify(p.sizes||[]),JSON.stringify(p.modifiers||[]),p.preparationTime||0,p.kitchenStation||'main',p.active === false ? 'لا' : 'نعم']);
   if(typeof XLSX !== 'undefined'){
     const sheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
     sheet['!cols'] = [{wch:28},{wch:18},{wch:18},{wch:14},{wch:14},{wch:12},{wch:14},{wch:12}];
     const book = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(book, sheet, 'المنتجات');
+    XLSX.utils.book_append_sheet(book, sheet, 'المنيو');
     XLSX.writeFile(book, `منتجات-متجر-العشري-${new Date().toISOString().slice(0,10)}.xlsx`);
     toast(`تم تنزيل ${products.length} منتج كملف Excel حقيقي`);
     return;
@@ -1618,10 +1662,14 @@ async function importProductsCsv(e){
       rows = parseCSV(text);
     }
     if(rows.length === 0){ toast('تعذر قراءة الملف. استخدم ملف XLSX أو CSV بنفس أعمدة النموذج'); e.target.value = ''; return; }
+    const parseImportedMenu = value => { try { const parsed = JSON.parse(String(value || '').trim() || '[]'); return Array.isArray(parsed) ? parsed.slice(0,30).filter(x => x && String(x.name||'').trim()).map(x => ({name:String(x.name).trim().slice(0,80), price:Math.max(0, importNumber(x.price))})) : []; } catch(_) { return []; } };
     const importedProducts = rows.map(r => ({
       id: uid(), name: r.name, barcode: r.barcode || '', category: r.category || 'عام',
       buyPrice: Math.max(0, importNumber(r.buyPrice)), sellPrice: Math.max(0, importNumber(r.sellPrice)),
-      qty: Math.max(0, Math.floor(importNumber(r.qty))), minQty: Math.max(0, Math.floor(importNumber(r.minQty, 5))), unit: r.unit || 'قطعة'
+      qty: Math.max(0, Math.floor(importNumber(r.qty))), minQty: Math.max(0, Math.floor(importNumber(r.minQty, 5))), unit: r.unit || 'قطعة',
+      type: ['food','drink','dessert','addon','other'].includes(String(r.type||'').trim()) ? String(r.type).trim() : 'food',
+      description: String(r.description || '').trim().slice(0,300), sizes: parseImportedMenu(r.sizes), modifiers: parseImportedMenu(r.modifiers),
+      preparationTime: Math.max(0, Math.floor(importNumber(r.preparationTime))), kitchenStation: r.kitchenStation || 'main', active: !['لا','no','false','0'].includes(String(r.active||'').trim().toLowerCase())
     }));
     const validProducts = importedProducts.filter(p => p.name && p.name.trim());
     if(!validProducts.length){ toast('لم نجد أسماء منتجات صالحة في الملف'); e.target.value = ''; return; }
@@ -1657,7 +1705,7 @@ async function importProductsCsv(e){
     const importMove = { id: uid(), date: Date.now(), productId:null, productName:'استيراد جماعي', type:'in', qty: validProducts.length, reason: `إضافة ${preview.added} وتحديث ${preview.updated} منتج` };
     try{
       if(db && storageMode === 'firebase'){
-        // معاملة ذرية: بنضيف على أحدث نسخة من المنتجات والفئات وقت التنفيذ،
+        // معاملة ذرية: بنضيف على أحدث نسخة من المنيو والفئات وقت التنفيذ،
         // مش على النسخة المخزّنة عندنا محليًا -- عشان استيراد كبير ما يمسحش
         // منتج ضافه حد تاني في نفس اللحظة من جهاز مختلف.
         await db.runTransaction(async (tx) => {
@@ -1666,7 +1714,7 @@ async function importProductsCsv(e){
           const movesRef = db.collection('storeData').doc('moves');
           const [prodSnap, catSnap, movesSnap] = await Promise.all([tx.get(prodRef), tx.get(catRef), tx.get(movesRef)]);
           const liveProducts = prodSnap.exists ? JSON.parse(prodSnap.data().value) : [];
-          const liveCats     = catSnap.exists ? JSON.parse(catSnap.data().value) : ['عام'];
+          const liveCats     = catSnap.exists ? JSON.parse(catSnap.data().value) : ['وجبات','مشروبات ساخنة','مشروبات باردة','حلويات','إضافات'];
           const liveMoves    = movesSnap.exists ? JSON.parse(movesSnap.data().value) : [];
           const catSet = new Set(liveCats);
           summary = mergeImportedProducts(liveProducts, validProducts);
@@ -1727,33 +1775,62 @@ function scheduleCartRender(){
   const run = () => { cartRenderFrame = null; renderCart(); };
   cartRenderFrame = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(run) : setTimeout(run, 16);
 }
-function addToCart(p){
-  if(p.qty <= 0){ toast('هذا المنتج غير متوفر بالمخزون'); return; }
-  const line = cart.find(c => c.productId === p.id);
+function cartLineKey(c){ return String(c.lineKey || c.productId); }
+function addConfiguredLine(p, options){
+  const size = options?.size || null;
+  const modifiers = Array.isArray(options?.modifiers) ? options.modifiers : [];
+  const extra = modifiers.reduce((sum, item) => sum + Number(item.price || 0), 0);
+  const price = Math.max(0, Number(size?.price ?? p.sellPrice ?? 0) + extra);
+  const suffix = [size?.name, modifiers.map(m => m.name).join(' + ')].filter(Boolean).join(' · ');
+  const lineKey = `${p.id}::${size?.name || ''}::${modifiers.map(m => m.name).join('|')}`;
+  const line = cart.find(c => cartLineKey(c) === lineKey);
   const already = line ? line.qty : 0;
   if(already + 1 > p.qty){ toast('الكمية المتاحة في المخزون: ' + p.qty); return; }
   if(line) line.qty += 1;
-  else cart.push({ productId:p.id, name:p.name, price:p.sellPrice, buyPrice:p.buyPrice, qty:1, discount:0 });
+  else cart.push({ productId:p.id, lineKey, name: suffix ? `${p.name} · ${suffix}` : p.name, baseName:p.name, price, buyPrice:p.buyPrice, qty:1, discount:0, size:size?.name || '', modifiers:modifiers.map(m => ({name:m.name, price:Number(m.price||0)})) });
   scheduleCartRender();
 }
-function changeCartQty(productId, delta){
-  const line = cart.find(c => c.productId === productId);
+function openMenuOptions(p){
+  const sizes = Array.isArray(p.sizes) ? p.sizes : [];
+  const modifiers = Array.isArray(p.modifiers) ? p.modifiers : [];
+  openModal(`
+    <div class="modal-title">تخصيص الطلب · ${esc(p.name)}</div>
+    ${sizes.length ? `<div class="field"><label>اختيار الحجم</label><div class="menu-option-list">${sizes.map((s,i)=>`<label class="menu-option"><input type="radio" name="menuSize" value="${i}" ${i===0?'checked':''}><span>${esc(s.name)} <b>${money(s.price)}</b></span></label>`).join('')}</div></div>` : ''}
+    ${modifiers.length ? `<div class="field"><label>الإضافات</label><div class="menu-option-list">${modifiers.map((m,i)=>`<label class="menu-option"><input type="checkbox" name="menuModifier" value="${i}"><span>${esc(m.name)} <b>+ ${money(m.price||0)}</b></span></label>`).join('')}</div></div>` : ''}
+    <button class="btn btn-primary btn-block" id="addConfiguredLineBtn">إضافة للسلة</button>
+  `);
+  document.getElementById('addConfiguredLineBtn').addEventListener('click', () => {
+    const sizeEl = document.querySelector('input[name="menuSize"]:checked');
+    const selectedSize = sizeEl ? sizes[Number(sizeEl.value)] : null;
+    const selectedModifiers = [...document.querySelectorAll('input[name="menuModifier"]:checked')].map(el => modifiers[Number(el.value)]);
+    addConfiguredLine(p, {size:selectedSize, modifiers:selectedModifiers});
+    closeModal();
+  });
+}
+function addToCart(p){
+  if(p.qty <= 0){ toast('هذا الصنف غير متوفر بالمخزون'); return; }
+  if((p.sizes?.length || p.modifiers?.length)) return openMenuOptions(p);
+  addConfiguredLine(p, {});
+}
+function changeCartQty(lineKey, delta){
+  let line = cart.find(c => cartLineKey(c) === String(lineKey));
+  if(!line && cart.some(c => c.productId === String(lineKey))) line = cart.find(c => c.productId === String(lineKey));
   if(!line) return;
-  const p = findProduct(productId);
+  const p = findProduct(line.productId);
   const next = line.qty + delta;
-  if(next <= 0){ cart = cart.filter(c => c.productId !== productId); scheduleCartRender(); return; }
+  if(next <= 0){ cart = cart.filter(c => cartLineKey(c) !== String(lineKey)); scheduleCartRender(); return; }
   if(p && next > p.qty){ toast('الكمية المتاحة في المخزون: ' + p.qty); return; }
   line.qty = next;
   scheduleCartRender();
 }
-function setLineDiscount(productId, value){
-  const line = cart.find(c => c.productId === productId);
+function setLineDiscount(lineKey, value){
+  const line = cart.find(c => cartLineKey(c) === String(lineKey));
   if(!line) return;
   const maxD = line.price * line.qty;
   line.discount = Math.max(0, Math.min(parseFloat(value) || 0, maxD));
 }
-function removeCartLine(productId){
-  cart = cart.filter(c => c.productId !== productId);
+function removeCartLine(lineKey){
+  cart = cart.filter(c => cartLineKey(c) !== String(lineKey));
   scheduleCartRender();
 }
 function lineTotal(c){ return Math.max(0, c.price*c.qty - (c.discount||0)); }
@@ -1794,6 +1871,7 @@ function openModal(html){
   modalCloseOverride = null;
   modalBody.innerHTML = '<button class="modal-close" data-close>✕</button>' + html;
   modalBack.classList.add('open');
+  if(typeof applyPlatformLanguage === 'function') applyPlatformLanguage();
 }
 function closeModal(){
   if(typeof stopBarcodeScan === 'function') stopBarcodeScan();
@@ -1822,7 +1900,7 @@ function renderPosList(){
   const wrap = document.getElementById('posList');
   const moreWrap = document.getElementById('posLoadMoreWrap');
   if(list.length === 0){
-    wrap.innerHTML = '<div class="empty">لا توجد منتجات مطابقة. أضف منتجات من تبويب "المنتجات".</div>';
+    wrap.innerHTML = '<div class="empty">لا توجد منتجات مطابقة. أضف منتجات من تبويب "المنيو".</div>';
     moreWrap.innerHTML = '';
     return;
   }
@@ -1873,13 +1951,13 @@ function renderCartSection(){
         <div class="cart-line">
           <div class="cname">${esc(c.name)}</div>
           <div class="stepper">
-            <button data-dec="${c.productId}">−</button>
+            <button data-dec="${esc(cartLineKey(c))}">−</button>
             <span class="qty num">${c.qty}</span>
-            <button data-inc="${c.productId}">+</button>
+            <button data-inc="${esc(cartLineKey(c))}">+</button>
           </div>
-          <input type="number" inputmode="decimal" class="line-discount" data-line-discount="${c.productId}" value="${c.discount||0}" title="خصم الصنف" style="width:56px; font-size:12px;">
+          <input type="number" inputmode="decimal" class="line-discount" data-line-discount="${esc(cartLineKey(c))}" value="${c.discount||0}" title="خصم الصنف" style="width:56px; font-size:12px;">
           <div class="cline-total num">${money(lineTotal(c))}</div>
-          <button class="rm" data-rm="${c.productId}">✕</button>
+          <button class="rm" data-rm="${esc(cartLineKey(c))}">✕</button>
         </div>
       `).join('')}
     </div>
@@ -1972,7 +2050,7 @@ let scanStream = null;
 async function stopBarcodeScan(){
   if(scanStream){ scanStream.getTracks().forEach(t => t.stop()); scanStream = null; }
 }
-async function openBarcodeScanner(onDetected, title='مسح باركود المنتج', onDone){
+async function openBarcodeScanner(onDetected, title='مسح باركود الصنف', onDone){
   const finish = typeof onDone === 'function' ? onDone : closeModal;
   if(!window.isSecureContext){
     toast('الكاميرا تحتاج فتح الموقع عبر HTTPS');
@@ -1987,7 +2065,7 @@ async function openBarcodeScanner(onDetected, title='مسح باركود الم�
     <div style="border-radius:12px; overflow:hidden; background:#000; position:relative;">
       <video id="scanVideo" autoplay playsinline muted style="width:100%; max-height:60vh; object-fit:cover;"></video>
     </div>
-    <div class="muted" style="text-align:center; margin-top:8px;">وجّه الكاميرا على باركود المنتج</div>
+    <div class="muted" style="text-align:center; margin-top:8px;">وجّه الكاميرا على باركود الصنف</div>
   `);
   modalCloseOverride = finish; // لو دوس "✕" والكاميرا لسه شغالة، يرجع لنفس المكان بدل ما يضيع الفورم
   try{
@@ -2095,12 +2173,12 @@ function renderPayModal(){
         <div class="cart-line">
           <div class="cname">${esc(c.name)}</div>
           <div class="stepper">
-            <button data-dec="${c.productId}">−</button>
+            <button data-dec="${esc(cartLineKey(c))}">−</button>
             <span class="qty num">${c.qty}</span>
-            <button data-inc="${c.productId}">+</button>
+            <button data-inc="${esc(cartLineKey(c))}">+</button>
           </div>
           <div class="cline-total num">${money(lineTotal(c))}</div>
-          <button class="rm" data-rm="${c.productId}">✕</button>
+          <button class="rm" data-rm="${esc(cartLineKey(c))}">✕</button>
         </div>
       `).join('')}
     </div>
@@ -2191,6 +2269,10 @@ async function confirmSaleViaCollections(payment){
     cashierName: currentUser.name,
     items: cart.map(line => ({
       productId: line.productId,
+      name: line.name,
+      price: line.price,
+      size: line.size || '',
+      modifiers: line.modifiers || [],
       qty: line.qty,
       lineDiscount: line.discount || 0
     })),
@@ -2392,6 +2474,11 @@ async function confirmSale(options = {}){
         state.sales.unshift(sale);
         await save('products'); await save('moves'); await save('sales'); await save('settings');
       }
+    }
+    if(sale && !saleAlreadyPresent && Array.isArray(sale.items) && sale.items.length){
+      sale.kitchenStatus = sale.kitchenStatus || 'new';
+      sale.kitchenCreatedAt = sale.kitchenCreatedAt || Date.now();
+      await save('sales');
     }
     if(sale?.shiftId){
       const shift = (state.shifts||[]).find(item => item.id === sale.shiftId);
@@ -2619,7 +2706,7 @@ function renderProdMgmt(){
   const list = term ? searchProducts(term, undefined, showingTrash).filter(p => showingTrash ? p.deleted : !p.deleted) : pool;
   const wrap = document.getElementById('prodMgmtList');
   const moreWrap = document.getElementById('prodLoadMoreWrap');
-  document.getElementById('prodMgmtTitle').textContent = showingTrash ? 'المحذوفات' : 'المنتجات';
+  document.getElementById('prodMgmtTitle').textContent = showingTrash ? 'المحذوفات' : 'المنيو';
   document.getElementById('toggleTrashBtn').textContent = showingTrash ? '↩ رجوع للمنتجات' : '🗑️ المحذوفات';
   document.getElementById('addProdBtn').style.display = showingTrash ? 'none' : 'block';
   if(list.length === 0){ wrap.innerHTML = `<div class="empty">${showingTrash ? 'لا توجد منتجات محذوفة.' : 'لا توجد منتجات بعد.'}</div>`; moreWrap.innerHTML=''; return; }
@@ -2676,7 +2763,7 @@ document.getElementById('prodMgmtList').addEventListener('click', async e => {
     return;
   }
   if(purgeBtn){
-    if(!confirm('حذف المنتج نهائيًا من غير رجعة؟ (النسخة الاحتياطية هتفضل فيها لو محتجته تاني)')) return;
+    if(!confirm('حذف الصنف نهائيًا من غير رجعة؟ (النسخة الاحتياطية هتفضل فيها لو محتجته تاني)')) return;
     const p = findProduct(purgeBtn.getAttribute('data-purge'));
     state.products = state.products.filter(x => x.id !== purgeBtn.getAttribute('data-purge'));
     await save('products');
@@ -2733,12 +2820,12 @@ function openProductForm(p, overrides){
   };
   openModal(`
     <div class="modal-title">${editing ? 'تعديل منتج' : 'إضافة منتج جديد'}</div>
-    <div class="field"><label>اسم المنتج</label><input id="f_name" value="${esc(v.name)}"></div>
+    <div class="field"><label>اسم الصنف</label><input id="f_name" value="${esc(v.name)}"></div>
     <div class="field-row">
-      <div class="field"><label>نوع الصنف</label><select id="f_type"><option value="food" ${v.type==='food'?'selected':''}>وجبة</option><option value="drink" ${v.type==='drink'?'selected':''}>مشروب</option><option value="dessert" ${v.type==='dessert'?'selected':''}>حلوى</option><option value="addon" ${v.type==='addon'?'selected':''}>إضافة</option><option value="other" ${v.type==='other'?'selected':''}>أخرى</option></select></div>
+      <div class="field"><label>نوع الصنف في المنيو</label><select id="f_type"><option value="food" ${v.type==='food'?'selected':''}>وجبة</option><option value="drink" ${v.type==='drink'?'selected':''}>مشروب</option><option value="dessert" ${v.type==='dessert'?'selected':''}>حلوى</option><option value="addon" ${v.type==='addon'?'selected':''}>إضافة</option><option value="other" ${v.type==='other'?'selected':''}>أخرى</option></select></div>
       <div class="field"><label>محطة التحضير</label><select id="f_station"><option value="main" ${v.kitchenStation==='main'?'selected':''}>المطبخ</option><option value="grill" ${v.kitchenStation==='grill'?'selected':''}>الشواية</option><option value="bar" ${v.kitchenStation==='bar'?'selected':''}>البار</option><option value="dessert" ${v.kitchenStation==='dessert'?'selected':''}>الحلويات</option></select></div>
     </div>
-    <div class="field"><label>وصف الصنف</label><textarea id="f_description" rows="2" maxlength="300" placeholder="وصف مختصر يظهر للكاشير...">${esc(v.description)}</textarea></div>
+    <div class="field"><label>وصف الصنف للمنيو</label><textarea id="f_description" rows="2" maxlength="300" placeholder="وصف مختصر يظهر للكاشير...">${esc(v.description)}</textarea></div>
     <div class="field-row">
       <div class="field" style="flex:1.5;"><label>الباركود / الكود</label><div class="row"><input id="f_barcode" value="${esc(v.barcode)}" inputmode="numeric"><button class="btn btn-outline barcode-camera-btn" type="button" id="scanProductBarcodeBtn" aria-label="مسح باركود بالكاميرا" title="مسح باركود بالكاميرا" style="flex:0 0 auto; padding:10px 12px;">📷</button></div></div>
       <div class="field">
@@ -2747,7 +2834,7 @@ function openProductForm(p, overrides){
       </div>
     </div>
     <div class="field-row">
-      <div class="field"><label>سعر الشراء</label><input id="f_buy" type="number" inputmode="decimal" value="${v.buyPrice}"></div>
+      <div class="field"><label>تكلفة الصنف</label><input id="f_buy" type="number" inputmode="decimal" value="${v.buyPrice}"></div>
       <div class="field"><label>سعر البيع</label><input id="f_sell" type="number" inputmode="decimal" value="${v.sellPrice}"></div>
     </div>
     <div class="field-row">
@@ -2759,8 +2846,8 @@ function openProductForm(p, overrides){
       <select id="f_unit">${unitOptions.map(u=>`<option ${v.unit===u?'selected':''}>${u}</option>`).join('')}</select>
     </div>
     <div class="field-row">
-      <div class="field"><label>المورد (اختياري)</label><input id="f_supplier" list="supplierList" value="${esc(v.supplier)}"></div>
-      <div class="field"><label>تاريخ الصلاحية (اختياري)</label><input id="f_expiry" type="date" value="${v.expiryDate}"></div>
+      <div class="field"><label>المورد / مصدر المكونات (اختياري)</label><input id="f_supplier" list="supplierList" value="${esc(v.supplier)}"></div>
+      <div class="field"><label>تاريخ الصلاحية للمكونات (اختياري)</label><input id="f_expiry" type="date" value="${v.expiryDate}"></div>
     </div>
     <div class="field-row">
       <div class="field"><label>الأحجام (JSON اختياري)</label><input id="f_sizes" value='${esc(v.sizes)}' placeholder='[{"name":"وسط","price":120}]'></div>
@@ -2773,7 +2860,7 @@ function openProductForm(p, overrides){
     <div class="muted" style="font-size:11px;margin:-2px 0 10px;line-height:1.5;">الأحجام والإضافات تُحفظ كبيانات Menu متوافقة مع الأصناف القديمة. اتركها فارغة إذا لم يحتج الصنف تخصيصًا.</div>
     <datalist id="supplierList">${state.suppliers.map(s=>`<option value="${esc(s)}">`).join('')}</datalist>
     <div id="prodFormError" class="login-error" style="display:none;"></div>
-    <button class="btn btn-primary btn-block" id="saveProdBtn" style="margin-bottom:8px;">${editing?'حفظ التعديلات':'إضافة المنتج'}</button>
+    <button class="btn btn-primary btn-block" id="saveProdBtn" style="margin-bottom:8px;">${editing?'حفظ التعديلات':'إضافة الصنف'}</button>
     ${editing?'<button class="btn btn-danger btn-block" id="delProdBtn">نقل لسلة المحذوفات</button>':''}
   `);
   document.getElementById('scanProductBarcodeBtn').addEventListener('click', () => {
@@ -2800,7 +2887,7 @@ function openProductForm(p, overrides){
     };
     openBarcodeScanner(
       value => { snapshot.barcode = value; },
-      'مسح باركود المنتج للإضافة',
+      'مسح باركود الصنف للإضافة',
       () => { openProductForm(p, snapshot); toast('تم التقاط الباركود بنجاح'); }
     );
   });
@@ -2817,13 +2904,13 @@ function openProductForm(p, overrides){
     const errEl = document.getElementById('prodFormError');
     errEl.style.display = 'none';
     const name = document.getElementById('f_name').value.trim();
-    if(!name){ errEl.textContent = 'اكتب اسم المنتج'; errEl.style.display = 'block'; return; }
+    if(!name){ errEl.textContent = 'اكتب اسم الصنف'; errEl.style.display = 'block'; return; }
     // تحقق من صحة الأرقام: مفيش أسعار أو كميات سالبة، ومفيش قيم غير رقمية تتسرب
     const buyPrice = Math.max(0, parseFloat(document.getElementById('f_buy').value) || 0);
     const sellPrice = Math.max(0, parseFloat(document.getElementById('f_sell').value) || 0);
     const minQty = Math.max(0, parseInt(document.getElementById('f_min').value) || 0);
     if(sellPrice > 0 && sellPrice < buyPrice){
-      if(!confirm('سعر البيع أقل من سعر الشراء — هيبقى بيع بخسارة، متأكد عايز تكمل؟')) return;
+      if(!confirm('سعر البيع أقل من تكلفة الصنف — هيبقى بيع بخسارة، متأكد عايز تكمل؟')) return;
     }
     const data = {
       name,
@@ -2877,7 +2964,7 @@ function openProductForm(p, overrides){
       errEl.textContent = 'تعذر حفظ السعر. تحقق من الاتصال وحاول مرة أخرى؛ لم يتم إغلاق النموذج.';
       errEl.style.display = 'block';
       saveBtn.disabled = false;
-      saveBtn.textContent = editing ? 'حفظ التعديلات' : 'إضافة المنتج';
+      saveBtn.textContent = editing ? 'حفظ التعديلات' : 'إضافة الصنف';
       return;
     }
     closeModal();
@@ -2885,7 +2972,7 @@ function openProductForm(p, overrides){
   });
   if(editing){
     document.getElementById('delProdBtn').addEventListener('click', async () => {
-      if(!confirm('نقل هذا المنتج لسلة المحذوفات؟ (تقدر ترجعه تاني في أي وقت)')) return;
+      if(!confirm('نقل هذا الصنف لسلة المحذوفات؟ (تقدر ترجعه تاني في أي وقت)')) return;
       p.deleted = true;
       p.deletedAt = Date.now();
       await save('products');
@@ -2933,7 +3020,7 @@ document.getElementById('openMoveBtn').addEventListener('click', () => {
   openModal(`
     <div class="modal-title">تسجيل حركة مخزون</div>
     <div class="field">
-      <label>المنتج</label>
+      <label>الصنف</label>
       <div style="display:flex;gap:8px;align-items:center;">
         <div style="position:relative;flex:1;">
           <input id="m_prod_search" placeholder="ابحث بالاسم أو الباركود" autocomplete="off" style="width:100%;">
@@ -2972,11 +3059,11 @@ document.getElementById('openMoveBtn').addEventListener('click', () => {
     summaryWrap.innerHTML = `<b>ملخص الحركة</b><div class="muted" style="margin-top:4px;">${esc(p.name)} · ${type==='in'?'وارد':type==='out'?'منصرف':'تسوية جرد'} · الكمية: <b>${value}</b> · الرصيد بعد الحركة: <b>${after}</b> ${esc(p.unit||'')}</div>`;
     const recent = state.moves.filter(m => m.productId === p.id).slice(0,5);
     recentWrap.style.display = recent.length ? 'block' : 'none';
-    recentWrap.innerHTML = recent.length ? `<b>آخر حركات المنتج</b>${recent.map(m => `<div class="muted" style="padding-top:4px;">${m.type==='in'?'+':m.type==='out'?'-':'~'}${m.qty} · ${fmtDateShort(m.date)} · ${esc(m.reason||'بدون ملاحظة')}</div>`).join('')}` : '';
+    recentWrap.innerHTML = recent.length ? `<b>آخر حركات الصنف</b>${recent.map(m => `<div class="muted" style="padding-top:4px;">${m.type==='in'?'+':m.type==='out'?'-':'~'}${m.qty} · ${fmtDateShort(m.date)} · ${esc(m.reason||'بدون ملاحظة')}</div>`).join('')}` : '';
   }
   document.getElementById('scanMoveBarcodeBtn').addEventListener('click', () => openBarcodeScanner(value => {
     scannedMoveBarcode = String(value || '').trim();
-  }, 'مسح باركود المنتج لتسجيل الحركة', () => {
+  }, 'مسح باركود الصنف لتسجيل الحركة', () => {
     const value = scannedMoveBarcode;
     closeModal();
     document.getElementById('openMoveBtn').click();
@@ -2988,7 +3075,7 @@ document.getElementById('openMoveBtn').addEventListener('click', () => {
       if(!match){ toast('لا يوجد منتج بهذا الباركود: ' + value); return; }
       nextId.value = match.id;
       nextSearch.value = match.name + ' (باركود: ' + value + ')';
-      nextResults.innerHTML = `<div class="prod-item" style="padding:8px 10px;border-color:#b7d8d4;"><div class="name" style="font-size:13px;">${esc(match.name)}</div><div class="sub">تم اختيار المنتج · المتاح: ${match.qty} ${esc(match.unit||'')}</div></div>`;
+      nextResults.innerHTML = `<div class="prod-item" style="padding:8px 10px;border-color:#b7d8d4;"><div class="name" style="font-size:13px;">${esc(match.name)}</div><div class="sub">تم اختيار الصنف · المتاح: ${match.qty} ${esc(match.unit||'')}</div></div>`;
       barcodeSuccessFeedback(match.name);
       refreshMoveDetails();
     }, 0);
@@ -3134,7 +3221,7 @@ function renderReports(){
     <div class="stat-box"><div class="v num">${money(profit)}</div><div class="l">هامش الربح (قبل المصروفات)</div></div>
     <div class="stat-box"><div class="v num">${money(periodExpenses)}</div><div class="l">المصروفات</div></div>
     <div class="stat-box"><div class="v num">${money(netProfit)}</div><div class="l">صافي الربح</div></div>
-    <div class="stat-box"><div class="v num">${activeProducts().length}</div><div class="l">عدد المنتجات</div></div>
+    <div class="stat-box"><div class="v num">${activeProducts().length}</div><div class="l">عدد أصناف المنيو</div></div>
   `;
   const currentShift = currentOpenShift();
   const shiftSummary = document.getElementById('shiftSummary');
@@ -3367,12 +3454,70 @@ function openSaleDetail(saleId){
   }
 }
 
+/* ================= RESTAURANT OPERATIONS ================= */
+const KITCHEN_STATUS = {
+  new: {label:'جديد', next:'preparing', nextLabel:'بدء التحضير'},
+  preparing: {label:'قيد التحضير', next:'ready', nextLabel:'تحديد كجاهز'},
+  ready: {label:'جاهز', next:'served', nextLabel:'تسليم الطلب'},
+  served: {label:'تم التسليم', next:null, nextLabel:''}
+};
+function kitchenStationLabel(value){ return ({main:'المطبخ',grill:'الشواية',bar:'البار',dessert:'الحلويات'})[value] || 'المطبخ'; }
+function renderKitchen(){
+  const wrap = document.getElementById('kitchenBoard');
+  if(!wrap) return;
+  const pending = (state.sales||[]).filter(s => !s.returned && s.kitchenStatus !== 'served' && Array.isArray(s.items)).slice(0,40);
+  if(!pending.length){ wrap.innerHTML = '<div class="empty">لا توجد طلبات معلقة في المطبخ الآن.</div>'; return; }
+  const groups = {};
+  pending.forEach(s => (s.items||[]).forEach(item => {
+    const p = findProduct(item.productId);
+    const station = p?.kitchenStation || 'main';
+    (groups[station] ||= []).push({sale:s,item});
+  }));
+  wrap.innerHTML = Object.entries(groups).map(([station, entries]) => `
+    <div class="insight-card" data-kitchen-station="${esc(station)}">
+      <div class="row between" style="margin-bottom:10px;"><div class="h2" style="margin:0;">${esc(kitchenStationLabel(station))}</div><span class="pill pill-warn">${entries.length} صنف</span></div>
+      ${entries.map(({sale,item}) => { const meta=KITCHEN_STATUS[sale.kitchenStatus||'new']||KITCHEN_STATUS.new; return `<div class="card" style="margin-bottom:8px;padding:10px;border-right:4px solid var(--primary);">
+        <div class="row between"><b>طلب #${esc(sale.invoiceNo)}</b><span class="pill ${sale.kitchenStatus==='ready'?'pill-ok':'pill-warn'}">${meta.label}</span></div>
+        <div style="font-size:15px;font-weight:900;margin:7px 0;">${esc(item.name)} × ${item.qty}</div>
+        <div class="muted" style="font-size:11px;">${esc(sale.restaurantOrder?.reference || 'طلب سفري')} · ${esc(sale.restaurantOrder?.note || 'بدون ملاحظات')}</div>
+        ${meta.next ? `<button class="btn btn-primary btn-sm" data-kitchen-next="${esc(sale.id)}" style="margin-top:8px;">${meta.nextLabel}</button>` : ''}
+      </div>`; }).join('')}
+    </div>`).join('');
+}
+async function advanceKitchenOrder(saleId){
+  const sale = (state.sales||[]).find(s => String(s.id) === String(saleId));
+  if(!sale) return;
+  const current = KITCHEN_STATUS[sale.kitchenStatus || 'new'] || KITCHEN_STATUS.new;
+  if(!current.next) return;
+  sale.kitchenStatus = current.next;
+  sale.kitchenUpdatedAt = Date.now();
+  await save('sales');
+  renderKitchen(); renderTables();
+  toast(`تم تحديث الطلب إلى: ${KITCHEN_STATUS[sale.kitchenStatus].label}`);
+}
+document.getElementById('kitchenBoard')?.addEventListener('click', e => { const btn=e.target.closest('[data-kitchen-next]'); if(btn) advanceKitchenOrder(btn.getAttribute('data-kitchen-next')); });
+function renderTables(){
+  const wrap = document.getElementById('tablesBoard');
+  if(!wrap) return;
+  const dineIn = (state.sales||[]).filter(s => !s.returned && s.restaurantOrder?.orderType === 'dine_in' && s.restaurantOrder?.reference);
+  const latest = new Map();
+  dineIn.forEach(s => { const key=String(s.restaurantOrder.reference).trim(); if(key && !latest.has(key)) latest.set(key,s); });
+  const names = [...latest.keys()].sort((a,b)=>a.localeCompare(b,'ar',{numeric:true}));
+  const tableNames = names.length ? names : Array.from({length:12},(_,i)=>`طاولة ${i+1}`);
+  wrap.innerHTML = tableNames.map(name => { const sale=latest.get(name); const busy=!!sale && sale.kitchenStatus !== 'served'; return `<article class="admin-product-card ${busy?'is-low':''}">
+    <div class="admin-product-top"><span class="product-avatar">🪑</span><div class="admin-product-heading"><h3>${esc(name)}</h3><span>${busy ? `طلب #${esc(sale.invoiceNo)} · ${esc(KITCHEN_STATUS[sale.kitchenStatus||'new']?.label||'جديد')}` : 'متاحة'}</span></div></div>
+    <div class="admin-product-status"><span class="pill ${busy?'pill-warn':'pill-ok'}">${busy?'مشغولة':'متاحة'}</span></div>
+  </article>`; }).join('');
+}
+
 /* ================= NAV ================= */
 const PAGE_CONTEXT = {
-  cashier: ['نقطة البيع','إنشاء الفواتير وإتمام البيع بسرعة'],
-  stock: ['المخزون والحركات','متابعة الكميات والإضافات والنواقص'],
-  products: ['إدارة المنتجات','إضافة وتعديل واستيراد الأصناف'],
-  reports: ['التقارير والتحليلات','قراءة أداء المتجر والمبيعات']
+  cashier: ['الطلبات والكاشير','استقبال طلبات الصالة والسفري والدليفري'],
+  stock: ['مخزون المكونات والحركات','متابعة الكميات والإضافات والنواقص'],
+  products: ['إدارة المنيو','إضافة وتعديل واستيراد أصناف المطعم والكافيه'],
+  kitchen: ['شاشة المطبخ KDS','متابعة الطلبات ومحطات التحضير'],
+  tables: ['إدارة الطاولات','متابعة إشغال طاولات الصالة'],
+  reports: ['تحليلات المطعم والكافيه','قراءة أداء المطعم والمبيعات']
 };
 function updatePageContext(view){
   const context = PAGE_CONTEXT[view] || PAGE_CONTEXT.cashier;
@@ -3393,6 +3538,8 @@ document.querySelector('nav.tabbar').addEventListener('click', e => {
   updatePageContext(view);
   document.getElementById('checkoutBar').style.display = (view==='cashier' && cart.length) ? 'block' : 'none';
   if(view === 'reports') renderReports();
+  if(view === 'kitchen') renderKitchen();
+  if(view === 'tables') renderTables();
 });
 
 /* ================= AUTH / LOGIN ================= */
@@ -3745,7 +3892,7 @@ async function openSystemHealth(){
   panel.innerHTML = `
     <div class="card"><div class="row between"><b>الاتصال السحابي</b><span class="pill ${cloudCls}">${cloudText}</span></div><div class="muted" style="margin-top:7px;">آخر مزامنة ناجحة: ${esc(last)}</div></div>
     <div class="card"><div class="rline"><span>فواتير بانتظار المزامنة</span><b>${h.pending}</b></div><div class="rline"><span>فواتير فشلت</span><b>${h.failed}</b></div>${h.lastError ? `<div class="muted" style="color:var(--danger);">آخر سبب: ${esc(h.lastError)}</div>` : '<div class="muted">لا توجد أخطاء مسجلة في الطابور</div>'}</div>
-    <div class="card"><div class="rline"><span>المنتجات</span><b>${h.products}</b></div><div class="rline"><span>الفواتير</span><b>${h.sales}</b></div><div class="rline"><span>التخزين المحلي المستخدم</span><b>${used}</b></div></div>
+    <div class="card"><div class="rline"><span>المنيو</span><b>${h.products}</b></div><div class="rline"><span>الفواتير</span><b>${h.sales}</b></div><div class="rline"><span>التخزين المحلي المستخدم</span><b>${used}</b></div></div>
     ${perfRows ? `<div class="card"><b>قياسات الأداء الأخيرة</b>${perfRows}</div>` : ''}
     <button class="btn btn-primary btn-block" id="healthRefreshBtn">إعادة الفحص</button>`;
   document.getElementById('healthRefreshBtn')?.addEventListener('click', openSystemHealth);
@@ -3785,6 +3932,12 @@ function openSettings(){
     ${isAdmin ? `
     <div class="field"><label>اسم المتجر</label><input id="s_name" value="${esc(state.settings.storeName)}"></div>
     <div class="field-row">
+      <div class="field"><label>هاتف التواصل</label><input id="s_phone" type="tel" inputmode="tel" value="${esc(state.settings.contactPhone||'')}" placeholder="مثال: 01000000000"></div>
+      <div class="field"><label>واتساب (اختياري)</label><input id="s_whatsapp" type="tel" inputmode="tel" value="${esc(state.settings.contactWhatsapp||'')}" placeholder="مثال: 201000000000"></div>
+    </div>
+    <div class="field"><label>العنوان (يظهر للزائر)</label><input id="s_address" value="${esc(state.settings.contactAddress||'')}" placeholder="اكتب عنوان المطعم أو الفرع"></div>
+    <div class="muted" style="font-size:11px;margin:-3px 0 10px;line-height:1.6;">تظهر هذه البيانات في شاشة الترحيب فقط. التعديل محفوظ للمدير ولا يمكن تغييره قبل تسجيل الدخول.</div>
+    <div class="field-row">
       <div class="field"><label>نسبة الضريبة %</label><input id="s_tax" type="number" inputmode="decimal" value="${state.settings.taxRate||0}"></div>
       <div class="field"><label>رمز العملة</label><input id="s_currency" value="${esc(state.settings.currency||'ج.م')}"></div>
     </div>
@@ -3823,7 +3976,7 @@ function openSettings(){
     <button class="btn btn-outline btn-block" id="auditLogBtn" style="margin-bottom:16px;">📋 عرض سجل المراجعة</button>
     ` : ''}
     <hr class="line">
-    <div class="muted" style="margin:12px 0 8px;">حذف كل البيانات (المنتجات، المبيعات، الحركات) نهائيًا:</div>
+    <div class="muted" style="margin:12px 0 8px;">حذف كل البيانات (المنيو، المبيعات، الحركات) نهائيًا:</div>
     <button class="btn btn-danger btn-block" id="resetAllBtn">مسح كل البيانات</button>
     ` : ''}
   `);
@@ -3896,6 +4049,9 @@ function openSettings(){
     document.getElementById('saveSettingsBtn').addEventListener('click', async () => {
       const before = { ...state.settings };
       state.settings.storeName = document.getElementById('s_name').value.trim() || 'مطعم وكافيه العشري';
+      state.settings.contactPhone = document.getElementById('s_phone')?.value.trim().slice(0, 40) || '';
+      state.settings.contactWhatsapp = document.getElementById('s_whatsapp')?.value.trim().slice(0, 40) || '';
+      state.settings.contactAddress = document.getElementById('s_address')?.value.trim().slice(0, 160) || '';
       state.settings.taxRate = Math.max(0, parseFloat(document.getElementById('s_tax').value) || 0);
       state.settings.currency = document.getElementById('s_currency').value.trim() || 'ج.م';
       state.settings.startupNotice = document.getElementById('s_startupNotice')?.value.trim().slice(0, 500) || '';
@@ -3904,6 +4060,7 @@ function openSettings(){
       document.querySelector('#storeNameBtn').textContent = '🏪 ' + state.settings.storeName;
       document.title = state.settings.storeName;
       renderStartupNotice();
+      updateWelcomeContact();
       closeModal();
       renderAll();
     });
@@ -4196,8 +4353,8 @@ function importBackup(e){
       state.products = data.products || [];
       state.sales = data.sales || [];
       state.moves = data.moves || [];
-      state.categories = Array.isArray(data.categories) && data.categories.length ? data.categories : ['عام'];
-      state.settings = Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'' }, data.settings || {});
+      state.categories = Array.isArray(data.categories) && data.categories.length ? data.categories : ['وجبات','مشروبات ساخنة','مشروبات باردة','حلويات','إضافات'];
+      state.settings = Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', contactAddress:'', welcomeLanguage:'ar' }, data.settings || {});
       state.suppliers = Array.isArray(data.suppliers) ? data.suppliers : [];
       state.parked = Array.isArray(data.parked) ? data.parked : [];
       state.expenses = Array.isArray(data.expenses) ? data.expenses : [];
@@ -4249,7 +4406,101 @@ function updateBranding(){
     link.href = logoDataUrl || link.dataset.fallback;
   });
   document.title = name;
+  updateWelcomeContact();
 }
+function getWelcomeLanguage(){
+  try{ return localStorage.getItem('matgarWelcomeLanguage') === 'en' ? 'en' : (state.settings?.welcomeLanguage === 'en' ? 'en' : 'ar'); }catch(_e){ return state.settings?.welcomeLanguage === 'en' ? 'en' : 'ar'; }
+}
+function contactPhoneHref(value){
+  const raw = String(value || '').trim();
+  return raw ? 'tel:' + raw.replace(/[^+\d]/g, '') : '';
+}
+function whatsappHref(value){
+  const digits = String(value || '').replace(/\D/g, '');
+  return digits ? 'https://wa.me/' + digits : '';
+}
+function updateWelcomeContact(){
+  const s = state.settings || {};
+  const lang = getWelcomeLanguage();
+  const phone = String(s.contactPhone || '').trim();
+  const whatsapp = String(s.contactWhatsapp || '').trim();
+  const address = String(s.contactAddress || '').trim();
+  const body = [
+    phone ? `<div>☎ <a href="${contactPhoneHref(phone)}">${esc(phone)}</a></div>` : '',
+    whatsapp ? `<div>◉ <a href="${whatsappHref(whatsapp)}" target="_blank" rel="noopener">${lang==='en'?'WhatsApp contact':'واتساب'}</a></div>` : '',
+    address ? `<div>⌖ ${esc(address)}</div>` : ''
+  ].filter(Boolean).join('') || `<div class="contact-empty">${lang==='en'?'Contact details will appear here.':'ستظهر بيانات الاتصال هنا بعد ضبطها من إعدادات المدير.'}</div>`;
+  ['splashContact','loginContact'].forEach(id => { const el=document.getElementById(id); if(el) el.innerHTML=body; });
+}
+function applyWelcomeLanguage(){
+  const lang = getWelcomeLanguage();
+  const english = lang === 'en';
+  const splashBrand = document.getElementById('splashBrand');
+  const splashTag = document.getElementById('splashTag');
+  const loginTag = document.querySelector('.login-hero .tag');
+  const loginNotice = document.getElementById('loginNotice');
+  const splashLang = document.getElementById('splashLangBtn');
+  const loginLang = document.getElementById('loginLangBtn');
+  if(splashBrand) splashBrand.textContent = english ? (state.settings.storeName || 'Alashry Restaurant & Cafe') : (state.settings.storeName || 'مطعم وكافيه العشري');
+  if(splashTag) splashTag.textContent = english ? 'Restaurant & Cafe Management System' : 'نظام إدارة المطعم والكافيه';
+  if(loginTag) loginTag.textContent = english ? 'Restaurant & Cafe Management System' : 'نظام إدارة المطعم والكافيه';
+  if(loginNotice) loginNotice.textContent = english ? 'Welcome to Alashry Restaurant & Cafe' : 'اهلا بيك في مطعم وكافيه العشري';
+  [splashLang,loginLang].forEach(btn => { if(btn) btn.textContent = english ? 'العربية' : 'English'; });
+  ['splashContactBtn','loginContactBtn'].forEach(id => { const btn=document.getElementById(id); if(btn) btn.textContent = english ? 'Contact details' : 'بيانات الاتصال'; });
+  updateWelcomeContact();
+}
+function toggleWelcomeContact(){
+  ['splashContact','loginContact'].forEach(id => document.getElementById(id)?.classList.toggle('is-visible'));
+}
+function toggleWelcomeLanguage(){
+  const next = getWelcomeLanguage() === 'en' ? 'ar' : 'en';
+  try{ localStorage.setItem('matgarWelcomeLanguage', next); }catch(_e){}
+  applyWelcomeLanguage();
+}
+const PLATFORM_TRANSLATIONS = {
+  'نقطة البيع':'Point of Sale','اختر المنيو وأتمم الفاتورة من شاشة واحدة':'Select products and complete the invoice from one screen',
+  'إنشاء الفواتير وإتمام البيع بسرعة':'Create invoices and complete sales quickly','وردية غير مفتوحة':'Shift not open','جارٍ فحص الاتصال...':'Checking connection...',
+  'فواتير معلقة':'Pending invoices','مبيعات بانتظار المزامنة: 0':'Sales waiting to sync: 0','لم تتم المزامنة بعد':'Not synced yet','إخفاء الإشعار':'Hide notification',
+  'ابحث بالاسم أو الباركود':'Search by name or barcode','نوع الطلب':'Order type','داخل المطعم':'Dine-in','سفري':'Takeaway','دليفري':'Delivery','استلام من الفرع':'Pickup',
+  'رقم الطاولة / العميل':'Table / customer reference','مثال: طاولة 4 أو اسم العميل':'Example: Table 4 or customer name','ملاحظات الطلب':'Order notes','بدون بصل، إضافات، ملاحظات للمطبخ...':'No onions, extras, kitchen notes...',
+  'مخزون المكونات والحركات':'Inventory & movements','تابع مخزون المكونات وسجل التوريد والهالك والتسويات':'Track quantities and record additions and shortages','حركة المكونات':'Inventory movement','+ تسجيل حركة':'+ Record movement','آخر حركات المخزون':'Recent movements',
+  'إدارة المنيو':'Product management','أنشئ منيو المطعم والكافيه وأدر الأصناف والأسعار والإضافات':'Add, edit, and import hundreds of items at once','ابحث في المنيو':'Search for a product','+ إضافة صنف للمنيو':'+ Add new product',
+  'استيراد قائمة المنيو Excel / CSV':'Import Excel / CSV','نموذج الملف':'Template','تصدير قائمة المنيو':'Save products to phone','المنيو':'Products','🗑️ المحذوفات':'🗑️ Deleted',
+  'تحليلات المطعم والكافيه':'Reports & analytics','تابع المبيعات والأصناف الأكثر طلبًا وأداء التشغيل':'Review sales, expenses, and store status','لوحة الإدارة · الأداء التشغيلي':'Management dashboard · operations','نظرة واضحة على المتجر':'Clear view of your store',
+  'الأداء مستقر':'Performance is stable','ملخص الفترة الحالية':'Current period summary','اليوم':'Today','آخر 7 أيام':'Last 7 days','آخر 30 يوم':'Last 30 days','الكل':'All',
+  'الأكثر طلبًا':'Top sellers','سجل الفواتير':'Invoice history','المصروفات':'Expenses','+ إضافة مصروف':'+ Add expense','المكونات التي تحتاج توريدًا':'Current stock shortages',
+  'إجمالي السلة':'Cart total','تعليق':'Hold','إتمام الدفع':'Complete payment','الكاشير':'Cashier','المخزون':'Inventory','التقارير':'Reports',
+  'تسجيل الدخول':'Sign in','ادخل بيانات حسابك للمتابعة':'Enter your account details to continue','دخول':'Sign in','اسم المستخدم':'Username','كلمة المرور':'Password',
+  '⚙':'⚙','مزامنة الآن':'Sync now','فتح مركز المزامنة':'Open sync center','مظهر المنصة':'Appearance','حفظ':'Save','إلغاء':'Cancel','إغلاق':'Close'
+};
+function applyPlatformLanguage(){
+  const english = getWelcomeLanguage() === 'en';
+  const root = document.documentElement;
+  root.lang = english ? 'en' : 'ar';
+  root.dir = english ? 'ltr' : 'rtl';
+  const app = document.getElementById('app');
+  if(app) app.dir = english ? 'ltr' : 'rtl';
+  const map = english ? PLATFORM_TRANSLATIONS : Object.fromEntries(Object.entries(PLATFORM_TRANSLATIONS).map(([ar,en]) => [en,ar]));
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const nodes=[];
+  while(walker.nextNode()) nodes.push(walker.currentNode);
+  nodes.forEach(node => {
+    const value = node.nodeValue.trim();
+    if(!value || !map[value] || node.parentElement?.closest('script,style')) return;
+    node.nodeValue = node.nodeValue.replace(value, map[value]);
+  });
+  document.querySelectorAll('input[placeholder],textarea[placeholder]').forEach(el => {
+    const translated = map[el.getAttribute('placeholder')];
+    if(translated) el.setAttribute('placeholder', translated);
+  });
+  const btn = document.getElementById('platformLangBtn');
+  if(btn) btn.textContent = english ? 'العربية' : 'EN';
+}
+document.getElementById('splashLangBtn')?.addEventListener('click', toggleWelcomeLanguage);
+document.getElementById('loginLangBtn')?.addEventListener('click', toggleWelcomeLanguage);
+document.getElementById('splashContactBtn')?.addEventListener('click', toggleWelcomeContact);
+document.getElementById('loginContactBtn')?.addEventListener('click', toggleWelcomeContact);
+document.getElementById('platformLangBtn')?.addEventListener('click', () => { toggleWelcomeLanguage(); applyPlatformLanguage(); });
 function renderStartupNotice(){
   const box = document.getElementById('startupNotice');
   if(!box) return;
@@ -4273,6 +4524,8 @@ function renderAll(){
   (window.renderPosList || renderPosList)();
   renderCart(); renderParkedSection();
   renderProdMgmt(); renderStockView(); renderReports();
+  renderKitchen(); renderTables();
+  applyPlatformLanguage();
   perfEnd('renderAll');
 }
 window.MatgarUI = {
@@ -4296,6 +4549,8 @@ function continueAfter(ms){ return new Promise(resolve => setTimeout(resolve, ms
   await Promise.race([loadAuthAliases(), continueAfter(900)]);
   await Promise.race([loadLocalUsersForLogin(), continueAfter(900)]);
   updateBranding();
+  applyWelcomeLanguage();
+  applyPlatformLanguage();
   document.getElementById('splash').style.display = 'none';
   showLoginScreen();
   if(!storageOK) toast('تنبيه: المتصفح ده مش بيدعم الحفظ الدائم، البيانات هتُحفظ لهذه الجلسة فقط');

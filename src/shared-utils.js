@@ -10,7 +10,14 @@
     sellprice: 'sellPrice', 'sell price': 'sellPrice', 'سعر البيع': 'sellPrice',
     qty: 'qty', quantity: 'qty', 'الكمية': 'qty',
     minqty: 'minQty', 'min qty': 'minQty', 'الحد الادنى': 'minQty', 'حد التنبيه': 'minQty',
-    unit: 'unit', 'الوحدة': 'unit'
+    unit: 'unit', 'الوحدة': 'unit',
+    type: 'type', 'نوع الصنف': 'type',
+    description: 'description', 'الوصف': 'description',
+    sizes: 'sizes', 'الأحجام': 'sizes', 'المقاسات': 'sizes',
+    modifiers: 'modifiers', 'الإضافات': 'modifiers',
+    preparationtime: 'preparationTime', 'مدة التحضير': 'preparationTime',
+    kitchenstation: 'kitchenStation', 'محطة التحضير': 'kitchenStation',
+    active: 'active', 'ظاهر للبيع': 'active'
   };
 
   function escapeHtml(value) {
