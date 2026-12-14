@@ -43,14 +43,31 @@
     return snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
   }
 
-  async function readState() {
+  // قراءة بفلتر — للكاشير: مبيعاته هو فقط (القواعد تمنع قراءة مبيعات غيره).
+  async function readFiltered(name, field, op, value) {
+    const snapshot = await collection(name).where(field, op, value).get();
+    return snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
+  }
+
+  // الكاشير يقرأ سجله هو فقط + مبيعاته هو فقط؛ المدير يقرأ كل شيء.
+  // currentUser اختياري: قبل تسجيل الدخول يُقرأ كل شيء (وأي رفض من القواعد
+  // يلتقطه loadAll كالمعتاد ويحوّل للوضع الاحتياطي).
+  async function readState(currentUser) {
+    const isCashier = !!(currentUser && currentUser.role === 'cashier');
+    const usersPromise = isCashier
+      ? collection('users').doc(String(currentUser.id)).get()
+        .then(snap => (snap.exists ? [{ id: snap.id, ...snap.data() }] : []))
+      : readCollection('users');
+    const salesPromise = isCashier
+      ? readFiltered('sales', 'cashierId', '==', String(currentUser.id))
+      : readCollection('sales');
     const [products, sales, stockMoves, categories, settings, users, suppliers, parkedOrders, expenses] = await Promise.all([
       readCollection('products'),
-      readCollection('sales'),
+      salesPromise,
       readCollection('stockMoves'),
       readCollection('categories'),
       collection('settings').doc('main').get(),
-      readCollection('users'),
+      usersPromise,
       readCollection('suppliers'),
       readCollection('parkedOrders'),
       readCollection('expenses')
@@ -61,7 +78,10 @@
       moves: stockMoves.sort((a, b) => Number(b.date || b.createdAt?.toMillis?.() || 0) - Number(a.date || a.createdAt?.toMillis?.() || 0)),
       categories: categories.filter(item => item.deleted !== true).map(item => String(item.name || '')).filter(Boolean),
       settings: settings.exists ? settings.data() : {},
-      users: users.filter(item => item.deleted !== true),
+      // أي مستخدم قديم من غير حقل active يُعامل كنشط (active: true) — الحقل ده
+      // إلزامي عند السيرفر (assertActiveStaff)، والمستخدمون المهاجرون من storeData
+      // اتنقلوا من غيره. قيمة false الصريحة محفوظة زي ما هي (إيقاف متعمَّد).
+      users: users.filter(item => item.deleted !== true).map(item => ({ ...item, active: item.active !== false })),
       suppliers: suppliers.filter(item => item.deleted !== true).map(item => typeof item === 'string' ? { name: item } : item),
       parked: parkedOrders.filter(item => item.deleted !== true),
       expenses: expenses.filter(item => item.deleted !== true)
@@ -100,6 +120,23 @@
     return collection(name).onSnapshot(snapshot => {
       onChange(snapshot.docs.map(item => ({ id: item.id, ...item.data() })));
     }, onError);
+  }
+
+  // اشتراك الكاشير في مبيعاته هو فقط (اشتراك غير مفلتر مرفوض من القواعد).
+  function subscribeOwnSales(cashierId, onChange, onError) {
+    return collection('sales').where('cashierId', '==', String(cashierId)).onSnapshot(snapshot => {
+      onChange(snapshot.docs.map(item => ({ id: item.id, ...item.data() })));
+    }, onError);
+  }
+
+  // تحديث حالة المطبخ فقط — القواعد تسمح للموظف بتغيير حقول المطبخ فقط على الفاتورة.
+  async function updateSaleKitchenStatus(saleId, patch) {
+    const allowed = {};
+    if (patch.kitchenStatus !== undefined) allowed.kitchenStatus = patch.kitchenStatus;
+    if (patch.kitchenUpdatedAt !== undefined) allowed.kitchenUpdatedAt = patch.kitchenUpdatedAt;
+    if (patch.kitchenCreatedAt !== undefined) allowed.kitchenCreatedAt = patch.kitchenCreatedAt;
+    await collection('sales').doc(String(saleId)).update(allowed);
+    return true;
   }
 
   function subscribeProducts(onChange, onError) {
@@ -154,6 +191,35 @@
     }
   }
 
+  // حذف مستخدم نهائيًا من السيرفر (حساب Auth + سجل الموظف). السيرفر بيرفض لو
+  // اللي بيحذف مش مدير، أو الهدف هو نفسه، أو الهدف آخر مدير في المتجر.
+  async function adminDeleteUserAccount(targetUid) {
+    try {
+      const result = await Promise.race([
+        functionsApi().httpsCallable('adminDeleteUserAccount')({ storeId: STORE_ID, targetUid }),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), TIMEOUT_MS))
+      ]);
+      return result.data;
+    } catch (err) {
+      console.error('خطأ حذف المستخدم:', err);
+      throw err;
+    }
+  }
+
+  // مسح بيانات التجربة نهائيًا من السحابة (مدير فقط، بتأكيد صريح من السيرفر).
+  async function wipeTestData() {
+    try {
+      const result = await Promise.race([
+        functionsApi().httpsCallable('wipeTestData')({ storeId: STORE_ID, confirm: 'WIPE-ALL-TEST-DATA' }),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), TIMEOUT_MS))
+      ]);
+      return result.data;
+    } catch (err) {
+      console.error('خطأ مسح بيانات التجربة:', err);
+      throw err;
+    }
+  }
+
   global.MatgarCollections = Object.freeze({
     collection,
     readCollection,
@@ -164,6 +230,10 @@
     createSaleRequest,
     processSaleRequest,
     createReturnRequest,
-    processReturnRequest
+    processReturnRequest,
+    adminDeleteUserAccount,
+    wipeTestData,
+    subscribeOwnSales,
+    updateSaleKitchenStatus
   });
 }(window));

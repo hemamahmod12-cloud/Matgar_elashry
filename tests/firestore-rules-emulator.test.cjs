@@ -1,3 +1,6 @@
+/* اختبار تنفيذي لقواعد النموذج الجديد stores/{storeId}.
+   التشغيل: npx firebase emulators:exec --only firestore --project demo-matgar-staging "node tests/firestore-rules-emulator.test.cjs"
+   (يحتاج Java للمحاكي؛ يعمل في CI عبر .github/workflows/firestore-rules-emulator.yml) */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const {
@@ -5,11 +8,12 @@ const {
   assertSucceeds,
   initializeTestEnvironment
 } = require('@firebase/rules-unit-testing');
-const { doc, getDoc, setDoc } = require('firebase/firestore');
+const { doc, getDoc, setDoc, collection, getDocs, query, where } = require('firebase/firestore');
 
 const PROJECT_ID = process.env.FIRESTORE_TEST_PROJECT || 'demo-matgar-staging';
-const ADMIN_UID = 'VvzxZTFfYOawEnk4vw3QtFNFGR2';
-const CASHIER_UID = 'staging-cashier-001';
+const ADMIN_UID = 'admin-uid-001';
+const CASHIER_UID = 'cashier-uid-001';
+const OTHER_CASHIER_UID = 'cashier-uid-002';
 
 (async () => {
   const testEnv = await initializeTestEnvironment({
@@ -17,20 +21,62 @@ const CASHIER_UID = 'staging-cashier-001';
     firestore: { rules: fs.readFileSync('firestore.rules', 'utf8') }
   });
   try {
+    // تجهيز بيانات بلا قواعد: مستخدمون نشطون + فاتورة للكاشير الأول.
+    await testEnv.withSecurityRulesDisabled(async context => {
+      const db = context.firestore();
+      await setDoc(doc(db, 'stores/main/users', ADMIN_UID), { name: 'Admin', username: 'admin', role: 'admin', active: true });
+      await setDoc(doc(db, 'stores/main/users', CASHIER_UID), { name: 'Cashier', username: 'cashier', role: 'cashier', active: true });
+      await setDoc(doc(db, 'stores/main/users', OTHER_CASHIER_UID), { name: 'Cashier2', username: 'cashier2', role: 'cashier', active: true });
+      await setDoc(doc(db, 'stores/main/sales', 'sale-1'), {
+        invoiceNo: 1001, cashierId: CASHIER_UID, cashierName: 'Cashier',
+        items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 10,
+        paymentMethod: 'نقدي', returned: false, kitchenStatus: 'new'
+      });
+    });
+
     const unauthenticated = testEnv.unauthenticatedContext().firestore();
     const admin = testEnv.authenticatedContext(ADMIN_UID).firestore();
     const cashier = testEnv.authenticatedContext(CASHIER_UID).firestore();
+    const otherCashier = testEnv.authenticatedContext(OTHER_CASHIER_UID).firestore();
 
-    const products = doc(admin, 'storeData/products');
-    const settings = doc(admin, 'storeData/settings');
-    const unauthProducts = doc(unauthenticated, 'storeData/products');
-    const cashierSettings = doc(cashier, 'storeData/settings');
+    // غير المسجّل: كل شيء مرفوض.
+    await assertFails(getDoc(doc(unauthenticated, 'stores/main/products', 'p1')));
+    // النموذج القديم مرفوض تمامًا حتى للمدير.
+    await assertFails(getDoc(doc(admin, 'storeData/products')));
+    await assertFails(getDoc(doc(admin, 'auditLog', 'x')));
 
-    await assertFails(getDoc(unauthProducts));
-    await assertSucceeds(setDoc(products, { value: '[]', updatedAt: 1 }));
-    await assertSucceeds(getDoc(products));
-    await assertSucceeds(setDoc(settings, { value: '{}', updatedAt: 1 }));
-    await assertFails(setDoc(cashierSettings, { value: '{}', updatedAt: 1 }));
+    // المنتجات: قراءة للموظفين، كتابة للمدير فقط.
+    const product = { name: 'شاي', buyPrice: 5, sellPrice: 10, qty: 20, minQty: 5, deleted: false };
+    await assertSucceeds(setDoc(doc(admin, 'stores/main/products', 'p1'), product));
+    await assertSucceeds(getDoc(doc(cashier, 'stores/main/products', 'p1')));
+    await assertFails(setDoc(doc(cashier, 'stores/main/products', 'p2'), product));
+
+    // الفواتير: الكاشير يقرأ فواتيره فقط، ولا ينشئ فاتورة من المتصفح.
+    await assertSucceeds(getDoc(doc(cashier, 'stores/main/sales', 'sale-1')));
+    await assertFails(getDoc(doc(otherCashier, 'stores/main/sales', 'sale-1')));
+    await assertSucceeds(getDoc(doc(admin, 'stores/main/sales', 'sale-1')));
+    await assertFails(setDoc(doc(cashier, 'stores/main/sales', 'sale-2'), { invoiceNo: 1002, cashierId: CASHIER_UID, total: 5 }));
+    // ... لكن يحدّث حالة المطبخ فقط.
+    await assertSucceeds(setDoc(doc(cashier, 'stores/main/sales', 'sale-1'), { kitchenStatus: 'preparing' }, { merge: true }));
+    await assertFails(setDoc(doc(cashier, 'stores/main/sales', 'sale-1'), { total: 999 }, { merge: true }));
+    // استعلام مبيعات الكاشير بفلتر cashierId يعمل؛ وبدون فلتر يُرفض.
+    await assertSucceeds(getDocs(query(collection(cashier, 'stores/main/sales'), where('cashierId', '==', CASHIER_UID))));
+    await assertFails(getDocs(collection(cashier, 'stores/main/sales')));
+
+    // المستخدمون: الكاشير يقرأ سجله فقط؛ المدير يقرأ الكل ويعدّل.
+    await assertSucceeds(getDoc(doc(cashier, 'stores/main/users', CASHIER_UID)));
+    await assertFails(getDoc(doc(cashier, 'stores/main/users', ADMIN_UID)));
+    await assertSucceeds(setDoc(doc(admin, 'stores/main/users', 'new-uid'), { name: 'N', username: 'n', role: 'cashier', active: true }));
+    await assertFails(setDoc(doc(cashier, 'stores/main/users', 'new-uid-2'), { name: 'N', username: 'n2', role: 'cashier', active: true }));
+
+    // طلب بيع صحيح من الكاشير يُقبل؛ وطلب بإجمالي خاطئ يُرفض.
+    const saleRequest = {
+      cashierId: CASHIER_UID, status: 'pending',
+      items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 10,
+      paymentMethod: 'نقدي'
+    };
+    await assertSucceeds(setDoc(doc(cashier, 'stores/main/saleRequests', 'req-1'), saleRequest));
+    await assertFails(setDoc(doc(cashier, 'stores/main/saleRequests', 'req-2'), { ...saleRequest, total: 999 }));
 
     console.log('firestore rules emulator tests: OK');
   } finally {
@@ -39,5 +85,5 @@ const CASHIER_UID = 'staging-cashier-001';
   }
 })().catch(error => {
   console.error(error);
-  process.exitCode = 1;
+  process.exit(1);
 });

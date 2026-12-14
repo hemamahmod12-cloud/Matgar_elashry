@@ -3,6 +3,7 @@
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { setGlobalOptions } = require('firebase-functions/v2');
 const { initializeApp } = require('firebase-admin/app');
+const { getAuth } = require('firebase-admin/auth');
 const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 
 initializeApp();
@@ -269,4 +270,375 @@ exports.processReturnRequest = onCall(async request => {
     });
     return { status: 'completed', saleId: saleRef.id };
   });
+});
+
+// حذف مستخدم من المتجر نهائيًا: حساب Firebase Auth + سجل الموظف في stores/{storeId}/users.
+// الحماية: اللي بيحذف لازم يكون مدير نشط، وممنوع يحذف نفسه، وممنوع حذف آخر مدير في المتجر.
+// الترتيب مقصود: حذف Auth أولًا ثم السجل — لو حذف السجل فشل بعد حذف Auth، المستخدم
+// مقفول عليه الدخول أصلًا، وإعادة المحاولة بتنجح لأن غياب حساب Auth بيتعامل كأنه محذوف.
+exports.adminDeleteUserAccount = onCall(async request => {
+  assertRequestAuth(request);
+  const storeId = String(request.data?.storeId || 'main');
+  const targetUid = String(request.data?.targetUid || '');
+  assertText(targetUid, 'معرف المستخدم المطلوب حذفه مطلوب');
+  if (targetUid === request.auth.uid) {
+    throw new HttpsError('failed-precondition', 'لا يمكنك حذف حسابك أنت');
+  }
+
+  const caller = await assertActiveStaff(request.auth.uid, storeId);
+  if (caller.role !== 'admin') {
+    throw new HttpsError('permission-denied', 'حذف المستخدمين للمدير فقط');
+  }
+
+  const store = storeRef(storeId);
+  const targetRef = store.collection('users').doc(targetUid);
+  const targetSnapshot = await targetRef.get();
+  if (!targetSnapshot.exists) {
+    throw new HttpsError('not-found', 'المستخدم غير موجود');
+  }
+  const target = targetSnapshot.data();
+
+  if (target.role === 'admin') {
+    const adminsSnapshot = await store.collection('users').where('role', '==', 'admin').limit(2).get();
+    if (adminsSnapshot.size <= 1) {
+      throw new HttpsError('failed-precondition', 'لا يمكن حذف آخر مدير في المتجر');
+    }
+  }
+
+  try {
+    await getAuth().deleteUser(targetUid);
+  } catch (error) {
+    if (error.code !== 'auth/user-not-found') throw error;
+  }
+  await targetRef.delete();
+  await store.collection('auditLog').add({
+    action: 'حذف مستخدم',
+    targetType: 'users',
+    targetId: targetUid,
+    name: String(target.name || ''),
+    username: String(target.username || ''),
+    byUserId: request.auth.uid,
+    createdAt: FieldValue.serverTimestamp()
+  });
+
+  return { status: 'deleted', targetUid };
+});
+
+// ترحيل v2 (لمرة واحدة): إعادة ترحيل بيانات storeData القديمة إلى stores/{storeId}.
+// المصدر الوحيد للحقيقة هو storeData — النموذج الجديد كان لقطة قديمة من 4 أكتوبر 2026
+// وتوقفت الكتابة فيه، بينما استمر المتجر يعمل على storeData (فواتير حتى 1063، مخزون أحدث).
+// آمنة لإعادة التشغيل: تستبدل المستندات من المصدر، وتسجّل اكتمالها في
+// _migrations/legacy-store-data-v2؛ بدون force تعيد تقرير الاكتمال فقط.
+// ملاحظات: مستخدمون يُرحَّلون active: true (ما لم يكن false صراحة)؛ مبيعات قديمة
+// بلا cashierId تُطابَق كاشيرها بالاسم حيث أمكن، وإلا تبقى للمدير فقط؛ storeData لا تُحذف.
+function slugCategoryId(value, index) {
+  const slug = String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, '-')
+    .replace(/^-+|-+$/g, '');
+  return slug || `category-${index + 1}`;
+}
+
+function parseStoreDataArray(doc, label) {
+  if (!doc.exists) return [];
+  const value = doc.data().value;
+  if (typeof value !== 'string' || value.trim() === '') return [];
+  try {
+    const parsed = JSON.parse(value);
+    if (!Array.isArray(parsed)) throw new Error('not an array');
+    return parsed;
+  } catch (error) {
+    throw new HttpsError('failed-precondition', `بيانات ${label} القديمة تالفة ولا يمكن ترحيلها`);
+  }
+}
+
+exports.migrateLegacyStoreData = onCall(async request => {
+  assertRequestAuth(request);
+  const storeId = String(request.data?.storeId || 'main');
+  const force = request.data?.force === true;
+
+  const caller = await assertActiveStaff(request.auth.uid, storeId);
+  if (caller.role !== 'admin') {
+    throw new HttpsError('permission-denied', 'الترحيل للمدير فقط');
+  }
+
+  const store = storeRef(storeId);
+  const migrationRef = store.collection('_migrations').doc('legacy-store-data-v2');
+  if (!force) {
+    const existing = await migrationRef.get();
+    if (existing.exists && existing.data().status === 'completed') {
+      return { status: 'already-migrated', storeId, completedAt: existing.data().completedAt || null };
+    }
+  }
+
+  const docIds = ['products', 'sales', 'moves', 'categories', 'suppliers', 'users', 'settings', 'expenses', 'parked', 'shifts', 'invoiceCounter', 'lastAutoBackupAt'];
+  const snapshots = {};
+  for (const docId of docIds) {
+    snapshots[docId] = await db.collection('storeData').doc(docId).get();
+  }
+  if (!snapshots.products.exists && !snapshots.sales.exists) {
+    throw new HttpsError('not-found', 'لا توجد بيانات قديمة للترحيل');
+  }
+
+  const now = FieldValue.serverTimestamp();
+  const counts = {};
+  const skipped = {};
+  const writer = db.bulkWriter();
+  const migrationMeta = source => ({ migratedAt: now, migration: { source, version: 2 } });
+
+  const writeDoc = (collectionName, id, data, source) => {
+    if (!id) { skipped[collectionName] = (skipped[collectionName] || 0) + 1; return; }
+    writer.set(store.collection(collectionName).doc(String(id)), { ...data, ...migrationMeta(source) });
+    counts[collectionName] = (counts[collectionName] || 0) + 1;
+  };
+
+  // المستخدمون أولًا: خريطة الاسم ← UID لمطابقة مبيعات قديمة بلا cashierId.
+  const legacyUsers = parseStoreDataArray(snapshots.users, 'المستخدمين');
+  const userIdByName = new Map();
+  for (const user of legacyUsers) {
+    const name = String(user.name || '').trim();
+    if (name && user.id) userIdByName.set(name, String(user.id));
+    if (!user.id || !['admin', 'cashier'].includes(user.role)) { skipped.users = (skipped.users || 0) + 1; continue; }
+    writeDoc('users', user.id, {
+      name: String(user.name || ''),
+      username: String(user.username || ''),
+      role: user.role,
+      authEmail: String(user.authEmail || ''),
+      active: user.active === false ? false : true
+    }, `storeData/users/${user.id}`);
+  }
+
+  const products = parseStoreDataArray(snapshots.products, 'المنتجات');
+  for (const product of products) {
+    writeDoc('products', product.id, {
+      name: String(product.name || ''),
+      barcode: String(product.barcode || ''),
+      category: String(product.category || 'عام'),
+      buyPrice: numberOrZero(product.buyPrice),
+      sellPrice: numberOrZero(product.sellPrice),
+      qty: numberOrZero(product.qty),
+      minQty: numberOrZero(product.minQty),
+      unit: String(product.unit || 'قطعة'),
+      type: String(product.type || 'food'),
+      description: String(product.description || ''),
+      sizes: Array.isArray(product.sizes) ? product.sizes : [],
+      modifiers: Array.isArray(product.modifiers) ? product.modifiers : [],
+      preparationTime: numberOrZero(product.preparationTime),
+      kitchenStation: String(product.kitchenStation || 'main'),
+      active: product.active === false ? false : true,
+      deleted: product.deleted === true
+    }, `storeData/products/${product.id}`);
+  }
+
+  const sales = parseStoreDataArray(snapshots.sales, 'المبيعات');
+  for (const sale of sales) {
+    const cashierId = userIdByName.get(String(sale.cashierName || '').trim()) || '';
+    writeDoc('sales', sale.id, {
+      invoiceNo: numberOrZero(sale.invoiceNo),
+      date: numberOrZero(sale.date),
+      cashierId,
+      cashierName: String(sale.cashierName || ''),
+      items: Array.isArray(sale.items) ? sale.items : [],
+      subtotal: numberOrZero(sale.subtotal),
+      discount: numberOrZero(sale.discount),
+      tax: numberOrZero(sale.tax),
+      total: numberOrZero(sale.total),
+      paymentMethod: String(sale.paymentMethod || 'نقدي'),
+      received: numberOrZero(sale.received),
+      change: numberOrZero(sale.change),
+      shiftId: String(sale.shiftId || ''),
+      returned: sale.returned === true,
+      returnedAt: sale.returnedAt || null,
+      returnedBy: String(sale.returnedBy || '')
+    }, `storeData/sales/${sale.id}`);
+  }
+
+  const moves = parseStoreDataArray(snapshots.moves, 'حركات المخزون');
+  for (const move of moves) {
+    writeDoc('stockMoves', move.id, {
+      type: move.type === 'in' ? 'in' : 'out',
+      productId: String(move.productId || ''),
+      productName: String(move.productName || ''),
+      qty: numberOrZero(move.qty),
+      saleId: String(move.saleId || ''),
+      reason: String(move.reason || ''),
+      byUserId: String(move.byUserId || ''),
+      date: numberOrZero(move.date),
+      createdAt: move.createdAt || null
+    }, `storeData/moves/${move.id}`);
+  }
+
+  const categories = parseStoreDataArray(snapshots.categories, 'الفئات');
+  categories.forEach((category, index) => {
+    const name = typeof category === 'string' ? category : String(category.name || '');
+    if (!name.trim()) { skipped.categories = (skipped.categories || 0) + 1; return; }
+    writeDoc('categories', slugCategoryId(name, index), {
+      name: name.trim(),
+      deleted: category.deleted === true
+    }, 'storeData/categories');
+  });
+
+  const suppliers = parseStoreDataArray(snapshots.suppliers, 'الموردين');
+  suppliers.forEach((supplier, index) => {
+    const name = typeof supplier === 'string' ? supplier : String(supplier.name || '');
+    if (!name.trim()) { skipped.suppliers = (skipped.suppliers || 0) + 1; return; }
+    writeDoc('suppliers', supplier.id || `supplier-${index + 1}`, {
+      name: name.trim(),
+      deleted: supplier.deleted === true
+    }, 'storeData/suppliers');
+  });
+
+  const expenses = parseStoreDataArray(snapshots.expenses, 'المصروفات');
+  for (const expense of expenses) {
+    writeDoc('expenses', expense.id, {
+      title: String(expense.title || expense.name || ''),
+      amount: numberOrZero(expense.amount),
+      date: numberOrZero(expense.date),
+      deleted: expense.deleted === true
+    }, `storeData/expenses/${expense.id}`);
+  }
+
+  const parked = parseStoreDataArray(snapshots.parked, 'الطلبات المعلقة');
+  for (const order of parked) {
+    writeDoc('parkedOrders', order.id, {
+      items: Array.isArray(order.items) ? order.items : [],
+      total: numberOrZero(order.total),
+      cashierName: String(order.cashierName || ''),
+      date: numberOrZero(order.date),
+      deleted: order.deleted === true
+    }, `storeData/parked/${order.id}`);
+  }
+
+  const shifts = parseStoreDataArray(snapshots.shifts, 'الورديات');
+  for (const shift of shifts) {
+    writeDoc('shifts', shift.id, {
+      shiftNo: numberOrZero(shift.shiftNo),
+      status: shift.status === 'open' ? 'open' : 'closed',
+      openedAt: numberOrZero(shift.openedAt),
+      openedById: String(shift.openedById || ''),
+      openedByName: String(shift.openedByName || ''),
+      openingCash: numberOrZero(shift.openingCash),
+      openingNote: String(shift.openingNote || ''),
+      totalSales: numberOrZero(shift.totalSales),
+      cashSales: numberOrZero(shift.cashSales),
+      cardSales: numberOrZero(shift.cardSales),
+      salesCount: numberOrZero(shift.salesCount),
+      closedAt: shift.closedAt || null
+    }, `storeData/shifts/${shift.id}`);
+  }
+
+  let settingsValue = {};
+  if (snapshots.settings.exists && typeof snapshots.settings.data().value === 'string') {
+    try {
+      const parsed = JSON.parse(snapshots.settings.data().value || '{}');
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) settingsValue = parsed;
+    } catch (error) {
+      throw new HttpsError('failed-precondition', 'بيانات الإعدادات القديمة تالفة ولا يمكن ترحيلها');
+    }
+  }
+  const existingSettings = await store.collection('settings').doc('main').get();
+  const nextInvoiceNo = snapshots.invoiceCounter.exists
+    ? numberOrZero(snapshots.invoiceCounter.data().value) || 1000
+    : 1000;
+  writer.set(store.collection('settings').doc('main'), {
+    ...(existingSettings.exists ? existingSettings.data() : {}),
+    ...settingsValue,
+    invoiceCounter: nextInvoiceNo,
+    lastAutoBackupAt: snapshots.lastAutoBackupAt.exists
+      ? numberOrZero(snapshots.lastAutoBackupAt.data().value)
+      : (existingSettings.exists ? numberOrZero(existingSettings.data().lastAutoBackupAt) : 0),
+    ...migrationMeta('storeData/settings')
+  }, { merge: true });
+  counts.settings = 1;
+  writer.set(store.collection('invoiceCounters').doc('main'), {
+    nextInvoiceNo,
+    updatedAt: now,
+    ...migrationMeta('storeData/invoiceCounter')
+  }, { merge: true });
+  counts.invoiceCounters = 1;
+
+  await writer.close();
+  await migrationRef.set({
+    status: 'completed',
+    source: 'storeData',
+    version: 2,
+    counts,
+    skipped,
+    byUserId: request.auth.uid,
+    completedAt: now
+  });
+
+  return { status: 'completed', storeId, counts, skipped };
+});
+
+// مسح بيانات التجربة — بداية نظيفة (لمرة واحدة، للمدير فقط).
+// يمسح كل بيانات التشغيل التجريبية من النموذجين القديم والجديد، ويُبقي:
+//   - المستخدمين الخمسة (stores/{storeId}/users) — حسابات حقيقية.
+//   - الإعدادات (settings/main) — اسم المتجر واللوجو، مع إعادة عدّاد الفواتير إلى 1000.
+//   - سجل الترحيلات (_migrations) — ويُضاف إليه سجل المسح نفسه.
+// يتطلب تأكيدًا صريحًا: { storeId, confirm: 'WIPE-ALL-TEST-DATA' }.
+// لا يمسح storeData كمصدر احتياطي فحسب، بل كل شيء — لا رجوع بعد التنفيذ.
+exports.wipeTestData = onCall(async request => {
+  assertRequestAuth(request);
+  const storeId = String(request.data?.storeId || 'main');
+
+  const caller = await assertActiveStaff(request.auth.uid, storeId);
+  if (caller.role !== 'admin') {
+    throw new HttpsError('permission-denied', 'مسح البيانات للمدير فقط');
+  }
+  if (request.data?.confirm !== 'WIPE-ALL-TEST-DATA') {
+    throw new HttpsError('failed-precondition', 'التأكيد مطلوب: أرسل confirm بقيمة WIPE-ALL-TEST-DATA');
+  }
+
+  const store = storeRef(storeId);
+  const now = FieldValue.serverTimestamp();
+  const counts = {};
+  const writer = db.bulkWriter();
+
+  const deleteCollection = async (collectionRef, label) => {
+    const docs = await collectionRef.listDocuments();
+    for (const docRef of docs) writer.delete(docRef);
+    counts[label] = docs.length;
+  };
+
+  const storeCollections = ['products', 'sales', 'stockMoves', 'categories', 'suppliers', 'expenses', 'shifts', 'parkedOrders', 'saleRequests', 'returnRequests', 'auditLog', 'backups'];
+  for (const name of storeCollections) {
+    await deleteCollection(store.collection(name), `stores/${storeId}/${name}`);
+  }
+  await deleteCollection(db.collection('auditLog'), 'auditLog');
+  await deleteCollection(db.collection('backups'), 'backups');
+
+  const legacyDocIds = ['products', 'sales', 'moves', 'categories', 'suppliers', 'users', 'expenses', 'parked', 'shifts', 'invoiceCounter', 'lastAutoBackupAt'];
+  for (const docId of legacyDocIds) {
+    const snap = await db.collection('storeData').doc(docId).get();
+    if (snap.exists) {
+      writer.delete(snap.ref);
+      counts[`storeData/${docId}`] = 1;
+    } else {
+      counts[`storeData/${docId}`] = 0;
+    }
+  }
+
+  // عدّاد الفواتير يرجع إلى 1000 — أول فاتورة حقيقية برقم 1000.
+  writer.set(store.collection('invoiceCounters').doc('main'), {
+    nextInvoiceNo: 1000,
+    updatedAt: now,
+    resetBy: request.auth.uid
+  }, { merge: true });
+  writer.set(store.collection('settings').doc('main'), {
+    invoiceCounter: 1000,
+    lastAutoBackupAt: FieldValue.delete()
+  }, { merge: true });
+
+  await writer.close();
+  await store.collection('_migrations').doc('test-data-wipe').set({
+    status: 'completed',
+    scope: 'all-test-data',
+    counts,
+    byUserId: request.auth.uid,
+    completedAt: now
+  });
+
+  return { status: 'completed', storeId, counts };
 });

@@ -8,7 +8,14 @@ const sw = fs.readFileSync('sw.js', 'utf8');
 const categoryPatch = fs.readFileSync('category-filter-patch.js', 'utf8');
 
 assert.match(html, /src\/performance-metrics\.js/);
-assert.match(html, /const COLLECTIONS_BACKEND_ENABLED = false;/);
+// النموذج الجديد مفعّل بعد ترحيل البيانات v2 (2026-12-14) — لا رجوع للعلم false
+// إلا مع إعادة الترحيل والقواعد القديمة (firestore.rules.legacy).
+assert.match(html, /const COLLECTIONS_BACKEND_ENABLED = true;/);
+assert.match(html, /MatgarCollections\.readState\(currentUser\)/);
+assert.match(html, /MatgarCollections\.subscribeOwnSales\(currentUser\.id/);
+assert.match(html, /MatgarCollections\.updateSaleKitchenStatus\(/);
+assert.match(html, /MatgarCollections\.collection\('auditLog'\)/);
+assert.match(html, /MatgarCollections\.collection\('backups'\)/);
 assert.match(html, /const pendingSaves = new Map\(\)/);
 assert.match(html, /setTimeout\(async \(\) => \{/);
 assert.match(html, /function rebuildProductIndex\(\)/);

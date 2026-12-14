@@ -988,7 +988,7 @@ const KEYS = { products:'products', sales:'sales', moves:'moves', categories:'ca
 let state = { products: [], sales: [], moves: [], categories: [], settings: { storeName: 'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', contactAddress:'', welcomeLanguage:'ar' }, users: [], suppliers: [], parked: [], expenses: [], shifts: [] };
 window.MatgarAppState = state;
 // يتحول إلى true فقط بعد اكتمال الترحيل واختبار Cloud Functions والـ Collections الجديدة.
-const COLLECTIONS_BACKEND_ENABLED = false;
+const COLLECTIONS_BACKEND_ENABLED = true;
 let storageOK = true;
 let storageMode = 'none'; // 'firebase' | 'claude' | 'browser' | 'none'
 let firebaseReadFailed = false;
@@ -1070,7 +1070,6 @@ const firebaseConfig = {
 let db = null;
 let auth = null;
 let secondaryAuth = null;
-let functionsRef = null;
 let firestoreRepository = null;
 try{
   if(typeof firebase !== 'undefined'){
@@ -1087,7 +1086,6 @@ try{
     auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(err => {
       console.warn('تعذر تثبيت جلسة Firebase محليًا:', err.code || err.message);
     });
-    functionsRef = null;
     // تطبيق ثانوي منفصل: بيستخدم بس لحظة إنشاء مستخدم جديد من شاشة الإعدادات
     // عشان إنشاء حساب Firebase Auth لموظف جديد ميعملش تسجيل خروج تلقائي للمدير الحالي
     const secondaryApp = firebase.initializeApp(firebaseConfig, 'Secondary');
@@ -1350,7 +1348,7 @@ async function loadAll(){
     // المسار الجديد يقرأ كل كيان من مستند مستقل؛ لا نخلط بينه وبين
     // مستندات storeData القديمة إلا إذا بقي العلم مغلقًا.
     if(COLLECTIONS_BACKEND_ENABLED){
-      const next = await MatgarCollections.readState();
+      const next = await MatgarCollections.readState(currentUser);
       state.products = next.products || [];
       state.sales = next.sales || [];
       state.moves = next.moves || [];
@@ -1450,9 +1448,15 @@ function startRealtimeSync(){
       if(!modalOpen) scheduleRender();
     };
     realtimeUnsubs.push(MatgarCollections.subscribeProducts(items => { state.products = items; invalidateProductIndex(); rerender(); }, () => {}));
-    realtimeUnsubs.push(MatgarCollections.subscribeCollection('sales', items => {
-      state.sales = items.sort((a,b) => Number(b.date || 0) - Number(a.date || 0)); rerender();
-    }, () => {}));
+    if(currentUser && currentUser.role === 'cashier'){
+      realtimeUnsubs.push(MatgarCollections.subscribeOwnSales(currentUser.id, items => {
+        state.sales = items.sort((a,b) => Number(b.date || b.createdAt?.toMillis?.() || 0) - Number(a.date || a.createdAt?.toMillis?.() || 0)); rerender();
+      }, () => {}));
+    } else {
+      realtimeUnsubs.push(MatgarCollections.subscribeCollection('sales', items => {
+        state.sales = items.sort((a,b) => Number(b.date || b.createdAt?.toMillis?.() || 0) - Number(a.date || a.createdAt?.toMillis?.() || 0)); rerender();
+      }, () => {}));
+    }
     realtimeUnsubs.push(MatgarCollections.subscribeCollection('stockMoves', items => {
       state.moves = items.sort((a,b) => Number(b.date || 0) - Number(a.date || 0)); rerender();
     }, () => {}));
@@ -1483,7 +1487,11 @@ function startRealtimeSync(){
 async function logAudit(action, targetType, details){
   if(!db) return;
   try{
-    await db.collection('auditLog').add({
+    // سجل التدقيق تحت stores/{storeId}/auditLog (القواعد تمنع المجموعة القديمة على مستوى الجذر).
+    const coll = (typeof MatgarCollections !== 'undefined' && MatgarCollections.collection)
+      ? MatgarCollections.collection('auditLog')
+      : db.collection('auditLog');
+    await coll.add({
       action, targetType,
       details: details || {},
       byUserId: currentUser ? currentUser.id : null,
@@ -1508,18 +1516,31 @@ async function maybeAutoBackup(){
   if(!db || lastBackupCheckDone) return;
   lastBackupCheckDone = true;
   try{
-    const marker = await db.collection('storeData').doc('lastAutoBackupAt').get();
-    const lastAt = marker.exists ? marker.data().value : 0;
+    // النسخ السحابية تحت stores/{storeId}/backups، وعلامة آخر نسخة حقل في settings/main.
+    const backupsColl = (typeof MatgarCollections !== 'undefined' && MatgarCollections.collection)
+      ? MatgarCollections.collection('backups')
+      : db.collection('backups');
+    const settingsRef = (typeof MatgarCollections !== 'undefined' && MatgarCollections.collection)
+      ? MatgarCollections.collection('settings').doc('main')
+      : null;
+    const marker = settingsRef
+      ? await settingsRef.get()
+      : await db.collection('storeData').doc('lastAutoBackupAt').get();
+    const lastAt = marker.exists ? (marker.data().lastAutoBackupAt || marker.data().value || 0) : 0;
     if(Date.now() - (lastAt||0) < 24*60*60*1000) return; // اتاخدت نسخة في آخر 24 ساعة
     const backup = buildBackupPayload();
-    await db.collection('backups').add(backup);
-    await db.collection('storeData').doc('lastAutoBackupAt').set({ value: Date.now() });
+    await backupsColl.add(backup);
+    if(settingsRef) await settingsRef.set({ lastAutoBackupAt: Date.now() }, { merge: true });
+    else await db.collection('storeData').doc('lastAutoBackupAt').set({ value: Date.now() });
     await pruneOldBackups(30); // نحتفظ بآخر 30 نسخة بس، ومسح الأقدم عشان مساحة التخزين متتراكمش بلا حد
   }catch(e){ /* لو فشلت، هتتحاول تاني في الجلسة الجاية */ }
 }
 async function pruneOldBackups(keep){
   try{
-    const snap = await db.collection('backups').orderBy('exportedAt','desc').get();
+    const backupsColl = (typeof MatgarCollections !== 'undefined' && MatgarCollections.collection)
+      ? MatgarCollections.collection('backups')
+      : db.collection('backups');
+    const snap = await backupsColl.orderBy('exportedAt','desc').get();
     const extra = snap.docs.slice(keep);
     await Promise.all(extra.map(d => d.ref.delete()));
   }catch(e){ /* تجاهل أي خطأ هنا، مش عملية حرجة */ }
@@ -1527,7 +1548,10 @@ async function pruneOldBackups(keep){
 async function loadAutoBackups(limit){
   if(!db) return [];
   try{
-    const snap = await db.collection('backups').orderBy('exportedAt','desc').limit(limit||10).get();
+    const backupsColl = (typeof MatgarCollections !== 'undefined' && MatgarCollections.collection)
+      ? MatgarCollections.collection('backups')
+      : db.collection('backups');
+    const snap = await backupsColl.orderBy('exportedAt','desc').limit(limit||10).get();
     return snap.docs.map(d => ({ id:d.id, ...d.data() }));
   }catch(e){ return []; }
 }
@@ -1980,11 +2004,11 @@ document.getElementById('view-cashier').addEventListener('change', (e) => {
 function renderParkedSection(){
   const wrap = document.getElementById('parkedSection');
   if(!wrap) return;
-  if(state.parked.length === 0){ wrap.innerHTML = ''; return; }
+  if(state.parked.filter(o => o.deleted !== true).length === 0){ wrap.innerHTML = ''; return; }
   wrap.innerHTML = `
     <div class="card" style="margin-bottom:10px;">
-      <div class="h2">فواتير معلّقة (${state.parked.length})</div>
-      ${state.parked.map(o => `
+      <div class="h2">فواتير معلّقة (${state.parked.filter(o => o.deleted !== true).length})</div>
+      ${state.parked.filter(o => o.deleted !== true).map(o => `
         <div class="row between" style="padding:6px 0; border-bottom:1px solid var(--line-soft);">
           <div>
             <div style="font-weight:700; font-size:13.5px;">${esc(o.name)}</div>
@@ -2016,14 +2040,17 @@ document.getElementById('parkedSection').addEventListener('click', async e => {
     }
     cart = order.items.map(i => ({...i}));
     restoreRestaurantOrder(order.restaurantOrder);
-    state.parked = state.parked.filter(o => o.id !== id);
+    // حذف ناعم: وضع deleted بدل حذف العنصر من المصفوفة، لأن الحفظ يكتب
+    // العناصر الموجودة فقط ولا يحذف المستندات الغائبة من قاعدة البيانات.
+    order.deleted = true;
     await save('parked');
     window.dispatchEvent(new CustomEvent('parked-invoices-changed'));
     renderParkedSection(); renderCart();
   }
   if(drop){
     if(!confirm('حذف هذه الفاتورة المعلّقة نهائيًا؟')) return;
-    state.parked = state.parked.filter(o => o.id !== drop.getAttribute('data-dropparked'));
+    const order = state.parked.find(o => o.id === drop.getAttribute('data-dropparked'));
+    if(order) order.deleted = true;
     await save('parked');
     window.dispatchEvent(new CustomEvent('parked-invoices-changed'));
     renderParkedSection();
@@ -2033,7 +2060,7 @@ document.getElementById('holdBtn').addEventListener('click', async () => {
   if(cart.length === 0) return;
   const name = prompt('اسم أو ملاحظة للفاتورة المعلّقة (مثال: طاولة 3 أو اسم العميل):', '');
   if(name === null) return;
-  state.parked.push({ id: uid(), date: Date.now(), name: name.trim() || 'طلب معلّق', items: cart.map(c => ({...c})), restaurantOrder: readRestaurantOrder() });
+  state.parked.push({ id: uid(), date: Date.now(), name: name.trim() || 'طلب معلّق', items: cart.map(c => ({...c})), restaurantOrder: readRestaurantOrder(), deleted: false });
   await save('parked');
   window.dispatchEvent(new CustomEvent('parked-invoices-changed'));
   cart = [];
@@ -2478,7 +2505,12 @@ async function confirmSale(options = {}){
     if(sale && !saleAlreadyPresent && Array.isArray(sale.items) && sale.items.length){
       sale.kitchenStatus = sale.kitchenStatus || 'new';
       sale.kitchenCreatedAt = sale.kitchenCreatedAt || Date.now();
-      await save('sales');
+      // النموذج الجديد: الفواتير لا تُكتب من المتصفح إلا في حقول المطبخ فقط.
+      if(COLLECTIONS_BACKEND_ENABLED && typeof MatgarCollections !== 'undefined' && MatgarCollections.updateSaleKitchenStatus){
+        try{ await MatgarCollections.updateSaleKitchenStatus(sale.id, { kitchenStatus: sale.kitchenStatus, kitchenCreatedAt: sale.kitchenCreatedAt }); }catch(e){ /* الفشل هنا لا يوقف البيع */ }
+      } else {
+        await save('sales');
+      }
     }
     if(sale?.shiftId){
       const shift = (state.shifts||[]).find(item => item.id === sale.shiftId);
@@ -3491,7 +3523,13 @@ async function advanceKitchenOrder(saleId){
   if(!current.next) return;
   sale.kitchenStatus = current.next;
   sale.kitchenUpdatedAt = Date.now();
-  await save('sales');
+  // النموذج الجديد: تحديث حقول المطبخ فقط (القواعد تمنع أي تعديل آخر على الفاتورة).
+  if(COLLECTIONS_BACKEND_ENABLED && typeof MatgarCollections !== 'undefined' && MatgarCollections.updateSaleKitchenStatus){
+    try{ await MatgarCollections.updateSaleKitchenStatus(sale.id, { kitchenStatus: sale.kitchenStatus, kitchenUpdatedAt: sale.kitchenUpdatedAt }); }
+    catch(e){ toast('تعذر تحديث حالة المطبخ — ' + (e.message || '')); return; }
+  } else {
+    await save('sales');
+  }
   renderKitchen(); renderTables();
   toast(`تم تحديث الطلب إلى: ${KITCHEN_STATUS[sale.kitchenStatus].label}`);
 }
@@ -3702,11 +3740,12 @@ document.getElementById('loginForm').addEventListener('submit', async (event) =>
         cred = await auth.signInWithEmailAndPassword(email, password);
       }
       if(cred?.user?.email) rememberAuthEmail(username, cred.user.email);
-      const admin = { id: cred ? cred.user.uid : uid(), name: fullname, username, role: 'admin', authEmail: cred && cred.user ? cred.user.email : email };
+      const admin = { id: cred ? cred.user.uid : uid(), name: fullname, username, role: 'admin', authEmail: cred && cred.user ? cred.user.email : email, active: true };
       const existing = findStoreUser(username);
       if(existing){
         existing.name = fullname;
         existing.id = admin.id;
+        existing.active = true;
         currentUser = existing;
       } else {
         state.users.push(admin);
@@ -3760,7 +3799,7 @@ document.getElementById('loginForm').addEventListener('submit', async (event) =>
     // حساب Auth موجود لكن سجل المتجر مفقود؛ ننشئ سجلًا قابلًا للدخول بدل
     // عرض رسالتين متناقضتين. يبدأ كاشيرًا ويمكن للمدير تعديل الصلاحية.
     if(!user){
-      user = { id: cred.user.uid, name: username, username, role: 'cashier' };
+      user = { id: cred.user.uid, name: username, username, role: 'cashier', active: true };
       state.users.push(user);
       await save('users');
     }
@@ -3853,7 +3892,7 @@ function applyTheme(mode = getThemeMode()){
 applyTheme();
 window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change', () => { if(getThemeMode() === 'system') applyTheme('system'); });
 function backupUser(user){
-  return { id:user.id, name:user.name, username:user.username, role:user.role, authEmail:user.authEmail || '' };
+  return { id:user.id, name:user.name, username:user.username, role:user.role, authEmail:user.authEmail || '', active: user.active !== false };
 }
 function buildBackupPayload(){
   return {
@@ -3978,6 +4017,8 @@ function openSettings(){
     <hr class="line">
     <div class="muted" style="margin:12px 0 8px;">حذف كل البيانات (المنيو، المبيعات، الحركات) نهائيًا:</div>
     <button class="btn btn-danger btn-block" id="resetAllBtn">مسح كل البيانات</button>
+    <div class="muted" style="margin:12px 0 8px;">مسح بيانات التجربة من السحابة نهائيًا (المنيو والمبيعات والحركات والنسخ) — بداية نظيفة. المستخدمون والإعدادات يبقون. زر مؤقت يُحذف بعد الاستخدام:</div>
+    <button class="btn btn-danger btn-block" id="wipeTestDataBtn">🧹 مسح بيانات التجربة — بداية نظيفة</button>
     ` : ''}
   `);
   document.getElementById('logoutBtn').addEventListener('click', () => { closeModal(); logout(); });
@@ -4074,11 +4115,33 @@ function openSettings(){
     document.getElementById('resetAllBtn').addEventListener('click', async () => {
       if(!confirm('سيتم حذف كل البيانات نهائيًا، هل أنت متأكد؟')) return;
       if(prompt('اكتب كلمة "تأكيد" بالظبط عشان تكمل المسح:') !== 'تأكيد'){ toast('اتلغت العملية'); return; }
+      // النموذج الجديد: المسح الجماعي من المتصفح ممنوع بالقواعد (الفواتير والمخزون
+      // بيد الخادم فقط) — مسح الحالة المحلية فقط كان سيعيد كل شيء عند إعادة التحميل.
+      if(COLLECTIONS_BACKEND_ENABLED){ toast('المسح الكامل غير متاح في النموذج الجديد — احذف المنتجات من شاشة المنتجات، والفواتير محفوظة عند الخادم'); return; }
       state.products = []; state.sales = []; state.moves = []; cart = [];
       await save('products'); await save('sales'); await save('moves');
       logAudit('مسح كل بيانات المتجر', 'system', {});
       closeModal();
       renderAll();
+    });
+    // زر مؤقت لمرة واحدة: مسح بيانات التجربة من السحابة عبر دالة الخادم (مدير فقط).
+    document.getElementById('wipeTestDataBtn')?.addEventListener('click', async () => {
+      if(!confirm('هيمسح كل بيانات التجربة من السحابة نهائيًا (المنيو والمبيعات والحركات والنسخ). المستخدمون والإعدادات هيفضلوا. متأكد؟')) return;
+      if(prompt('اكتب كلمة "مسح" بالظبط عشان تكمل:') !== 'مسح'){ toast('اتلغت العملية'); return; }
+      const btn = document.getElementById('wipeTestDataBtn');
+      if(btn){ btn.disabled = true; btn.textContent = 'جاري المسح...'; }
+      try{
+        const result = await MatgarCollections.wipeTestData();
+        const total = Object.values(result.counts || {}).reduce((s, n) => s + Number(n || 0), 0);
+        toast(`تم مسح بيانات التجربة — ${total} عنصر من السحابة`);
+        logAudit('مسح بيانات التجربة', 'system', { counts: result.counts || {} });
+        await loadAll();
+        closeModal();
+        renderAll();
+      }catch(e){
+        toast('تعذر مسح بيانات التجربة — ' + (e && e.message ? e.message : ''));
+        if(btn){ btn.disabled = false; btn.textContent = '🧹 مسح بيانات التجربة — بداية نظيفة'; }
+      }
     });
   }
 }
@@ -4109,14 +4172,25 @@ function renderUsersList(){
   wrap.querySelectorAll('[data-deluser]').forEach(btn => {
     btn.addEventListener('click', async () => {
       if(!confirm('حذف هذا المستخدم؟')) return;
-      const u = state.users.find(x => x.id === btn.getAttribute('data-deluser'));
-      state.users = state.users.filter(x => x.id !== btn.getAttribute('data-deluser'));
-      await save('users');
-      if(u) logAudit('حذف مستخدم', 'users', { name: u.name, username: u.username });
-      if(u && functionsRef){
-        try{ await functionsRef.httpsCallable('adminDeleteUserAccount')({ targetUid: u.id }); }
-        catch(e){ /* لو Cloud Function مش مفعّلة، الحساب بيفضل موجود في Firebase بس بدون أي صلاحية وصول للبيانات */ }
+      const targetId = btn.getAttribute('data-deluser');
+      const u = state.users.find(x => x.id === targetId);
+      if(!u) return;
+      // السيرفر أولًا: بيحذف حساب Auth وسجل المستخدم، وبيرفض لو اللي بيحذف مش
+      // مدير، أو الهدف هو نفسه، أو الهدف آخر مدير في المتجر. المستخدم بيتشال
+      // من القايمة المحلية بس بعد نجاح السيرفر — لو السيرفر فشل، بيظهر خطأ
+      // والمستخدم بيفضل في القايمة زي ما هو.
+      try{
+        if(typeof MatgarCollections === 'undefined' || !MatgarCollections.adminDeleteUserAccount){
+          throw new Error('خدمة حذف المستخدم غير متاحة');
+        }
+        await MatgarCollections.adminDeleteUserAccount(targetId);
+      }catch(e){
+        toast('تعذر حذف المستخدم — ' + (e && e.message ? e.message : ''));
+        return;
       }
+      state.users = state.users.filter(x => x.id !== targetId);
+      await save('users');
+      logAudit('حذف مستخدم', 'users', { name: u.name, username: u.username });
       renderUsersList();
     });
   });
@@ -4265,8 +4339,9 @@ function openUserForm(){
         existing.role = role;
         existing.id = newId;
         existing.authEmail = email;
+        existing.active = true;
       } else {
-        state.users.push({ id: newId, name, username, role, authEmail: email });
+        state.users.push({ id: newId, name, username, role, authEmail: email, active: true });
       }
       await save('users');
       logAudit('إضافة مستخدم', 'users', { name, username, role });
@@ -4350,22 +4425,30 @@ function importBackup(e){
       const requiredKeys = ['products','sales','moves'];
       if(!data || typeof data !== 'object' || !requiredKeys.every(key => Array.isArray(data[key]))) throw new Error('invalid-backup-schema');
       if(!confirm('سيتم استبدال كل البيانات الحالية بالنسخة المستوردة. متأكد؟')) return;
-      state.products = data.products || [];
-      state.sales = data.sales || [];
-      state.moves = data.moves || [];
+      // تطبيع المستورد حتى يجتاز تحقق القواعد (نسخ قديمة قد تفتقد الحقول).
+      state.products = (data.products || []).map(p => ({ ...p, deleted: p.deleted === true, minQty: Number(p.minQty ?? 0), qty: Number(p.qty ?? 0), buyPrice: Number(p.buyPrice ?? 0), sellPrice: Number(p.sellPrice ?? 0) }));
+      // النموذج الجديد: سجل المبيعات وحركات المخزون بيد الخادم فقط ولا يُستبدل
+      // من نسخة احتياطية — الاستيراد يستعيد المنتجات والإعدادات والباقي فقط.
+      if(!COLLECTIONS_BACKEND_ENABLED){
+        state.sales = data.sales || [];
+        state.moves = data.moves || [];
+      }
       state.categories = Array.isArray(data.categories) && data.categories.length ? data.categories : ['وجبات','مشروبات ساخنة','مشروبات باردة','حلويات','إضافات'];
       state.settings = Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', contactAddress:'', welcomeLanguage:'ar' }, data.settings || {});
       state.suppliers = Array.isArray(data.suppliers) ? data.suppliers : [];
-      state.parked = Array.isArray(data.parked) ? data.parked : [];
-      state.expenses = Array.isArray(data.expenses) ? data.expenses : [];
+      state.parked = Array.isArray(data.parked) ? data.parked.map(o => ({ ...o, deleted: o.deleted === true, items: Array.isArray(o.items) ? o.items : [] })) : [];
+      state.expenses = Array.isArray(data.expenses) ? data.expenses.map(e => ({ ...e, deleted: e.deleted === true, amount: Number(e.amount ?? 0) })) : [];
       state.shifts = Array.isArray(data.shifts) ? data.shifts : [];
       // المستخدمون في النسخة لا يحملون كلمات مرور؛ تُستعاد بياناتهم الوصفية فقط.
       if(Array.isArray(data.users) && data.users.length) state.users = data.users.map(backupUser).filter(u => u.id && u.username && u.role);
-      await Promise.all(['products','sales','moves','categories','settings','suppliers','parked','expenses','shifts','users'].map(save));
+      const saveKeys = COLLECTIONS_BACKEND_ENABLED
+        ? ['products','categories','settings','suppliers','parked','expenses','shifts','users']
+        : ['products','sales','moves','categories','settings','suppliers','parked','expenses','shifts','users'];
+      await Promise.all(saveKeys.map(save));
       closeModal();
       document.querySelector('#storeNameBtn').textContent = '🏪 ' + state.settings.storeName;
       renderAll();
-      toast('تم استيراد النسخة الاحتياطية بنجاح');
+      toast(COLLECTIONS_BACKEND_ENABLED ? 'تم استيراد النسخة الاحتياطية — سجل المبيعات والحركات لم يتغير (بيد الخادم)' : 'تم استيراد النسخة الاحتياطية بنجاح');
     }catch(err){
       toast('الملف غير صالح، تأكد إنه نسخة احتياطية صحيحة');
     }
