@@ -106,15 +106,18 @@ service cloud.firestore {
         && data.createdAt == request.time;
     }
 
-    // حركة مخزون صحيحة من المتصفح — معاملة البيع/الاسترجاع.
+    // حركة مخزون صحيحة من المتصفح — معاملة البيع/الاسترجاع، أو حركة يدوية.
+    // الحركات اليدوية (توريد/هالك/تسوية/رصيد افتتاحي) بلا فاتورة: source
+    // تساوي 'manual' وsaleId فارغ. حركات البيع/الاسترجاع لازم لها saleId.
     function validStockMove(data) {
       return data.type in ['in', 'out']
+        && data.source in ['sale', 'return', 'manual']
         && data.productId is string
         && data.productId.size() > 0
         && data.qty is number
         && data.qty > 0
         && data.saleId is string
-        && data.saleId.size() > 0
+        && (data.source == 'manual' || data.saleId.size() > 0)
         && data.byUserId == request.auth.uid
         && data.createdAt == request.time;
     }

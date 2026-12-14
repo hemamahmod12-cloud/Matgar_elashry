@@ -33,6 +33,9 @@ for (const collection of ['users', 'products', 'categories', 'suppliers', 'sales
 // طلبات البيع/الاسترجاع — وكلها مقيدة بشروط دقيقة، لا كتابة عامة.
 assert.match(rules, /function validSale\(data\)/);
 assert.match(rules, /function validStockMove\(data\)/);
+// حركات المخزون: مصدرها 'sale' أو 'return' أو 'manual'؛ اليدوية بلا فاتورة.
+assert.match(rules, /data\.source in \['sale', 'return', 'manual'\]/);
+assert.match(rules, /data\.source == 'manual' \|\| data\.saleId\.size\(\) > 0/);
 assert.match(rules, /allow create: if isStaff\(storeId\) && validSale\(request\.resource\.data\);/);
 assert.match(rules, /allow create: if isStaff\(storeId\) && validStockMove\(request\.resource\.data\);/);
 assert.match(rules, /hasOnly\(\['qty', 'updatedAt', 'updatedBy'\]\)/);

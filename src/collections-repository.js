@@ -38,6 +38,23 @@
     return id || fallback || createId();
   }
 
+  // تطبيع التاريخ: مستندات النموذج الجديد بلا حقل `date` عددي، بل `createdAt`
+  // (Timestamp من الخادم). التقارير والسجل يصفّيان بـ `date` فقط، فبدون
+  // التطبيع تختفي الفواتير والحركات من التقارير بعد إعادة التحميل.
+  function timestampMillis(value) {
+    if (!value) return 0;
+    if (typeof value === 'number') return value;
+    if (typeof value.toMillis === 'function') return value.toMillis();
+    if (typeof value.seconds === 'number') return value.seconds * 1000;
+    return 0;
+  }
+
+  function withDate(item) {
+    if (!item || typeof item !== 'object') return item;
+    const date = Number(item.date || 0) || timestampMillis(item.createdAt);
+    return date ? { ...item, date } : item;
+  }
+
   async function readCollection(name) {
     const snapshot = await collection(name).get();
     return snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
@@ -74,8 +91,8 @@
     ]);
     return {
       products: products.filter(item => item.deleted !== true),
-      sales: sales.sort((a, b) => Number(b.date || b.createdAt?.toMillis?.() || 0) - Number(a.date || a.createdAt?.toMillis?.() || 0)),
-      moves: stockMoves.sort((a, b) => Number(b.date || b.createdAt?.toMillis?.() || 0) - Number(a.date || a.createdAt?.toMillis?.() || 0)),
+      sales: sales.map(withDate).sort((a, b) => Number(b.date || 0) - Number(a.date || 0)),
+      moves: stockMoves.map(withDate).sort((a, b) => Number(b.date || 0) - Number(a.date || 0)),
       categories: categories.filter(item => item.deleted !== true).map(item => String(item.name || '')).filter(Boolean),
       settings: settings.exists ? settings.data() : {},
       // أي مستخدم قديم من غير حقل active يُعامل كنشط (active: true) — الحقل ده
@@ -116,16 +133,56 @@
     return true;
   }
 
+  // إنشاء حركة مخزون يدوية صحيحة (رصيد افتتاحي/توريد/هالك/تسوية) — بكل
+  // الحقول التي تشترطها القواعد (source: 'manual'، saleId فارغ، byUserId،
+  // createdAt وقت الخادم). ترجع الحركة بحقول العرض المحلية (id/date).
+  async function createStockMove({ productId, productName, type, qty, reason }) {
+    const uid = currentUid();
+    if (!uid) throw new Error('يجب تسجيل الدخول أولًا');
+    const id = createId();
+    await collection('stockMoves').doc(id).set({
+      productId: String(productId || ''),
+      productName: String(productName || ''),
+      type,
+      qty: Number(qty) || 0,
+      reason: String(reason || ''),
+      saleId: '',
+      source: 'manual',
+      byUserId: uid,
+      createdAt: serverTimestamp()
+    });
+    return { id, date: Date.now(), productId: String(productId || ''), productName: String(productName || ''), type, qty: Number(qty) || 0, reason: String(reason || '') };
+  }
+
+  // حفظ مجموعة مستندات محددة فقط (لا إعادة كتابة المجموعة كاملة) —
+  // للاستيراد الجماعي: المنتجات والفئات المستوردة فقط.
+  async function bulkSave(name, items) {
+    const entries = Array.isArray(items) ? items : [];
+    if (!entries.length) return true;
+    const writer = db().bulkWriter();
+    entries.forEach((item, index) => {
+      const id = name === 'categories'
+        ? normalizeCategoryId(item, index)
+        : documentId(item && item.id, `${name}-${index + 1}`);
+      const data = name === 'categories'
+        ? { name: String(item || ''), deleted: false }
+        : { ...item };
+      writer.set(collection(name).doc(id), data, { merge: true });
+    });
+    await writer.close();
+    return true;
+  }
+
   function subscribeCollection(name, onChange, onError) {
     return collection(name).onSnapshot(snapshot => {
-      onChange(snapshot.docs.map(item => ({ id: item.id, ...item.data() })));
+      onChange(snapshot.docs.map(item => withDate({ id: item.id, ...item.data() })));
     }, onError);
   }
 
   // اشتراك الكاشير في مبيعاته هو فقط (اشتراك غير مفلتر مرفوض من القواعد).
   function subscribeOwnSales(cashierId, onChange, onError) {
     return collection('sales').where('cashierId', '==', String(cashierId)).onSnapshot(snapshot => {
-      onChange(snapshot.docs.map(item => ({ id: item.id, ...item.data() })));
+      onChange(snapshot.docs.map(item => withDate({ id: item.id, ...item.data() })));
     }, onError);
   }
 
@@ -241,11 +298,13 @@
           invoiceNo,
           cashierId: uid,
           cashierName: String(saleRequest.cashierName || ''),
+          shiftId: saleRequest.shiftId ? String(saleRequest.shiftId) : null,
           items: items.map(item => ({
             productId: item.ref.id,
             nameSnapshot: String(item.product.name || ''),
             qty: item.qty,
             unitPrice: item.unitPrice,
+            buyPrice: roundCents(item.product.buyPrice),
             lineDiscount: item.lineDiscount
           })),
           subtotal,
@@ -273,6 +332,7 @@
             productName: String(item.product.name || ''),
             qty: item.qty,
             saleId: saleRef.id,
+            source: 'sale',
             reason: 'بيع فاتورة #' + invoiceNo,
             byUserId: uid,
             createdAt: now
@@ -367,6 +427,7 @@
             productName: String(product.name || ''),
             qty,
             saleId: saleRef.id,
+            source: 'return',
             reason: 'استرجاع فاتورة #' + sale.invoiceNo,
             byUserId: uid,
             createdAt: now
@@ -468,6 +529,8 @@
     processSaleRequest,
     createReturnRequest,
     processReturnRequest,
+    createStockMove,
+    bulkSave,
     adminDeleteUserAccount,
     wipeTestData,
     subscribeOwnSales,

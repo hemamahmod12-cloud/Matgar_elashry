@@ -137,11 +137,13 @@ exports.processSaleRequest = onCall(async request => {
       invoiceNo,
       cashierId: request.auth.uid,
       cashierName: String(saleRequest.cashierName || ''),
+      shiftId: saleRequest.shiftId ? String(saleRequest.shiftId) : null,
       items: items.map(item => ({
         productId: item.ref.id,
         nameSnapshot: String(item.product.name || ''),
         qty: item.qty,
         unitPrice: item.unitPrice,
+        buyPrice: roundCents(item.product.buyPrice),
         lineDiscount: item.lineDiscount
       })),
       subtotal,
@@ -169,6 +171,7 @@ exports.processSaleRequest = onCall(async request => {
         productName: String(item.product.name || ''),
         qty: item.qty,
         saleId: saleRef.id,
+        source: 'sale',
         reason: `بيع فاتورة #${invoiceNo}`,
         byUserId: request.auth.uid,
         createdAt: now
@@ -252,6 +255,7 @@ exports.processReturnRequest = onCall(async request => {
         productName: String(product.name || ''),
         qty,
         saleId: saleRef.id,
+        source: 'return',
         reason: `استرجاع فاتورة #${sale.invoiceNo}`,
         byUserId: request.auth.uid,
         createdAt: now

@@ -1688,7 +1688,7 @@ async function importProductsCsv(e){
     if(rows.length === 0){ toast('تعذر قراءة الملف. استخدم ملف XLSX أو CSV بنفس أعمدة النموذج'); e.target.value = ''; return; }
     const parseImportedMenu = value => { try { const parsed = JSON.parse(String(value || '').trim() || '[]'); return Array.isArray(parsed) ? parsed.slice(0,30).filter(x => x && String(x.name||'').trim()).map(x => ({name:String(x.name).trim().slice(0,80), price:Math.max(0, importNumber(x.price))})) : []; } catch(_) { return []; } };
     const importedProducts = rows.map(r => ({
-      id: uid(), name: r.name, barcode: r.barcode || '', category: r.category || 'عام',
+      id: uid(), name: String(r.name || '').trim().slice(0, 200), barcode: r.barcode || '', category: r.category || 'عام',
       buyPrice: Math.max(0, importNumber(r.buyPrice)), sellPrice: Math.max(0, importNumber(r.sellPrice)),
       qty: Math.max(0, Math.floor(importNumber(r.qty))), minQty: Math.max(0, Math.floor(importNumber(r.minQty, 5))), unit: r.unit || 'قطعة',
       type: ['food','drink','dessert','addon','other'].includes(String(r.type||'').trim()) ? String(r.type).trim() : 'food',
@@ -1729,31 +1729,22 @@ async function importProductsCsv(e){
     const importMove = { id: uid(), date: Date.now(), productId:null, productName:'استيراد جماعي', type:'in', qty: validProducts.length, reason: `إضافة ${preview.added} وتحديث ${preview.updated} منتج` };
     try{
       if(db && storageMode === 'firebase'){
-        // معاملة ذرية: بنضيف على أحدث نسخة من المنيو والفئات وقت التنفيذ،
-        // مش على النسخة المخزّنة عندنا محليًا -- عشان استيراد كبير ما يمسحش
-        // منتج ضافه حد تاني في نفس اللحظة من جهاز مختلف.
-        await db.runTransaction(async (tx) => {
-          const prodRef = db.collection('storeData').doc('products');
-          const catRef = db.collection('storeData').doc('categories');
-          const movesRef = db.collection('storeData').doc('moves');
-          const [prodSnap, catSnap, movesSnap] = await Promise.all([tx.get(prodRef), tx.get(catRef), tx.get(movesRef)]);
-          const liveProducts = prodSnap.exists ? JSON.parse(prodSnap.data().value) : [];
-          const liveCats     = catSnap.exists ? JSON.parse(catSnap.data().value) : ['وجبات','مشروبات ساخنة','مشروبات باردة','حلويات','إضافات'];
-          const liveMoves    = movesSnap.exists ? JSON.parse(movesSnap.data().value) : [];
-          const catSet = new Set(liveCats);
-          summary = mergeImportedProducts(liveProducts, validProducts);
-          validProducts.forEach(p => catSet.add(p.category));
-          const mergedProducts = summary.merged;
-          importMove.qty = validProducts.length;
-          importMove.reason = `إضافة ${summary.added} وتحديث ${summary.updated} منتج`;
-          liveMoves.unshift(importMove);
-          tx.set(prodRef, { value: JSON.stringify(mergedProducts), updatedAt: Date.now() });
-          tx.set(catRef, { value: JSON.stringify([...catSet]), updatedAt: Date.now() });
-          tx.set(movesRef, { value: JSON.stringify(liveMoves), updatedAt: Date.now() });
-          state.products = mergedProducts;
-          state.categories = [...catSet];
-          state.moves = liveMoves;
+        // النموذج الجديد: نكتب المنتجات والفئات المستوردة فقط (بلا معاملة
+        // على storeData المحذوف، وبلا إعادة كتابة المنيو كاملًا) — فمنتج
+        // ضافه حد تاني في نفس اللحظة من جهاز مختلف لا يُمسح.
+        summary = mergeImportedProducts(state.products, validProducts);
+        const norm = v => String(v || '').trim().toLowerCase();
+        const resolved = validProducts.map(item => {
+          const existing = state.products.find(x => (norm(item.barcode) && norm(x.barcode) === norm(item.barcode)) || norm(x.name) === norm(item.name));
+          return { ...item, id: existing ? existing.id : item.id, deleted: false };
         });
+        const catSet = new Set(state.categories);
+        validProducts.forEach(p => catSet.add(p.category));
+        const newCategories = [...catSet].filter(c => !state.categories.includes(c));
+        await MatgarCollections.bulkSave('products', resolved);
+        await MatgarCollections.bulkSave('categories', newCategories);
+        state.products = summary.merged;
+        state.categories = [...catSet];
       } else {
         summary = mergeImportedProducts(state.products, validProducts);
         const catSet = new Set(state.categories);
@@ -2290,10 +2281,11 @@ function reopenPayModalIfCartNotEmpty(){
   document.getElementById('payBtn').click();
 }
 
-async function confirmSaleViaCollections(payment){
+async function confirmSaleViaCollections(payment, shiftId){
   const requestId = await MatgarCollections.createSaleRequest({
     cashierId: currentUser.id,
     cashierName: currentUser.name,
+    shiftId: shiftId || null,
     items: cart.map(line => ({
       productId: line.productId,
       name: line.name,
@@ -2397,13 +2389,13 @@ async function confirmSale(options = {}){
     let saleAlreadyPresent = false;
 
     if(COLLECTIONS_BACKEND_ENABLED){
-      const result = await confirmSaleViaCollections(payment);
+      const result = await confirmSaleViaCollections(payment, saleShiftId);
       sale = {
         id: result.saleId,
         invoiceNo: result.invoiceNo,
         date: Date.now(),
-        items: cartLines.map(c => ({ productId:c.productId, name:c.name, qty:c.qty, price:c.price, discount:c.discount||0 })),
-        subtotal, discount, tax, total, paymentMethod, received, walletBalance: payment.walletBalance, change,
+        items: cartLines.map(c => ({ productId:c.productId, name:c.name, qty:c.qty, price:c.price, buyPrice:c.buyPrice||0, discount:c.discount||0 })),
+        subtotal, discount, tax, total, paymentMethod, received, walletBalance: payment.walletBalance, change, shiftId: saleShiftId,
         cashierName: currentUser ? currentUser.name : '', restaurantOrder: orderMeta, returned:false
       };
       state.sales = [sale, ...state.sales];
@@ -2980,10 +2972,6 @@ function openProductForm(p, overrides){
       data.qty = Math.max(0, parseInt(document.getElementById('f_qty').value) || 0);
       data.id = uid();
       state.products.push(data);
-      if(data.qty > 0){
-        state.moves.unshift({ id: uid(), date: Date.now(), productId:data.id, productName:data.name, type:'in', qty:data.qty, reason:'رصيد افتتاحي' });
-        await save('moves');
-      }
       logAudit('إضافة منتج', 'products', { name: data.name, id: data.id });
     }
     const productsSaved = await save('products');
@@ -2998,6 +2986,23 @@ function openProductForm(p, overrides){
       saveBtn.disabled = false;
       saveBtn.textContent = editing ? 'حفظ التعديلات' : 'إضافة الصنف';
       return;
+    }
+    if(!editing && data.qty > 0){
+      // الرصيد الافتتاحي حركة مخزون يدوية صحيحة عبر المستودع — بعد نجاح
+      // حفظ المنتج، حتى لا تبقى حركة لمنتج لم يُحفظ. في الوضع المحلي
+      // (بلا سحابة) تُحفظ الحركة محليًا كما كانت.
+      if(db && storageMode === 'firebase'){
+        try{
+          const savedMove = await MatgarCollections.createStockMove({ productId: data.id, productName: data.name, type: 'in', qty: data.qty, reason: 'رصيد افتتاحي' });
+          state.moves.unshift(savedMove);
+        }catch(moveErr){
+          console.error('تعذر حفظ حركة الرصيد الافتتاحي:', moveErr);
+          toast('تمت إضافة المنتج، لكن حركة الرصيد الافتتاحي لم تُحفظ');
+        }
+      } else {
+        state.moves.unshift({ id: uid(), date: Date.now(), productId: data.id, productName: data.name, type: 'in', qty: data.qty, reason: 'رصيد افتتاحي' });
+        await save('moves');
+      }
     }
     closeModal();
     renderProdMgmt(); renderPosChips(); renderPosList(); renderStockView(); renderReports();
@@ -3157,33 +3162,42 @@ document.getElementById('openMoveBtn').addEventListener('click', () => {
     try{
       let productName = '';
       if(db && storageMode === 'firebase'){
-        // نفس أسلوب حماية عملية البيع: نقرأ ونكتب المخزون داخل معاملة
-        // ذرية عشان حركة يدوية وعملية بيع في نفس اللحظة من جهازين مختلفين
-        // ما يمسحوش بيانات بعض.
+        // معاملة ذرية على النموذج الجديد: نقرأ المنتج ونحدّث كميته وننشئ
+        // حركة مخزون صحيحة (source: 'manual') — كل ذلك في معاملة واحدة،
+        // فحركة يدوية وعملية بيع في نفس اللحظة من جهازين مختلفين لا
+        // تمسحان بيانات بعضهما.
+        const productsCol = MatgarCollections.collection('products');
+        const movesCol = MatgarCollections.collection('stockMoves');
+        let newQty = 0, moveQty = val, moveType = type, savedMoveId = '';
         await db.runTransaction(async (tx) => {
-          const prodRef = db.collection('storeData').doc('products');
-          const movesRef = db.collection('storeData').doc('moves');
-          const [prodSnap, movesSnap] = await Promise.all([tx.get(prodRef), tx.get(movesRef)]);
-          const liveProducts = prodSnap.exists ? JSON.parse(prodSnap.data().value) : [];
-          const liveMoves   = movesSnap.exists ? JSON.parse(movesSnap.data().value) : [];
-          const p = liveProducts.find(x => x.id === productId);
-          if(!p) throw new Error('product-not-found');
+          const prodRef = productsCol.doc(productId);
+          const prodSnap = await tx.get(prodRef);
+          if(!prodSnap.exists) throw new Error('product-not-found');
+          const p = prodSnap.data();
           productName = p.name;
-          let moveQty = val;
-          if(type === 'in') p.qty = (p.qty||0) + val;
+          const liveQty = Number(p.qty || 0);
+          if(type === 'in'){ newQty = liveQty + val; moveQty = val; moveType = 'in'; }
           else if(type === 'out'){
-            if(val > p.qty) throw new Error('insufficient-stock:' + p.qty);
-            p.qty -= val;
-          } else if(type === 'adjust'){
-            moveQty = Math.abs(val - p.qty);
-            p.qty = val;
+            if(val > liveQty) throw new Error('insufficient-stock:' + liveQty);
+            newQty = liveQty - val; moveQty = val; moveType = 'out';
+          } else { // adjust: تسوية للكمية الفعلية بعد الجرد
+            moveQty = Math.abs(val - liveQty);
+            if(moveQty === 0) throw new Error('no-change');
+            newQty = val; moveType = val > liveQty ? 'in' : 'out';
           }
-          liveMoves.unshift({ id: uid(), date: Date.now(), productId:p.id, productName:p.name, type, qty: moveQty, reason: reason || (type==='adjust'?'تسوية جرد':'') });
-          tx.set(prodRef, { value: JSON.stringify(liveProducts), updatedAt: Date.now() });
-          tx.set(movesRef, { value: JSON.stringify(liveMoves), updatedAt: Date.now() });
-          state.products = liveProducts;
-          state.moves = liveMoves;
+          tx.update(prodRef, { qty: newQty, updatedAt: firebase.firestore.FieldValue.serverTimestamp(), updatedBy: currentUser.id });
+          const moveRef = movesCol.doc();
+          savedMoveId = moveRef.id;
+          tx.set(moveRef, {
+            productId, productName: p.name, type: moveType, qty: moveQty,
+            reason: reason || (type === 'adjust' ? 'تسوية جرد' : ''),
+            saleId: '', source: 'manual', byUserId: currentUser.id,
+            createdAt: firebase.firestore.FieldValue.serverTimestamp()
+          });
         });
+        const p = findProduct(productId);
+        if(p) p.qty = newQty;
+        state.moves.unshift({ id: savedMoveId, date: Date.now(), productId, productName, type: moveType, qty: moveQty, reason: reason || (type === 'adjust' ? 'تسوية جرد' : '') });
       } else {
         const p = findProduct(productId);
         if(!p) throw new Error('product-not-found');
@@ -3206,6 +3220,8 @@ document.getElementById('openMoveBtn').addEventListener('click', () => {
     }catch(e){
       if(String(e.message||'').startsWith('insufficient-stock')){
         toast('الكمية أكبر من المتاح (' + e.message.split(':')[1] + ')');
+      } else if(String(e.message||'') === 'no-change'){
+        toast('الكمية مطابقة للمخزون الحالي — لا يوجد تغيير');
       } else {
         toast('تعذر حفظ الحركة، تأكد من الاتصال وحاول تاني');
       }

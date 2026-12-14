@@ -100,8 +100,13 @@ const OTHER_CASHIER_UID = 'cashier-uid-002';
     await assertFails(setDoc(doc(otherCashier, 'stores/main/saleRequests', 'req-1'), { status: 'completed', saleId: 'sale-2', invoiceNo: 1002, completedAt: serverTimestamp() }, { merge: true }));
 
     // حركات المخزون: الكاشير ينشئ حركة صحيحة باسمه فقط.
-    await assertSucceeds(setDoc(doc(cashier, 'stores/main/stockMoves', 'm1'), { type: 'out', productId: 'p1', qty: 1, saleId: 'sale-1', byUserId: CASHIER_UID, createdAt: serverTimestamp() }));
-    await assertFails(setDoc(doc(cashier, 'stores/main/stockMoves', 'm2'), { type: 'out', productId: 'p1', qty: 1, saleId: 'sale-1', byUserId: OTHER_CASHIER_UID, createdAt: serverTimestamp() }));
+    await assertSucceeds(setDoc(doc(cashier, 'stores/main/stockMoves', 'm1'), { type: 'out', productId: 'p1', qty: 1, saleId: 'sale-1', source: 'sale', byUserId: CASHIER_UID, createdAt: serverTimestamp() }));
+    await assertFails(setDoc(doc(cashier, 'stores/main/stockMoves', 'm2'), { type: 'out', productId: 'p1', qty: 1, saleId: 'sale-1', source: 'sale', byUserId: OTHER_CASHIER_UID, createdAt: serverTimestamp() }));
+    // حركة يدوية (توريد/هالك/تسوية/رصيد افتتاحي): بلا فاتورة، لكن بمصدر manual.
+    await assertSucceeds(setDoc(doc(cashier, 'stores/main/stockMoves', 'm3'), { type: 'in', productId: 'p1', qty: 5, saleId: '', source: 'manual', byUserId: CASHIER_UID, createdAt: serverTimestamp() }));
+    // حركة بيع بلا saleId تُرفض؛ وحركة بلا مصدر تُرفض.
+    await assertFails(setDoc(doc(cashier, 'stores/main/stockMoves', 'm4'), { type: 'out', productId: 'p1', qty: 1, saleId: '', source: 'sale', byUserId: CASHIER_UID, createdAt: serverTimestamp() }));
+    await assertFails(setDoc(doc(cashier, 'stores/main/stockMoves', 'm5'), { type: 'out', productId: 'p1', qty: 1, saleId: 'sale-1', byUserId: CASHIER_UID, createdAt: serverTimestamp() }));
 
     // عدّاد الفواتير: الكاشير يزيده بمقدار 1 فقط.
     await assertSucceeds(setDoc(doc(cashier, 'stores/main/invoiceCounters', 'main'), { nextInvoiceNo: 1001, updatedAt: serverTimestamp() }, { merge: true }));
