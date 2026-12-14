@@ -8,7 +8,7 @@ const {
   assertSucceeds,
   initializeTestEnvironment
 } = require('@firebase/rules-unit-testing');
-const { doc, getDoc, setDoc, collection, getDocs, query, where } = require('firebase/firestore');
+const { doc, getDoc, setDoc, collection, getDocs, query, where, serverTimestamp } = require('firebase/firestore');
 
 const PROJECT_ID = process.env.FIRESTORE_TEST_PROJECT || 'demo-matgar-staging';
 const ADMIN_UID = 'admin-uid-001';
@@ -32,6 +32,7 @@ const OTHER_CASHIER_UID = 'cashier-uid-002';
         items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 10,
         paymentMethod: 'نقدي', returned: false, kitchenStatus: 'new'
       });
+      await setDoc(doc(db, 'stores/main/invoiceCounters', 'main'), { nextInvoiceNo: 1000 });
     });
 
     const unauthenticated = testEnv.unauthenticatedContext().firestore();
@@ -45,20 +46,37 @@ const OTHER_CASHIER_UID = 'cashier-uid-002';
     await assertFails(getDoc(doc(admin, 'storeData/products')));
     await assertFails(getDoc(doc(admin, 'auditLog', 'x')));
 
-    // المنتجات: قراءة للموظفين، كتابة للمدير فقط.
+    // المنتجات: قراءة للموظفين، كتابة كاملة للمدير فقط؛ والكاشير ينقص
+    // الكمية فقط وقت البيع (لا يغيّر السعر أو الاسم).
     const product = { name: 'شاي', buyPrice: 5, sellPrice: 10, qty: 20, minQty: 5, deleted: false };
     await assertSucceeds(setDoc(doc(admin, 'stores/main/products', 'p1'), product));
     await assertSucceeds(getDoc(doc(cashier, 'stores/main/products', 'p1')));
     await assertFails(setDoc(doc(cashier, 'stores/main/products', 'p2'), product));
+    await assertSucceeds(setDoc(doc(cashier, 'stores/main/products', 'p1'), { qty: 19, updatedAt: serverTimestamp(), updatedBy: CASHIER_UID }, { merge: true }));
+    await assertFails(setDoc(doc(cashier, 'stores/main/products', 'p1'), { sellPrice: 99 }, { merge: true }));
 
-    // الفواتير: الكاشير يقرأ فواتيره فقط، ولا ينشئ فاتورة من المتصفح.
+    // الفواتير: الكاشير يقرأ فواتيره فقط، وينشئ فاتورة صحيحة كاملة من
+    // المتصفح (معاملة البيع)؛ وفاتورة ناقصة أو بإجمالي خاطئ تُرفض.
     await assertSucceeds(getDoc(doc(cashier, 'stores/main/sales', 'sale-1')));
     await assertFails(getDoc(doc(otherCashier, 'stores/main/sales', 'sale-1')));
     await assertSucceeds(getDoc(doc(admin, 'stores/main/sales', 'sale-1')));
     await assertFails(setDoc(doc(cashier, 'stores/main/sales', 'sale-2'), { invoiceNo: 1002, cashierId: CASHIER_UID, total: 5 }));
+    await assertSucceeds(setDoc(doc(cashier, 'stores/main/sales', 'sale-2'), {
+      invoiceNo: 1002, cashierId: CASHIER_UID, cashierName: 'Cashier',
+      items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 10,
+      paymentMethod: 'نقدي', received: 10, returned: false, createdAt: serverTimestamp()
+    }));
+    await assertFails(setDoc(doc(cashier, 'stores/main/sales', 'sale-3'), {
+      invoiceNo: 1003, cashierId: CASHIER_UID, cashierName: 'Cashier',
+      items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 999,
+      paymentMethod: 'نقدي', received: 999, returned: false, createdAt: serverTimestamp()
+    }));
     // ... لكن يحدّث حالة المطبخ فقط.
     await assertSucceeds(setDoc(doc(cashier, 'stores/main/sales', 'sale-1'), { kitchenStatus: 'preparing' }, { merge: true }));
     await assertFails(setDoc(doc(cashier, 'stores/main/sales', 'sale-1'), { total: 999 }, { merge: true }));
+    // ... ويعلّم فاتورته مرتجعة (مرة واحدة فقط).
+    await assertSucceeds(setDoc(doc(cashier, 'stores/main/sales', 'sale-1'), { returned: true, returnedAt: serverTimestamp(), returnedBy: CASHIER_UID }, { merge: true }));
+    await assertFails(setDoc(doc(cashier, 'stores/main/sales', 'sale-1'), { returned: true, returnedAt: serverTimestamp(), returnedBy: CASHIER_UID }, { merge: true }));
     // استعلام مبيعات الكاشير بفلتر cashierId يعمل؛ وبدون فلتر يُرفض.
     await assertSucceeds(getDocs(query(collection(cashier, 'stores/main/sales'), where('cashierId', '==', CASHIER_UID))));
     await assertFails(getDocs(collection(cashier, 'stores/main/sales')));
@@ -77,6 +95,17 @@ const OTHER_CASHIER_UID = 'cashier-uid-002';
     };
     await assertSucceeds(setDoc(doc(cashier, 'stores/main/saleRequests', 'req-1'), saleRequest));
     await assertFails(setDoc(doc(cashier, 'stores/main/saleRequests', 'req-2'), { ...saleRequest, total: 999 }));
+    // إكمال طلب البيع: صاحبه فقط، من pending إلى completed.
+    await assertSucceeds(setDoc(doc(cashier, 'stores/main/saleRequests', 'req-1'), { status: 'completed', saleId: 'sale-2', invoiceNo: 1002, completedAt: serverTimestamp() }, { merge: true }));
+    await assertFails(setDoc(doc(otherCashier, 'stores/main/saleRequests', 'req-1'), { status: 'completed', saleId: 'sale-2', invoiceNo: 1002, completedAt: serverTimestamp() }, { merge: true }));
+
+    // حركات المخزون: الكاشير ينشئ حركة صحيحة باسمه فقط.
+    await assertSucceeds(setDoc(doc(cashier, 'stores/main/stockMoves', 'm1'), { type: 'out', productId: 'p1', qty: 1, saleId: 'sale-1', byUserId: CASHIER_UID, createdAt: serverTimestamp() }));
+    await assertFails(setDoc(doc(cashier, 'stores/main/stockMoves', 'm2'), { type: 'out', productId: 'p1', qty: 1, saleId: 'sale-1', byUserId: OTHER_CASHIER_UID, createdAt: serverTimestamp() }));
+
+    // عدّاد الفواتير: الكاشير يزيده بمقدار 1 فقط.
+    await assertSucceeds(setDoc(doc(cashier, 'stores/main/invoiceCounters', 'main'), { nextInvoiceNo: 1001, updatedAt: serverTimestamp() }, { merge: true }));
+    await assertFails(setDoc(doc(cashier, 'stores/main/invoiceCounters', 'main'), { nextInvoiceNo: 1003, updatedAt: serverTimestamp() }, { merge: true }));
 
     console.log('firestore rules emulator tests: OK');
   } finally {

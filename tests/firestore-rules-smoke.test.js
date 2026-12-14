@@ -26,8 +26,23 @@ for (const collection of ['users', 'products', 'categories', 'suppliers', 'sales
 }
 {
   const block = rules.split('match /invoiceCounters/')[1].split('match /')[0];
-  assert.match(block, /allow update: if isAdmin\(storeId\);/);
+  assert.match(block, /allow update: if isAdmin\(storeId\)/);
 }
+// البيع من المتصفح (الخطة المجانية بدون دوال): إنشاء فاتورة صحيحة، وحركة
+// مخزون صحيحة، وتحديث كمية المنتج فقط، وزيادة العدّاد بمقدار 1، وإكمال
+// طلبات البيع/الاسترجاع — وكلها مقيدة بشروط دقيقة، لا كتابة عامة.
+assert.match(rules, /function validSale\(data\)/);
+assert.match(rules, /function validStockMove\(data\)/);
+assert.match(rules, /allow create: if isStaff\(storeId\) && validSale\(request\.resource\.data\);/);
+assert.match(rules, /allow create: if isStaff\(storeId\) && validStockMove\(request\.resource\.data\);/);
+assert.match(rules, /hasOnly\(\['qty', 'updatedAt', 'updatedBy'\]\)/);
+assert.match(rules, /request\.resource\.data\.nextInvoiceNo == resource\.data\.nextInvoiceNo \+ 1/);
+assert.match(rules, /request\.resource\.data\.nextInvoiceNo == 1001/);
+assert.match(rules, /hasOnly\(\['status', 'saleId', 'invoiceNo', 'completedAt'\]\)/);
+assert.match(rules, /hasOnly\(\['status', 'completedAt'\]\)/);
+assert.match(rules, /hasOnly\(\['returned', 'returnedAt', 'returnedBy'\]\)/);
+// مقارنة الإجمالي بسماحية قرش — المساواة الدقيقة قد تفشل بآخر خانة ثنائية.
+assert.doesNotMatch(rules, /data\.total == data\.subtotal - data\.discount \+ data\.tax/);
 // رفض افتراضي لكل شيء آخر، بما فيه مستوى الجذر.
 assert.match(rules, /match \/\{document=\*\*\}/);
 assert.match(rules, /allow read, write: if false;/);

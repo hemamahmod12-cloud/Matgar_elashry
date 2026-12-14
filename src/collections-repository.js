@@ -155,13 +155,142 @@
     return requestId;
   }
 
+  function currentUid() {
+    const auth = global.firebase && global.firebase.auth ? global.firebase.auth() : null;
+    return auth && auth.currentUser ? auth.currentUser.uid : '';
+  }
+
+  function serverTimestamp() {
+    return global.firebase.firestore.FieldValue.serverTimestamp();
+  }
+
+  function numberOrZero(value) {
+    const number = Number(value);
+    return Number.isFinite(number) ? number : 0;
+  }
+
+  function roundCents(value) {
+    return Math.round(numberOrZero(value) * 100) / 100;
+  }
+
+  const MONEY_EPSILON = 0.01;
+
+  // معالجة طلب البيع في معاملة ذرية من المتصفح — نفس منطق دالة السيرفر
+  // processSaleRequest (الخطة المجانية بدون دوال سحابية): يقرأ الطلب
+  // والعدّاد والمنتجات، يتحقق من المخزون والأسعار والإجمالي وطريقة الدفع،
+  // ثم ينشئ الفاتورة وينقص المخزون ويسجّل الحركات ويكمل الطلب — كل ذلك
+  // في معاملة واحدة (لو كاشيرين باعوا في نفس اللحظة، Firebase يعيد
+  // المحاولة تلقائيًا). لو الطلب مكتمل أصلًا، يرجع الفاتورة الموجودة.
   async function processSaleRequest(requestId) {
+    const uid = currentUid();
+    if (!uid) throw new Error('يجب تسجيل الدخول أولًا');
+    const requestRef = collection('saleRequests').doc(String(requestId));
     try {
-      const result = await Promise.race([
-        functionsApi().httpsCallable('processSaleRequest')({ storeId: STORE_ID, requestId }),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), TIMEOUT_MS))
-      ]);
-      return result.data;
+      return await db().runTransaction(async (tx) => {
+        const requestSnap = await tx.get(requestRef);
+        if (!requestSnap.exists) throw new Error('طلب البيع غير موجود');
+        const saleRequest = requestSnap.data();
+        if (saleRequest.cashierId !== uid) throw new Error('طلب البيع لا يخص المستخدم الحالي');
+        if (saleRequest.status === 'completed') {
+          return { status: 'completed', saleId: saleRequest.saleId, invoiceNo: saleRequest.invoiceNo };
+        }
+        if (saleRequest.status !== 'pending') throw new Error('حالة طلب البيع غير صالحة');
+        if (!Array.isArray(saleRequest.items) || saleRequest.items.length === 0) {
+          throw new Error('لا توجد أصناف في الطلب');
+        }
+
+        const counterRef = collection('invoiceCounters').doc('main');
+        const counterSnap = await tx.get(counterRef);
+        const items = [];
+        let subtotal = 0;
+        for (const requested of saleRequest.items) {
+          const productId = String(requested.productId || '');
+          if (!productId) throw new Error('معرف المنتج مطلوب');
+          const productRef = collection('products').doc(productId);
+          const productSnap = await tx.get(productRef);
+          if (!productSnap.exists) throw new Error('أحد المنتجات غير موجود');
+          const product = productSnap.data();
+          const qty = Number(requested.qty);
+          if (!Number.isInteger(qty) || qty <= 0) throw new Error('كمية المنتج غير صالحة');
+          if (product.deleted === true || numberOrZero(product.qty) < qty) {
+            throw new Error('المخزون غير كافٍ للمنتج: ' + String(product.name || ''));
+          }
+          const unitPrice = roundCents(product.sellPrice);
+          const lineDiscount = roundCents(Math.max(0, Math.min(numberOrZero(requested.lineDiscount), unitPrice * qty)));
+          subtotal = roundCents(subtotal + (unitPrice * qty) - lineDiscount);
+          items.push({ ref: productRef, product, qty, unitPrice, lineDiscount });
+        }
+
+        const discount = roundCents(Math.max(0, Math.min(numberOrZero(saleRequest.discount), subtotal)));
+        const tax = roundCents(Math.max(0, numberOrZero(saleRequest.tax)));
+        const total = roundCents(subtotal - discount + tax);
+        if (Math.abs(numberOrZero(saleRequest.total) - total) > MONEY_EPSILON) {
+          throw new Error('إجمالي الطلب لا يطابق الأسعار الحالية');
+        }
+        if (!['نقدي', 'بطاقة', 'محفظة'].includes(saleRequest.paymentMethod)) {
+          throw new Error('طريقة الدفع غير صالحة');
+        }
+        if (saleRequest.paymentMethod === 'نقدي' && numberOrZero(saleRequest.received) < total) {
+          throw new Error('المبلغ المستلم أقل من الإجمالي');
+        }
+
+        const invoiceNo = counterSnap.exists ? numberOrZero(counterSnap.data().nextInvoiceNo) || 1000 : 1000;
+        const now = serverTimestamp();
+        const saleRef = collection('sales').doc();
+        const sale = {
+          invoiceNo,
+          cashierId: uid,
+          cashierName: String(saleRequest.cashierName || ''),
+          items: items.map(item => ({
+            productId: item.ref.id,
+            nameSnapshot: String(item.product.name || ''),
+            qty: item.qty,
+            unitPrice: item.unitPrice,
+            lineDiscount: item.lineDiscount
+          })),
+          subtotal,
+          discount,
+          tax,
+          total,
+          paymentMethod: saleRequest.paymentMethod,
+          received: roundCents(saleRequest.received),
+          change: saleRequest.paymentMethod === 'نقدي' ? roundCents(numberOrZero(saleRequest.received) - total) : 0,
+          returned: false,
+          createdAt: now
+        };
+
+        tx.set(saleRef, sale);
+        tx.set(counterRef, { nextInvoiceNo: invoiceNo + 1, updatedAt: now }, { merge: true });
+        items.forEach(item => {
+          tx.update(item.ref, {
+            qty: numberOrZero(item.product.qty) - item.qty,
+            updatedAt: now,
+            updatedBy: uid
+          });
+          tx.set(collection('stockMoves').doc(), {
+            type: 'out',
+            productId: item.ref.id,
+            productName: String(item.product.name || ''),
+            qty: item.qty,
+            saleId: saleRef.id,
+            reason: 'بيع فاتورة #' + invoiceNo,
+            byUserId: uid,
+            createdAt: now
+          });
+        });
+        tx.update(requestRef, { status: 'completed', saleId: saleRef.id, invoiceNo, completedAt: now });
+        tx.set(collection('auditLog').doc(), {
+          action: 'بيع فاتورة',
+          targetType: 'sales',
+          targetId: saleRef.id,
+          invoiceNo,
+          total,
+          byUserId: uid,
+          createdAt: now
+        });
+
+        return { status: 'completed', saleId: saleRef.id, invoiceNo };
+      });
     } catch (err) {
       console.error('خطأ معالجة طلب البيع:', err);
       throw err;
@@ -178,13 +307,84 @@
     return requestId;
   }
 
+  // معالجة طلب الاسترجاع في معاملة ذرية من المتصفح — نفس منطق دالة
+  // السيرفر processReturnRequest (الخطة المجانية بدون دوال سحابية):
+  // يتحقق من الفاتورة والكميات، يرجّع المخزون، ويسجّل حركات دخول، ويعلّم
+  // الفاتورة مرتجعة ويكمل الطلب — كل ذلك في معاملة واحدة.
   async function processReturnRequest(requestId) {
+    const uid = currentUid();
+    if (!uid) throw new Error('يجب تسجيل الدخول أولًا');
+    const requestRef = collection('returnRequests').doc(String(requestId));
     try {
-      const result = await Promise.race([
-        functionsApi().httpsCallable('processReturnRequest')({ storeId: STORE_ID, requestId }),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), TIMEOUT_MS))
-      ]);
-      return result.data;
+      return await db().runTransaction(async (tx) => {
+        const requestSnap = await tx.get(requestRef);
+        if (!requestSnap.exists) throw new Error('طلب الاسترجاع غير موجود');
+        const returnRequest = requestSnap.data();
+        if (returnRequest.cashierId !== uid) throw new Error('طلب الاسترجاع لا يخص المستخدم الحالي');
+        if (returnRequest.status === 'completed') return { status: 'completed', saleId: returnRequest.saleId };
+        if (returnRequest.status !== 'pending') throw new Error('حالة طلب الاسترجاع غير صالحة');
+
+        const saleRef = collection('sales').doc(String(returnRequest.saleId || ''));
+        const saleSnap = await tx.get(saleRef);
+        if (!saleSnap.exists) throw new Error('الفاتورة الأصلية غير موجودة');
+        const sale = saleSnap.data();
+        if (sale.returned === true) throw new Error('الفاتورة مرتجعة بالفعل');
+
+        const requestedItems = Array.isArray(returnRequest.items) && returnRequest.items.length
+          ? returnRequest.items
+          : sale.items;
+        const soldQuantities = new Map();
+        for (const soldItem of sale.items || []) {
+          const productId = String(soldItem.productId || '');
+          soldQuantities.set(productId, (soldQuantities.get(productId) || 0) + Number(soldItem.qty || 0));
+        }
+        const requestedQuantities = new Map();
+        for (const requestedItem of requestedItems) {
+          const productId = String(requestedItem.productId || '');
+          const qty = Number(requestedItem.qty);
+          if (!productId || !Number.isInteger(qty) || qty <= 0) {
+            throw new Error('بيانات الاسترجاع غير صالحة');
+          }
+          requestedQuantities.set(productId, (requestedQuantities.get(productId) || 0) + qty);
+        }
+        for (const [productId, qty] of requestedQuantities) {
+          if (!soldQuantities.has(productId) || qty > soldQuantities.get(productId)) {
+            throw new Error('كمية الاسترجاع تتجاوز الكمية المباعة');
+          }
+        }
+
+        const now = serverTimestamp();
+        for (const item of requestedItems) {
+          const productRef = collection('products').doc(String(item.productId || ''));
+          const productSnap = await tx.get(productRef);
+          if (!productSnap.exists) throw new Error('منتج الاسترجاع غير موجود');
+          const product = productSnap.data();
+          const qty = Number(item.qty);
+          tx.update(productRef, { qty: numberOrZero(product.qty) + qty, updatedAt: now, updatedBy: uid });
+          tx.set(collection('stockMoves').doc(), {
+            type: 'in',
+            productId: productRef.id,
+            productName: String(product.name || ''),
+            qty,
+            saleId: saleRef.id,
+            reason: 'استرجاع فاتورة #' + sale.invoiceNo,
+            byUserId: uid,
+            createdAt: now
+          });
+        }
+
+        tx.update(saleRef, { returned: true, returnedAt: now, returnedBy: uid });
+        tx.update(requestRef, { status: 'completed', completedAt: now });
+        tx.set(collection('auditLog').doc(), {
+          action: 'استرجاع فاتورة',
+          targetType: 'sales',
+          targetId: saleRef.id,
+          invoiceNo: sale.invoiceNo,
+          byUserId: uid,
+          createdAt: now
+        });
+        return { status: 'completed', saleId: saleRef.id };
+      });
     } catch (err) {
       console.error('خطأ معالجة طلب الاسترجاع:', err);
       throw err;
