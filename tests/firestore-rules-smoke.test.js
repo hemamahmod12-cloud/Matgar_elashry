@@ -15,6 +15,9 @@ for (const collection of ['users', 'products', 'categories', 'suppliers', 'saleR
 // تحديث حالة المطبخ فقط على الفواتير — لا تعديل عام من المتصفح.
 assert.match(rules, /kitchenStatus/);
 assert.match(rules, /hasOnly\(\['kitchenStatus', 'kitchenUpdatedAt', 'kitchenCreatedAt'\]\)/);
+// me() يجب أن تمرّر uid الحالي إلى userRef(storeId, uid) — نداء بوسيط واحد
+// يكسر كل فحوصات الدور (hasRole) وقت التشغيل.
+assert.match(rules, /function me\(storeId\) \{\s*return get\(userRef\(storeId, request\.auth\.uid\)\)\.data;\s*\}/);
 // رفض افتراضي لكل شيء آخر، بما فيه مستوى الجذر.
 assert.match(rules, /match \/\{document=\*\*\}/);
 assert.match(rules, /allow read, write: if false;/);

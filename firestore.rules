@@ -21,7 +21,7 @@ service cloud.firestore {
     }
 
     function me(storeId) {
-      return get(userRef(storeId)).data;
+      return get(userRef(storeId, request.auth.uid)).data;
     }
 
     function hasRole(storeId, role) {
