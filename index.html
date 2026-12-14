@@ -4124,7 +4124,8 @@ function openSettings(){
       closeModal();
       renderAll();
     });
-    // زر مؤقت لمرة واحدة: مسح بيانات التجربة من السحابة عبر دالة الخادم (مدير فقط).
+    // زر مؤقت لمرة واحدة: مسح بيانات التجربة مباشرة من المتصفح (مدير فقط).
+    // الخطة المجانية بدون دوال سحابية — الحذف يتم على دفعات من المتصفح.
     document.getElementById('wipeTestDataBtn')?.addEventListener('click', async () => {
       if(!confirm('هيمسح كل بيانات التجربة من السحابة نهائيًا (المنيو والمبيعات والحركات والنسخ). المستخدمون والإعدادات هيفضلوا. متأكد؟')) return;
       if(prompt('اكتب كلمة "مسح" بالظبط عشان تكمل:') !== 'مسح'){ toast('اتلغت العملية'); return; }
@@ -4175,10 +4176,10 @@ function renderUsersList(){
       const targetId = btn.getAttribute('data-deluser');
       const u = state.users.find(x => x.id === targetId);
       if(!u) return;
-      // السيرفر أولًا: بيحذف حساب Auth وسجل المستخدم، وبيرفض لو اللي بيحذف مش
-      // مدير، أو الهدف هو نفسه، أو الهدف آخر مدير في المتجر. المستخدم بيتشال
-      // من القايمة المحلية بس بعد نجاح السيرفر — لو السيرفر فشل، بيظهر خطأ
-      // والمستخدم بيفضل في القايمة زي ما هو.
+      // حذف سجل المستخدم من المتجر (الخطة المجانية بدون دوال سحابية).
+      // حساب الدخول (Auth) يبقى موجودًا ويُحذف يدويًا من Firebase console؛
+      // بدون السجل، المستخدم لا يستطيع الدخول للتطبيق. المستخدم بيتشال من
+      // القايمة المحلية بس بعد نجاح الحذف — لو فشل، بيظهر خطأ وبيفضل زي ما هو.
       try{
         if(typeof MatgarCollections === 'undefined' || !MatgarCollections.adminDeleteUserAccount){
           throw new Error('خدمة حذف المستخدم غير متاحة');
@@ -4192,6 +4193,7 @@ function renderUsersList(){
       await save('users');
       logAudit('حذف مستخدم', 'users', { name: u.name, username: u.username });
       renderUsersList();
+      toast('تم حذف المستخدم — حساب الدخول يبقى في Firebase console لو احتجت تحذفه');
     });
   });
 }

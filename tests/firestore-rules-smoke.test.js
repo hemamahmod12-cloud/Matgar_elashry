@@ -18,6 +18,16 @@ assert.match(rules, /hasOnly\(\['kitchenStatus', 'kitchenUpdatedAt', 'kitchenCre
 // me() يجب أن تمرّر uid الحالي إلى userRef(storeId, uid) — نداء بوسيط واحد
 // يكسر كل فحوصات الدور (hasRole) وقت التشغيل.
 assert.match(rules, /function me\(storeId\) \{\s*return get\(userRef\(storeId, request\.auth\.uid\)\)\.data;\s*\}/);
+// الخطة المجانية (Spark) بدون دوال سحابية: الحذف للمدير فقط على مجموعات
+// المسح، وتحديث عدّاد الفواتير للمدير فقط (إرجاعه إلى 1000 عند المسح).
+for (const collection of ['users', 'products', 'categories', 'suppliers', 'sales', 'stockMoves', 'expenses', 'shifts', 'parkedOrders', 'saleRequests', 'returnRequests', 'auditLog']) {
+  const block = rules.split(`match /${collection}/`)[1].split('match /')[0];
+  assert.match(block, /allow delete: if isAdmin\(storeId\);/);
+}
+{
+  const block = rules.split('match /invoiceCounters/')[1].split('match /')[0];
+  assert.match(block, /allow update: if isAdmin\(storeId\);/);
+}
 // رفض افتراضي لكل شيء آخر، بما فيه مستوى الجذر.
 assert.match(rules, /match \/\{document=\*\*\}/);
 assert.match(rules, /allow read, write: if false;/);

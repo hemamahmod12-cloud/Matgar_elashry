@@ -191,29 +191,66 @@
     }
   }
 
-  // حذف مستخدم نهائيًا من السيرفر (حساب Auth + سجل الموظف). السيرفر بيرفض لو
-  // اللي بيحذف مش مدير، أو الهدف هو نفسه، أو الهدف آخر مدير في المتجر.
+  // حذف مستخدم نهائيًا من المتجر (سجل الموظف فقط).
+  // الخطة المجانية (Spark) بدون دوال سحابية: لا يمكن حذف حساب Auth من
+  // المتصفح — السجل يتحذف هنا، وحساب الدخول يبقى موجودًا ويُحذف يدويًا
+  // من Firebase console لو لزم. بدون السجل، المستخدم لا يستطيع الدخول
+  // للتطبيق أصلًا (فحص الموظف يرفضه). القواعد تسمح بالحذف للمدير فقط.
   async function adminDeleteUserAccount(targetUid) {
     try {
-      const result = await Promise.race([
-        functionsApi().httpsCallable('adminDeleteUserAccount')({ storeId: STORE_ID, targetUid }),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), TIMEOUT_MS))
-      ]);
-      return result.data;
+      await collection('users').doc(String(targetUid)).delete();
+      return { status: 'deleted', targetUid, authDeleted: false };
     } catch (err) {
       console.error('خطأ حذف المستخدم:', err);
       throw err;
     }
   }
 
-  // مسح بيانات التجربة نهائيًا من السحابة (مدير فقط، بتأكيد صريح من السيرفر).
+  // مسح بيانات التجربة نهائيًا من المتصفح (مدير فقط).
+  // الخطة المجانية (Spark) بدون دوال سحابية: الحذف يتم مباشرة من المتصفح
+  // على دفعات (400 عملية للدفعة الواحدة)، ثم يُصفَّر عدّاد الفواتير إلى
+  // 1000 ويُسجَّل المسح في سجل التدقيق. المستخدمون والإعدادات (اسم المتجر
+  // واللوجو) لا تُمس. القواعد تسمح بالحذف للمدير فقط.
+  // ملاحظة: النموذج القديم storeData لا يمسحه التطبيق (القواعد تمنعه) —
+  // يُحذف يدويًا من Firebase console.
   async function wipeTestData() {
+    const wipeCollections = ['products', 'sales', 'stockMoves', 'categories', 'suppliers', 'expenses', 'shifts', 'parkedOrders', 'saleRequests', 'returnRequests', 'auditLog', 'backups'];
+    const counts = {};
     try {
-      const result = await Promise.race([
-        functionsApi().httpsCallable('wipeTestData')({ storeId: STORE_ID, confirm: 'WIPE-ALL-TEST-DATA' }),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), TIMEOUT_MS))
-      ]);
-      return result.data;
+      for (const name of wipeCollections) {
+        const snapshot = await collection(name).get();
+        counts[name] = snapshot.size;
+        let batch = db().batch();
+        let ops = 0;
+        for (const docSnap of snapshot.docs) {
+          batch.delete(docSnap.ref);
+          ops += 1;
+          if (ops >= 400) {
+            await batch.commit();
+            batch = db().batch();
+            ops = 0;
+          }
+        }
+        if (ops > 0) {
+          await batch.commit();
+        }
+      }
+      await collection('invoiceCounters').doc('main').set({ nextInvoiceNo: 1000 }, { merge: true });
+      await collection('settings').doc('main').set({ invoiceCounter: 1000 }, { merge: true });
+      try {
+        const auth = global.firebase && global.firebase.auth ? global.firebase.auth() : null;
+        const uid = auth && auth.currentUser ? auth.currentUser.uid : '';
+        await collection('auditLog').doc(createId()).set({
+          byUserId: uid,
+          action: 'wipe-test-data',
+          targetType: 'store',
+          createdAt: global.firebase.firestore.FieldValue.serverTimestamp()
+        });
+      } catch (auditErr) {
+        console.warn('تعذر تسجيل المسح في سجل التدقيق:', auditErr);
+      }
+      const total = Object.values(counts).reduce((sum, n) => sum + Number(n || 0), 0);
+      return { status: 'completed', storeId: STORE_ID, counts, total };
     } catch (err) {
       console.error('خطأ مسح بيانات التجربة:', err);
       throw err;
