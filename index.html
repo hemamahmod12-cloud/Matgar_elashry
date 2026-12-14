@@ -4017,8 +4017,6 @@ function openSettings(){
     <hr class="line">
     <div class="muted" style="margin:12px 0 8px;">حذف كل البيانات (المنيو، المبيعات، الحركات) نهائيًا:</div>
     <button class="btn btn-danger btn-block" id="resetAllBtn">مسح كل البيانات</button>
-    <div class="muted" style="margin:12px 0 8px;">مسح بيانات التجربة من السحابة نهائيًا (المنيو والمبيعات والحركات والنسخ) — بداية نظيفة. المستخدمون والإعدادات يبقون. زر مؤقت يُحذف بعد الاستخدام:</div>
-    <button class="btn btn-danger btn-block" id="wipeTestDataBtn">🧹 مسح بيانات التجربة — بداية نظيفة</button>
     ` : ''}
   `);
   document.getElementById('logoutBtn').addEventListener('click', () => { closeModal(); logout(); });
@@ -4123,26 +4121,6 @@ function openSettings(){
       logAudit('مسح كل بيانات المتجر', 'system', {});
       closeModal();
       renderAll();
-    });
-    // زر مؤقت لمرة واحدة: مسح بيانات التجربة مباشرة من المتصفح (مدير فقط).
-    // الخطة المجانية بدون دوال سحابية — الحذف يتم على دفعات من المتصفح.
-    document.getElementById('wipeTestDataBtn')?.addEventListener('click', async () => {
-      if(!confirm('هيمسح كل بيانات التجربة من السحابة نهائيًا (المنيو والمبيعات والحركات والنسخ). المستخدمون والإعدادات هيفضلوا. متأكد؟')) return;
-      if(prompt('اكتب كلمة "مسح" بالظبط عشان تكمل:') !== 'مسح'){ toast('اتلغت العملية'); return; }
-      const btn = document.getElementById('wipeTestDataBtn');
-      if(btn){ btn.disabled = true; btn.textContent = 'جاري المسح...'; }
-      try{
-        const result = await MatgarCollections.wipeTestData();
-        const total = Object.values(result.counts || {}).reduce((s, n) => s + Number(n || 0), 0);
-        toast(`تم مسح بيانات التجربة — ${total} عنصر من السحابة`);
-        logAudit('مسح بيانات التجربة', 'system', { counts: result.counts || {} });
-        await loadAll();
-        closeModal();
-        renderAll();
-      }catch(e){
-        toast('تعذر مسح بيانات التجربة — ' + (e && e.message ? e.message : ''));
-        if(btn){ btn.disabled = false; btn.textContent = '🧹 مسح بيانات التجربة — بداية نظيفة'; }
-      }
     });
   }
 }
