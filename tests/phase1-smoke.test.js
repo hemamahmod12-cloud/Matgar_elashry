@@ -33,7 +33,8 @@ assert.doesNotThrow(() => MatgarSales.validatePayment({ total: 22.8, paymentMeth
 assert.doesNotThrow(() => MatgarSales.validatePayment({ total: 22.8, paymentMethod: 'محفظة', walletBalance: 25 }));
 assert.throws(() => MatgarSales.validatePayment({ total: 22.8, paymentMethod: 'محفظة', walletBalance: 20 }), /insufficient-wallet-balance/);
 
-const appHtml = fs.readFileSync('index.html', 'utf8');
+const appHtml = ['index.html', 'src/app.js', 'src/cashier.js']
+  .map((file) => fs.readFileSync(file, 'utf8')).join('\n'); // التطبيق صار وحدات ES: الكود في app.js والكاشير
 assert.match(appHtml, /async function syncDirtyLocalData\(\)\{[\s\S]*?if\(!navigator\.onLine \|\| !db \|\| !currentUser\) return;/);
 assert.doesNotMatch(appHtml, /syncDirtyLocalData\(\)\{[\s\S]*?storageMode !== 'firebase'/);
 

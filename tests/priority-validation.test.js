@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-const html = fs.readFileSync('index.html', 'utf8');
+const html = ['index.html', 'src/app.js', 'src/cashier.js']
+  .map((file) => fs.readFileSync(file, 'utf8')).join('\n'); // التطبيق صار وحدات ES: الكود في app.js والكاشير
 const calculatorSource = fs.readFileSync('src/sale-calculator.js', 'utf8');
 assert.match(html, /function buildBackupPayload\(\)/);
 assert.match(html, /schemaVersion: 2/);

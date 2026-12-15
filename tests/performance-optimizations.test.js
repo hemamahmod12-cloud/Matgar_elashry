@@ -2,7 +2,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-const html = fs.readFileSync('index.html', 'utf8');
+const html = ['index.html', 'src/app.js', 'src/cashier.js', 'style.css']
+  .map((file) => fs.readFileSync(file, 'utf8')).join('\n'); // التطبيق صار وحدات ES والتنسيق في style.css
 const queue = fs.readFileSync('src/offline-queue.js', 'utf8');
 const sw = fs.readFileSync('sw.js', 'utf8');
 const categoryPatch = fs.readFileSync('category-filter-patch.js', 'utf8');

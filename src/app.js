@@ -1,0 +1,2711 @@
+// ES module: was the inline <script> in index.html (IIFE removed;
+// module scope replaces it). No logic changes, only import/export.
+import { cart, toast, openModal, closeModal, renderPosChips, renderPosList, renderCart, renderParkedSection, printSale, openBarcodeScanner, barcodeSuccessFeedback, openOfflineSalesViewer, retryOfflineQueue, posFilterCat, posSearchTerm, posRenderLimit, setCart } from './cashier.js';
+
+
+/* ---------------- storage layer ---------------- */
+// توافق كامل مع قاعدة البيانات القديمة — لا تغيّر أسماء هذه المفاتيح أو مساراتها.
+// كل البيانات تظل داخل storeData/{key} كما هي في Firebase الحالي.
+const KEYS = { products:'products', sales:'sales', moves:'moves', categories:'categories', settings:'settings', users:'users', suppliers:'suppliers', parked:'parked', expenses:'expenses', shifts:'shifts' };
+let state = { products: [], sales: [], moves: [], categories: [], settings: { storeName: 'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', contactAddress:'', welcomeLanguage:'ar' }, users: [], suppliers: [], parked: [], expenses: [], shifts: [] };
+window.MatgarAppState = state;
+// يتحول إلى true فقط بعد اكتمال الترحيل واختبار Cloud Functions والـ Collections الجديدة.
+const COLLECTIONS_BACKEND_ENABLED = true;
+let storageOK = true;
+let storageMode = 'none'; // 'firebase' | 'claude' | 'browser' | 'none'
+let firebaseReadFailed = false;
+let currentUser = null;
+let realtimeUnsubs = [];      // معالجات إيقاف الاستماع اللحظي لكل مستند
+let saleInProgress = false;   // يمنع الضغط المزدوج على زر تأكيد البيع
+let activeOfflineOperationId = null;
+let offlineSyncInProgress = false;
+const OFFLINE_SESSION_KEY = 'matgar-offline-session-v2';
+const OFFLINE_DIRTY_KEY = 'matgar-offline-dirty-v1';
+let authAliases = {};
+const storageReadCache = new Map();
+const pendingSaves = new Map();
+let renderFrame = null;
+let productIndex = { source: null, all: [], active: [], byId: new Map(), names: [] };
+function perfStart(name){ window.MatgarPerf?.start(name); }
+function perfEnd(name){ window.MatgarPerf?.end(name); }
+function rebuildProductIndex(){
+  const products = Array.isArray(state.products) ? state.products : [];
+  if(productIndex.source === products) return;
+  const active = [], byId = new Map();
+  products.forEach(product => {
+    if(!product || !product.id) return;
+    byId.set(String(product.id), product);
+    if(!product.deleted && product.active !== false) active.push(product);
+  });
+  productIndex = { source: products, all: products, active, byId,
+    names: products.map(product => ({ product, name: String(product.name || '').toLowerCase(), barcode: String(product.barcode || '') })) };
+}
+function invalidateProductIndex(){ productIndex.source = null; rebuildProductIndex(); }
+function searchProducts(term, limit, includeDeleted = false){
+  rebuildProductIndex();
+  const normalized = String(term || '').trim().toLowerCase();
+  if(!normalized) return limit ? productIndex.active.slice(0, limit) : productIndex.active.slice();
+  const result = [];
+  for(const entry of productIndex.names){
+    if((includeDeleted || !entry.product.deleted) && (entry.name.includes(normalized) || entry.barcode.includes(normalized))){
+      result.push(entry.product);
+      if(limit && result.length >= limit) break;
+    }
+  }
+  return result;
+}
+function scheduleRender(){
+  if(renderFrame !== null) return;
+  const run = () => { renderFrame = null; if(currentUser) { applyRolePermissions(); renderAll(); } };
+  renderFrame = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(run) : setTimeout(run, 16);
+}
+
+/* ---------------- قفل تلقائي بعد عدم نشاط ----------------
+   لو حد سايب الشاشة مفتوحة (كاشير نسي يقفل مثلًا)، النظام بيسجّل خروج
+   تلقائي بعد 15 دقيقة من غير أي تفاعل، حماية لبيانات المتجر. */
+let idleTimer = null;
+const IDLE_LIMIT_MS = 15 * 60 * 1000;
+function resetIdleTimer(){
+  if(idleTimer) clearTimeout(idleTimer);
+  if(!currentUser) return;
+  idleTimer = setTimeout(() => { if(currentUser) logout('idle'); }, IDLE_LIMIT_MS);
+}
+function stopIdleTimer(){
+  if(idleTimer){ clearTimeout(idleTimer); idleTimer = null; }
+}
+['click','keydown','touchstart','mousemove'].forEach(evt => {
+  document.addEventListener(evt, () => { if(currentUser) resetIdleTimer(); }, { passive: true });
+});
+let returnInProgress = false; // يمنع الضغط المزدوج على زر استرجاع الفاتورة
+let lastBackupCheckDone = false;
+
+/* ---- Firebase (shared, cross-device) ---- */
+const firebaseConfig = {
+  apiKey: "AIzaSyBqZRGwH4QcIbYlgzqLmmoz26Zmdog_6oA",
+  authDomain: "story-market-35565.firebaseapp.com",
+  projectId: "story-market-35565",
+  storageBucket: "story-market-35565.firebasestorage.app",
+  messagingSenderId: "670650453380",
+  appId: "1:670650453380:web:0cd3af1a3b952ec57521d1",
+  measurementId: "G-S2THL7E471"
+};
+let db = null;
+let auth = null;
+let secondaryAuth = null;
+let firestoreRepository = null;
+try{
+  if(typeof firebase !== 'undefined'){
+    firebase.initializeApp(firebaseConfig);
+    db = firebase.firestore();
+    // تفعيل التخزين المحلي المدمج في Firestore (IndexedDB داخلي): بيخلي القراءة
+    // شغالة حتى من غير إنترنت من آخر نسخة وصلت، وأي كتابة وإنت أوفلاين بتتصف
+    // في طابور وتتبعت تلقائيًا لحظة رجوع الاتصال، من غير أي كود إضافي منّا.
+    db.enablePersistence({ synchronizeTabs: true }).catch(err => {
+      // failed-precondition = فاتح أكتر من تاب لنفس الموقع؛ unimplemented = متصفح قديم مش بيدعمها
+      console.warn('Offline persistence غير مفعّلة:', err.code);
+    });
+    auth = firebase.auth();
+    auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(err => {
+      console.warn('تعذر تثبيت جلسة Firebase محليًا:', err.code || err.message);
+    });
+    // تطبيق ثانوي منفصل: بيستخدم بس لحظة إنشاء مستخدم جديد من شاشة الإعدادات
+    // عشان إنشاء حساب Firebase Auth لموظف جديد ميعملش تسجيل خروج تلقائي للمدير الحالي
+    const secondaryApp = firebase.initializeApp(firebaseConfig, 'Secondary');
+    secondaryAuth = secondaryApp.auth();
+  }
+}catch(e){ db = null; }
+if(db) firestoreRepository = MatgarStore.createStoreRepository(db);
+
+// بيحول اسم المستخدم لصيغة إيميل صالحة لـ Firebase Auth (مش محتاج يكون إيميل حقيقي)
+function usernameToEmail(username){
+  const clean = String(username).toLowerCase().trim().replace(/[^a-z0-9._-]/g, '');
+  return `${clean || 'user'}@matgar-elashry.app`;
+}
+function authEmailCacheKey(username){
+  return `matgar-auth-email:${normalizeUsername(username)}`;
+}
+function cachedAuthEmail(username){
+  try{ return localStorage.getItem(authEmailCacheKey(username)) || ''; }catch(_e){ return ''; }
+}
+async function loadAuthAliases(){
+  const cacheKey = 'matgar-auth-aliases-v1';
+  if(window.__MATGAR_AUTH_ALIASES__ && typeof window.__MATGAR_AUTH_ALIASES__ === 'object'){
+    authAliases = window.__MATGAR_AUTH_ALIASES__;
+    try{ localStorage.setItem(cacheKey, JSON.stringify(authAliases)); }catch(_e){}
+    return;
+  }
+  try{
+    const response = await fetch(`./auth-aliases.json?v=${encodeURIComponent(location.pathname)}`, { cache:'no-store' });
+    if(response.ok){
+      const parsed = await response.json();
+      if(parsed && typeof parsed === 'object'){
+        authAliases = parsed;
+        localStorage.setItem(cacheKey, JSON.stringify(parsed));
+        return;
+      }
+    }
+  }catch(_e){}
+  try{
+    const parsed = JSON.parse(localStorage.getItem(cacheKey) || '{}');
+    if(parsed && typeof parsed === 'object') authAliases = parsed;
+  }catch(_e){ authAliases = {}; }
+}
+function rememberAuthEmail(username, email){
+  if(!username || !email) return;
+  try{ localStorage.setItem(authEmailCacheKey(username), String(email).trim().toLowerCase()); }catch(_e){}
+}
+function cacheOfflineSession(username, password, user){
+  try{
+    localStorage.setItem(OFFLINE_SESSION_KEY, JSON.stringify({
+      username: normalizeUsername(username),
+      passwordHash: simpleHash(password),
+      user: { id:user.id, name:user.name, username:user.username, role:user.role, authEmail:user.authEmail || '' },
+      savedAt: Date.now()
+    }));
+  }catch(_e){}
+}
+function readOfflineSession(username, password){
+  try{
+    const raw = localStorage.getItem(OFFLINE_SESSION_KEY);
+    const session = raw ? JSON.parse(raw) : null;
+    if(!session || session.username !== normalizeUsername(username)) return null;
+    if(session.passwordHash !== simpleHash(password)) return null;
+    if(!session.user || !session.user.id) return null;
+    return session.user;
+  }catch(_e){ return null; }
+}
+function markOfflineDirty(key){
+  try{
+    const keys = JSON.parse(localStorage.getItem(OFFLINE_DIRTY_KEY) || '[]');
+    if(!keys.includes(key)){ keys.push(key); localStorage.setItem(OFFLINE_DIRTY_KEY, JSON.stringify(keys)); }
+  }catch(_e){}
+}
+function readOfflineDirty(){
+  try{
+    const keys = JSON.parse(localStorage.getItem(OFFLINE_DIRTY_KEY) || '[]');
+    return Array.isArray(keys) ? keys : [];
+  }catch(_e){ return []; }
+}
+function clearOfflineDirty(key){
+  try{ localStorage.setItem(OFFLINE_DIRTY_KEY, JSON.stringify(readOfflineDirty().filter(item => item !== key))); }catch(_e){}
+}
+function loginEmailCandidates(username, knownUser){
+  const suppliedEmail = String(username || '').includes('@') ? String(username).trim().toLowerCase() : '';
+  const generatedAlias = authAliases[normalizeUsername(username)] || '';
+  const legacyAliases = normalizeUsername(username) === 'manager1'
+    ? ['manager@matgar-elashry.app', 'admin@matgar-elashry.app', 'admin1@matgar-elashry.app']
+    : [];
+  return [...new Set([
+    suppliedEmail,
+    generatedAlias,
+    knownUser && knownUser.authEmail,
+    cachedAuthEmail(username),
+    usernameToEmail(username),
+    ...legacyAliases
+  ].filter(Boolean).map(email => String(email).trim().toLowerCase()))];
+}
+// اسم المستخدم هو معرّف الدخول في الواجهة، لذلك توحّد المقارنة بين
+// شاشة الإضافة وشاشة الدخول وبيانات Firestore القديمة.
+function normalizeUsername(username){
+  return String(username || '').trim().toLowerCase();
+}
+function findStoreUser(username){
+  const normalized = normalizeUsername(username);
+  return state.users.find(u => normalizeUsername(u.username) === normalized);
+}
+
+async function fsGet(key){
+  return firestoreRepository.get(key);
+}
+async function fsSet(key, value){
+  return firestoreRepository.set(key, value);
+}
+
+/* ---- IndexedDB fallback — used automatically when Firebase/Claude storage aren't reachable ---- */
+function idbOpen(){
+  return new Promise((resolve, reject) => {
+    if(!('indexedDB' in window)){ reject(new Error('no indexedDB')); return; }
+    const req = indexedDB.open('storeSystemDB_v1', 1);
+    req.onupgradeneeded = () => { req.result.createObjectStore('kv'); };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+function idbGet(key){
+  return idbOpen().then(db => new Promise((resolve, reject) => {
+    const tx = db.transaction('kv', 'readonly');
+    const req = tx.objectStore('kv').get(key);
+    req.onsuccess = () => resolve(req.result === undefined ? null : req.result);
+    req.onerror = () => reject(req.error);
+  }));
+}
+function idbSet(key, value){
+  return idbOpen().then(db => new Promise((resolve, reject) => {
+    const tx = db.transaction('kv', 'readwrite');
+    tx.objectStore('kv').put(value, key);
+    tx.oncomplete = () => resolve(true);
+    tx.onerror = () => reject(tx.error);
+  }));
+}
+
+const hasClaudeStorage = typeof window.storage !== 'undefined' && window.storage && typeof window.storage.get === 'function';
+async function loadLocalUsersForLogin(){
+  try{
+    const raw = hasClaudeStorage
+      ? (await window.storage.get(KEYS.users).catch(() => null))?.value
+      : await idbGet(KEYS.users);
+    if(raw){
+      const parsed = JSON.parse(raw);
+      if(Array.isArray(parsed)) state.users = parsed;
+    }
+  }catch(_e){ /* لا نمنع شاشة الدخول إذا لم توجد نسخة محلية */ }
+}
+async function storageGet(key){
+  const cached = storageReadCache.get(key);
+  if(cached && Date.now() - cached.at < 30000){
+    window.MatgarPerf?.increment('storage.cacheHit');
+    return cached.value;
+  }
+  window.MatgarPerf?.increment('storage.cacheMiss');
+  if(db){
+    try{
+      const value = await fsGet(key);
+      if(value != null){ storageReadCache.set(key, { value, at: Date.now() }); idbSet(key, value).catch(() => {}); }
+      return value;
+    }
+    catch(e){
+      // بعض المستندات الاختيارية (الإعدادات/المصروفات) قد تكون محمية
+      // بقواعد أقدم؛ لا نسمح بفشلها أن يعطّل مزامنة المنيو والمبيعات.
+      if(!['settings', 'expenses'].includes(key)){
+        firebaseReadFailed = true;
+        storageMode = 'firebase-fallback';
+      }
+      console.warn('تعذر قراءة مستند Firebase:', key, e);
+    }
+  }
+  if(hasClaudeStorage){
+    const r = await window.storage.get(key).catch(() => null);
+    const value = r ? r.value : null;
+    if(value != null) storageReadCache.set(key, { value, at: Date.now() });
+    return value;
+  }
+  const value = await idbGet(key);
+  if(value != null) storageReadCache.set(key, { value, at: Date.now() });
+  return value;
+}
+async function storageSet(key, value){
+  // أثناء انقطاع الإنترنت نكتب فورًا إلى IndexedDB بدل تعطيل العمل؛
+  // Firestore سيحتفظ بما لديه من cache، وتبقى البيانات الجديدة على الجهاز.
+  if(!navigator.onLine){
+    storageMode = 'browser-offline';
+    markOfflineDirty(key);
+    const result = await idbSet(key, value);
+    storageReadCache.set(key, { value, at: Date.now() });
+    return result;
+  }
+  if(db){
+    try{
+      const result = await fsSet(key, value);
+      storageReadCache.set(key, { value, at: Date.now() });
+      return result;
+    }
+    catch(e){
+      firebaseReadFailed = true;
+      storageMode = 'firebase-fallback';
+      console.error('تعذر حفظ البيانات في Firebase:', key, e);
+      if(currentUser) return false;
+    }
+  }
+  if(hasClaudeStorage){
+    const result = await window.storage.set(key, value).then(() => true);
+    storageReadCache.set(key, { value, at: Date.now() });
+    return result;
+  }
+  const result = await idbSet(key, value);
+  storageReadCache.set(key, { value, at: Date.now() });
+  return result;
+}
+
+async function syncDirtyLocalData(){
+  // بعد العمل دون إنترنت تظل storageMode = browser-offline حتى تعود الشبكة؛
+  // لا تجعل هذه الحالة المزامنة تخرج مبكرًا، ما دام Firestore والمستخدم متاحين.
+  if(!navigator.onLine || !db || !currentUser) return;
+  for(const key of readOfflineDirty()){
+    try{
+      const value = await idbGet(key);
+      if(value != null){ await fsSet(key, value); clearOfflineDirty(key); }
+    }catch(error){ console.warn('تعذر رفع التعديل المحلي:', key, error); }
+  }
+  await loadAll();
+  startRealtimeSync();
+}
+
+function requireCloudForSensitiveWrite(){
+  if(!navigator.onLine) return true;
+  // وجود Firestore هو معيار السماح بمحاولة البيع؛ وضع firebase-fallback
+  // قد ينتج عن مستند اختياري أو قراءة قديمة، ولا يعني أن معاملة البيع
+  // نفسها غير متاحة. نترك Firestore يعيد الخطأ الحقيقي إن كانت الصلاحية
+  // أو الشبكة غير متاحة بدل رفض الفاتورة مسبقًا برسالة مضللة.
+  if(db) return true;
+  if(!hasClaudeStorage && !window.indexedDB){
+    toast('الاتصال السحابي غير متاح. لم يتم حفظ العملية حتى لا تختلف البيانات بين الأجهزة.');
+    return false;
+  }
+  return true;
+}
+
+function createClientOperationId(){
+  return (window.crypto && typeof window.crypto.randomUUID === 'function')
+    ? window.crypto.randomUUID()
+    : `offline-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function dispatchOfflineQueueChanged(){
+  window.dispatchEvent(new CustomEvent('offline-queue-changed'));
+}
+
+async function loadAll(){
+  perfStart('loadAll');
+  try{
+    // المسار الجديد يقرأ كل كيان من مستند مستقل؛ لا نخلط بينه وبين
+    // مستندات storeData القديمة إلا إذا بقي العلم مغلقًا.
+    if(COLLECTIONS_BACKEND_ENABLED){
+      const next = await MatgarCollections.readState(currentUser);
+      state.products = next.products || [];
+      state.sales = next.sales || [];
+      state.moves = next.moves || [];
+      state.categories = next.categories?.length ? next.categories : ['وجبات','مشروبات ساخنة','مشروبات باردة','حلويات','إضافات'];
+      state.settings = Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', contactAddress:'', welcomeLanguage:'ar' }, next.settings || {});
+      state.users = next.users || [];
+      state.suppliers = next.suppliers || [];
+      state.parked = next.parked || [];
+      state.expenses = next.expenses || [];
+      storageOK = true;
+      storageMode = 'firebase';
+      invalidateProductIndex();
+      return;
+    }
+    // كل استدعاء يبدأ بفحص جديد؛ لا نُبقي تحذيرًا قديمًا إذا عادت القراءة
+    // من Firebase للعمل في محاولة لاحقة.
+    firebaseReadFailed = false;
+    const results = await Promise.all(Object.values(KEYS).map(k => storageGet(k).catch(() => null)));
+    const [p, s, m, c, st, u, sup, pk, ex, sh] = results;
+    state.products   = p  ? JSON.parse(p)  : seedProducts();
+    state.sales       = s  ? JSON.parse(s)  : [];
+    state.moves       = m  ? JSON.parse(m)  : [];
+    state.categories = c  ? JSON.parse(c)  : ['وجبات','مشروبات ساخنة','مشروبات باردة','حلويات','إضافات'];
+    state.settings   = st ? Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', contactAddress:'', welcomeLanguage:'ar' }, JSON.parse(st)) : { storeName: 'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', contactAddress:'', welcomeLanguage:'ar' };
+    state.users       = u  ? JSON.parse(u)  : [];
+    state.suppliers   = sup ? JSON.parse(sup) : [];
+    state.parked       = pk ? JSON.parse(pk) : [];
+    state.expenses     = ex ? JSON.parse(ex) : [];
+    state.shifts       = sh ? JSON.parse(sh) : [];
+    storageOK = true;
+    // القراءة السحابية الأساسية تعمل حتى لو تعذر مستند اختياري.
+    storageMode = !navigator.onLine ? 'browser-offline' : (firebaseReadFailed ? 'firebase-fallback' : (db ? 'firebase' : (hasClaudeStorage ? 'claude' : 'browser')));
+    invalidateProductIndex();
+    if(!p) await save('products');
+    if(!c) await save('categories');
+    // لا نحاول إنشاء مستند إعدادات محمي بقواعد قديمة؛ الإعداد الافتراضي
+    // المحلي يكفي مؤقتًا ولا يجب أن يوقف مزامنة البيانات التشغيلية.
+  }catch(e){
+    storageOK = false;
+    storageMode = 'none';
+    state.products = seedProducts();
+    state.categories = ['وجبات','مشروبات ساخنة','مشروبات باردة','حلويات','إضافات'];
+    invalidateProductIndex();
+  } finally {
+    perfEnd('loadAll');
+  }
+}
+
+function simpleHash(str){
+  let h = 0;
+  for(let i=0;i<str.length;i++){ h = (h*31 + str.charCodeAt(i)) >>> 0; }
+  return h.toString(36);
+}
+
+function save(which){
+  if(!storageOK) return Promise.resolve(false);
+  if(which === 'products') invalidateProductIndex();
+  const existing = pendingSaves.get(which);
+  if(existing) return existing.promise;
+  let resolvePromise;
+  const promise = new Promise(resolve => { resolvePromise = resolve; });
+  const timer = setTimeout(async () => {
+    pendingSaves.delete(which);
+    perfStart(`save.${which}`);
+    try{
+      const value = JSON.stringify(state[which]);
+      const result = COLLECTIONS_BACKEND_ENABLED
+        ? await MatgarCollections.writeState(which, state[which])
+        : await storageSet(KEYS[which], value);
+      resolvePromise(result !== false);
+    }catch(e){
+      console.error('تعذر حفظ البيانات:', which, e);
+      resolvePromise(false);
+    }finally{ perfEnd(`save.${which}`); }
+  }, 40);
+  pendingSaves.set(which, { timer, promise });
+  return promise;
+}
+
+/* ---------------- مزامنة لحظية (real-time sync) ----------------
+   بعد تسجيل الدخول، كل مستند بيانات بيتراقب لحظيًا. لو جهاز تاني (كاشير
+   تاني أو المدير من موبايل مختلف) غيّر أي حاجة، الشاشة عندك بتتحدث فورًا
+   من غير ما تحتاج تعمل تسجيل خروج/دخول. لو فيه مودال مفتوح وقت وصول
+   تحديث (زي إنك بتضيف منتج)، بنأجل إعادة الرسم لحد ما تقفله عشان
+   مايضيعش اللي بتكتبه. */
+function stopRealtimeSync(){
+  realtimeUnsubs.forEach(u => { try{ u(); }catch(e){} });
+  realtimeUnsubs = [];
+}
+function startRealtimeSync(){
+  if(!db) return;
+  stopRealtimeSync();
+  if(COLLECTIONS_BACKEND_ENABLED){
+    const rerender = () => {
+      if(!currentUser) return;
+      const modalOpen = document.getElementById('modalBack').classList.contains('open');
+      if(!modalOpen) scheduleRender();
+    };
+    realtimeUnsubs.push(MatgarCollections.subscribeProducts(items => { state.products = items; invalidateProductIndex(); rerender(); }, () => {}));
+    if(currentUser && currentUser.role === 'cashier'){
+      realtimeUnsubs.push(MatgarCollections.subscribeOwnSales(currentUser.id, items => {
+        state.sales = items.sort((a,b) => Number(b.date || b.createdAt?.toMillis?.() || 0) - Number(a.date || a.createdAt?.toMillis?.() || 0)); rerender();
+      }, () => {}));
+    } else {
+      realtimeUnsubs.push(MatgarCollections.subscribeCollection('sales', items => {
+        state.sales = items.sort((a,b) => Number(b.date || b.createdAt?.toMillis?.() || 0) - Number(a.date || a.createdAt?.toMillis?.() || 0)); rerender();
+      }, () => {}));
+    }
+    realtimeUnsubs.push(MatgarCollections.subscribeCollection('stockMoves', items => {
+      state.moves = items.sort((a,b) => Number(b.date || 0) - Number(a.date || 0)); rerender();
+    }, () => {}));
+    return;
+  }
+  Object.entries(KEYS).forEach(([stateKey, docKey]) => {
+    const unsub = firestoreRepository.subscribe(docKey, raw => {
+      if(!currentUser) return;
+      if(raw == null) return;
+      let parsed;
+      try{ parsed = JSON.parse(raw); }catch(e){ return; }
+      state[stateKey] = stateKey === 'settings'
+        ? Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', contactAddress:'', welcomeLanguage:'ar' }, parsed)
+        : parsed;
+      if(stateKey === 'settings') renderStartupNotice();
+      const modalOpen = document.getElementById('modalBack').classList.contains('open');
+      if(!modalOpen){
+        scheduleRender();
+      }
+    }, () => { /* تجاهل أخطاء الصلاحيات قبل تسجيل الدخول */ });
+    realtimeUnsubs.push(unsub);
+  });
+}
+
+/* ---------------- سجل المراجعة (audit log) ----------------
+   بيسجل مين عمل إيه وإمتى (إضافة/تعديل/حذف منتج، تعديل مستخدم أو إعدادات...)
+   عشان لو حصل خطأ أو نزاع تقدر ترجع تشوف مين عمل التعديل ده. */
+async function logAudit(action, targetType, details){
+  if(!db) return;
+  try{
+    // سجل التدقيق تحت stores/{storeId}/auditLog (القواعد تمنع المجموعة القديمة على مستوى الجذر).
+    const coll = (typeof MatgarCollections !== 'undefined' && MatgarCollections.collection)
+      ? MatgarCollections.collection('auditLog')
+      : db.collection('auditLog');
+    await coll.add({
+      action, targetType,
+      details: details || {},
+      byUserId: currentUser ? currentUser.id : null,
+      byUserName: currentUser ? currentUser.name : 'غير معروف',
+      // القواعد تشترط وقت الخادم، وليس وقت الجهاز المحلي.
+      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+  }catch(e){ /* فشل تسجيل المراجعة ما يوقفش العملية الأساسية */ }
+}
+async function loadAuditLog(limit){
+  if(!db) return [];
+  try{
+    const snap = await db.collection('auditLog').orderBy('createdAt','desc').limit(limit||50).get();
+    return snap.docs.map(d => d.data());
+  }catch(e){ return []; }
+}
+
+/* ---------------- نسخة احتياطية تلقائية يومية ----------------
+   بتتاخد مرة كل 24 ساعة كحد أقصى، بتتخزن في Firestore نفسه (مجموعة
+   منفصلة backups)، وبتفضل موجودة حتى لو حد مسح بياناته بالغلط. */
+async function maybeAutoBackup(){
+  if(!db || lastBackupCheckDone) return;
+  lastBackupCheckDone = true;
+  try{
+    // النسخ السحابية تحت stores/{storeId}/backups، وعلامة آخر نسخة حقل في settings/main.
+    const backupsColl = (typeof MatgarCollections !== 'undefined' && MatgarCollections.collection)
+      ? MatgarCollections.collection('backups')
+      : db.collection('backups');
+    const settingsRef = (typeof MatgarCollections !== 'undefined' && MatgarCollections.collection)
+      ? MatgarCollections.collection('settings').doc('main')
+      : null;
+    const marker = settingsRef
+      ? await settingsRef.get()
+      : await db.collection('storeData').doc('lastAutoBackupAt').get();
+    const lastAt = marker.exists ? (marker.data().lastAutoBackupAt || marker.data().value || 0) : 0;
+    if(Date.now() - (lastAt||0) < 24*60*60*1000) return; // اتاخدت نسخة في آخر 24 ساعة
+    const backup = buildBackupPayload();
+    await backupsColl.add(backup);
+    if(settingsRef) await settingsRef.set({ lastAutoBackupAt: Date.now() }, { merge: true });
+    else await db.collection('storeData').doc('lastAutoBackupAt').set({ value: Date.now() });
+    await pruneOldBackups(30); // نحتفظ بآخر 30 نسخة بس، ومسح الأقدم عشان مساحة التخزين متتراكمش بلا حد
+  }catch(e){ /* لو فشلت، هتتحاول تاني في الجلسة الجاية */ }
+}
+async function pruneOldBackups(keep){
+  try{
+    const backupsColl = (typeof MatgarCollections !== 'undefined' && MatgarCollections.collection)
+      ? MatgarCollections.collection('backups')
+      : db.collection('backups');
+    const snap = await backupsColl.orderBy('exportedAt','desc').get();
+    const extra = snap.docs.slice(keep);
+    await Promise.all(extra.map(d => d.ref.delete()));
+  }catch(e){ /* تجاهل أي خطأ هنا، مش عملية حرجة */ }
+}
+async function loadAutoBackups(limit){
+  if(!db) return [];
+  try{
+    const backupsColl = (typeof MatgarCollections !== 'undefined' && MatgarCollections.collection)
+      ? MatgarCollections.collection('backups')
+      : db.collection('backups');
+    const snap = await backupsColl.orderBy('exportedAt','desc').limit(limit||10).get();
+    return snap.docs.map(d => ({ id:d.id, ...d.data() }));
+  }catch(e){ return []; }
+}
+
+function seedProducts(){
+  return [
+    { id: uid(), name:'كابتشينو', barcode:'1001', category:'مشروبات ساخنة', buyPrice:15, sellPrice:45, qty:40, minQty:10, unit:'كوب', type:'drink', kitchenStation:'bar', preparationTime:5, sizes:[{name:'وسط',price:45},{name:'كبير',price:60}], modifiers:[{name:'نكهة فانيليا',price:10}] },
+    { id: uid(), name:'برجر كلاسيك', barcode:'1002', category:'وجبات', buyPrice:55, sellPrice:120, qty:25, minQty:8, unit:'وجبة', type:'food', kitchenStation:'grill', preparationTime:15, modifiers:[{name:'جبنة إضافية',price:15},{name:'بطاطس',price:25}] },
+    { id: uid(), name:'تشيز كيك', barcode:'1003', category:'حلويات', buyPrice:30, sellPrice:75, qty:15, minQty:5, unit:'قطعة', type:'dessert', kitchenStation:'dessert', preparationTime:3 },
+  ];
+}
+
+/* ---------------- helpers ---------------- */
+function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,7); }
+    // واجهات توافق مؤقتة: المنطق المشترك موجود الآن في src/shared-utils.js.
+    function money(n){ return MatgarUtils.formatMoney(n, state.settings.currency || 'ج.م'); }
+    function daysToExpiry(dateStr){ return MatgarUtils.daysToExpiry(dateStr); }
+    function todayStr(){ return MatgarUtils.todayArabic(); }
+    function fmtDateShort(ts){ return MatgarUtils.formatDateShort(ts); }
+    function esc(str){ return MatgarUtils.escapeHtml(str); }
+    function safeLogoSrc(){ return MatgarUtils.safeImageDataUrl(state.settings.logoDataUrl); }
+function findProduct(id){ rebuildProductIndex(); return productIndex.byId.get(String(id)); }
+// المنيو الفعّالة فقط (مش المحذوفة) — دي اللي المفروض تظهر في البيع والتقارير والبحث اليومي
+function activeProducts(){ rebuildProductIndex(); return productIndex.active; }
+function stockPill(p){
+  if(p.qty <= 0) return '<span class="pill pill-bad">نفذ من المخزون</span>';
+  if(p.qty <= p.minQty) return '<span class="pill pill-warn">كمية منخفضة</span>';
+  return '<span class="pill pill-ok">متوفر</span>';
+}
+function debounce(fn, ms){
+  let t;
+  return function(...args){ clearTimeout(t); t = setTimeout(() => fn.apply(this, args), ms); };
+}
+
+/* ---------------- bulk CSV import ---------------- */
+    // واجهات توافق مؤقتة: منطق CSV والأرقام معزول في src/shared-utils.js.
+    function parseCSV(text){ return MatgarUtils.parseCSV(text); }
+    function importNumber(value, fallback=0){ return MatgarUtils.importNumber(value, fallback); }
+function downloadCsvTemplate(){
+  const quoteCsv = value => `"${String(value ?? '').replace(/"/g, '""')}"`;
+  const headers = ['اسم الصنف','الباركود','الفئة','تكلفة الصنف','سعر البيع','الكمية','حد التنبيه','الوحدة','نوع الصنف في المنيو','الوصف','الأحجام','الإضافات','مدة التحضير','محطة التحضير','ظاهر للبيع'];
+  const sampleProduct = ['كابتشينو','1001','مشروبات','20','45','40','10','كوب','drink','قهوة بالحليب','[{"name":"وسط","price":45},{"name":"كبير","price":60}]','[{"name":"نكهة فانيليا","price":10}]','5','bar','نعم'];
+  const csv = [
+    'sep=;',
+    headers.map(quoteCsv).join(';'),
+    sampleProduct.map(quoteCsv).join(';')
+  ].join('\r\n') + '\r\n';
+  downloadCsvFile(csv, 'نموذج-استيراد-منتجات.csv');
+}
+function downloadCsvFile(csv, filename){
+  // Excel على بعض هواتف Android يتجاهل UTF-8 BOM ويفتح العربية كرموز Ø§.
+  // UTF-16LE مع BOM هو الترميز الأكثر توافقًا مع Excel وGoogle Sheets.
+  const source = '\uFEFF' + csv;
+  const bytes = new Uint8Array(source.length * 2);
+  for(let i = 0; i < source.length; i++){
+    const code = source.charCodeAt(i);
+    bytes[i * 2] = code & 0xff;
+    bytes[i * 2 + 1] = code >> 8;
+  }
+  const blob = new Blob([bytes], { type:'text/csv;charset=utf-16le' });
+  const url = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = url; a.download = filename; a.rel = 'noopener';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+let xlsxLoadPromise = null;
+function ensureXlsx(){
+  if(typeof XLSX !== 'undefined') return Promise.resolve(XLSX);
+  if(xlsxLoadPromise) return xlsxLoadPromise;
+  xlsxLoadPromise = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'src/xlsx.full.min.js';
+    script.onload = () => typeof XLSX !== 'undefined' ? resolve(XLSX) : reject(new Error('xlsx-global-missing'));
+    script.onerror = () => reject(new Error('xlsx-load-failed'));
+    document.head.appendChild(script);
+  });
+  return xlsxLoadPromise;
+}
+async function exportProductsCsv(){
+  const products = activeProducts();
+  if(!products.length){ toast('لا توجد منتجات متاحة للحفظ'); return; }
+  try{ await ensureXlsx(); }catch(_e){ toast('تعذر تحميل مكوّن Excel؛ جرّب مرة أخرى'); return; }
+  const headers = ['اسم الصنف','الباركود','الفئة','تكلفة الصنف','سعر البيع','الكمية','حد التنبيه','الوحدة','نوع الصنف في المنيو','الوصف','الأحجام','الإضافات','مدة التحضير','محطة التحضير','ظاهر للبيع'];
+  const rows = products.map(p => [p.name,p.barcode||'',p.category||'عام',p.buyPrice??0,p.sellPrice??0,p.qty??0,p.minQty??0,p.unit||'قطعة',p.type||'food',p.description||'',JSON.stringify(p.sizes||[]),JSON.stringify(p.modifiers||[]),p.preparationTime||0,p.kitchenStation||'main',p.active === false ? 'لا' : 'نعم']);
+  if(typeof XLSX !== 'undefined'){
+    const sheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+    sheet['!cols'] = [{wch:28},{wch:18},{wch:18},{wch:14},{wch:14},{wch:12},{wch:14},{wch:12}];
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, sheet, 'المنيو');
+    XLSX.writeFile(book, `منتجات-متجر-العشري-${new Date().toISOString().slice(0,10)}.xlsx`);
+    toast(`تم تنزيل ${products.length} منتج كملف Excel حقيقي`);
+    return;
+  }
+  toast('مكوّن Excel لم يكتمل تحميله، أعد فتح الصفحة وحاول مرة أخرى');
+}
+async function importProductsCsv(e){
+  const file = e.target.files[0];
+  if(!file) return;
+  if(file.size > 5 * 1024 * 1024){ toast('حجم الملف كبير، استخدم ملفًا أقل من 5 ميجابايت'); e.target.value = ''; return; }
+  const reader = new FileReader();
+  reader.onload = async () => {
+    const bytes = new Uint8Array(reader.result);
+    let text = '';
+    try{
+      if(bytes[0] === 0xff && bytes[1] === 0xfe){
+        text = new TextDecoder('utf-16le').decode(bytes);
+      }else if(bytes[0] === 0xfe && bytes[1] === 0xff){
+        text = new TextDecoder('utf-16be').decode(bytes);
+      }else{
+        text = new TextDecoder('utf-8', { fatal:true }).decode(bytes);
+      }
+    }catch(_e){
+      try{ text = new TextDecoder('windows-1256').decode(bytes); }
+      catch(_e2){ text = new TextDecoder().decode(bytes); }
+    }
+    let rows;
+    const isXlsx = /\.xlsx?$/i.test(file.name || '');
+    if(isXlsx){
+      try{ await ensureXlsx(); }catch(_e){ toast('تعذر تحميل مكوّن Excel؛ استخدم CSV أو جرّب مرة أخرى'); e.target.value = ''; return; }
+      try{
+        const book = XLSX.read(bytes, { type:'array', cellDates:false });
+        const firstSheet = book.Sheets[book.SheetNames[0]];
+        const rawRows = XLSX.utils.sheet_to_json(firstSheet, { header:1, defval:'' });
+        const headers = (rawRows.shift() || []).map(h => MatgarUtils.mapCsvHeader(String(h)));
+        rows = rawRows.map(cells => {
+          const row = {};
+          headers.forEach((key, i) => { if(key) row[key] = cells[i] ?? ''; });
+          return row;
+        }).filter(row => String(row.name || '').trim());
+      }catch(_e){ rows = []; }
+    }else{
+      rows = parseCSV(text);
+    }
+    if(rows.length === 0){ toast('تعذر قراءة الملف. استخدم ملف XLSX أو CSV بنفس أعمدة النموذج'); e.target.value = ''; return; }
+    const parseImportedMenu = value => { try { const parsed = JSON.parse(String(value || '').trim() || '[]'); return Array.isArray(parsed) ? parsed.slice(0,30).filter(x => x && String(x.name||'').trim()).map(x => ({name:String(x.name).trim().slice(0,80), price:Math.max(0, importNumber(x.price))})) : []; } catch(_) { return []; } };
+    const importedProducts = rows.map(r => ({
+      id: uid(), name: String(r.name || '').trim().slice(0, 200), barcode: r.barcode || '', category: r.category || 'عام',
+      buyPrice: Math.max(0, importNumber(r.buyPrice)), sellPrice: Math.max(0, importNumber(r.sellPrice)),
+      qty: Math.max(0, Math.floor(importNumber(r.qty))), minQty: Math.max(0, Math.floor(importNumber(r.minQty, 5))), unit: r.unit || 'قطعة',
+      type: ['food','drink','dessert','addon','other'].includes(String(r.type||'').trim()) ? String(r.type).trim() : 'food',
+      description: String(r.description || '').trim().slice(0,300), sizes: parseImportedMenu(r.sizes), modifiers: parseImportedMenu(r.modifiers),
+      preparationTime: Math.max(0, Math.floor(importNumber(r.preparationTime))), kitchenStation: r.kitchenStation || 'main', active: !['لا','no','false','0'].includes(String(r.active||'').trim().toLowerCase())
+    }));
+    const validProducts = importedProducts.filter(p => p.name && p.name.trim());
+    if(!validProducts.length){ toast('لم نجد أسماء منتجات صالحة في الملف'); e.target.value = ''; return; }
+    function mergeImportedProducts(existing, incoming){
+      const merged = existing.map(p => ({...p}));
+      const byBarcode = new Map(), byName = new Map();
+      const norm = value => String(value || '').trim().toLowerCase();
+      merged.forEach((p, index) => {
+        if(norm(p.barcode)) byBarcode.set(norm(p.barcode), index);
+        if(norm(p.name)) byName.set(norm(p.name), index);
+      });
+      let added = 0, updated = 0;
+      incoming.forEach(item => {
+        const barcode = norm(item.barcode);
+        const name = norm(item.name);
+        const index = (barcode && byBarcode.has(barcode)) ? byBarcode.get(barcode) : byName.get(name);
+        if(index === undefined){
+          merged.push({...item});
+          const newIndex = merged.length - 1;
+          if(barcode) byBarcode.set(barcode, newIndex);
+          if(name) byName.set(name, newIndex);
+          added += 1;
+        }else{
+          merged[index] = {...merged[index], ...item, id: merged[index].id, deleted:false};
+          updated += 1;
+        }
+      });
+      return { merged, added, updated };
+    }
+    const preview = mergeImportedProducts(state.products, validProducts);
+    if(!confirm(`مراجعة الملف:\n• ${preview.added} منتج جديد\n• ${preview.updated} منتج سيتم تحديثه\n\nسيتم تنفيذ العملية دفعة واحدة. متابعة؟`)) return;
+    let summary = preview;
+    const importMove = { id: uid(), date: Date.now(), productId:null, productName:'استيراد جماعي', type:'in', qty: validProducts.length, reason: `إضافة ${preview.added} وتحديث ${preview.updated} منتج` };
+    try{
+      if(db && storageMode === 'firebase'){
+        // النموذج الجديد: نكتب المنتجات والفئات المستوردة فقط (بلا معاملة
+        // على storeData المحذوف، وبلا إعادة كتابة المنيو كاملًا) — فمنتج
+        // ضافه حد تاني في نفس اللحظة من جهاز مختلف لا يُمسح.
+        summary = mergeImportedProducts(state.products, validProducts);
+        const norm = v => String(v || '').trim().toLowerCase();
+        const resolved = validProducts.map(item => {
+          const existing = state.products.find(x => (norm(item.barcode) && norm(x.barcode) === norm(item.barcode)) || norm(x.name) === norm(item.name));
+          return { ...item, id: existing ? existing.id : item.id, deleted: false };
+        });
+        const catSet = new Set(state.categories);
+        validProducts.forEach(p => catSet.add(p.category));
+        const newCategories = [...catSet].filter(c => !state.categories.includes(c));
+        await MatgarCollections.bulkSave('products', resolved);
+        await MatgarCollections.bulkSave('categories', newCategories);
+        state.products = summary.merged;
+        state.categories = [...catSet];
+      } else {
+        summary = mergeImportedProducts(state.products, validProducts);
+        const catSet = new Set(state.categories);
+        validProducts.forEach(p => catSet.add(p.category));
+        state.products = summary.merged;
+        state.categories = [...catSet];
+        state.moves.unshift(importMove);
+        await save('products'); await save('categories'); await save('moves');
+      }
+      logAudit('استيراد جماعي', 'products', { added: summary.added, updated: summary.updated });
+      closeModal();
+      renderAll();
+      toast(`تمت العملية: إضافة ${summary.added} وتحديث ${summary.updated} منتج`);
+    }catch(err){
+      toast('تعذر إتمام الاستيراد، تأكد من الاتصال وحاول تاني');
+    } finally { e.target.value = ''; }
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+/* ================= RENDER: PRODUCTS MANAGEMENT ================= */
+let prodSearchTerm = '';
+let prodRenderLimit = 60;
+document.getElementById('prodSearch').addEventListener('input', debounce(e => { prodSearchTerm = e.target.value; prodRenderLimit = 60; renderProdMgmt(); }, 150));
+
+let showingTrash = false;
+function renderProdMgmt(){
+  const term = prodSearchTerm.trim().toLowerCase();
+  const pool = showingTrash ? state.products.filter(p => p.deleted) : activeProducts();
+  const list = term ? searchProducts(term, undefined, showingTrash).filter(p => showingTrash ? p.deleted : !p.deleted) : pool;
+  const wrap = document.getElementById('prodMgmtList');
+  const moreWrap = document.getElementById('prodLoadMoreWrap');
+  document.getElementById('prodMgmtTitle').textContent = showingTrash ? 'المحذوفات' : 'المنيو';
+  document.getElementById('toggleTrashBtn').textContent = showingTrash ? '↩ رجوع للمنتجات' : '🗑️ المحذوفات';
+  document.getElementById('addProdBtn').style.display = showingTrash ? 'none' : 'block';
+  if(list.length === 0){ wrap.innerHTML = `<div class="empty">${showingTrash ? 'لا توجد منتجات محذوفة.' : 'لا توجد منتجات بعد.'}</div>`; moreWrap.innerHTML=''; return; }
+  const shown = list.slice(0, prodRenderLimit);
+  wrap.innerHTML = shown.map(p => {
+    const dExp = daysToExpiry(p.expiryDate);
+    let expBadge = '';
+    if(!showingTrash && dExp !== null){
+      if(dExp < 0) expBadge = '<span class="pill pill-bad">منتهي الصلاحية</span>';
+      else if(dExp <= 7) expBadge = `<span class="pill pill-warn">صلاحية ${dExp} يوم</span>`;
+    }
+    const initial = esc(String(p.name || 'م').trim().charAt(0) || 'م');
+    return `
+    <article class="admin-product-card ${showingTrash ? 'is-deleted' : ''}" ${showingTrash ? '' : `data-edit="${p.id}" tabindex="0" role="button" aria-label="تعديل ${esc(p.name)}"`}>
+      <div class="admin-product-top">
+        <span class="product-avatar">${initial}</span>
+        <div class="admin-product-heading">
+          <h3>${esc(p.name)}</h3>
+          <span>${esc(p.category || 'عام')}${p.supplier ? ` · ${esc(p.supplier)}` : ''}</span>
+        </div>
+        <div class="admin-product-qty"><b>${p.qty}</b><small>${esc(p.unit || '')}</small></div>
+      </div>
+      <div class="admin-product-meta">
+        <span><small>شراء</small><b class="num">${money(p.buyPrice)}</b></span>
+        <span><small>بيع</small><b class="num is-selling">${money(p.sellPrice)}</b></span>
+      </div>
+      <div class="admin-product-status">
+        ${showingTrash ? '<span class="pill pill-bad">في سلة المحذوفات</span>' : stockPill(p)}
+        ${expBadge || '<span class="product-no-expiry">بدون تنبيه صلاحية</span>'}
+      </div>
+      ${showingTrash ? `
+        <div class="row admin-product-actions">
+          <button class="btn btn-outline btn-sm" data-restore="${p.id}" style="flex:1;">استرجاع</button>
+          <button class="btn btn-danger btn-sm" data-purge="${p.id}" style="flex:1;">حذف نهائي</button>
+        </div>` : '<div class="admin-product-hint">اضغط للتعديل · تحديث سريع وآمن</div>'}
+    </article>
+  `;}).join('');
+  if(list.length > shown.length){
+    moreWrap.innerHTML = `<button class="btn btn-ghost btn-block" id="prodLoadMoreBtn" style="margin-top:6px;">عرض المزيد (متبقي ${list.length - shown.length})</button>`;
+    document.getElementById('prodLoadMoreBtn').addEventListener('click', () => { prodRenderLimit += 60; renderProdMgmt(); });
+  } else {
+    moreWrap.innerHTML = '';
+  }
+}
+document.getElementById('toggleTrashBtn').addEventListener('click', () => { showingTrash = !showingTrash; prodRenderLimit = 60; renderProdMgmt(); });
+document.getElementById('prodMgmtList').addEventListener('click', async e => {
+  const card = e.target.closest('[data-edit]');
+  const restoreBtn = e.target.closest('[data-restore]');
+  const purgeBtn = e.target.closest('[data-purge]');
+  if(card){ openProductForm(findProduct(card.getAttribute('data-edit'))); return; }
+  if(restoreBtn){
+    const p = findProduct(restoreBtn.getAttribute('data-restore'));
+    if(p){ delete p.deleted; delete p.deletedAt; await save('products'); logAudit('استرجاع منتج', 'products', { name:p.name }); renderProdMgmt(); }
+    return;
+  }
+  if(purgeBtn){
+    if(!confirm('حذف الصنف نهائيًا من غير رجعة؟ (النسخة الاحتياطية هتفضل فيها لو محتجته تاني)')) return;
+    const p = findProduct(purgeBtn.getAttribute('data-purge'));
+    state.products = state.products.filter(x => x.id !== purgeBtn.getAttribute('data-purge'));
+    await save('products');
+    if(p) logAudit('حذف منتج نهائي', 'products', { name:p.name });
+    renderProdMgmt();
+  }
+});
+document.getElementById('prodMgmtList').addEventListener('keydown', e => {
+  const card = e.target.closest('[data-edit]');
+  if(card && (e.key === 'Enter' || e.key === ' ')){ e.preventDefault(); openProductForm(findProduct(card.getAttribute('data-edit'))); }
+});
+document.getElementById('addProdBtn').addEventListener('click', () => openProductForm(null));
+document.getElementById('downloadTemplateBtn').addEventListener('click', downloadCsvTemplate);
+document.getElementById('exportProductsBtn').addEventListener('click', exportProductsCsv);
+document.getElementById('importCsvFile').addEventListener('change', importProductsCsv);
+
+function catOptions(selected){
+  return state.categories.map(c => `<option ${c===selected?'selected':''}>${esc(c)}</option>`).join('');
+}
+const unitOptions = ['قطعة','كرتونة','كيلو','لتر','علبة','كيس'];
+function parseMenuJson(value, label){
+  const raw = String(value || '').trim();
+  if(!raw) return [];
+  let parsed;
+  try { parsed = JSON.parse(raw); } catch(e){ throw new Error(`${label} يجب أن يكون بصيغة JSON صحيحة`); }
+  if(!Array.isArray(parsed)) throw new Error(`${label} يجب أن يكون قائمة`);
+  return parsed.slice(0, 30).map(item => ({
+    id: String(item.id || uid()),
+    name: String(item.name || '').trim().slice(0, 80),
+    price: Math.max(0, Number(item.price) || 0)
+  })).filter(item => item.name);
+}
+
+function openProductForm(p, overrides){
+  const editing = !!p;
+  const v = overrides || {
+    name: editing?p.name:'',
+    barcode: editing?(p.barcode||''):'',
+    category: editing?p.category:state.categories[0],
+    buyPrice: editing?p.buyPrice:'',
+    sellPrice: editing?p.sellPrice:'',
+    qty: editing?p.qty:0,
+    minQty: editing?p.minQty:5,
+    unit: editing?p.unit:unitOptions[0],
+    supplier: editing?(p.supplier||''):'',
+    expiryDate: editing?(p.expiryDate||''):'',
+    type: editing?(p.type||'food'):'food',
+    description: editing?(p.description||''):'',
+    active: editing?p.active !== false:true,
+    sizes: editing?JSON.stringify(p.sizes||[], null, 0):'',
+    modifiers: editing?JSON.stringify(p.modifiers||[], null, 0):'',
+    preparationTime: editing?(p.preparationTime||''):'',
+    kitchenStation: editing?(p.kitchenStation||''):'main'
+  };
+  openModal(`
+    <div class="modal-title">${editing ? 'تعديل منتج' : 'إضافة منتج جديد'}</div>
+    <div class="field"><label>اسم الصنف</label><input id="f_name" value="${esc(v.name)}"></div>
+    <div class="field-row">
+      <div class="field"><label>نوع الصنف في المنيو</label><select id="f_type"><option value="food" ${v.type==='food'?'selected':''}>وجبة</option><option value="drink" ${v.type==='drink'?'selected':''}>مشروب</option><option value="dessert" ${v.type==='dessert'?'selected':''}>حلوى</option><option value="addon" ${v.type==='addon'?'selected':''}>إضافة</option><option value="other" ${v.type==='other'?'selected':''}>أخرى</option></select></div>
+      <div class="field"><label>محطة التحضير</label><select id="f_station"><option value="main" ${v.kitchenStation==='main'?'selected':''}>المطبخ</option><option value="grill" ${v.kitchenStation==='grill'?'selected':''}>الشواية</option><option value="bar" ${v.kitchenStation==='bar'?'selected':''}>البار</option><option value="dessert" ${v.kitchenStation==='dessert'?'selected':''}>الحلويات</option></select></div>
+    </div>
+    <div class="field"><label>وصف الصنف للمنيو</label><textarea id="f_description" rows="2" maxlength="300" placeholder="وصف مختصر يظهر للكاشير...">${esc(v.description)}</textarea></div>
+    <div class="field-row">
+      <div class="field" style="flex:1.5;"><label>الباركود / الكود</label><div class="row"><input id="f_barcode" value="${esc(v.barcode)}" inputmode="numeric"><button class="btn btn-outline barcode-camera-btn" type="button" id="scanProductBarcodeBtn" aria-label="مسح باركود بالكاميرا" title="مسح باركود بالكاميرا" style="flex:0 0 auto; padding:10px 12px;">📷</button></div></div>
+      <div class="field">
+        <label>الفئة</label>
+        <select id="f_category">${catOptions(v.category)}<option value="__new__">+ فئة جديدة</option></select>
+      </div>
+    </div>
+    <div class="field-row">
+      <div class="field"><label>تكلفة الصنف</label><input id="f_buy" type="number" inputmode="decimal" value="${v.buyPrice}"></div>
+      <div class="field"><label>سعر البيع</label><input id="f_sell" type="number" inputmode="decimal" value="${v.sellPrice}"></div>
+    </div>
+    <div class="field-row">
+      <div class="field"><label>الكمية الحالية</label><input id="f_qty" type="number" inputmode="numeric" value="${v.qty}" ${editing?'disabled':''}></div>
+      <div class="field"><label>حد التنبيه الأدنى</label><input id="f_min" type="number" inputmode="numeric" value="${v.minQty}"></div>
+    </div>
+    ${editing?'<div class="muted" style="margin:-4px 0 10px;">لتعديل الكمية استخدم "تسجيل حركة مخزون" من تبويب المخزون.</div>':''}
+    <div class="field"><label>وحدة القياس</label>
+      <select id="f_unit">${unitOptions.map(u=>`<option ${v.unit===u?'selected':''}>${u}</option>`).join('')}</select>
+    </div>
+    <div class="field-row">
+      <div class="field"><label>المورد / مصدر المكونات (اختياري)</label><input id="f_supplier" list="supplierList" value="${esc(v.supplier)}"></div>
+      <div class="field"><label>تاريخ الصلاحية للمكونات (اختياري)</label><input id="f_expiry" type="date" value="${v.expiryDate}"></div>
+    </div>
+    <div class="field-row">
+      <div class="field"><label>الأحجام (JSON اختياري)</label><input id="f_sizes" value='${esc(v.sizes)}' placeholder='[{"name":"وسط","price":120}]'></div>
+      <div class="field"><label>الإضافات (JSON اختياري)</label><input id="f_modifiers" value='${esc(v.modifiers)}' placeholder='[{"name":"جبنة","price":20}]'></div>
+    </div>
+    <div class="field-row">
+      <div class="field"><label>مدة التحضير بالدقائق</label><input id="f_prep" type="number" min="0" inputmode="numeric" value="${esc(v.preparationTime)}"></div>
+      <div class="field" style="display:flex;align-items:center;gap:8px;padding-top:24px;"><input id="f_active" type="checkbox" ${v.active?'checked':''} style="width:auto;"><label for="f_active">ظاهر للبيع</label></div>
+    </div>
+    <div class="muted" style="font-size:11px;margin:-2px 0 10px;line-height:1.5;">الأحجام والإضافات تُحفظ كبيانات Menu متوافقة مع الأصناف القديمة. اتركها فارغة إذا لم يحتج الصنف تخصيصًا.</div>
+    <datalist id="supplierList">${state.suppliers.map(s=>`<option value="${esc(s)}">`).join('')}</datalist>
+    <div id="prodFormError" class="login-error" style="display:none;"></div>
+    <button class="btn btn-primary btn-block" id="saveProdBtn" style="margin-bottom:8px;">${editing?'حفظ التعديلات':'إضافة الصنف'}</button>
+    ${editing?'<button class="btn btn-danger btn-block" id="delProdBtn">نقل لسلة المحذوفات</button>':''}
+  `);
+  document.getElementById('scanProductBarcodeBtn').addEventListener('click', () => {
+    // نلقط كل حاجة كتبها المستخدم في الفورم قبل ما نفتح الكاميرا، عشان
+    // لما نرجع بعد المسح نرجّع نفس البيانات بدل ما تضيع (كانت هي المشكلة الأصلية).
+    const snapshot = {
+      name: document.getElementById('f_name').value,
+      barcode: document.getElementById('f_barcode').value,
+      category: document.getElementById('f_category').value,
+      buyPrice: document.getElementById('f_buy').value,
+      sellPrice: document.getElementById('f_sell').value,
+      qty: document.getElementById('f_qty').value,
+      minQty: document.getElementById('f_min').value,
+      unit: document.getElementById('f_unit').value,
+      supplier: document.getElementById('f_supplier').value,
+      expiryDate: document.getElementById('f_expiry').value,
+      type: document.getElementById('f_type').value,
+      description: document.getElementById('f_description').value,
+      sizes: document.getElementById('f_sizes').value,
+      modifiers: document.getElementById('f_modifiers').value,
+      preparationTime: document.getElementById('f_prep').value,
+      kitchenStation: document.getElementById('f_station').value,
+      active: document.getElementById('f_active').checked
+    };
+    openBarcodeScanner(
+      value => { snapshot.barcode = value; },
+      'مسح باركود الصنف للإضافة',
+      () => { openProductForm(p, snapshot); toast('تم التقاط الباركود بنجاح'); }
+    );
+  });
+  document.getElementById('f_category').addEventListener('change', (e) => {
+    if(e.target.value === '__new__'){
+      const nc = prompt('اسم الفئة الجديدة:');
+      if(nc && nc.trim()){
+        state.categories.push(nc.trim()); save('categories');
+        e.target.innerHTML = catOptions(nc.trim()) + '<option value="__new__">+ فئة جديدة</option>';
+      } else { e.target.value = state.categories[0]; }
+    }
+  });
+  document.getElementById('saveProdBtn').addEventListener('click', async () => {
+    const errEl = document.getElementById('prodFormError');
+    errEl.style.display = 'none';
+    const name = document.getElementById('f_name').value.trim();
+    if(!name){ errEl.textContent = 'اكتب اسم الصنف'; errEl.style.display = 'block'; return; }
+    // تحقق من صحة الأرقام: مفيش أسعار أو كميات سالبة، ومفيش قيم غير رقمية تتسرب
+    const buyPrice = Math.max(0, parseFloat(document.getElementById('f_buy').value) || 0);
+    const sellPrice = Math.max(0, parseFloat(document.getElementById('f_sell').value) || 0);
+    const minQty = Math.max(0, parseInt(document.getElementById('f_min').value) || 0);
+    if(sellPrice > 0 && sellPrice < buyPrice){
+      if(!confirm('سعر البيع أقل من تكلفة الصنف — هيبقى بيع بخسارة، متأكد عايز تكمل؟')) return;
+    }
+    const data = {
+      name,
+      barcode: document.getElementById('f_barcode').value.trim(),
+      category: document.getElementById('f_category').value,
+      buyPrice, sellPrice, minQty,
+      unit: document.getElementById('f_unit').value,
+      supplier: document.getElementById('f_supplier').value.trim(),
+      expiryDate: document.getElementById('f_expiry').value || '',
+      type: document.getElementById('f_type').value,
+      description: document.getElementById('f_description').value.trim().slice(0, 300),
+      active: document.getElementById('f_active').checked,
+      preparationTime: Math.max(0, parseInt(document.getElementById('f_prep').value, 10) || 0),
+      kitchenStation: document.getElementById('f_station').value,
+    };
+    try {
+      data.sizes = parseMenuJson(document.getElementById('f_sizes').value, 'الأحجام');
+      data.modifiers = parseMenuJson(document.getElementById('f_modifiers').value, 'الإضافات');
+    } catch(error) {
+      errEl.textContent = error.message;
+      errEl.style.display = 'block';
+      return;
+    }
+    if(data.supplier && !state.suppliers.includes(data.supplier)){
+      state.suppliers.push(data.supplier);
+      await save('suppliers');
+    }
+    const saveBtn = document.getElementById('saveProdBtn');
+    saveBtn.disabled = true; saveBtn.textContent = 'جاري الحفظ...';
+    const originalProduct = editing ? { ...p } : null;
+    if(editing){
+      Object.assign(p, data);
+      logAudit('تعديل منتج', 'products', { name: p.name, id: p.id });
+    } else {
+      data.qty = Math.max(0, parseInt(document.getElementById('f_qty').value) || 0);
+      data.id = uid();
+      state.products.push(data);
+      logAudit('إضافة منتج', 'products', { name: data.name, id: data.id });
+    }
+    const productsSaved = await save('products');
+    if(!productsSaved){
+      if(editing && originalProduct) Object.assign(p, originalProduct);
+      else {
+        state.products = state.products.filter(item => item.id !== data.id);
+        state.moves = state.moves.filter(move => move.productId !== data.id || move.reason !== 'رصيد افتتاحي');
+      }
+      errEl.textContent = 'تعذر حفظ السعر. تحقق من الاتصال وحاول مرة أخرى؛ لم يتم إغلاق النموذج.';
+      errEl.style.display = 'block';
+      saveBtn.disabled = false;
+      saveBtn.textContent = editing ? 'حفظ التعديلات' : 'إضافة الصنف';
+      return;
+    }
+    if(!editing && data.qty > 0){
+      // الرصيد الافتتاحي حركة مخزون يدوية صحيحة عبر المستودع — بعد نجاح
+      // حفظ المنتج، حتى لا تبقى حركة لمنتج لم يُحفظ. في الوضع المحلي
+      // (بلا سحابة) تُحفظ الحركة محليًا كما كانت.
+      if(db && storageMode === 'firebase'){
+        try{
+          const savedMove = await MatgarCollections.createStockMove({ productId: data.id, productName: data.name, type: 'in', qty: data.qty, reason: 'رصيد افتتاحي' });
+          state.moves.unshift(savedMove);
+        }catch(moveErr){
+          console.error('تعذر حفظ حركة الرصيد الافتتاحي:', moveErr);
+          toast('تمت إضافة المنتج، لكن حركة الرصيد الافتتاحي لم تُحفظ');
+        }
+      } else {
+        state.moves.unshift({ id: uid(), date: Date.now(), productId: data.id, productName: data.name, type: 'in', qty: data.qty, reason: 'رصيد افتتاحي' });
+        await save('moves');
+      }
+    }
+    closeModal();
+    renderProdMgmt(); renderPosChips(); renderPosList(); renderStockView(); renderReports();
+  });
+  if(editing){
+    document.getElementById('delProdBtn').addEventListener('click', async () => {
+      if(!confirm('نقل هذا الصنف لسلة المحذوفات؟ (تقدر ترجعه تاني في أي وقت)')) return;
+      p.deleted = true;
+      p.deletedAt = Date.now();
+      await save('products');
+      logAudit('حذف منتج (نقل لسلة المحذوفات)', 'products', { name: p.name, id: p.id });
+      closeModal();
+      renderProdMgmt(); renderPosChips(); renderPosList(); renderStockView(); renderReports();
+    });
+  }
+}
+
+/* ================= RENDER: STOCK / MOVEMENTS ================= */
+function renderStockView(){
+  const low = activeProducts().filter(p => p.qty <= p.minQty);
+  const expiring = activeProducts().filter(p => { const d = daysToExpiry(p.expiryDate); return d !== null && d <= 7; });
+  const banner = document.getElementById('lowStockBanner');
+  let bannerHtml = '';
+  if(low.length){
+    bannerHtml += `<div class="card" style="background:var(--amber-soft); border-color:#EAD8AE; margin-bottom:8px;">
+      <b style="color:var(--amber);">تنبيه:</b> ${low.length} منتج بحاجة لإعادة تعبئة (${low.slice(0,3).map(p=>p.name).join('، ')}${low.length>3?'...':''})
+    </div>`;
+  }
+  if(expiring.length){
+    bannerHtml += `<div class="card" style="background:var(--danger-soft); border-color:#F0CFC9; margin-bottom:8px;">
+      <b style="color:var(--danger);">صلاحية:</b> ${expiring.length} منتج قربت أو انتهت صلاحيته (${expiring.slice(0,3).map(p=>p.name).join('، ')}${expiring.length>3?'...':''})
+    </div>`;
+  }
+  banner.innerHTML = bannerHtml;
+  const wrap = document.getElementById('movesList');
+  const recent = state.moves.slice(0, 25);
+  if(recent.length === 0){ wrap.innerHTML = '<div class="empty">لا توجد حركات مخزون بعد.</div>'; return; }
+  wrap.innerHTML = recent.map(m => `
+    <div class="move-item">
+      <div class="top">
+        <span>${m.productName}</span>
+        <span class="num" style="color:${m.type==='in'?'var(--primary-dark)':(m.type==='out'?'var(--danger)':'var(--amber)')}">
+          ${m.type==='in'?'+':(m.type==='out'?'-':'~')}${m.qty}
+        </span>
+      </div>
+      <div class="muted">${esc(m.reason || '')} · ${fmtDateShort(m.date)}</div>
+    </div>
+  `).join('');
+}
+
+document.getElementById('openMoveBtn').addEventListener('click', () => {
+  openModal(`
+    <div class="modal-title">تسجيل حركة مخزون</div>
+    <div class="field">
+      <label>الصنف</label>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <div style="position:relative;flex:1;">
+          <input id="m_prod_search" placeholder="ابحث بالاسم أو الباركود" autocomplete="off" style="width:100%;">
+        </div>
+        <button class="btn btn-outline barcode-camera-btn" id="scanMoveBarcodeBtn" type="button" aria-label="مسح باركود بالكاميرا" title="مسح باركود بالكاميرا" style="flex:0 0 48px;padding:10px 0;font-size:20px;">📷</button>
+      </div>
+      <input type="hidden" id="m_prod_id">
+      <div id="m_prod_results" class="stack" style="margin-top:6px; max-height:180px; overflow-y:auto;"></div>
+    </div>
+    <div id="m_move_summary" class="card" style="display:none;margin-bottom:12px;background:var(--primary-soft);border-color:#b7d8d4;"></div>
+    <div id="m_recent_moves" class="card" style="display:none;margin-bottom:12px;"></div>
+    <div class="field">
+      <label>نوع الحركة</label>
+      <select id="m_type">
+        <option value="in">وارد (إضافة للمخزون)</option>
+        <option value="out">منصرف (سحب من المخزون)</option>
+        <option value="adjust">تسوية جرد (تصحيح الكمية الفعلية)</option>
+      </select>
+    </div>
+    <div class="field" id="m_qty_wrap"><label>الكمية</label><input id="m_qty" type="number" inputmode="numeric" placeholder="0"></div>
+    <div class="field"><label>السبب / ملاحظة</label><input id="m_reason" placeholder="مثال: توريد من المورد"></div>
+    <button class="btn btn-primary btn-block" id="saveMoveBtn">حفظ الحركة</button>
+  `);
+  const searchInput = document.getElementById('m_prod_search');
+  const resultsWrap = document.getElementById('m_prod_results');
+  const summaryWrap = document.getElementById('m_move_summary');
+  const recentWrap = document.getElementById('m_recent_moves');
+  let scannedMoveBarcode = '';
+  function refreshMoveDetails(){
+    const p = findProduct(document.getElementById('m_prod_id').value);
+    if(!p){ summaryWrap.style.display='none'; recentWrap.style.display='none'; return; }
+    const type = document.getElementById('m_type').value;
+    const value = parseInt(document.getElementById('m_qty').value) || 0;
+    const after = type === 'in' ? p.qty + value : type === 'out' ? Math.max(0,p.qty-value) : value;
+    summaryWrap.style.display='block';
+    summaryWrap.innerHTML = `<b>ملخص الحركة</b><div class="muted" style="margin-top:4px;">${esc(p.name)} · ${type==='in'?'وارد':type==='out'?'منصرف':'تسوية جرد'} · الكمية: <b>${value}</b> · الرصيد بعد الحركة: <b>${after}</b> ${esc(p.unit||'')}</div>`;
+    const recent = state.moves.filter(m => m.productId === p.id).slice(0,5);
+    recentWrap.style.display = recent.length ? 'block' : 'none';
+    recentWrap.innerHTML = recent.length ? `<b>آخر حركات الصنف</b>${recent.map(m => `<div class="muted" style="padding-top:4px;">${m.type==='in'?'+':m.type==='out'?'-':'~'}${m.qty} · ${fmtDateShort(m.date)} · ${esc(m.reason||'بدون ملاحظة')}</div>`).join('')}` : '';
+  }
+  document.getElementById('scanMoveBarcodeBtn').addEventListener('click', () => openBarcodeScanner(value => {
+    scannedMoveBarcode = String(value || '').trim();
+  }, 'مسح باركود الصنف لتسجيل الحركة', () => {
+    const value = scannedMoveBarcode;
+    closeModal();
+    document.getElementById('openMoveBtn').click();
+    setTimeout(() => {
+      const match = activeProducts().find(p => String(p.barcode || '').trim() === value);
+      const nextSearch = document.getElementById('m_prod_search');
+      const nextId = document.getElementById('m_prod_id');
+      const nextResults = document.getElementById('m_prod_results');
+      if(!match){ toast('لا يوجد منتج بهذا الباركود: ' + value); return; }
+      nextId.value = match.id;
+      nextSearch.value = match.name + ' (باركود: ' + value + ')';
+      nextResults.innerHTML = `<div class="prod-item" style="padding:8px 10px;border-color:#b7d8d4;"><div class="name" style="font-size:13px;">${esc(match.name)}</div><div class="sub">تم اختيار الصنف · المتاح: ${match.qty} ${esc(match.unit||'')}</div></div>`;
+      barcodeSuccessFeedback(match.name);
+      refreshMoveDetails();
+    }, 0);
+  }));
+  function renderMoveResults(term){
+    const t = term.trim().toLowerCase();
+    if(!t){ resultsWrap.innerHTML = ''; return; }
+    const matches = searchProducts(t, 20);
+    resultsWrap.innerHTML = matches.map(p => `
+      <div class="prod-item" data-pick="${p.id}" style="padding:8px 10px;">
+        <div><div class="name" style="font-size:13px;">${esc(p.name)}</div><div class="sub">متاح: ${p.qty} ${esc(p.unit||'')}</div></div>
+      </div>
+    `).join('') || '<div class="empty" style="padding:10px;">لا يوجد نتائج</div>';
+  }
+  searchInput.addEventListener('input', debounce(() => renderMoveResults(searchInput.value), 120));
+  resultsWrap.addEventListener('click', e => {
+    const pick = e.target.closest('[data-pick]');
+    if(!pick) return;
+    const p = findProduct(pick.getAttribute('data-pick'));
+    if(!p) return;
+    document.getElementById('m_prod_id').value = p.id;
+    searchInput.value = p.name + ' (متاح: ' + p.qty + ')';
+    resultsWrap.innerHTML = '';
+    refreshMoveDetails();
+  });
+  const typeSel = document.getElementById('m_type');
+  const qtyWrap = document.getElementById('m_qty_wrap');
+  function refreshQtyLabel(){
+    qtyWrap.querySelector('label').textContent = typeSel.value === 'adjust' ? 'الكمية الفعلية بعد الجرد' : 'الكمية';
+  }
+  typeSel.addEventListener('change', refreshQtyLabel);
+  typeSel.addEventListener('change', refreshMoveDetails);
+  document.getElementById('m_qty').addEventListener('input', refreshMoveDetails);
+  let moveSaving = false;
+  document.getElementById('saveMoveBtn').addEventListener('click', async () => {
+    if(moveSaving) return;
+    if(!requireCloudForSensitiveWrite()) return;
+    const productId = document.getElementById('m_prod_id').value;
+    const type = typeSel.value;
+    const val = parseInt(document.getElementById('m_qty').value);
+    const reason = document.getElementById('m_reason').value.trim();
+    if(!productId){ toast('اختر منتج من نتائج البحث'); return; }
+    if(isNaN(val) || val < 0){ toast('أدخل كمية صحيحة'); return; }
+    moveSaving = true;
+    const btn = document.getElementById('saveMoveBtn');
+    if(btn){ btn.disabled = true; btn.textContent = 'جاري الحفظ...'; }
+    try{
+      let productName = '';
+      if(db && storageMode === 'firebase'){
+        // معاملة ذرية على النموذج الجديد: نقرأ المنتج ونحدّث كميته وننشئ
+        // حركة مخزون صحيحة (source: 'manual') — كل ذلك في معاملة واحدة،
+        // فحركة يدوية وعملية بيع في نفس اللحظة من جهازين مختلفين لا
+        // تمسحان بيانات بعضهما.
+        const productsCol = MatgarCollections.collection('products');
+        const movesCol = MatgarCollections.collection('stockMoves');
+        let newQty = 0, moveQty = val, moveType = type, savedMoveId = '';
+        await db.runTransaction(async (tx) => {
+          const prodRef = productsCol.doc(productId);
+          const prodSnap = await tx.get(prodRef);
+          if(!prodSnap.exists) throw new Error('product-not-found');
+          const p = prodSnap.data();
+          productName = p.name;
+          const liveQty = Number(p.qty || 0);
+          if(type === 'in'){ newQty = liveQty + val; moveQty = val; moveType = 'in'; }
+          else if(type === 'out'){
+            if(val > liveQty) throw new Error('insufficient-stock:' + liveQty);
+            newQty = liveQty - val; moveQty = val; moveType = 'out';
+          } else { // adjust: تسوية للكمية الفعلية بعد الجرد
+            moveQty = Math.abs(val - liveQty);
+            if(moveQty === 0) throw new Error('no-change');
+            newQty = val; moveType = val > liveQty ? 'in' : 'out';
+          }
+          tx.update(prodRef, { qty: newQty, updatedAt: firebase.firestore.FieldValue.serverTimestamp(), updatedBy: currentUser.id });
+          const moveRef = movesCol.doc();
+          savedMoveId = moveRef.id;
+          tx.set(moveRef, {
+            productId, productName: p.name, type: moveType, qty: moveQty,
+            reason: reason || (type === 'adjust' ? 'تسوية جرد' : ''),
+            saleId: '', source: 'manual', byUserId: currentUser.id,
+            createdAt: firebase.firestore.FieldValue.serverTimestamp()
+          });
+        });
+        const p = findProduct(productId);
+        if(p) p.qty = newQty;
+        state.moves.unshift({ id: savedMoveId, date: Date.now(), productId, productName, type: moveType, qty: moveQty, reason: reason || (type === 'adjust' ? 'تسوية جرد' : '') });
+      } else {
+        const p = findProduct(productId);
+        if(!p) throw new Error('product-not-found');
+        productName = p.name;
+        let moveQty = val;
+        if(type === 'in') p.qty += val;
+        else if(type === 'out'){
+          if(val > p.qty) throw new Error('insufficient-stock:' + p.qty);
+          p.qty -= val;
+        } else if(type === 'adjust'){
+          moveQty = Math.abs(val - p.qty);
+          p.qty = val;
+        }
+        state.moves.unshift({ id: uid(), date: Date.now(), productId:p.id, productName:p.name, type, qty: moveQty, reason: reason || (type==='adjust'?'تسوية جرد':'') });
+        await save('products'); await save('moves');
+      }
+      logAudit('حركة مخزون', 'moves', { productName, type, qty: val, reason });
+      closeModal();
+      renderStockView(); renderPosList(); renderProdMgmt(); renderReports();
+    }catch(e){
+      if(String(e.message||'').startsWith('insufficient-stock')){
+        toast('الكمية أكبر من المتاح (' + e.message.split(':')[1] + ')');
+      } else if(String(e.message||'') === 'no-change'){
+        toast('الكمية مطابقة للمخزون الحالي — لا يوجد تغيير');
+      } else {
+        toast('تعذر حفظ الحركة، تأكد من الاتصال وحاول تاني');
+      }
+    }finally{
+      moveSaving = false;
+      if(btn){ btn.disabled = false; btn.textContent = 'حفظ الحركة'; }
+    }
+  });
+});
+
+/* ================= RENDER: REPORTS ================= */
+let currentRange = 'today';
+document.getElementById('rangeChips').addEventListener('click', e => {
+  const chip = e.target.closest('[data-range]');
+  if(!chip) return;
+  currentRange = chip.getAttribute('data-range');
+  document.querySelectorAll('#rangeChips .chip').forEach(c => c.classList.remove('active'));
+  chip.classList.add('active');
+  renderReports();
+});
+function rangeStart(){
+  const d = new Date();
+  if(currentRange === 'today'){ d.setHours(0,0,0,0); return d.getTime(); }
+  if(currentRange === 'week'){ return Date.now() - 7*24*3600*1000; }
+  if(currentRange === 'month'){ return Date.now() - 30*24*3600*1000; }
+  return 0;
+}
+function reportRangeLabel(){
+  return ({ today:'اليوم', week:'آخر 7 أيام', month:'آخر 30 يومًا', all:'كل الفترات' })[currentRange] || 'الفترة الحالية';
+}
+function renderReports(){
+  const start = rangeStart();
+  const sales = state.sales.filter(s => Number(s.date || 0) >= start);
+  const activeSales = sales.filter(s => !s.returned);
+  const revenue = activeSales.reduce((s,x)=>s+Number(x.total || 0),0);
+  const profit = activeSales.reduce((s,x)=> {
+    const itemsProfit = (Array.isArray(x.items) ? x.items : []).reduce((s2,i)=> s2 + (Number(i.price || i.unitPrice || 0)-Number(i.buyPrice || 0))*Number(i.qty || 0) - Number(i.discount || i.lineDiscount || 0), 0);
+    return s + itemsProfit - Number(x.discount || 0);
+  }, 0);
+  const periodExpenses = (state.expenses||[]).filter(ex => Number(ex.date || 0) >= start).reduce((s,e)=>s+Number(e.amount || 0),0);
+  const netProfit = profit - periodExpenses;
+  document.getElementById('statGrid').innerHTML = `
+    <div class="stat-box"><div class="v num">${activeSales.length}</div><div class="l">عدد الفواتير</div></div>
+    <div class="stat-box"><div class="v num">${money(revenue)}</div><div class="l">إجمالي المبيعات</div></div>
+    <div class="stat-box"><div class="v num">${money(profit)}</div><div class="l">هامش الربح (قبل المصروفات)</div></div>
+    <div class="stat-box"><div class="v num">${money(periodExpenses)}</div><div class="l">المصروفات</div></div>
+    <div class="stat-box"><div class="v num">${money(netProfit)}</div><div class="l">صافي الربح</div></div>
+    <div class="stat-box"><div class="v num">${activeProducts().length}</div><div class="l">عدد أصناف المنيو</div></div>
+  `;
+  const currentShift = currentOpenShift();
+  const shiftSummary = document.getElementById('shiftSummary');
+  if(shiftSummary) shiftSummary.innerHTML = currentShift
+    ? `<div class="row between"><div><div class="h2" style="margin:0;">الوردية الحالية #${currentShift.shiftNo}</div><div class="muted">بدأت ${fmtDateShort(currentShift.openedAt)} · ${currentShift.salesCount||0} فاتورة</div></div><strong class="num" style="color:var(--primary);">${money(currentShift.totalSales||0)}</strong></div>`
+    : `<div class="row between"><div><div class="h2" style="margin:0;">لا توجد وردية مفتوحة</div><div class="muted">افتح وردية من الزر أعلى الصفحة لتتبع النقد والمبيعات.</div></div><button class="btn btn-outline btn-sm" onclick="openShiftManager()">فتح وردية</button></div>`;
+  const periodLabel = document.getElementById('reportPeriodLabel');
+  if(periodLabel) periodLabel.textContent = `ملخص ${reportRangeLabel()} · آخر تحديث ${fmtDateShort(Date.now())}`;
+  const lowCount = activeProducts().filter(p => p.qty <= p.minQty).length;
+  const averageTicket = activeSales.length ? revenue / activeSales.length : 0;
+  const payments = ['نقدي','بطاقة','محفظة'].map(method => ({
+    method,
+    total: activeSales.filter(s => s.paymentMethod === method).reduce((sum, s) => sum + Number(s.total || 0), 0)
+  }));
+  const maxPayment = Math.max(1, ...payments.map(item => item.total));
+  const now = new Date();
+  const trendDays = Array.from({ length: 7 }, (_, index) => {
+    const day = new Date(now);
+    day.setHours(0, 0, 0, 0);
+    day.setDate(day.getDate() - (6 - index));
+    const next = day.getTime() + 24 * 3600 * 1000;
+    const total = activeSales.filter(s => s.date >= day.getTime() && s.date < next).reduce((sum, s) => sum + Number(s.total || 0), 0);
+    return { label: day.toLocaleDateString('ar-EG', { weekday:'short' }), total };
+  });
+  const maxTrend = Math.max(1, ...trendDays.map(day => day.total));
+  const health = lowCount > 0 ? 'تحتاج متابعة المخزون' : (activeSales.length ? 'الأداء مستقر' : 'بانتظار أول عملية');
+  const healthEl = document.getElementById('reportHealthBadge');
+  if(healthEl) healthEl.textContent = health;
+  const insights = document.getElementById('dashboardInsights');
+  if(insights) insights.innerHTML = `
+    <div class="insight-card">
+      <div class="insight-title">اتجاه المبيعات · آخر 7 أيام</div>
+      <div class="row between"><div><div class="insight-kpi num">${money(revenue)}</div><div class="insight-caption">إجمالي الفترة المحددة</div></div><div class="pill pill-ok">متوسط الفاتورة ${money(averageTicket)}</div></div>
+      <div class="trend-bars">${trendDays.map(day => `<div class="trend-bar" style="height:${Math.max(8, Math.round(day.total / maxTrend * 100))}%;" title="${esc(day.label)}: ${money(day.total)}"><span>${esc(day.label)}</span></div>`).join('')}</div>
+    </div>
+    <div class="insight-card">
+      <div class="insight-title">توزيع طرق الدفع</div>
+      <div class="pay-list">${payments.map(item => `<div class="pay-row"><span>${esc(item.method)}</span><div class="pay-track"><div class="pay-fill" style="width:${Math.round(item.total / maxPayment * 100)}%"></div></div><strong class="num">${money(item.total)}</strong></div>`).join('')}</div>
+      <hr class="line">
+      <div class="row between"><span class="muted">تنبيهات المخزون</span><strong class="num ${lowCount ? 'text-danger' : ''}">${lowCount}</strong></div>
+    </div>
+  `;
+  renderExpensesList();
+  const soldMap = {};
+  activeSales.forEach(s => s.items.forEach(i => { soldMap[i.name] = (soldMap[i.name]||0) + i.qty; }));
+  const top = Object.entries(soldMap).sort((a,b)=>b[1]-a[1]).slice(0,5);
+  document.getElementById('topProducts').innerHTML = top.length ? top.map(([name,qty]) => `
+    <div class="row between" style="padding:5px 0; border-bottom:1px solid var(--line-soft); font-size:13.5px;">
+      <span>${esc(name)}</span><span class="num" style="font-weight:700;">${qty}</span>
+    </div>
+  `).join('') : '<div class="empty">لا توجد مبيعات في هذه الفترة.</div>';
+
+  const low = activeProducts().filter(p => p.qty <= p.minQty);
+  document.getElementById('lowStockList').innerHTML = low.length ? low.map(p => `
+    <div class="row between" style="padding:5px 0; border-bottom:1px solid var(--line-soft); font-size:13.5px;">
+      <span>${esc(p.name)}</span><span class="num">${p.qty} ${stockPill(p)}</span>
+    </div>
+  `).join('') : '<div class="empty">لا يوجد نواقص حاليًا 👍</div>';
+
+  const wrapHist = document.getElementById('salesHistory');
+  const recentSales = sales.slice(0, 20);
+  wrapHist.innerHTML = recentSales.length ? recentSales.map(s => `
+    <div class="row between" style="padding:7px 0; border-bottom:1px solid var(--line-soft); font-size:13px;" data-sale="${s.id}">
+      <div>
+        <div style="font-weight:700;">فاتورة #${s.invoiceNo ?? '—'} ${s.returned?'<span class="pill pill-bad">مرتجعة</span>':''}</div>
+        <div class="muted">${fmtDateShort(s.date)} · ${esc(s.cashierName||'')}</div>
+      </div>
+      <div class="num" style="font-weight:700;">${money(s.total)}</div>
+    </div>
+  `).join('') : '<div class="empty">لا توجد فواتير في هذه الفترة.</div>';
+}
+
+/* ---------------- المصروفات ---------------- */
+const EXPENSE_CATEGORIES = ['إيجار','كهرباء ومياه','رواتب','صيانة','نقل وتوصيل','أخرى'];
+function renderExpensesList(){
+  const wrap = document.getElementById('expensesList');
+  if(!wrap) return;
+  const start = rangeStart();
+  const list = (state.expenses||[]).filter(e => e.date >= start).sort((a,b)=>b.date-a.date);
+  wrap.innerHTML = list.length ? list.map(e => `
+    <div class="row between" style="padding:6px 0; border-bottom:1px solid var(--line-soft); font-size:13px;">
+      <div>
+        <div style="font-weight:700;">${esc(e.category)} ${e.note ? '· '+esc(e.note) : ''}</div>
+        <div class="muted">${fmtDateShort(e.date)}${e.byUserName ? ' · '+esc(e.byUserName) : ''}</div>
+      </div>
+      <div class="row" style="gap:8px; align-items:center;">
+        <div class="num" style="font-weight:700; color:var(--danger);">-${money(e.amount)}</div>
+        <button class="rm" data-delexpense="${e.id}">✕</button>
+      </div>
+    </div>
+  `).join('') : '<div class="empty">لا توجد مصروفات مسجّلة في هذه الفترة.</div>';
+}
+document.getElementById('expensesList').addEventListener('click', async e => {
+  const del = e.target.closest('[data-delexpense]');
+  if(!del) return;
+  if(!confirm('حذف هذا المصروف نهائيًا؟')) return;
+  const id = del.getAttribute('data-delexpense');
+  const exp = (state.expenses||[]).find(x => x.id === id);
+  state.expenses = (state.expenses||[]).filter(x => x.id !== id);
+  await save('expenses');
+  if(exp) logAudit('حذف مصروف', 'expenses', { category: exp.category, amount: exp.amount });
+  renderExpensesList();
+});
+document.getElementById('addExpenseBtn').addEventListener('click', () => {
+  openModal(`
+    <div class="modal-title">إضافة مصروف</div>
+    <div class="field">
+      <label>النوع</label>
+      <select id="ex_category">${EXPENSE_CATEGORIES.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select>
+    </div>
+    <div class="field"><label>المبلغ</label><input type="number" inputmode="decimal" id="ex_amount" placeholder="0.00"></div>
+    <div class="field"><label>ملاحظة (اختياري)</label><input id="ex_note" placeholder="مثال: فاتورة كهرباء شهر 9"></div>
+    <button class="btn btn-primary btn-block" id="saveExpenseBtn">حفظ المصروف</button>
+  `);
+  document.getElementById('saveExpenseBtn').addEventListener('click', async () => {
+    if(!requireCloudForSensitiveWrite()) return;
+    const amount = parseFloat(document.getElementById('ex_amount').value);
+    if(!amount || amount <= 0){ toast('أدخل مبلغ صحيح أكبر من صفر'); return; }
+    const category = document.getElementById('ex_category').value;
+    const note = document.getElementById('ex_note').value.trim();
+    const exp = { id: uid(), date: Date.now(), amount, category, note, byUserName: currentUser ? currentUser.name : '' };
+    state.expenses = [exp, ...(state.expenses||[])];
+    await save('expenses');
+    logAudit('إضافة مصروف', 'expenses', { category, amount });
+    closeModal();
+    renderReports();
+  });
+});
+
+document.getElementById('salesHistory').addEventListener('click', e => {
+  const row = e.target.closest('[data-sale]');
+  if(!row) return;
+  openSaleDetail(row.getAttribute('data-sale'));
+});
+function openSaleDetail(saleId){
+  const s = state.sales.find(x => x.id === saleId);
+  if(!s) return;
+  openModal(`
+    <div class="modal-title">فاتورة #${s.invoiceNo ?? '—'} ${s.returned?'<span class="pill pill-bad">مرتجعة</span>':''}</div>
+    <div class="receipt card" style="margin-bottom:12px;">
+      <div class="muted" style="margin-bottom:4px;">${fmtDateShort(s.date)} · الكاشير: ${esc(s.cashierName||'—')}</div>
+      <hr class="line">
+      ${s.items.map(i => `<div class="rline"><span>${esc(i.name)} × ${i.qty}</span><span class="num">${money(i.price*i.qty)}</span></div>`).join('')}
+      <hr class="line">
+      <div class="rline"><span>الإجمالي الفرعي</span><span class="num">${money(s.subtotal ?? s.total)}</span></div>
+      ${s.discount ? `<div class="rline"><span>الخصم</span><span class="num">-${money(s.discount)}</span></div>` : ''}
+      ${s.tax ? `<div class="rline"><span>الضريبة</span><span class="num">${money(s.tax)}</span></div>` : ''}
+      <div class="rline tot"><span>الإجمالي</span><span class="num">${money(s.total)}</span></div>
+      <div class="rline"><span>طريقة الدفع</span><span class="num">${s.paymentMethod||'نقدي'}</span></div>
+    </div>
+    <div class="row" style="gap:8px; margin-bottom:10px;"><button class="btn btn-outline" id="reprintSaleBtn" style="flex:1;">🖨️ إعادة طباعة</button>${s.returned ? '' : '<button class="btn btn-danger" id="returnSaleBtn" style="flex:1;">استرجاع الفاتورة</button>'}</div>
+    ${s.returned ? '<div class="muted">تم استرجاع هذه الفاتورة بالفعل.</div>' : ''}
+  `);
+  document.getElementById('reprintSaleBtn').addEventListener('click', () => printSale(s));
+  if(!s.returned){
+    document.getElementById('returnSaleBtn').addEventListener('click', async () => {
+      if(returnInProgress) return;
+      if(!requireCloudForSensitiveWrite()) return;
+      if(!confirm('سيتم إرجاع كل الأصناف للمخزون وتعليم الفاتورة كمرتجعة. متأكد؟')) return;
+      returnInProgress = true;
+      const btn = document.getElementById('returnSaleBtn');
+      if(btn){ btn.disabled = true; btn.textContent = 'جاري الاسترجاع...'; }
+      try{
+        if(COLLECTIONS_BACKEND_ENABLED){
+          const requestId = await MatgarCollections.createReturnRequest({
+            cashierId: currentUser.id,
+            saleId: s.id,
+            items: s.items.map(item => ({ productId: item.productId, qty: item.qty }))
+          });
+          await MatgarCollections.processReturnRequest(requestId);
+          await loadAll();
+        } else if(db && storageMode === 'firebase'){
+          // نفس أسلوب الحماية المستخدم في عملية البيع: معاملة ذرية تقرأ
+          // أحدث نسخة من المستندات وقت التنفيذ، عشان لو حركة مخزون أو بيع
+          // تاني حصل في نفس اللحظة على جهاز تاني، محدش يمسح تعديل التاني.
+          await db.runTransaction(async (tx) => {
+            const prodRef = db.collection('storeData').doc('products');
+            const salesRef = db.collection('storeData').doc('sales');
+            const movesRef = db.collection('storeData').doc('moves');
+            const [prodSnap, salesSnap, movesSnap] = await Promise.all([
+              tx.get(prodRef), tx.get(salesRef), tx.get(movesRef)
+            ]);
+            const liveProducts = prodSnap.exists ? JSON.parse(prodSnap.data().value) : [];
+            const liveSales   = salesSnap.exists ? JSON.parse(salesSnap.data().value) : [];
+            const liveMoves   = movesSnap.exists ? JSON.parse(movesSnap.data().value) : [];
+            const liveSale = liveSales.find(x => x.id === s.id);
+            if(!liveSale) throw new Error('sale-not-found');
+            if(liveSale.returned) throw new Error('already-returned'); // حماية من استرجاع مزدوج لو حد ضغط الزر من جهازين
+            liveSale.items.forEach(i => {
+              const p = liveProducts.find(x => x.id === i.productId);
+              if(p){
+                p.qty = (p.qty||0) + i.qty;
+                liveMoves.unshift({ id: uid(), date: Date.now(), productId:p.id, productName:p.name, type:'in', qty:i.qty, reason:'مرتجع فاتورة #'+liveSale.invoiceNo });
+              }
+            });
+            liveSale.returned = true;
+            tx.set(prodRef, { value: JSON.stringify(liveProducts), updatedAt: Date.now() });
+            tx.set(salesRef, { value: JSON.stringify(liveSales), updatedAt: Date.now() });
+            tx.set(movesRef, { value: JSON.stringify(liveMoves), updatedAt: Date.now() });
+            state.products = liveProducts;
+            state.moves = liveMoves;
+            state.sales = liveSales;
+          });
+        } else {
+          s.items.forEach(i => {
+            const p = findProduct(i.productId);
+            if(p){
+              p.qty += i.qty;
+              state.moves.unshift({ id: uid(), date: Date.now(), productId:p.id, productName:p.name, type:'in', qty:i.qty, reason:'مرتجع فاتورة #'+s.invoiceNo });
+            }
+          });
+          s.returned = true;
+          await save('products'); await save('moves'); await save('sales');
+        }
+        logAudit('استرجاع فاتورة', 'sales', { invoiceNo: s.invoiceNo, total: s.total });
+        closeModal();
+        renderStockView(); renderPosList(); renderProdMgmt(); renderReports();
+      }catch(e){
+        if(e.message === 'already-returned'){
+          toast('الفاتورة دي اتسترجعت بالفعل من جهاز تاني');
+          closeModal();
+          renderReports();
+        } else {
+          toast('تعذر استرجاع الفاتورة، تأكد من الاتصال وحاول تاني');
+        }
+      }finally{
+        returnInProgress = false;
+      }
+    });
+  }
+}
+
+/* ================= RESTAURANT OPERATIONS ================= */
+const KITCHEN_STATUS = {
+  new: {label:'جديد', next:'preparing', nextLabel:'بدء التحضير'},
+  preparing: {label:'قيد التحضير', next:'ready', nextLabel:'تحديد كجاهز'},
+  ready: {label:'جاهز', next:'served', nextLabel:'تسليم الطلب'},
+  served: {label:'تم التسليم', next:null, nextLabel:''}
+};
+function kitchenStationLabel(value){ return ({main:'المطبخ',grill:'الشواية',bar:'البار',dessert:'الحلويات'})[value] || 'المطبخ'; }
+function renderKitchen(){
+  const wrap = document.getElementById('kitchenBoard');
+  if(!wrap) return;
+  const pending = (state.sales||[]).filter(s => !s.returned && s.kitchenStatus !== 'served' && Array.isArray(s.items)).slice(0,40);
+  if(!pending.length){ wrap.innerHTML = '<div class="empty">لا توجد طلبات معلقة في المطبخ الآن.</div>'; return; }
+  const groups = {};
+  pending.forEach(s => (s.items||[]).forEach(item => {
+    const p = findProduct(item.productId);
+    const station = p?.kitchenStation || 'main';
+    (groups[station] ||= []).push({sale:s,item});
+  }));
+  wrap.innerHTML = Object.entries(groups).map(([station, entries]) => `
+    <div class="insight-card" data-kitchen-station="${esc(station)}">
+      <div class="row between" style="margin-bottom:10px;"><div class="h2" style="margin:0;">${esc(kitchenStationLabel(station))}</div><span class="pill pill-warn">${entries.length} صنف</span></div>
+      ${entries.map(({sale,item}) => { const meta=KITCHEN_STATUS[sale.kitchenStatus||'new']||KITCHEN_STATUS.new; return `<div class="card" style="margin-bottom:8px;padding:10px;border-right:4px solid var(--primary);">
+        <div class="row between"><b>طلب #${esc(sale.invoiceNo)}</b><span class="pill ${sale.kitchenStatus==='ready'?'pill-ok':'pill-warn'}">${meta.label}</span></div>
+        <div style="font-size:15px;font-weight:900;margin:7px 0;">${esc(item.name)} × ${item.qty}</div>
+        <div class="muted" style="font-size:11px;">${esc(sale.restaurantOrder?.reference || 'طلب سفري')} · ${esc(sale.restaurantOrder?.note || 'بدون ملاحظات')}</div>
+        ${meta.next ? `<button class="btn btn-primary btn-sm" data-kitchen-next="${esc(sale.id)}" style="margin-top:8px;">${meta.nextLabel}</button>` : ''}
+      </div>`; }).join('')}
+    </div>`).join('');
+}
+async function advanceKitchenOrder(saleId){
+  const sale = (state.sales||[]).find(s => String(s.id) === String(saleId));
+  if(!sale) return;
+  const current = KITCHEN_STATUS[sale.kitchenStatus || 'new'] || KITCHEN_STATUS.new;
+  if(!current.next) return;
+  sale.kitchenStatus = current.next;
+  sale.kitchenUpdatedAt = Date.now();
+  // النموذج الجديد: تحديث حقول المطبخ فقط (القواعد تمنع أي تعديل آخر على الفاتورة).
+  if(COLLECTIONS_BACKEND_ENABLED && typeof MatgarCollections !== 'undefined' && MatgarCollections.updateSaleKitchenStatus){
+    try{ await MatgarCollections.updateSaleKitchenStatus(sale.id, { kitchenStatus: sale.kitchenStatus, kitchenUpdatedAt: sale.kitchenUpdatedAt }); }
+    catch(e){ toast('تعذر تحديث حالة المطبخ — ' + (e.message || '')); return; }
+  } else {
+    await save('sales');
+  }
+  renderKitchen(); renderTables();
+  toast(`تم تحديث الطلب إلى: ${KITCHEN_STATUS[sale.kitchenStatus].label}`);
+}
+document.getElementById('kitchenBoard')?.addEventListener('click', e => { const btn=e.target.closest('[data-kitchen-next]'); if(btn) advanceKitchenOrder(btn.getAttribute('data-kitchen-next')); });
+function renderTables(){
+  const wrap = document.getElementById('tablesBoard');
+  if(!wrap) return;
+  const dineIn = (state.sales||[]).filter(s => !s.returned && s.restaurantOrder?.orderType === 'dine_in' && s.restaurantOrder?.reference);
+  const latest = new Map();
+  dineIn.forEach(s => { const key=String(s.restaurantOrder.reference).trim(); if(key && !latest.has(key)) latest.set(key,s); });
+  const names = [...latest.keys()].sort((a,b)=>a.localeCompare(b,'ar',{numeric:true}));
+  const tableNames = names.length ? names : Array.from({length:12},(_,i)=>`طاولة ${i+1}`);
+  wrap.innerHTML = tableNames.map(name => { const sale=latest.get(name); const busy=!!sale && sale.kitchenStatus !== 'served'; return `<article class="admin-product-card ${busy?'is-low':''}">
+    <div class="admin-product-top"><span class="product-avatar">🪑</span><div class="admin-product-heading"><h3>${esc(name)}</h3><span>${busy ? `طلب #${esc(sale.invoiceNo)} · ${esc(KITCHEN_STATUS[sale.kitchenStatus||'new']?.label||'جديد')}` : 'متاحة'}</span></div></div>
+    <div class="admin-product-status"><span class="pill ${busy?'pill-warn':'pill-ok'}">${busy?'مشغولة':'متاحة'}</span></div>
+  </article>`; }).join('');
+}
+
+/* ================= NAV ================= */
+const PAGE_CONTEXT = {
+  cashier: ['الطلبات والكاشير','استقبال طلبات الصالة والسفري والدليفري'],
+  stock: ['مخزون المكونات والحركات','متابعة الكميات والإضافات والنواقص'],
+  products: ['إدارة المنيو','إضافة وتعديل واستيراد أصناف المطعم والكافيه'],
+  kitchen: ['شاشة المطبخ KDS','متابعة الطلبات ومحطات التحضير'],
+  tables: ['إدارة الطاولات','متابعة إشغال طاولات الصالة'],
+  reports: ['تحليلات المطعم والكافيه','قراءة أداء المطعم والمبيعات']
+};
+function updatePageContext(view){
+  const context = PAGE_CONTEXT[view] || PAGE_CONTEXT.cashier;
+  const title = document.getElementById('pageTitle');
+  const subtitle = document.getElementById('pageSubtitle');
+  if(title) title.textContent = context[0];
+  if(subtitle) subtitle.textContent = context[1];
+  document.title = `${context[0]} · ${state.settings.storeName || 'مطعم وكافيه العشري'}`;
+}
+document.querySelector('nav.tabbar').addEventListener('click', e => {
+  const btn = e.target.closest('button[data-view]');
+  if(!btn || btn.classList.contains('hidden')) return;
+  document.querySelectorAll('nav.tabbar button').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+  document.getElementById('view-' + btn.getAttribute('data-view')).classList.add('active');
+  const view = btn.getAttribute('data-view');
+  updatePageContext(view);
+  document.getElementById('checkoutBar').style.display = (view==='cashier' && cart.length) ? 'block' : 'none';
+  if(view === 'reports') renderReports();
+  if(view === 'kitchen') renderKitchen();
+  if(view === 'tables') renderTables();
+});
+
+/* ================= AUTH / LOGIN ================= */
+function applyRolePermissions(){
+  const isAdmin = currentUser && currentUser.role === 'admin';
+  document.querySelectorAll('nav.tabbar button[data-admin-only]').forEach(btn => {
+    btn.classList.toggle('hidden', !isAdmin);
+  });
+  if(!isAdmin){
+    document.querySelectorAll('nav.tabbar button').forEach(b => b.classList.remove('active'));
+    document.querySelector('nav.tabbar button[data-view="cashier"]').classList.add('active');
+    document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+    document.getElementById('view-cashier').classList.add('active');
+  }
+  updatePageContext(document.querySelector('nav.tabbar button.active')?.getAttribute('data-view') || 'cashier');
+}
+
+function renderLoginScreen(){
+  // لا نعتمد على قراءة users قبل تسجيل الدخول؛ قواعد Firestore الآمنة تمنع ذلك.
+  // إنشاء أول حساب لا يظهر إلا برابط إعداد صريح ?setup=1.
+  const setupMode = new URLSearchParams(location.search).get('setup') === '1';
+  document.getElementById('loginNameField').style.display = setupMode ? 'block' : 'none';
+  document.getElementById('loginTitle').textContent = setupMode ? 'إعداد المتجر لأول مرة' : 'تسجيل الدخول';
+  document.getElementById('loginSubtitle').style.display = 'block';
+  document.getElementById('loginSubtitle').textContent = setupMode ? 'أنشئ حساب المدير الأول' : 'ادخل بيانات حسابك للمتابعة';
+  document.getElementById('loginSubmitBtn').textContent = setupMode ? 'إنشاء الحساب والدخول' : 'دخول';
+  document.getElementById('loginBrand').textContent = state.settings.storeName || 'مطعم وكافيه العشري';
+  document.getElementById('loginMark').innerHTML = safeLogoSrc()
+    ? `<img src="${safeLogoSrc()}" alt="">`
+    : '🏪';
+  const pwInput = document.getElementById('l_password');
+  pwInput.type = 'password';
+  document.getElementById('togglePwBtn').textContent = '👁';
+  document.getElementById('l_username').value = '';
+  pwInput.value = '';
+  document.getElementById('l_fullname').value = '';
+  document.getElementById('loginError').style.display = 'none';
+  const offlineHint = document.getElementById('offlineLoginHint');
+  if(offlineHint) offlineHint.textContent = navigator.onLine
+    ? 'بعد أول دخول ناجح على هذا الجهاز، يمكنك الدخول لاحقًا بدون إنترنت.'
+    : 'أنت بدون إنترنت. استخدم نفس اسم المستخدم وكلمة المرور التي نجحت بها سابقًا على هذا الجهاز.';
+}
+document.getElementById('togglePwBtn').addEventListener('click', () => {
+  const pwInput = document.getElementById('l_password');
+  const btn = document.getElementById('togglePwBtn');
+  const showing = pwInput.type === 'text';
+  pwInput.type = showing ? 'password' : 'text';
+  btn.textContent = showing ? '👁' : '🙈';
+});
+function showLoginScreen(){
+  renderLoginScreen();
+  document.getElementById('loginScreen').style.display = 'flex';
+  document.getElementById('app').style.display = 'none';
+}
+function showApp(){
+  document.getElementById('loginScreen').style.display = 'none';
+  document.getElementById('app').style.display = 'flex';
+  applyRolePermissions();
+  renderAll();
+  renderStartupNotice();
+  updatePageContext(document.querySelector('nav.tabbar button.active')?.getAttribute('data-view') || 'cashier');
+  updateShiftBadge();
+  startRealtimeSync();
+  if(currentUser){
+    logAudit('تسجيل دخول', 'session', { username: currentUser.username });
+    resetIdleTimer();
+  }
+  if(currentUser && currentUser.role === 'admin') maybeAutoBackup();
+}
+function logout(reason){
+  if(currentUser) logAudit(reason === 'idle' ? 'تسجيل خروج تلقائي (عدم نشاط)' : 'تسجيل خروج', 'session', { username: currentUser.username });
+  stopIdleTimer();
+  stopRealtimeSync();
+  currentUser = null;
+  setCart([]);
+  if(auth){ auth.signOut().catch(()=>{}); }
+  showLoginScreen();
+}
+
+/* ---------------- حد محاولات تسجيل الدخول الفاشلة ----------------
+   بعد 5 محاولات فاشلة متتالية لنفس اسم المستخدم، بنقفل المحاولة 5 دقايق.
+   ده تخزين محلي في المتصفح نفسه (مش حماية سيرفر كاملة، لكنه يمنع أي
+   حد قاعد قدام الشاشة يجرب باسوردات بسرعة). Firebase نفسه كمان عنده
+   طبقة حماية تلقائية من جهته ضد المحاولات المكثفة. */
+const LOGIN_ATTEMPT_LIMIT = 5;
+const LOGIN_LOCKOUT_MS = 5 * 60 * 1000;
+function attemptsKey(username){ return 'loginAttempts_' + username.toLowerCase().trim(); }
+function getAttemptInfo(username){
+  try{ return JSON.parse(localStorage.getItem(attemptsKey(username))) || { count: 0, lockUntil: 0 }; }
+  catch(e){ return { count: 0, lockUntil: 0 }; }
+}
+function recordFailedAttempt(username){
+  const info = getAttemptInfo(username);
+  info.count += 1;
+  if(info.count >= LOGIN_ATTEMPT_LIMIT){ info.lockUntil = Date.now() + LOGIN_LOCKOUT_MS; info.count = 0; }
+  localStorage.setItem(attemptsKey(username), JSON.stringify(info));
+}
+function clearAttempts(username){ localStorage.removeItem(attemptsKey(username)); }
+function lockoutRemainingMs(username){
+  const info = getAttemptInfo(username);
+  return Math.max(0, info.lockUntil - Date.now());
+}
+
+document.getElementById('loginForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const hasUsers = state.users.length > 0;
+  const setupMode = new URLSearchParams(location.search).get('setup') === '1';
+    const username = normalizeUsername(document.getElementById('l_username').value);
+  const password = document.getElementById('l_password').value;
+  const errEl = document.getElementById('loginError');
+  errEl.style.display = 'none';
+  if(!username || !password){ errEl.textContent = 'من فضلك أدخل اسم المستخدم وكلمة المرور'; errEl.style.display = 'block'; return; }
+  if(hasUsers){
+    const remaining = lockoutRemainingMs(username);
+    if(remaining > 0){
+      errEl.textContent = `محاولات كتير فاشلة. جرب تاني بعد ${Math.ceil(remaining/60000)} دقيقة`;
+      errEl.style.display = 'block';
+      return;
+    }
+  }
+  // اسم المستخدم واجهة فقط؛ إن كان لدينا بريد Auth محفوظ للمستخدم فنستخدمه
+  // بدل اشتقاق بريد جديد من الاسم. هذا يسمح بتغيير الاسم دون updateEmail.
+  const knownUser = hasUsers ? findStoreUser(username) : null;
+  // بعد تغيير اسم المستخدم يظل بريد Firebase الداخلي ثابتًا. نستخدم آخر
+  // بريد موثق على هذا الجهاز قبل اشتقاق بريد جديد من الاسم.
+  const emailCandidates = loginEmailCandidates(username, knownUser);
+  const email = emailCandidates[0] || usernameToEmail(username);
+
+  // عند انقطاع الشبكة لا نحاول استدعاء Firebase Auth؛ نتحقق من آخر جلسة
+  // موثقة على هذا الجهاز ونفتح البيانات المخزنة في IndexedDB مباشرة.
+  if(!navigator.onLine){
+    const offlineUser = readOfflineSession(username, password);
+    if(!offlineUser){
+      errEl.textContent = 'لا يوجد اتصال. سجّل الدخول مرة واحدة بالإنترنت على هذا الجهاز أولًا';
+      errEl.style.display = 'block';
+      return;
+    }
+    currentUser = offlineUser;
+    await loadAll();
+    const localUser = state.users.find(u => u.id === offlineUser.id || normalizeUsername(u.username) === username);
+    if(localUser) currentUser = localUser;
+    showApp();
+    toast('وضع العمل دون إنترنت — ستتم المزامنة عند عودة الشبكة');
+    return;
+  }
+
+  // إنشاء أول حساب مدير (أول تشغيل للنظام)
+  if(!hasUsers && setupMode){
+    const fullname = document.getElementById('l_fullname').value.trim();
+    if(!fullname){ errEl.textContent = 'من فضلك أدخل اسمك'; errEl.style.display = 'block'; return; }
+    if(password.length < 6){ errEl.textContent = 'كلمة المرور 6 أحرف على الأقل (شرط أساسي من نظام الحماية)'; errEl.style.display = 'block'; return; }
+    try{
+      let cred = null;
+      try{
+        cred = auth ? await auth.createUserWithEmailAndPassword(email, password) : null;
+      }catch(createErr){
+        // الحساب موجود في Firebase Auth لكن سجل المتجر لم يُحفظ سابقًا.
+        // استرداده يتطلب إثبات كلمة المرور نفسها.
+        if(createErr.code !== 'auth/email-already-in-use' || !auth) throw createErr;
+        cred = await auth.signInWithEmailAndPassword(email, password);
+      }
+      if(cred?.user?.email) rememberAuthEmail(username, cred.user.email);
+      const admin = { id: cred ? cred.user.uid : uid(), name: fullname, username, role: 'admin', authEmail: cred && cred.user ? cred.user.email : email, active: true };
+      const existing = findStoreUser(username);
+      if(existing){
+        existing.name = fullname;
+        existing.id = admin.id;
+        existing.active = true;
+        currentUser = existing;
+      } else {
+        state.users.push(admin);
+        currentUser = admin;
+      }
+      await save('users');
+      await loadAll(); // إعادة تحميل كل بيانات المتجر دلوقتي وإحنا مسجلين دخول فعليًا
+      currentUser = state.users.find(u => u.id === admin.id) || currentUser;
+      showApp();
+    }catch(e){
+      errEl.textContent = 'تعذر إنشاء الحساب — جرب اسم مستخدم مختلف. (' + (e.code || e.message || '') + ')';
+      errEl.style.display = 'block';
+    }
+    return;
+  }
+
+  // تسجيل دخول عادي، مع ترحيل تلقائي لأي حساب اتعمل قبل تفعيل Firebase Auth
+  try{
+    if(!auth) throw new Error('no-auth');
+    let cred;
+    let authErr = null;
+    try{
+      for(const candidateEmail of emailCandidates){
+        try{
+          cred = await auth.signInWithEmailAndPassword(candidateEmail, password);
+          break;
+        }catch(candidateErr){
+          authErr = candidateErr;
+        }
+      }
+      if(!cred && authErr) throw authErr;
+    }catch(signInErr){
+      const legacyUser = findStoreUser(username);
+      if(legacyUser && legacyUser.password !== simpleHash(password)) throw signInErr;
+      if(!legacyUser) throw signInErr;
+      cred = await auth.createUserWithEmailAndPassword(email, password);
+      legacyUser.id = cred.user.uid;
+      delete legacyUser.password;
+      await save('users');
+    }
+    if(cred?.user?.email) rememberAuthEmail(username, cred.user.email);
+    // بعد نجاح Authentication فقط نقرأ users من Firestore؛ لا نعيد إنشاء
+    // سجل المستخدم ولا نكتب فوقه عندما تكون القراءة قبل الدخول ممنوعة.
+    if(!state.users.length) await loadAll();
+    const userByAuthId = state.users.find(u => u.id === cred.user.uid);
+    if(userByAuthId && normalizeUsername(userByAuthId.username) !== username){
+      try{ await auth.signOut(); }catch(_e){}
+      throw Object.assign(new Error('username-changed'), { code:'auth/username-changed' });
+    }
+    let user = userByAuthId || findStoreUser(username);
+    // حساب Auth موجود لكن سجل المتجر مفقود؛ ننشئ سجلًا قابلًا للدخول بدل
+    // عرض رسالتين متناقضتين. يبدأ كاشيرًا ويمكن للمدير تعديل الصلاحية.
+    if(!user){
+      user = { id: cred.user.uid, name: username, username, role: 'cashier', active: true };
+      state.users.push(user);
+      await save('users');
+    }
+    clearAttempts(username);
+    currentUser = user;
+    await loadAll(); // إعادة تحميل كل بيانات المتجر دلوقتي وإحنا مسجلين دخول فعليًا (بعد ما كانت اتمنعت قبل الدخول)
+    currentUser = state.users.find(u => u.id === user.id) || user; // loadAll() بتستبدل state.users، فبنعيد إيجاد نفس المستخدم
+    cacheOfflineSession(username, password, currentUser);
+    showApp();
+  }catch(e){
+    recordFailedAttempt(username);
+    errEl.textContent = e.code === 'auth/username-changed'
+      ? 'اسم المستخدم القديم لم يعد صالحًا. استخدم اسم المستخدم الجديد.'
+      : 'اسم المستخدم أو كلمة المرور غير صحيحة';
+    errEl.style.display = 'block';
+  }
+});
+
+/* ================= SHIFTS ================= */
+function currentOpenShift(){
+  const userId = currentUser?.id;
+  return (state.shifts || []).find(shift => shift.status === 'open' && (!userId || shift.openedById === userId)) || null;
+}
+function updateShiftBadge(){
+  const badge = document.getElementById('shiftBadge');
+  if(!badge) return;
+  const shift = currentOpenShift();
+  badge.classList.toggle('open', !!shift);
+  badge.textContent = shift ? `وردية #${shift.shiftNo} · ${money(shift.totalSales||0)}` : 'وردية غير مفتوحة';
+  badge.title = shift ? 'إدارة الوردية الحالية' : 'فتح وردية جديدة';
+}
+function shiftSales(shift){ return (state.sales||[]).filter(s => s.shiftId === shift.id && !s.returned); }
+function openShiftManager(){
+  const shift = currentOpenShift();
+  if(!shift){
+    openModal(`<div class="modal-title">فتح وردية جديدة</div>
+      <div class="muted" style="margin-bottom:12px;">سجّل رصيد بداية الدرج حتى يظهر لك النقد المتوقع عند الإغلاق.</div>
+      <div class="field"><label>الرصيد الافتتاحي</label><input id="shiftOpeningCash" type="number" inputmode="decimal" value="0"></div>
+      <div class="field"><label>ملاحظة (اختياري)</label><input id="shiftOpeningNote" placeholder="وردية الصباح"></div>
+      <button class="btn btn-primary btn-block" id="openShiftBtn">فتح الوردية</button>`);
+    document.getElementById('openShiftBtn').addEventListener('click', async () => {
+      const openingCash = Math.max(0, Number(document.getElementById('shiftOpeningCash').value) || 0);
+      const shift = { id:uid(), shiftNo: (state.shifts||[]).length + 1, status:'open', openedAt:Date.now(), openedById:currentUser?.id||'', openedByName:currentUser?.name||'', openingCash, openingNote:document.getElementById('shiftOpeningNote').value.trim(), totalSales:0, cashSales:0, cardSales:0, salesCount:0 };
+      state.shifts = [shift, ...(state.shifts||[])];
+      await save('shifts'); closeModal(); updateShiftBadge(); toast(`تم فتح الوردية #${shift.shiftNo}`);
+    });
+    return;
+  }
+  const sales = shiftSales(shift);
+  const cashSales = sales.filter(s => s.paymentMethod === 'نقدي').reduce((sum,s)=>sum+Number(s.total||0),0);
+  const expectedCash = Number(shift.openingCash||0) + cashSales;
+  openModal(`<div class="modal-title">الوردية #${shift.shiftNo}</div>
+    <div class="card" style="margin-bottom:12px;"><div class="rline"><span>بدأت</span><b>${fmtDateShort(shift.openedAt)}</b></div><div class="rline"><span>عدد الفواتير</span><b>${sales.length}</b></div><div class="rline"><span>إجمالي المبيعات</span><b>${money(sales.reduce((n,s)=>n+Number(s.total||0),0))}</b></div><div class="rline"><span>النقد المتوقع</span><b>${money(expectedCash)}</b></div></div>
+    <div class="field"><label>النقد الفعلي عند الإغلاق</label><input id="shiftClosingCash" type="number" inputmode="decimal" value="${expectedCash}"></div>
+    <button class="btn btn-danger btn-block" id="closeShiftBtn">إغلاق الوردية وطباعة ملخصها</button>`);
+  document.getElementById('closeShiftBtn').addEventListener('click', async () => {
+    const closingCash = Math.max(0, Number(document.getElementById('shiftClosingCash').value) || 0);
+    shift.status = 'closed'; shift.closedAt = Date.now(); shift.closingCash = closingCash; shift.expectedCash = expectedCash; shift.cashDifference = closingCash - expectedCash;
+    await save('shifts'); closeModal(); updateShiftBadge(); printShift(shift, sales); toast('تم إغلاق الوردية وحفظ ملخصها');
+  });
+}
+function printShift(shift, sales){
+  const popup = window.open('', '_blank', 'width=420,height=720');
+  if(!popup){ toast('اسمح بالنوافذ المنبثقة لطباعة ملخص الوردية'); return; }
+  const total = sales.reduce((n,s)=>n+Number(s.total||0),0), cash = sales.filter(s=>s.paymentMethod==='نقدي').reduce((n,s)=>n+Number(s.total||0),0);
+  popup.document.write(`<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>ملخص الوردية #${shift.shiftNo}</title><style>body{font-family:Arial;margin:18px;color:#111}.line{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:8px 0}h2{text-align:center}</style><h2>${esc(state.settings.storeName||'مطعم وكافيه العشري')}</h2><h3>ملخص الوردية #${shift.shiftNo}</h3><div class="line"><span>الكاشير</span><b>${esc(shift.openedByName)}</b></div><div class="line"><span>عدد الفواتير</span><b>${sales.length}</b></div><div class="line"><span>إجمالي المبيعات</span><b>${money(total)}</b></div><div class="line"><span>النقد المتوقع</span><b>${money(Number(shift.openingCash||0)+cash)}</b></div><div class="line"><span>النقد الفعلي</span><b>${money(shift.closingCash)}</b></div><div class="line"><span>الفارق</span><b>${money(shift.cashDifference)}</b></div><script>onload=()=>{print();onafterprint=()=>close()}<\/script>`); popup.document.close();
+}
+document.getElementById('shiftBadge').addEventListener('click', openShiftManager);
+
+/* ================= SETTINGS ================= */
+function storageModeLabel(){
+  if(storageMode === 'firebase') return { text:'☁️ متصل بقاعدة بيانات سحابية — نفس البيانات على أي جهاز', cls:'pill-ok' };
+  if(storageMode === 'browser-offline') return { text:'📴 وضع العمل دون إنترنت — سيُزامن تلقائيًا عند عودة الشبكة', cls:'pill-warn' };
+  if(storageMode === 'firebase-fallback') return { text:'⚠️ تعذر الاتصال بالسحابة — الحفظ المحلي مؤقت فقط', cls:'pill-bad' };
+  if(storageMode === 'claude') return { text:'💾 حفظ داخل Claude', cls:'pill-ok' };
+  if(storageMode === 'browser') return { text:'📱 حفظ محلي على هذا الجهاز فقط', cls:'pill-warn' };
+  return { text:'⚠️ بدون حفظ دائم (بيانات هذه الجلسة فقط)', cls:'pill-bad' };
+}
+function getThemeMode(){
+  try{ return ['light','dark','system'].includes(localStorage.getItem('matgar-theme-v1')) ? localStorage.getItem('matgar-theme-v1') : 'light'; }catch(_e){ return 'light'; }
+}
+function applyTheme(mode = getThemeMode()){
+  const chosen = ['light','dark','system'].includes(mode) ? mode : 'light';
+  const resolved = chosen === 'system' ? (window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : chosen;
+  document.documentElement.dataset.theme = resolved;
+  document.documentElement.dataset.themeMode = chosen;
+  try{ localStorage.setItem('matgar-theme-v1', chosen); }catch(_e){}
+  return chosen;
+}
+applyTheme();
+window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change', () => { if(getThemeMode() === 'system') applyTheme('system'); });
+function backupUser(user){
+  return { id:user.id, name:user.name, username:user.username, role:user.role, authEmail:user.authEmail || '', active: user.active !== false };
+}
+function buildBackupPayload(){
+  return {
+    schemaVersion: 2,
+    exportedAt: Date.now(),
+    exportedBy: currentUser ? { id:currentUser.id, username:currentUser.username } : null,
+    products: state.products, sales: state.sales, moves: state.moves,
+    categories: state.categories, settings: state.settings,
+    users: state.users.map(backupUser), suppliers: state.suppliers,
+    parked: state.parked, expenses: state.expenses, shifts: state.shifts
+  };
+}
+function lastCloudSyncAt(){
+  try{ return Number(localStorage.getItem('matgar-last-cloud-sync-v1') || 0); }catch(_e){ return 0; }
+}
+function markCloudSyncSuccess(){
+  try{ localStorage.setItem('matgar-last-cloud-sync-v1', String(Date.now())); }catch(_e){}
+}
+async function getSystemHealthSnapshot(){
+  const queue = window.MatgarOfflineQueue;
+  const items = queue ? await queue.list().catch(() => []) : [];
+  const estimate = navigator.storage?.estimate ? await navigator.storage.estimate().catch(() => ({})) : {};
+  const perf = window.MatgarPerf?.snapshot ? window.MatgarPerf.snapshot() : { durations:{}, counts:{} };
+  return { online:navigator.onLine, cloud:!!db && storageMode === 'firebase', storageMode, pending:items.filter(x => x.status === 'pending' || x.status === 'syncing').length, failed:items.filter(x => x.status === 'failed').length, lastError:items.find(x => x.lastError)?.lastError || '', lastSync:lastCloudSyncAt(), products:state.products.length, sales:state.sales.length, localBytes:estimate.usage || 0, quotaBytes:estimate.quota || 0, perf };
+}
+async function openSystemHealth(){
+  openModal('<div class="modal-title">لوحة صحة النظام</div><div id="healthPanel" class="stack"><div class="empty">جاري الفحص...</div></div>');
+  const h = await getSystemHealthSnapshot();
+  const panel = document.getElementById('healthPanel');
+  if(!panel) return;
+  const cloudText = h.cloud ? 'متصل بالسحابة' : (h.online ? 'السحابة غير متاحة' : 'بدون إنترنت');
+  const cloudCls = h.cloud ? 'pill-ok' : (h.online ? 'pill-bad' : 'pill-warn');
+  const last = h.lastSync ? new Date(h.lastSync).toLocaleString('ar-EG') : 'لم تتم مزامنة ناجحة بعد';
+  const used = h.localBytes ? `${(h.localBytes/1024/1024).toFixed(2)} ميجابايت` : 'غير متاح';
+  const perfRows = Object.entries(h.perf.durations || {}).slice(-4).map(([name,v]) => `<div class="rline"><span>${esc(name)}</span><b>${Number(v.last || 0).toFixed(1)} ms</b></div>`).join('');
+  panel.innerHTML = `
+    <div class="card"><div class="row between"><b>الاتصال السحابي</b><span class="pill ${cloudCls}">${cloudText}</span></div><div class="muted" style="margin-top:7px;">آخر مزامنة ناجحة: ${esc(last)}</div></div>
+    <div class="card"><div class="rline"><span>فواتير بانتظار المزامنة</span><b>${h.pending}</b></div><div class="rline"><span>فواتير فشلت</span><b>${h.failed}</b></div>${h.lastError ? `<div class="muted" style="color:var(--danger);">آخر سبب: ${esc(h.lastError)}</div>` : '<div class="muted">لا توجد أخطاء مسجلة في الطابور</div>'}</div>
+    <div class="card"><div class="rline"><span>المنيو</span><b>${h.products}</b></div><div class="rline"><span>الفواتير</span><b>${h.sales}</b></div><div class="rline"><span>التخزين المحلي المستخدم</span><b>${used}</b></div></div>
+    ${perfRows ? `<div class="card"><b>قياسات الأداء الأخيرة</b>${perfRows}</div>` : ''}
+    <button class="btn btn-primary btn-block" id="healthRefreshBtn">إعادة الفحص</button>`;
+  document.getElementById('healthRefreshBtn')?.addEventListener('click', openSystemHealth);
+}
+function openSettings(){
+  const isAdmin = currentUser && currentUser.role === 'admin';
+  const initial = esc((currentUser.name||'?').trim().charAt(0));
+  openModal(`
+    <div class="modal-title">الإعدادات</div>
+    <div class="card" style="margin-bottom:10px;">
+      <div class="row between">
+        <div class="row" style="gap:10px;">
+          <div style="width:40px; height:40px; border-radius:50%; background:var(--primary-soft); color:var(--primary-dark); display:flex; align-items:center; justify-content:center; font-weight:900; font-size:16px; flex:0 0 auto;">${initial}</div>
+          <div>
+            <div style="font-weight:700;">${esc(currentUser.name)}</div>
+            <div class="muted">${isAdmin?'مدير':'كاشير'} · ${esc(currentUser.username)}</div>
+          </div>
+        </div>
+        <button class="btn btn-ghost btn-sm" id="logoutBtn">تسجيل الخروج</button>
+      </div>
+    </div>
+    <div class="pill ${storageModeLabel().cls}" style="margin-bottom:14px;">${storageModeLabel().text}</div>
+    <div class="card" style="margin-bottom:14px;">
+      <div class="row between" style="margin-bottom:6px;"><b>المزامنة المحلية</b><span id="offlineSettingsCount" class="pill pill-warn">جارٍ الفحص...</span></div>
+      <div class="muted" style="margin-bottom:8px;">راجع المبيعات التي أُدخلت أثناء انقطاع الإنترنت وتابع حالتها بعد عودة الاتصال.</div>
+      <button class="btn btn-primary btn-block" id="syncOfflineDirectBtn" style="margin-bottom:8px;">مزامنة الآن</button>
+      <button class="btn btn-outline btn-block" id="offlineSalesBtn">فتح مركز المزامنة</button>
+    </div>
+    <button class="btn btn-ghost btn-block" id="systemHealthBtn" style="margin-bottom:14px;">لوحة صحة النظام</button>
+    <div class="card" style="margin-bottom:14px;">
+      <div class="row between"><b>مظهر المنصة</b><span class="muted">يُحفظ تلقائيًا</span></div>
+      <div class="theme-choice" role="group" aria-label="اختيار مظهر المنصة">
+        ${[['light','☀️ فاتح'],['dark','🌙 داكن'],['system','⚙️ تلقائي']].map(([value,label]) => `<button type="button" class="btn btn-ghost ${getThemeMode()===value?'is-selected':''}" data-theme-choice="${value}">${label}</button>`).join('')}
+      </div>
+    </div>
+    <div style="clear:both;"></div>
+    ${isAdmin ? `
+    <div class="field"><label>اسم المتجر</label><input id="s_name" value="${esc(state.settings.storeName)}"></div>
+    <div class="field-row">
+      <div class="field"><label>هاتف التواصل</label><input id="s_phone" type="tel" inputmode="tel" value="${esc(state.settings.contactPhone||'')}" placeholder="مثال: 01000000000"></div>
+      <div class="field"><label>واتساب (اختياري)</label><input id="s_whatsapp" type="tel" inputmode="tel" value="${esc(state.settings.contactWhatsapp||'')}" placeholder="مثال: 201000000000"></div>
+    </div>
+    <div class="field"><label>العنوان (يظهر للزائر)</label><input id="s_address" value="${esc(state.settings.contactAddress||'')}" placeholder="اكتب عنوان المطعم أو الفرع"></div>
+    <div class="muted" style="font-size:11px;margin:-3px 0 10px;line-height:1.6;">تظهر هذه البيانات في شاشة الترحيب فقط. التعديل محفوظ للمدير ولا يمكن تغييره قبل تسجيل الدخول.</div>
+    <div class="field-row">
+      <div class="field"><label>نسبة الضريبة %</label><input id="s_tax" type="number" inputmode="decimal" value="${state.settings.taxRate||0}"></div>
+      <div class="field"><label>رمز العملة</label><input id="s_currency" value="${esc(state.settings.currency||'ج.م')}"></div>
+    </div>
+    <div class="field"><label>إشعار يظهر عند فتح المنصة</label><textarea id="s_startupNotice" rows="3" maxlength="500" placeholder="اكتب الإعلان أو التنبيه الذي تريد ظهوره بعد تسجيل الدخول...">${esc(state.settings.startupNotice || state.settings.announcement || state.settings.notification || '')}</textarea><div class="muted" style="font-size:11px;margin-top:4px;">يظهر لكل المستخدمين بعد الدخول في كل مرة تُفتح فيها المنصة. اتركه فارغًا لإخفائه.</div></div>
+    <div class="field">
+      <label>شعار المتجر (يظهر أعلى الإيصال)</label>
+      ${safeLogoSrc() ? `<div style="margin-bottom:6px;"><img src="${safeLogoSrc()}" style="max-height:50px;"></div>` : ''}
+      <div class="row" style="gap:8px;">
+        <label class="btn btn-ghost btn-sm" style="flex:1; text-align:center;">
+          ${safeLogoSrc() ? 'تغيير الشعار' : 'رفع شعار'}
+          <input type="file" id="logoUpload" accept="image/*" style="display:none;">
+        </label>
+        ${safeLogoSrc() ? '<button class="btn btn-danger btn-sm" id="removeLogoBtn" type="button">حذف الشعار</button>' : ''}
+      </div>
+    </div>
+    <button class="btn btn-primary btn-block" id="saveSettingsBtn" style="margin-bottom:16px;">حفظ</button>
+    <hr class="line">
+    <div class="row between" style="margin:12px 0 8px;">
+      <div class="h2" style="margin:0;">المستخدمون</div>
+      <button class="btn btn-outline btn-sm" id="addUserBtn">+ إضافة</button>
+    </div>
+    <div id="usersList"></div>
+    <hr class="line">
+    <div class="h2" style="margin:12px 0 8px;">النسخ الاحتياطي</div>
+    <div class="muted" style="margin-bottom:8px;">نزّل نسخة من كل بياناتك (منتجات، مبيعات، مستخدمين) كملف تقدر تستعيدها بيه على أي نسخة تانية من النظام.</div>
+    <button class="btn btn-outline btn-block" id="exportBtn" style="margin-bottom:8px;">تنزيل نسخة احتياطية</button>
+    <label class="btn btn-ghost btn-block" style="text-align:center; margin-bottom:8px;">
+      استيراد نسخة احتياطية
+      <input type="file" id="importFile" accept="application/json" style="display:none;">
+    </label>
+    ${db ? '<button class="btn btn-ghost btn-block" id="viewBackupsBtn" style="margin-bottom:16px;">📦 نسخ تلقائية سابقة (سحابية)</button>' : ''}
+    ${db ? `
+    <hr class="line">
+    <div class="h2" style="margin:12px 0 8px;">سجل المراجعة</div>
+    <div class="muted" style="margin-bottom:8px;">مين عمل إيه وإمتى — إضافة/تعديل/حذف منتجات، تعديل إعدادات أو مستخدمين.</div>
+    <button class="btn btn-outline btn-block" id="auditLogBtn" style="margin-bottom:16px;">📋 عرض سجل المراجعة</button>
+    ` : ''}
+    <hr class="line">
+    <div class="muted" style="margin:12px 0 8px;">حذف كل البيانات (المنيو، المبيعات، الحركات) نهائيًا:</div>
+    <button class="btn btn-danger btn-block" id="resetAllBtn">مسح كل البيانات</button>
+    ` : ''}
+  `);
+  document.getElementById('logoutBtn').addEventListener('click', () => { closeModal(); logout(); });
+  document.getElementById('syncOfflineDirectBtn')?.addEventListener('click', retryOfflineQueue);
+  document.getElementById('offlineSalesBtn')?.addEventListener('click', openOfflineSalesViewer);
+  document.getElementById('systemHealthBtn')?.addEventListener('click', openSystemHealth);
+  document.querySelectorAll('[data-theme-choice]').forEach(button => button.addEventListener('click', () => {
+    const mode = applyTheme(button.dataset.themeChoice);
+    document.querySelectorAll('[data-theme-choice]').forEach(item => item.classList.toggle('is-selected', item.dataset.themeChoice === mode));
+    toast(mode === 'dark' ? 'تم تفعيل المظهر الداكن' : mode === 'system' ? 'تم تفعيل المظهر التلقائي' : 'تم تفعيل المظهر الفاتح');
+  }));
+  if(window.MatgarOfflineQueue){
+    window.MatgarOfflineQueue.count().then(count => {
+      const label = document.getElementById('offlineSettingsCount');
+      if(label) label.textContent = count ? `${count} معلقة` : 'لا توجد عمليات';
+    });
+  }
+  if(isAdmin){
+    renderUsersList();
+    const logoInput = document.getElementById('logoUpload');
+    if(logoInput) logoInput.addEventListener('change', e => {
+      const file = e.target.files[0];
+      if(!file) return;
+      if(file.size > 8 * 1024 * 1024){ toast('حجم الصورة كبير جدًا، اختر صورة أصغر من 8 ميجا'); e.target.value = ''; return; }
+      toast('جاري معالجة الشعار...');
+      const img = new Image();
+      const reader = new FileReader();
+      reader.onerror = () => { toast('تعذرت قراءة الملف، جرب صورة تانية'); e.target.value = ''; };
+      reader.onload = () => { img.src = reader.result; };
+      img.onerror = () => {
+        toast('صيغة الصورة دي مش مدعومة (لو الصورة HEIC من كاميرا الآيفون، حوّلها لـ JPG أو PNG وجرب تاني)');
+        e.target.value = '';
+      };
+      img.onload = async () => {
+        try{
+          // تصغير الصورة وضغطها قبل التخزين، عشان مستند الإعدادات في Firestore يفضل صغير وسريع
+          const maxW = 240, maxH = 100;
+          let w = img.width, h = img.height;
+          const ratio = Math.min(maxW/w, maxH/h, 1);
+          w = Math.round(w*ratio); h = Math.round(h*ratio);
+          const canvas = document.createElement('canvas');
+          canvas.width = w; canvas.height = h;
+          canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+          state.settings.logoDataUrl = canvas.toDataURL('image/jpeg', 0.82);
+          const saved = await save('settings');
+          if(!saved) throw new Error('settings save failed');
+          logAudit('تحديث شعار المتجر', 'settings', {});
+          openSettings();
+          renderAll();
+          toast('تم رفع الشعار بنجاح ✅');
+        }catch(err){
+          console.error('logo upload failed', err);
+          toast(storageMode === 'firebase-fallback'
+            ? 'Firebase رفض حفظ الشعار: تأكد أن حساب المدير مطابق لقواعد Rules ثم أعد المحاولة'
+            : 'تعذر حفظ الشعار، تأكد من الاتصال بالإنترنت وحاول تاني');
+        }
+      };
+      reader.readAsDataURL(file);
+    });
+    const removeLogoBtn = document.getElementById('removeLogoBtn');
+    if(removeLogoBtn) removeLogoBtn.addEventListener('click', async () => {
+      if(!confirm('حذف شعار المتجر؟')) return;
+      delete state.settings.logoDataUrl;
+      await save('settings');
+      logAudit('حذف شعار المتجر', 'settings', {});
+      updateBranding();
+      openSettings();
+    });
+    document.getElementById('saveSettingsBtn').addEventListener('click', async () => {
+      const before = { ...state.settings };
+      state.settings.storeName = document.getElementById('s_name').value.trim() || 'مطعم وكافيه العشري';
+      state.settings.contactPhone = document.getElementById('s_phone')?.value.trim().slice(0, 40) || '';
+      state.settings.contactWhatsapp = document.getElementById('s_whatsapp')?.value.trim().slice(0, 40) || '';
+      state.settings.contactAddress = document.getElementById('s_address')?.value.trim().slice(0, 160) || '';
+      state.settings.taxRate = Math.max(0, parseFloat(document.getElementById('s_tax').value) || 0);
+      state.settings.currency = document.getElementById('s_currency').value.trim() || 'ج.م';
+      state.settings.startupNotice = document.getElementById('s_startupNotice')?.value.trim().slice(0, 500) || '';
+      await save('settings');
+      logAudit('تعديل الإعدادات', 'settings', { before, after: { ...state.settings } });
+      document.querySelector('#storeNameBtn').textContent = '🏪 ' + state.settings.storeName;
+      document.title = state.settings.storeName;
+      renderStartupNotice();
+      updateWelcomeContact();
+      closeModal();
+      renderAll();
+    });
+    document.getElementById('addUserBtn').addEventListener('click', openUserForm);
+    document.getElementById('exportBtn').addEventListener('click', exportBackup);
+    document.getElementById('importFile').addEventListener('change', importBackup);
+    const auditBtn = document.getElementById('auditLogBtn');
+    if(auditBtn) auditBtn.addEventListener('click', openAuditLogViewer);
+    const backupsBtn = document.getElementById('viewBackupsBtn');
+    if(backupsBtn) backupsBtn.addEventListener('click', openAutoBackupsViewer);
+    document.getElementById('resetAllBtn').addEventListener('click', async () => {
+      if(!confirm('سيتم حذف كل البيانات نهائيًا، هل أنت متأكد؟')) return;
+      if(prompt('اكتب كلمة "تأكيد" بالظبط عشان تكمل المسح:') !== 'تأكيد'){ toast('اتلغت العملية'); return; }
+      // النموذج الجديد: المسح الجماعي من المتصفح ممنوع بالقواعد (الفواتير والمخزون
+      // بيد الخادم فقط) — مسح الحالة المحلية فقط كان سيعيد كل شيء عند إعادة التحميل.
+      if(COLLECTIONS_BACKEND_ENABLED){ toast('المسح الكامل غير متاح في النموذج الجديد — احذف المنتجات من شاشة المنتجات، والفواتير محفوظة عند الخادم'); return; }
+      state.products = []; state.sales = []; state.moves = []; setCart([]);
+      await save('products'); await save('sales'); await save('moves');
+      logAudit('مسح كل بيانات المتجر', 'system', {});
+      closeModal();
+      renderAll();
+    });
+  }
+}
+document.getElementById('settingsBtn').addEventListener('click', openSettings);
+document.getElementById('storeNameBtn').addEventListener('click', openSettings);
+
+function renderUsersList(){
+  const wrap = document.getElementById('usersList');
+  if(!wrap) return;
+  wrap.innerHTML = state.users.map(u => `
+    <div class="row between" style="padding:8px 0; border-bottom:1px solid var(--line-soft);">
+      <div>
+        <div style="font-weight:700; font-size:13.5px;">${esc(u.name)} ${u.id===currentUser.id?'(أنت)':''}</div>
+        <div class="muted">${u.role==='admin'?'مدير':'كاشير'} · ${esc(u.username)}</div>
+      </div>
+      <div class="row" style="gap:6px;">
+        <button class="btn btn-outline btn-sm" data-edituser="${u.id}">تعديل</button>
+        ${u.id!==currentUser.id ? `<button class="btn btn-danger btn-sm" data-deluser="${u.id}">حذف</button>` : ''}
+      </div>
+    </div>
+  `).join('');
+  wrap.querySelectorAll('[data-edituser]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const u = state.users.find(x => x.id === btn.getAttribute('data-edituser'));
+      if(u) openEditUserForm(u);
+    });
+  });
+  wrap.querySelectorAll('[data-deluser]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      if(!confirm('حذف هذا المستخدم؟')) return;
+      const targetId = btn.getAttribute('data-deluser');
+      const u = state.users.find(x => x.id === targetId);
+      if(!u) return;
+      // حذف سجل المستخدم من المتجر (الخطة المجانية بدون دوال سحابية).
+      // حساب الدخول (Auth) يبقى موجودًا ويُحذف يدويًا من Firebase console؛
+      // بدون السجل، المستخدم لا يستطيع الدخول للتطبيق. المستخدم بيتشال من
+      // القايمة المحلية بس بعد نجاح الحذف — لو فشل، بيظهر خطأ وبيفضل زي ما هو.
+      try{
+        if(typeof MatgarCollections === 'undefined' || !MatgarCollections.adminDeleteUserAccount){
+          throw new Error('خدمة حذف المستخدم غير متاحة');
+        }
+        await MatgarCollections.adminDeleteUserAccount(targetId);
+      }catch(e){
+        toast('تعذر حذف المستخدم — ' + (e && e.message ? e.message : ''));
+        return;
+      }
+      state.users = state.users.filter(x => x.id !== targetId);
+      await save('users');
+      logAudit('حذف مستخدم', 'users', { name: u.name, username: u.username });
+      renderUsersList();
+      toast('تم حذف المستخدم — حساب الدخول يبقى في Firebase console لو احتجت تحذفه');
+    });
+  });
+}
+
+// تعديل بيانات مستخدم. لو المستخدم بيعدّل حسابه هو نفسه، يقدر يغيّر اسم المستخدم/كلمة المرور
+// (Firebase محتاج تأكيد كلمة المرور الحالية الأول). لو مدير بيعدّل حساب حد تاني، يقدر
+// يغيّر بس الاسم والصلاحية — تغيير اسم مستخدم/كلمة مرور حساب غيرك مش ممكن تقنيًا من غير
+// سيرفر خلفي (Firebase Auth بيسمح للمستخدم يغيّر بياناته هو بس، مش حد تاني بالنيابة عنه).
+function openEditUserForm(u){
+  const isSelf = u.id === currentUser.id;
+  openModal(`
+    <div class="modal-title">تعديل بيانات ${isSelf ? '(أنت)' : u.name}</div>
+    <div class="field"><label>الاسم</label><input id="eu_name" value="${esc(u.name)}"></div>
+    ${isSelf ? `
+      <div class="field"><label>اسم المستخدم (للدخول)</label><input id="eu_username" value="${esc(u.username)}" autocomplete="off"></div>
+      <div class="field"><label>كلمة المرور الجديدة (اتركها فاضية لو مش عايز تغيّرها)</label><input id="eu_password" type="password"></div>
+      <hr class="line">
+      <div class="field"><label>كلمة المرور الحالية (للتأكيد)</label><input id="eu_currentpw" type="password"></div>
+      <div class="muted" style="font-size:12px; margin-bottom:10px;">لازم تأكيد كلمة مرورك الحالية عشان نقدر نغيّر بيانات الدخول لحسابك.</div>
+    ` : `
+      <div class="field"><label>الصلاحية</label>
+        <select id="eu_role">
+          <option value="cashier" ${u.role==='cashier'?'selected':''}>كاشير — شاشة البيع فقط</option>
+          <option value="admin" ${u.role==='admin'?'selected':''}>مدير — كل الصلاحيات</option>
+        </select>
+      </div>
+      <div class="muted" style="font-size:12px; margin-bottom:10px;">لتغيير باسورد هذا المستخدم: احذفه وأضِفه من جديد بباسورد جديد من نفس الشاشة.</div>
+    `}
+    <div id="euError" class="login-error" style="display:none;"></div>
+    <button class="btn btn-primary btn-block" id="saveEditUserBtn">حفظ التعديلات</button>
+  `);
+  document.getElementById('saveEditUserBtn').addEventListener('click', async () => {
+    const errEl = document.getElementById('euError');
+    errEl.style.display = 'none';
+    const name = document.getElementById('eu_name').value.trim();
+    if(!name){ errEl.textContent = 'من فضلك أدخل الاسم'; errEl.style.display = 'block'; return; }
+
+    if(!isSelf){
+      const newRole = document.getElementById('eu_role').value;
+      const roleChanged = newRole !== u.role;
+      u.name = name;
+      u.role = newRole;
+      await save('users');
+      logAudit('تعديل مستخدم', 'users', { name: u.name, roleChanged, newRole });
+      closeModal();
+      openSettings();
+      return;
+    }
+
+    const newUsername = document.getElementById('eu_username').value.trim();
+    const newPassword = document.getElementById('eu_password').value;
+    const currentPw = document.getElementById('eu_currentpw').value;
+    if(!newUsername){ errEl.textContent = 'من فضلك أدخل اسم المستخدم'; errEl.style.display = 'block'; return; }
+    if(newPassword && newPassword.length < 6){ errEl.textContent = 'كلمة المرور 6 أحرف على الأقل'; errEl.style.display = 'block'; return; }
+    const usernameChanged = newUsername !== u.username;
+    if(!usernameChanged && !newPassword){
+      // مفيش تغيير في بيانات الدخول، بس تحديث الاسم
+      u.name = name;
+      await save('users');
+      closeModal();
+      openSettings();
+      return;
+    }
+    if(!currentPw){ errEl.textContent = 'أدخل كلمة مرورك الحالية للتأكيد'; errEl.style.display = 'block'; return; }
+    if(usernameChanged && state.users.some(x => x.id !== u.id && normalizeUsername(x.username) === normalizeUsername(newUsername))){ errEl.textContent = 'اسم المستخدم ده مستخدم بالفعل'; errEl.style.display = 'block'; return; }
+    try{
+      if(auth && auth.currentUser){
+        // استخدم البريد المرتبط بجلسة Firebase الحالية؛ فقد يكون الاسم القديم
+        // مختلفًا بعد محاولة تغيير سابقة نجح فيها Authentication وفشل Firestore.
+        const currentAuthEmail = auth.currentUser.email;
+        if(!currentAuthEmail) throw Object.assign(new Error('auth-email-missing'), { code:'auth/invalid-credential' });
+        const cred = firebase.auth.EmailAuthProvider.credential(currentAuthEmail, currentPw);
+        await auth.currentUser.reauthenticateWithCredential(cred);
+        // لا نغيّر بريد Firebase عند تغيير الاسم؛ البريد الداخلي ثابت للحساب.
+        // نربط الاسم الجديد بـ authEmail داخل سجل المستخدم، فيعمل الدخول
+        // دون الاعتماد على updateEmail أو إعدادات تغيير البريد.
+        if(newPassword) await auth.currentUser.updatePassword(newPassword);
+      }
+      u.name = name;
+      u.username = newUsername;
+      if(auth && auth.currentUser && auth.currentUser.email) u.authEmail = auth.currentUser.email;
+      if(u.authEmail) rememberAuthEmail(newUsername, u.authEmail);
+      const savedUser = await save('users');
+      if(!savedUser) throw Object.assign(new Error('users-save-failed'), { code:'store/users-save-failed' });
+      logAudit('تعديل حساب شخصي', 'users', { usernameChanged, passwordChanged: !!newPassword });
+      closeModal();
+      openSettings();
+      toast('تم حفظ التعديلات');
+    }catch(e){
+      const authMessages = {
+        'auth/wrong-password':'كلمة المرور الحالية غير صحيحة',
+        'auth/invalid-credential':'بيانات الدخول الحالية غير صحيحة',
+        'auth/email-already-in-use':'اسم المستخدم الجديد مستخدم بالفعل',
+        'auth/operation-not-allowed':'تغيير كلمة المرور غير مفعّل في Firebase. فعّل Email/Password من Authentication → Sign-in method',
+        'auth/requires-recent-login':'سجّل الخروج ثم ادخل مرة أخرى قبل تغيير كلمة المرور',
+        'auth/user-not-found':'الحساب الداخلي غير موجود في Firebase Authentication',
+        'auth/invalid-email':'اسم المستخدم الحالي لا ينتج بريدًا داخليًا صالحًا',
+        'store/users-save-failed':'تم تحديث حساب Firebase لكن تعذر حفظ بيانات المستخدم في Firestore. راجع Rules ثم لا تكرر العملية.'
+      };
+      errEl.textContent = authMessages[e.code] || ('تعذر حفظ التعديلات — ' + (e.code || e.message || ''));
+      errEl.style.display = 'block';
+    }
+  });
+}
+
+function openUserForm(){
+  openModal(`
+    <div class="modal-title">إضافة مستخدم جديد</div>
+    <div class="field"><label>الاسم</label><input id="u_name"></div>
+    <div class="field"><label>اسم المستخدم (للدخول)</label><input id="u_username" autocomplete="off"></div>
+    <div class="field"><label>كلمة المرور</label><input id="u_password" type="password"></div>
+    <div class="field"><label>الصلاحية</label>
+      <select id="u_role">
+        <option value="cashier">كاشير — شاشة البيع فقط</option>
+        <option value="admin">مدير — كل الصلاحيات</option>
+      </select>
+    </div>
+    <button class="btn btn-primary btn-block" id="saveUserBtn">إضافة المستخدم</button>
+  `);
+  document.getElementById('saveUserBtn').addEventListener('click', async () => {
+    const name = document.getElementById('u_name').value.trim();
+    const username = document.getElementById('u_username').value.trim();
+    const password = document.getElementById('u_password').value;
+    const role = document.getElementById('u_role').value;
+    if(!name || !username || password.length < 6){ toast('املأ البيانات، وكلمة المرور 6 أحرف على الأقل'); return; }
+    if(findStoreUser(username)){ toast('اسم المستخدم مستخدم بالفعل'); return; }
+    try{
+      let newId = uid();
+      if(secondaryAuth){
+        const email = usernameToEmail(username);
+        let cred;
+        try{
+          cred = await secondaryAuth.createUserWithEmailAndPassword(email, password);
+        }catch(createErr){
+          // حساب Auth موجود، لكن سجل users غير موجود أو لم يُحفظ.
+          if(createErr.code !== 'auth/email-already-in-use') throw createErr;
+          cred = await secondaryAuth.signInWithEmailAndPassword(email, password);
+        }
+        newId = cred.user.uid;
+        await secondaryAuth.signOut();
+      }
+      const existing = findStoreUser(username);
+      if(existing){
+        existing.name = name;
+        existing.role = role;
+        existing.id = newId;
+        existing.authEmail = email;
+        existing.active = true;
+      } else {
+        state.users.push({ id: newId, name, username, role, authEmail: email, active: true });
+      }
+      await save('users');
+      logAudit('إضافة مستخدم', 'users', { name, username, role });
+      openSettings();
+    }catch(e){
+      toast('تعذر إنشاء المستخدم — ' + (e.code === 'auth/email-already-in-use' ? 'اسم المستخدم مستخدم بالفعل' : (e.message || '')));
+    }
+  });
+}
+
+/* ================= BACKUP / RESTORE ================= */
+/* ================= سجل المراجعة والنسخ التلقائية (عرض) ================= */
+function fmtDateTime(ts){
+  const d = new Date(ts);
+  return d.toLocaleDateString('ar-EG') + ' ' + d.toLocaleTimeString('ar-EG', { hour:'2-digit', minute:'2-digit' });
+}
+async function openAuditLogViewer(){
+  openModal(`<div class="modal-title">سجل المراجعة</div><div id="auditLogList" class="stack"><div class="empty">جاري التحميل...</div></div>`);
+  const entries = await loadAuditLog(80);
+  const wrap = document.getElementById('auditLogList');
+  if(!wrap) return; // المودال اتقفل قبل ما التحميل يخلص
+  if(entries.length === 0){ wrap.innerHTML = '<div class="empty">مفيش تسجيلات لسه.</div>'; return; }
+  wrap.innerHTML = entries.map(e => `
+    <div class="card">
+      <div class="row between">
+        <div style="font-weight:700; font-size:13.5px;">${esc(e.action)}</div>
+        <div class="muted" style="font-size:11.5px;">${fmtDateTime(e.at)}</div>
+      </div>
+      <div class="muted" style="font-size:12.5px;">بواسطة: ${esc(e.byUserName || 'غير معروف')}</div>
+      ${e.details && Object.keys(e.details).length ? `<div class="muted" style="font-size:11.5px; margin-top:4px;">${Object.entries(e.details).map(([k,v])=>`${esc(k)}: ${esc(typeof v==='object'?JSON.stringify(v):v)}`).join(' · ')}</div>` : ''}
+    </div>
+  `).join('');
+}
+async function openAutoBackupsViewer(){
+  openModal(`<div class="modal-title">نسخ تلقائية سابقة</div><div id="autoBackupsList" class="stack"><div class="empty">جاري التحميل...</div></div>`);
+  const backups = await loadAutoBackups(15);
+  const wrap = document.getElementById('autoBackupsList');
+  if(!wrap) return;
+  if(backups.length === 0){ wrap.innerHTML = '<div class="empty">لسه مفيش نسخ تلقائية اتاخدت (بتتاخد أوتوماتيك أول ما مدير يدخل، مرة كل 24 ساعة).</div>'; return; }
+  wrap.innerHTML = backups.map(b => `
+    <div class="card row between">
+      <div>
+        <div style="font-weight:700; font-size:13.5px;">${fmtDateTime(b.exportedAt)}</div>
+        <div class="muted" style="font-size:11.5px;">${(b.products||[]).length} منتج · ${(b.sales||[]).length} فاتورة</div>
+      </div>
+      <button class="btn btn-outline btn-sm" data-dlbackup="${b.id}">تنزيل</button>
+    </div>
+  `).join('');
+  wrap.querySelectorAll('[data-dlbackup]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const b = backups.find(x => x.id === btn.getAttribute('data-dlbackup'));
+      if(!b) return;
+      const blob = new Blob([JSON.stringify(b, null, 2)], { type:'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `نسخة-تلقائية-${b.exportedAt}.json`;
+      a.click();
+    });
+  });
+}
+
+function exportBackup(){
+  const backup = buildBackupPayload();
+  const blob = new Blob([JSON.stringify(backup, null, 2)], { type:'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'نسخة-احتياطية-' + new Date().toISOString().slice(0,10) + '.json';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+function importBackup(e){
+  const file = e.target.files[0];
+  if(!file) return;
+  const reader = new FileReader();
+  reader.onload = async () => {
+    try{
+      const data = JSON.parse(reader.result);
+      const requiredKeys = ['products','sales','moves'];
+      if(!data || typeof data !== 'object' || !requiredKeys.every(key => Array.isArray(data[key]))) throw new Error('invalid-backup-schema');
+      if(!confirm('سيتم استبدال كل البيانات الحالية بالنسخة المستوردة. متأكد؟')) return;
+      // تطبيع المستورد حتى يجتاز تحقق القواعد (نسخ قديمة قد تفتقد الحقول).
+      state.products = (data.products || []).map(p => ({ ...p, deleted: p.deleted === true, minQty: Number(p.minQty ?? 0), qty: Number(p.qty ?? 0), buyPrice: Number(p.buyPrice ?? 0), sellPrice: Number(p.sellPrice ?? 0) }));
+      // النموذج الجديد: سجل المبيعات وحركات المخزون بيد الخادم فقط ولا يُستبدل
+      // من نسخة احتياطية — الاستيراد يستعيد المنتجات والإعدادات والباقي فقط.
+      if(!COLLECTIONS_BACKEND_ENABLED){
+        state.sales = data.sales || [];
+        state.moves = data.moves || [];
+      }
+      state.categories = Array.isArray(data.categories) && data.categories.length ? data.categories : ['وجبات','مشروبات ساخنة','مشروبات باردة','حلويات','إضافات'];
+      state.settings = Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', contactAddress:'', welcomeLanguage:'ar' }, data.settings || {});
+      state.suppliers = Array.isArray(data.suppliers) ? data.suppliers : [];
+      state.parked = Array.isArray(data.parked) ? data.parked.map(o => ({ ...o, deleted: o.deleted === true, items: Array.isArray(o.items) ? o.items : [] })) : [];
+      state.expenses = Array.isArray(data.expenses) ? data.expenses.map(e => ({ ...e, deleted: e.deleted === true, amount: Number(e.amount ?? 0) })) : [];
+      state.shifts = Array.isArray(data.shifts) ? data.shifts : [];
+      // المستخدمون في النسخة لا يحملون كلمات مرور؛ تُستعاد بياناتهم الوصفية فقط.
+      if(Array.isArray(data.users) && data.users.length) state.users = data.users.map(backupUser).filter(u => u.id && u.username && u.role);
+      const saveKeys = COLLECTIONS_BACKEND_ENABLED
+        ? ['products','categories','settings','suppliers','parked','expenses','shifts','users']
+        : ['products','sales','moves','categories','settings','suppliers','parked','expenses','shifts','users'];
+      await Promise.all(saveKeys.map(save));
+      closeModal();
+      document.querySelector('#storeNameBtn').textContent = '🏪 ' + state.settings.storeName;
+      renderAll();
+      toast(COLLECTIONS_BACKEND_ENABLED ? 'تم استيراد النسخة الاحتياطية — سجل المبيعات والحركات لم يتغير (بيد الخادم)' : 'تم استيراد النسخة الاحتياطية بنجاح');
+    }catch(err){
+      toast('الملف غير صالح، تأكد إنه نسخة احتياطية صحيحة');
+    }
+  };
+  reader.readAsText(file);
+}
+
+/* ================= INIT ================= */
+function updateBranding(){
+  const name = state.settings.storeName || 'مطعم وكافيه العشري';
+  const logoDataUrl = safeLogoSrc();
+  const nameBtn = document.getElementById('storeNameBtn');
+  if(nameBtn) nameBtn.textContent = name;
+  const loginBrand = document.getElementById('loginBrand');
+  if(loginBrand) loginBrand.textContent = name;
+  const loginMark = document.getElementById('loginMark');
+  if(loginMark){
+    loginMark.innerHTML = logoDataUrl ? `<img src="${logoDataUrl}" alt="شعار ${esc(name)}">` : '🏪';
+  }
+  const logo = document.getElementById('topbarLogo');
+  if(logo){
+    if(logoDataUrl){
+      logo.className = 'topbar-logo';
+      logo.innerHTML = `<img src="${logoDataUrl}" alt="شعار ${esc(name)}" style="width:100%;height:100%;object-fit:contain;border-radius:9px;">`;
+    }else{
+      logo.className = 'topbar-logo topbar-logo-fallback';
+      logo.textContent = '🏪';
+    }
+  }
+  const splashLogo = document.getElementById('splashLogo');
+  if(splashLogo){
+    splashLogo.innerHTML = logoDataUrl
+      ? `<img src="${logoDataUrl}" alt="شعار ${esc(name)}" style="width:100%;height:100%;object-fit:contain;border-radius:18px;background:#fff;padding:7px;">`
+      : '🏪';
+  }
+  document.querySelectorAll('link[rel="icon"], link[rel="apple-touch-icon"]').forEach(link => {
+    if(!link.dataset.fallback) link.dataset.fallback = link.getAttribute('href') || '';
+    link.href = logoDataUrl || link.dataset.fallback;
+  });
+  document.title = name;
+  updateWelcomeContact();
+}
+function getWelcomeLanguage(){
+  try{ return localStorage.getItem('matgarWelcomeLanguage') === 'en' ? 'en' : (state.settings?.welcomeLanguage === 'en' ? 'en' : 'ar'); }catch(_e){ return state.settings?.welcomeLanguage === 'en' ? 'en' : 'ar'; }
+}
+function contactPhoneHref(value){
+  const raw = String(value || '').trim();
+  return raw ? 'tel:' + raw.replace(/[^+\d]/g, '') : '';
+}
+function whatsappHref(value){
+  const digits = String(value || '').replace(/\D/g, '');
+  return digits ? 'https://wa.me/' + digits : '';
+}
+function updateWelcomeContact(){
+  const s = state.settings || {};
+  const lang = getWelcomeLanguage();
+  const phone = String(s.contactPhone || '').trim();
+  const whatsapp = String(s.contactWhatsapp || '').trim();
+  const address = String(s.contactAddress || '').trim();
+  const body = [
+    phone ? `<div>☎ <a href="${contactPhoneHref(phone)}">${esc(phone)}</a></div>` : '',
+    whatsapp ? `<div>◉ <a href="${whatsappHref(whatsapp)}" target="_blank" rel="noopener">${lang==='en'?'WhatsApp contact':'واتساب'}</a></div>` : '',
+    address ? `<div>⌖ ${esc(address)}</div>` : ''
+  ].filter(Boolean).join('') || `<div class="contact-empty">${lang==='en'?'Contact details will appear here.':'ستظهر بيانات الاتصال هنا بعد ضبطها من إعدادات المدير.'}</div>`;
+  ['splashContact','loginContact'].forEach(id => { const el=document.getElementById(id); if(el) el.innerHTML=body; });
+}
+function applyWelcomeLanguage(){
+  const lang = getWelcomeLanguage();
+  const english = lang === 'en';
+  const splashBrand = document.getElementById('splashBrand');
+  const splashTag = document.getElementById('splashTag');
+  const loginTag = document.querySelector('.login-hero .tag');
+  const loginNotice = document.getElementById('loginNotice');
+  const splashLang = document.getElementById('splashLangBtn');
+  const loginLang = document.getElementById('loginLangBtn');
+  if(splashBrand) splashBrand.textContent = english ? (state.settings.storeName || 'Alashry Restaurant & Cafe') : (state.settings.storeName || 'مطعم وكافيه العشري');
+  if(splashTag) splashTag.textContent = english ? 'Restaurant & Cafe Management System' : 'نظام إدارة المطعم والكافيه';
+  if(loginTag) loginTag.textContent = english ? 'Restaurant & Cafe Management System' : 'نظام إدارة المطعم والكافيه';
+  if(loginNotice) loginNotice.textContent = english ? 'Welcome to Alashry Restaurant & Cafe' : 'اهلا بيك في مطعم وكافيه العشري';
+  [splashLang,loginLang].forEach(btn => { if(btn) btn.textContent = english ? 'العربية' : 'English'; });
+  ['splashContactBtn','loginContactBtn'].forEach(id => { const btn=document.getElementById(id); if(btn) btn.textContent = english ? 'Contact details' : 'بيانات الاتصال'; });
+  updateWelcomeContact();
+}
+function toggleWelcomeContact(){
+  ['splashContact','loginContact'].forEach(id => document.getElementById(id)?.classList.toggle('is-visible'));
+}
+function toggleWelcomeLanguage(){
+  const next = getWelcomeLanguage() === 'en' ? 'ar' : 'en';
+  try{ localStorage.setItem('matgarWelcomeLanguage', next); }catch(_e){}
+  applyWelcomeLanguage();
+}
+const PLATFORM_TRANSLATIONS = {
+  'نقطة البيع':'Point of Sale','اختر المنيو وأتمم الفاتورة من شاشة واحدة':'Select products and complete the invoice from one screen',
+  'إنشاء الفواتير وإتمام البيع بسرعة':'Create invoices and complete sales quickly','وردية غير مفتوحة':'Shift not open','جارٍ فحص الاتصال...':'Checking connection...',
+  'فواتير معلقة':'Pending invoices','مبيعات بانتظار المزامنة: 0':'Sales waiting to sync: 0','لم تتم المزامنة بعد':'Not synced yet','إخفاء الإشعار':'Hide notification',
+  'ابحث بالاسم أو الباركود':'Search by name or barcode','نوع الطلب':'Order type','داخل المطعم':'Dine-in','سفري':'Takeaway','دليفري':'Delivery','استلام من الفرع':'Pickup',
+  'رقم الطاولة / العميل':'Table / customer reference','مثال: طاولة 4 أو اسم العميل':'Example: Table 4 or customer name','ملاحظات الطلب':'Order notes','بدون بصل، إضافات، ملاحظات للمطبخ...':'No onions, extras, kitchen notes...',
+  'مخزون المكونات والحركات':'Inventory & movements','تابع مخزون المكونات وسجل التوريد والهالك والتسويات':'Track quantities and record additions and shortages','حركة المكونات':'Inventory movement','+ تسجيل حركة':'+ Record movement','آخر حركات المخزون':'Recent movements',
+  'إدارة المنيو':'Product management','أنشئ منيو المطعم والكافيه وأدر الأصناف والأسعار والإضافات':'Add, edit, and import hundreds of items at once','ابحث في المنيو':'Search for a product','+ إضافة صنف للمنيو':'+ Add new product',
+  'استيراد قائمة المنيو Excel / CSV':'Import Excel / CSV','نموذج الملف':'Template','تصدير قائمة المنيو':'Save products to phone','المنيو':'Products','🗑️ المحذوفات':'🗑️ Deleted',
+  'تحليلات المطعم والكافيه':'Reports & analytics','تابع المبيعات والأصناف الأكثر طلبًا وأداء التشغيل':'Review sales, expenses, and store status','لوحة الإدارة · الأداء التشغيلي':'Management dashboard · operations','نظرة واضحة على المتجر':'Clear view of your store',
+  'الأداء مستقر':'Performance is stable','ملخص الفترة الحالية':'Current period summary','اليوم':'Today','آخر 7 أيام':'Last 7 days','آخر 30 يوم':'Last 30 days','الكل':'All',
+  'الأكثر طلبًا':'Top sellers','سجل الفواتير':'Invoice history','المصروفات':'Expenses','+ إضافة مصروف':'+ Add expense','المكونات التي تحتاج توريدًا':'Current stock shortages',
+  'إجمالي السلة':'Cart total','تعليق':'Hold','إتمام الدفع':'Complete payment','الكاشير':'Cashier','المخزون':'Inventory','التقارير':'Reports',
+  'تسجيل الدخول':'Sign in','ادخل بيانات حسابك للمتابعة':'Enter your account details to continue','دخول':'Sign in','اسم المستخدم':'Username','كلمة المرور':'Password',
+  '⚙':'⚙','مزامنة الآن':'Sync now','فتح مركز المزامنة':'Open sync center','مظهر المنصة':'Appearance','حفظ':'Save','إلغاء':'Cancel','إغلاق':'Close'
+};
+function applyPlatformLanguage(){
+  const english = getWelcomeLanguage() === 'en';
+  const root = document.documentElement;
+  root.lang = english ? 'en' : 'ar';
+  root.dir = english ? 'ltr' : 'rtl';
+  const app = document.getElementById('app');
+  if(app) app.dir = english ? 'ltr' : 'rtl';
+  const map = english ? PLATFORM_TRANSLATIONS : Object.fromEntries(Object.entries(PLATFORM_TRANSLATIONS).map(([ar,en]) => [en,ar]));
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const nodes=[];
+  while(walker.nextNode()) nodes.push(walker.currentNode);
+  nodes.forEach(node => {
+    const value = node.nodeValue.trim();
+    if(!value || !map[value] || node.parentElement?.closest('script,style')) return;
+    node.nodeValue = node.nodeValue.replace(value, map[value]);
+  });
+  document.querySelectorAll('input[placeholder],textarea[placeholder]').forEach(el => {
+    const translated = map[el.getAttribute('placeholder')];
+    if(translated) el.setAttribute('placeholder', translated);
+  });
+  const btn = document.getElementById('platformLangBtn');
+  if(btn) btn.textContent = english ? 'العربية' : 'EN';
+}
+document.getElementById('splashLangBtn')?.addEventListener('click', toggleWelcomeLanguage);
+document.getElementById('loginLangBtn')?.addEventListener('click', toggleWelcomeLanguage);
+document.getElementById('splashContactBtn')?.addEventListener('click', toggleWelcomeContact);
+document.getElementById('loginContactBtn')?.addEventListener('click', toggleWelcomeContact);
+document.getElementById('platformLangBtn')?.addEventListener('click', () => { toggleWelcomeLanguage(); applyPlatformLanguage(); });
+function renderStartupNotice(){
+  const box = document.getElementById('startupNotice');
+  if(!box) return;
+  const body = box.querySelector('.startup-notice-body');
+  const notice = String(state.settings?.startupNotice || state.settings?.announcement || state.settings?.notification || state.settings?.notice || '').trim();
+  if(!notice || !currentUser){
+    box.classList.remove('is-visible');
+    if(body) body.textContent = '';
+    return;
+  }
+  if(body) body.textContent = notice;
+  box.classList.add('is-visible');
+}
+document.getElementById('startupNotice')?.querySelector('.startup-notice-close')?.addEventListener('click', () => {
+  document.getElementById('startupNotice')?.classList.remove('is-visible');
+});
+function renderAll(){
+  perfStart('renderAll');
+  updateBranding();
+  (window.renderPosChips || renderPosChips)();
+  (window.renderPosList || renderPosList)();
+  renderCart(); renderParkedSection();
+  renderProdMgmt(); renderStockView(); renderReports();
+  renderKitchen(); renderTables();
+  applyPlatformLanguage();
+  perfEnd('renderAll');
+}
+window.MatgarUI = {
+  activeProducts,
+  getCategory: () => posFilterCat,
+  setCategory: value => { posFilterCat = value; },
+  getSearch: () => posSearchTerm,
+  getLimit: () => posRenderLimit,
+  setLimit: value => { posRenderLimit = value; },
+  esc,
+  money
+};
+function continueAfter(ms){ return new Promise(resolve => setTimeout(resolve, ms)); }
+(async function init(){
+  document.getElementById('todayDate').textContent = todayStr();
+  // لا نقرأ مستندات Firestore المحمية قبل تسجيل الدخول.
+  // القراءة المبكرة كانت تُرجع permission-denied من Rules، فيحوّل التطبيق
+  // الخطأ الطبيعي قبل المصادقة إلى تحذير "الحفظ المحلي مؤقت فقط" ويظل هذا
+  // الوضع عالقًا حتى بعد نجاح تسجيل الدخول.
+  // يتم تحميل بيانات المتجر بعد نجاح Firebase Authentication داخل مسار الدخول.
+  await Promise.race([loadAuthAliases(), continueAfter(900)]);
+  await Promise.race([loadLocalUsersForLogin(), continueAfter(900)]);
+  updateBranding();
+  applyWelcomeLanguage();
+  applyPlatformLanguage();
+  document.getElementById('splash').style.display = 'none';
+  showLoginScreen();
+  if(!storageOK) toast('تنبيه: المتصفح ده مش بيدعم الحفظ الدائم، البيانات هتُحفظ لهذه الجلسة فقط');
+})();
+
+export function setSaleInProgress(value){ saleInProgress = value; }
+export function setOfflineSyncInProgress(value){ offlineSyncInProgress = value; }
+export function setActiveOfflineOperationId(value){ activeOfflineOperationId = value; }
+
+export { state, save, currentUser, db, debounce, money, esc, fmtDateShort, safeLogoSrc, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, syncDirtyLocalData, dispatchOfflineQueueChanged, markCloudSyncSuccess, updateShiftBadge, currentOpenShift, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage };
