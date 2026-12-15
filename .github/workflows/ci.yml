@@ -33,9 +33,16 @@ jobs:
         run: |
           set -euo pipefail
           node --check functions/src/index.js
-          for file in src/*.js tests/*.js category-filter-patch.js; do
-            node --check "$file"
+                    for file in src/*.js tests/*.js; do
+            case "$file" in
+              src/app.js|src/cashier.js)
+                # ES modules: node --check treats .js as CommonJS, so check as a module
+                node --input-type=module --check < "$file" ;;
+              *) node --check "$file" ;;
+            esac
           done
+          # category-filter-patch.js loads as an ES module (type="module")
+          node --input-type=module --check < category-filter-patch.js
           node - <<'NODE'
           const fs = require('fs');
           const os = require('os');
