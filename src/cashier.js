@@ -1,4 +1,4 @@
-import { state, save, currentUser, db, debounce, money, esc, fmtDateShort, safeLogoSrc, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, syncDirtyLocalData, dispatchOfflineQueueChanged, markCloudSyncSuccess, updateShiftBadge, currentOpenShift, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, setSaleInProgress, setOfflineSyncInProgress, setActiveOfflineOperationId } from './app.js';
+import { state, save, currentUser, db, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemName, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, syncDirtyLocalData, dispatchOfflineQueueChanged, markCloudSyncSuccess, updateShiftBadge, currentOpenShift, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, setSaleInProgress, setOfflineSyncInProgress, setActiveOfflineOperationId } from './app.js';
 /* ---------------- cart state (in-memory only) ---------------- */
 let cart = []; // {productId, name, price, buyPrice, qty, discount} — discount = خصم مبلغ ثابت على السطر كله
 export function setCart(value){ cart = value; }
@@ -916,7 +916,7 @@ if(navigator.serviceWorker){
 function printSale(sale){
   const logoSrc = safeLogoSrc();
   const logo = logoSrc ? `<img src="${logoSrc}" alt="شعار المتجر" class="print-logo">` : '';
-  const rows = (sale.items||[]).map(i => `<tr><td>${esc(i.name)}</td><td>${i.qty}</td><td>${money(i.price)}</td><td>${money(i.price*i.qty)}</td></tr>`).join('');
+  const rows = (sale.items||[]).map(i => `<tr><td>${esc(saleItemLabel(i))}</td><td>${i.qty}</td><td>${money(saleItemPrice(i))}</td><td>${money(saleItemPrice(i)*i.qty)}</td></tr>`).join('');
   const popup = window.open('', '_blank', 'width=420,height=720');
   if(!popup){ toast('اسمح بالنوافذ المنبثقة لإعادة طباعة الفاتورة'); return; }
   popup.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>فاتورة #${sale.invoiceNo}</title>
@@ -934,7 +934,7 @@ function showReceipt(sale){
       <div class="muted" style="margin-bottom:2px;">فاتورة رقم #${sale.invoiceNo} · الكاشير: ${esc(sale.cashierName || '—')}</div>
       <hr class="line">
       ${sale.items.map(i => `
-        <div class="rline"><span>${esc(i.name)} × ${i.qty}</span><span class="num">${money(i.price*i.qty)}</span></div>
+        <div class="rline"><span>${esc(saleItemLabel(i))} × ${i.qty}</span><span class="num">${money(saleItemPrice(i)*i.qty)}</span></div>
       `).join('')}
       <hr class="line">
       <div class="rline"><span>الإجمالي الفرعي</span><span class="num">${money(sale.subtotal)}</span></div>

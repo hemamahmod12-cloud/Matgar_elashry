@@ -127,6 +127,9 @@
       const data = name === 'categories'
         ? { name: String(item || ''), deleted: false }
         : (name === 'suppliers' && typeof item === 'string' ? { name: item, deleted: false } : { ...item });
+      // شبكة أمان: المنتجات والمصروفات والطلبات المعلقة تشترط قواعدها
+      // deleted is bool عند الإنشاء — أكمل الحقل إن غاب من أي مسار كتابة.
+      if ((name === 'products' || name === 'expenses' || name === 'parked') && data.deleted === undefined) data.deleted = false;
       writer.set(collection(name === 'moves' ? 'stockMoves' : name === 'parked' ? 'parkedOrders' : name).doc(id), data, { merge: true });
     });
     await writer.close();
@@ -232,6 +235,34 @@
 
   const MONEY_EPSILON = 0.01;
 
+  // سعر سطر البيع من مستند المنتج نفسه (مصدر موثوق): سعر البيع الأساسي،
+  // أو سعر الحجم المختار إن وجد، زائد أسعار الإضافات المختارة — كلها
+  // تُطابَق بالاسم مع بيانات المنتج الحالية، فأي حجم/إضافة غير موجود
+  // يرفض الطلب بدل حساب سعر خاطئ أو قبول سعر من العميل.
+  function priceSaleLine(product, requested) {
+    const sizes = Array.isArray(product.sizes) ? product.sizes : [];
+    const modifiers = Array.isArray(product.modifiers) ? product.modifiers : [];
+    let base = numberOrZero(product.sellPrice);
+    const sizeName = String(requested.size || '').trim();
+    let size = '';
+    if (sizeName) {
+      const match = sizes.find(s => String(s.name || '').trim() === sizeName);
+      if (!match) throw new Error('الحجم المطلوب غير متاح لهذا الصنف: ' + String(product.name || ''));
+      base = numberOrZero(match.price);
+      size = String(match.name);
+    }
+    const requestedModifiers = Array.isArray(requested.modifiers) ? requested.modifiers : [];
+    const validatedModifiers = [];
+    let extra = 0;
+    for (const mod of requestedModifiers) {
+      const match = modifiers.find(m => String(m.name || '').trim() === String(mod.name || '').trim());
+      if (!match) throw new Error('إضافة غير متاحة لهذا الصنف: ' + String(mod.name || ''));
+      extra += numberOrZero(match.price);
+      validatedModifiers.push({ name: String(match.name), price: numberOrZero(match.price) });
+    }
+    return { unitPrice: roundCents(base + extra), size, modifiers: validatedModifiers };
+  }
+
   // معالجة طلب البيع في معاملة ذرية من المتصفح — نفس منطق دالة السيرفر
   // processSaleRequest (الخطة المجانية بدون دوال سحابية): يقرأ الطلب
   // والعدّاد والمنتجات، يتحقق من المخزون والأسعار والإجمالي وطريقة الدفع،
@@ -272,10 +303,11 @@
           if (product.deleted === true || numberOrZero(product.qty) < qty) {
             throw new Error('المخزون غير كافٍ للمنتج: ' + String(product.name || ''));
           }
-          const unitPrice = roundCents(product.sellPrice);
+          const priced = priceSaleLine(product, requested);
+          const unitPrice = priced.unitPrice;
           const lineDiscount = roundCents(Math.max(0, Math.min(numberOrZero(requested.lineDiscount), unitPrice * qty)));
           subtotal = roundCents(subtotal + (unitPrice * qty) - lineDiscount);
-          items.push({ ref: productRef, product, qty, unitPrice, lineDiscount });
+          items.push({ ref: productRef, product, qty, unitPrice, lineDiscount, size: priced.size, modifiers: priced.modifiers });
         }
 
         const discount = roundCents(Math.max(0, Math.min(numberOrZero(saleRequest.discount), subtotal)));
@@ -305,7 +337,9 @@
             qty: item.qty,
             unitPrice: item.unitPrice,
             buyPrice: roundCents(item.product.buyPrice),
-            lineDiscount: item.lineDiscount
+            lineDiscount: item.lineDiscount,
+            size: item.size || '',
+            modifiers: item.modifiers || []
           })),
           subtotal,
           discount,

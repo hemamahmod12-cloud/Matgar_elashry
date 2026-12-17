@@ -63,9 +63,13 @@ assert.match(html, /loginForm'\)\.addEventListener\('submit'/);
 assert.match(html, /id="loginSubmitBtn"/);
 assert.match(html, /id="l_username"[^>]+autocomplete="username"/);
 assert.match(html, /id="l_password"[^>]+autocomplete="current-password"/);
-assert.match(sw, /matgar-elashry-shell-v16/);
+assert.match(sw, /matgar-elashry-shell-v17/);
 assert.match(sw, /\.\/dark-theme\.css/);
 assert.match(sw, /\.\/src\/performance-metrics\.js/);
+assert.match(sw, /\.\/style\.css/);
+assert.match(sw, /\.\/src\/app\.js/);
+assert.match(sw, /\.\/src\/cashier\.js/);
+assert.match(sw, /\.\/category-filter-patch\.js/);
 
 const context = { window: {}, performance: { now: () => 100 } };
 context.window.performance = context.performance;

@@ -14,6 +14,7 @@ const COLLECTIONS_BACKEND_ENABLED = true;
 let storageOK = true;
 let storageMode = 'none'; // 'firebase' | 'claude' | 'browser' | 'none'
 let firebaseReadFailed = false;
+let dataLoadFailed = false; // true عند فشل تحميل بيانات المتجر — لا تُعرض منتجات وهمية أبدًا
 let currentUser = null;
 let realtimeUnsubs = [];      // معالجات إيقاف الاستماع اللحظي لكل مستند
 let saleInProgress = false;   // يمنع الضغط المزدوج على زر تأكيد البيع
@@ -366,6 +367,7 @@ function dispatchOfflineQueueChanged(){
 
 async function loadAll(){
   perfStart('loadAll');
+  dataLoadFailed = false;
   try{
     // المسار الجديد يقرأ كل كيان من مستند مستقل؛ لا نخلط بينه وبين
     // مستندات storeData القديمة إلا إذا بقي العلم مغلقًا.
@@ -390,7 +392,7 @@ async function loadAll(){
     firebaseReadFailed = false;
     const results = await Promise.all(Object.values(KEYS).map(k => storageGet(k).catch(() => null)));
     const [p, s, m, c, st, u, sup, pk, ex, sh] = results;
-    state.products   = p  ? JSON.parse(p)  : seedProducts();
+    state.products   = p  ? JSON.parse(p)  : [];
     state.sales       = s  ? JSON.parse(s)  : [];
     state.moves       = m  ? JSON.parse(m)  : [];
     state.categories = c  ? JSON.parse(c)  : ['وجبات','مشروبات ساخنة','مشروبات باردة','حلويات','إضافات'];
@@ -411,9 +413,12 @@ async function loadAll(){
   }catch(e){
     storageOK = false;
     storageMode = 'none';
-    state.products = seedProducts();
+    dataLoadFailed = true;
+    // فشل تحميل البيانات: حالة فارغة وخطأ واضح — لا منتجات تجريبية قابلة للبيع.
+    state.products = [];
     state.categories = ['وجبات','مشروبات ساخنة','مشروبات باردة','حلويات','إضافات'];
     invalidateProductIndex();
+    toast('تعذر تحميل بيانات المتجر — تحقق من الاتصال وحاول مرة أخرى');
   } finally {
     perfEnd('loadAll');
   }
@@ -578,14 +583,6 @@ async function loadAutoBackups(limit){
   }catch(e){ return []; }
 }
 
-function seedProducts(){
-  return [
-    { id: uid(), name:'كابتشينو', barcode:'1001', category:'مشروبات ساخنة', buyPrice:15, sellPrice:45, qty:40, minQty:10, unit:'كوب', type:'drink', kitchenStation:'bar', preparationTime:5, sizes:[{name:'وسط',price:45},{name:'كبير',price:60}], modifiers:[{name:'نكهة فانيليا',price:10}] },
-    { id: uid(), name:'برجر كلاسيك', barcode:'1002', category:'وجبات', buyPrice:55, sellPrice:120, qty:25, minQty:8, unit:'وجبة', type:'food', kitchenStation:'grill', preparationTime:15, modifiers:[{name:'جبنة إضافية',price:15},{name:'بطاطس',price:25}] },
-    { id: uid(), name:'تشيز كيك', barcode:'1003', category:'حلويات', buyPrice:30, sellPrice:75, qty:15, minQty:5, unit:'قطعة', type:'dessert', kitchenStation:'dessert', preparationTime:3 },
-  ];
-}
-
 /* ---------------- helpers ---------------- */
 function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,7); }
     // واجهات توافق مؤقتة: المنطق المشترك موجود الآن في src/shared-utils.js.
@@ -594,6 +591,16 @@ function uid(){ return Date.now().toString(36) + Math.random().toString(36).slic
     function todayStr(){ return MatgarUtils.todayArabic(); }
     function fmtDateShort(ts){ return MatgarUtils.formatDateShort(ts); }
     function esc(str){ return MatgarUtils.escapeHtml(str); }
+    // بنود الفواتير لها صيغتان: القديمة {name, price} (كائن محلي لحظة البيع)
+    // والجديدة {nameSnapshot, unitPrice} (مخزنة في Firestore) — وكل عرض
+    // يقبل الصيغتين، مع تفصيل الحجم/الإضافات إن وجد.
+    function saleItemName(i){ return (i && (i.name || i.nameSnapshot)) || ''; }
+    function saleItemPrice(i){ return Number((i && (i.price ?? i.unitPrice)) ?? 0); }
+    function saleItemLabel(i){
+      const base = saleItemName(i);
+      const detail = [i && i.size, (i && Array.isArray(i.modifiers) ? i.modifiers : []).map(m => m.name).filter(Boolean).join(' + ')].filter(Boolean).join(' · ');
+      return detail ? `${base} · ${detail}` : base;
+    }
     function safeLogoSrc(){ return MatgarUtils.safeImageDataUrl(state.settings.logoDataUrl); }
 function findProduct(id){ rebuildProductIndex(); return productIndex.byId.get(String(id)); }
 // المنيو الفعّالة فقط (مش المحذوفة) — دي اللي المفروض تظهر في البيع والتقارير والبحث اليومي
@@ -1007,6 +1014,7 @@ function openProductForm(p, overrides){
     }
     const data = {
       name,
+      deleted: false, // القواعد تشترط deleted is bool عند إنشاء المنتج
       barcode: document.getElementById('f_barcode').value.trim(),
       category: document.getElementById('f_category').value,
       buyPrice, sellPrice, minQty,
@@ -1344,7 +1352,9 @@ function renderReports(){
   const shiftSummary = document.getElementById('shiftSummary');
   if(shiftSummary) shiftSummary.innerHTML = currentShift
     ? `<div class="row between"><div><div class="h2" style="margin:0;">الوردية الحالية #${currentShift.shiftNo}</div><div class="muted">بدأت ${fmtDateShort(currentShift.openedAt)} · ${currentShift.salesCount||0} فاتورة</div></div><strong class="num" style="color:var(--primary);">${money(currentShift.totalSales||0)}</strong></div>`
-    : `<div class="row between"><div><div class="h2" style="margin:0;">لا توجد وردية مفتوحة</div><div class="muted">افتح وردية من الزر أعلى الصفحة لتتبع النقد والمبيعات.</div></div><button class="btn btn-outline btn-sm" onclick="openShiftManager()">فتح وردية</button></div>`;
+    : `<div class="row between"><div><div class="h2" style="margin:0;">لا توجد وردية مفتوحة</div><div class="muted">افتح وردية من الزر أعلى الصفحة لتتبع النقد والمبيعات.</div></div><button class="btn btn-outline btn-sm" id="openShiftReportBtn">فتح وردية</button></div>`;
+  // الزر داخل قالب يُعاد رسمه كل مرة — نربطه بعد الرسم (مثل زر الوردية في الشريط العلوي).
+  document.getElementById('openShiftReportBtn')?.addEventListener('click', openShiftManager);
   const periodLabel = document.getElementById('reportPeriodLabel');
   if(periodLabel) periodLabel.textContent = `ملخص ${reportRangeLabel()} · آخر تحديث ${fmtDateShort(Date.now())}`;
   const lowCount = activeProducts().filter(p => p.qty <= p.minQty).length;
@@ -1383,7 +1393,7 @@ function renderReports(){
   `;
   renderExpensesList();
   const soldMap = {};
-  activeSales.forEach(s => s.items.forEach(i => { soldMap[i.name] = (soldMap[i.name]||0) + i.qty; }));
+  activeSales.forEach(s => s.items.forEach(i => { soldMap[saleItemName(i)] = (soldMap[saleItemName(i)]||0) + i.qty; }));
   const top = Object.entries(soldMap).sort((a,b)=>b[1]-a[1]).slice(0,5);
   document.getElementById('topProducts').innerHTML = top.length ? top.map(([name,qty]) => `
     <div class="row between" style="padding:5px 0; border-bottom:1px solid var(--line-soft); font-size:13.5px;">
@@ -1459,9 +1469,15 @@ document.getElementById('addExpenseBtn').addEventListener('click', () => {
     if(!amount || amount <= 0){ toast('أدخل مبلغ صحيح أكبر من صفر'); return; }
     const category = document.getElementById('ex_category').value;
     const note = document.getElementById('ex_note').value.trim();
-    const exp = { id: uid(), date: Date.now(), amount, category, note, byUserName: currentUser ? currentUser.name : '' };
+    const exp = { id: uid(), date: Date.now(), amount, category, note, byUserName: currentUser ? currentUser.name : '', deleted: false };
     state.expenses = [exp, ...(state.expenses||[])];
-    await save('expenses');
+    const expensesSaved = await save('expenses');
+    if(!expensesSaved){
+      // لم يُحفَظ — أزل التفاؤلية من القائمة وأبقِ النافذة مفتوحة مع خطأ واضح.
+      state.expenses = state.expenses.filter(e => e.id !== exp.id);
+      toast('تعذّر حفظ المصروف — تحقق من الاتصال وحاول مرة أخرى');
+      return;
+    }
     logAudit('إضافة مصروف', 'expenses', { category, amount });
     closeModal();
     renderReports();
@@ -1481,7 +1497,7 @@ function openSaleDetail(saleId){
     <div class="receipt card" style="margin-bottom:12px;">
       <div class="muted" style="margin-bottom:4px;">${fmtDateShort(s.date)} · الكاشير: ${esc(s.cashierName||'—')}</div>
       <hr class="line">
-      ${s.items.map(i => `<div class="rline"><span>${esc(i.name)} × ${i.qty}</span><span class="num">${money(i.price*i.qty)}</span></div>`).join('')}
+      ${s.items.map(i => `<div class="rline"><span>${esc(saleItemLabel(i))} × ${i.qty}</span><span class="num">${money(saleItemPrice(i)*i.qty)}</span></div>`).join('')}
       <hr class="line">
       <div class="rline"><span>الإجمالي الفرعي</span><span class="num">${money(s.subtotal ?? s.total)}</span></div>
       ${s.discount ? `<div class="rline"><span>الخصم</span><span class="num">-${money(s.discount)}</span></div>` : ''}
@@ -1595,7 +1611,7 @@ function renderKitchen(){
       <div class="row between" style="margin-bottom:10px;"><div class="h2" style="margin:0;">${esc(kitchenStationLabel(station))}</div><span class="pill pill-warn">${entries.length} صنف</span></div>
       ${entries.map(({sale,item}) => { const meta=KITCHEN_STATUS[sale.kitchenStatus||'new']||KITCHEN_STATUS.new; return `<div class="card" style="margin-bottom:8px;padding:10px;border-right:4px solid var(--primary);">
         <div class="row between"><b>طلب #${esc(sale.invoiceNo)}</b><span class="pill ${sale.kitchenStatus==='ready'?'pill-ok':'pill-warn'}">${meta.label}</span></div>
-        <div style="font-size:15px;font-weight:900;margin:7px 0;">${esc(item.name)} × ${item.qty}</div>
+        <div style="font-size:15px;font-weight:900;margin:7px 0;">${esc(saleItemLabel(item))} × ${item.qty}</div>
         <div class="muted" style="font-size:11px;">${esc(sale.restaurantOrder?.reference || 'طلب سفري')} · ${esc(sale.restaurantOrder?.note || 'بدون ملاحظات')}</div>
         ${meta.next ? `<button class="btn btn-primary btn-sm" data-kitchen-next="${esc(sale.id)}" style="margin-top:8px;">${meta.nextLabel}</button>` : ''}
       </div>`; }).join('')}
@@ -1852,6 +1868,7 @@ document.getElementById('loginForm').addEventListener('submit', async (event) =>
     if(!auth) throw new Error('no-auth');
     let cred;
     let authErr = null;
+    let migratedLegacy = false; // حساب قديم اترحّل للتو في هذه المحاولة نفسها
     try{
       for(const candidateEmail of emailCandidates){
         try{
@@ -1870,6 +1887,7 @@ document.getElementById('loginForm').addEventListener('submit', async (event) =>
       legacyUser.id = cred.user.uid;
       delete legacyUser.password;
       await save('users');
+      migratedLegacy = true;
     }
     if(cred?.user?.email) rememberAuthEmail(username, cred.user.email);
     // بعد نجاح Authentication فقط نقرأ users من Firestore؛ لا نعيد إنشاء
@@ -1879,6 +1897,23 @@ document.getElementById('loginForm').addEventListener('submit', async (event) =>
     if(userByAuthId && normalizeUsername(userByAuthId.username) !== username){
       try{ await auth.signOut(); }catch(_e){}
       throw Object.assign(new Error('username-changed'), { code:'auth/username-changed' });
+    }
+    // تحقق مباشر من وجود سجل المتجر لهذا الحساب: قراءة مستند واحد مسموحة
+    // لصاحبه نفسه بموجب القواعد، فغياب المستند يعني أن الحساب محذوف من
+    // المتجر — ولا نكمل ولو كانت نسخة محلية قديمة ما زالت تحمله، ولو كان
+    // المسار الاحتياطي سيُنشئ سجلًا مؤقتًا. الاستثناء الوحيد: حساب قديم
+    // اترحّل للتو في هذه المحاولة نفسها. وإن تعذّر التحقق نفسه (شبكة)
+    // نكمل بالمسار المعتاد بدل حجب دخول شرعي.
+    if(!migratedLegacy){
+      let recordExists = true;
+      try{
+        const snap = await MatgarCollections.collection('users').doc(cred.user.uid).get();
+        recordExists = snap.exists;
+      }catch(_e){ /* تعذر التحقق — نكمل */ }
+      if(!recordExists){
+        try{ await auth.signOut(); }catch(_e){}
+        throw Object.assign(new Error('user-record-missing'), { code:'auth/user-record-missing' });
+      }
     }
     let user = userByAuthId || findStoreUser(username);
     // حساب Auth موجود لكن سجل المتجر مفقود؛ ننشئ سجلًا قابلًا للدخول بدل
@@ -1898,6 +1933,8 @@ document.getElementById('loginForm').addEventListener('submit', async (event) =>
     recordFailedAttempt(username);
     errEl.textContent = e.code === 'auth/username-changed'
       ? 'اسم المستخدم القديم لم يعد صالحًا. استخدم اسم المستخدم الجديد.'
+      : e.code === 'auth/user-record-missing'
+      ? 'هذا الحساب محذوف من سجل المتجر. تواصل مع المدير.'
       : 'اسم المستخدم أو كلمة المرور غير صحيحة';
     errEl.style.display = 'block';
   }
@@ -2708,4 +2745,4 @@ export function setSaleInProgress(value){ saleInProgress = value; }
 export function setOfflineSyncInProgress(value){ offlineSyncInProgress = value; }
 export function setActiveOfflineOperationId(value){ activeOfflineOperationId = value; }
 
-export { state, save, currentUser, db, debounce, money, esc, fmtDateShort, safeLogoSrc, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, syncDirtyLocalData, dispatchOfflineQueueChanged, markCloudSyncSuccess, updateShiftBadge, currentOpenShift, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage };
+export { state, save, currentUser, db, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemName, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, syncDirtyLocalData, dispatchOfflineQueueChanged, markCloudSyncSuccess, updateShiftBadge, currentOpenShift, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage };

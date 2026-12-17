@@ -1,4 +1,4 @@
-const CACHE_NAME = 'matgar-elashry-shell-v16';
+const CACHE_NAME = 'matgar-elashry-shell-v17';
 const SAME_ORIGIN_SHELL = [
   './',
   './index.html',
@@ -7,8 +7,12 @@ const SAME_ORIGIN_SHELL = [
   './apple-touch-icon.png',
   './icon-192.png',
   './icon-512.png',
+  './style.css',
   './desktop-layout-fix.css',
   './dark-theme.css',
+  './category-filter-patch.js',
+  './src/app.js',
+  './src/cashier.js',
   './src/shared-utils.js',
   './src/performance-metrics.js',
   './src/sale-calculator.js',
