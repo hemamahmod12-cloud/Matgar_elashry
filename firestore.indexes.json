@@ -1,4 +1,1 @@
-{
-  "indexes": [],
-  "fieldOverrides": []
-}
+{"fieldOverrides": [], "indexes": [{"collectionGroup": "sales", "fields": [{"fieldPath": "cashierId", "order": "ASCENDING"}, {"fieldPath": "createdAt", "order": "ASCENDING"}], "queryScope": "COLLECTION"}, {"collectionGroup": "sales", "fields": [{"fieldPath": "cashierId", "order": "ASCENDING"}, {"fieldPath": "date", "order": "ASCENDING"}], "queryScope": "COLLECTION"}, {"collectionGroup": "sales", "fields": [{"fieldPath": "kitchenStatus", "order": "ASCENDING"}, {"fieldPath": "createdAt", "order": "DESCENDING"}], "queryScope": "COLLECTION"}, {"collectionGroup": "sales", "queryScope": "COLLECTION", "fields": [{"fieldPath": "cashierId", "order": "ASCENDING"}, {"fieldPath": "shiftId", "order": "ASCENDING"}]}]}

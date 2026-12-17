@@ -1,4 +1,4 @@
-const CACHE_NAME = 'matgar-elashry-shell-v19';
+const CACHE_NAME = 'matgar-elashry-shell-v20';
 const SAME_ORIGIN_SHELL = [
   './',
   './index.html',
@@ -11,14 +11,13 @@ const SAME_ORIGIN_SHELL = [
   './desktop-layout-fix.css',
   './dark-theme.css',
   './category-filter-patch.js',
+  // الخطوط العربية فقط في التخزين المسبق (واجهة عربية أساسًا، والأوزان
+  // الأربعة مستخدمة فعلًا). ملفات اللاتينية تُخزَّن عند أول استخدام فعلي
+  // لها عبر معالج fetch بالأسفل بدل تحميل 78KB إضافية عند التثبيت.
   './assets/fonts/ibm-plex-sans-arabic-400-arabic.woff2',
-  './assets/fonts/ibm-plex-sans-arabic-400-latin.woff2',
   './assets/fonts/ibm-plex-sans-arabic-500-arabic.woff2',
-  './assets/fonts/ibm-plex-sans-arabic-500-latin.woff2',
   './assets/fonts/ibm-plex-sans-arabic-600-arabic.woff2',
-  './assets/fonts/ibm-plex-sans-arabic-600-latin.woff2',
   './assets/fonts/ibm-plex-sans-arabic-700-arabic.woff2',
-  './assets/fonts/ibm-plex-sans-arabic-700-latin.woff2',
   './src/app.js',
   './src/cashier.js',
   './src/shared-utils.js',

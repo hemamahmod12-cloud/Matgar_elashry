@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const html = ['index.html', 'src/app.js', 'src/cashier.js']
   .map((file) => fs.readFileSync(file, 'utf8')).join('\n'); // التطبيق صار وحدات ES: الكود في app.js والكاشير
 const calculatorSource = fs.readFileSync('src/sale-calculator.js', 'utf8');
-assert.match(html, /function buildBackupPayload\(\)/);
+assert.match(html, /function buildBackupPayload\(history\)/);
 assert.match(html, /schemaVersion: 2/);
 assert.match(html, /const requiredKeys = \['products','sales','moves'\]/);
 assert.match(html, /users: state\.users\.map\(backupUser\)/);

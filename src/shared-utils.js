@@ -379,9 +379,29 @@
     } catch (_) { return false; }
   }
 
+  // حدود حجم النسخة الاحتياطية السحابية: مستند Firestore حدّه 1MB، والنسخة
+  // الكاملة في مستند واحد كانت تفشل بصمت عند تجاوزه. القرار هنا نقي قابل
+  // للاختبار: فوق الحد الآمن لا تُكتب النسخة أصلًا ويُنصح بالتنزيل، وقرب
+  // الحد تحذير قبل الكتابة.
+  const CLOUD_BACKUP_WARN_BYTES = 750000;
+  const CLOUD_BACKUP_MAX_BYTES = 950000;
+  function estimateJsonBytes(value) {
+    const text = JSON.stringify(value) || '';
+    return typeof TextEncoder !== 'undefined'
+      ? new TextEncoder().encode(text).length
+      : text.length;
+  }
+  function cloudBackupDecision(bytes) {
+    const size = Number(bytes) || 0;
+    if (size > CLOUD_BACKUP_MAX_BYTES) return 'too-large';
+    if (size > CLOUD_BACKUP_WARN_BYTES) return 'warn';
+    return 'ok';
+  }
+
   global.MatgarUtils = Object.freeze({
     escapeHtml, roundMoney, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl,
     csvCells, mapCsvHeader, parseCSV, parseCSVWithMeta, prepareMenuImport, importNumber,
-    createPasswordVerifier, verifyPasswordVerifier
+    createPasswordVerifier, verifyPasswordVerifier,
+    estimateJsonBytes, cloudBackupDecision, CLOUD_BACKUP_WARN_BYTES, CLOUD_BACKUP_MAX_BYTES
   });
 }(window));

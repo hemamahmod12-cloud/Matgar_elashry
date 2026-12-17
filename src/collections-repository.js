@@ -7,6 +7,16 @@
     : '';
   const STORE_ID = String(global.__MATGAR_STORE_ID__ || queryStore || 'main').trim() || 'main';
   const TIMEOUT_MS = 30000;
+  // نافذة التاريخ الافتراضية لقراءة المبيعات وحركات المخزون: آخر 90 يومًا
+  // تغطي تشغيل المطعم اليومي وتقارير اليوم/الأسبوع/الشهر وربع سنة كامل
+  // دون جلب إضافي، والأقدم يُجلب عند الطلب (تقرير «الكل» أو نسخة احتياطية
+  // كاملة). بدونها كان كل دخول يقرأ تاريخ المتجر كله ويستنفد حصة Spark
+  // المجانية (50 ألف قراءة يوميًا) مع نمو البيانات.
+  const HISTORY_WINDOW_DAYS = 90;
+  const HISTORY_WINDOW_MS = HISTORY_WINDOW_DAYS * 24 * 60 * 60 * 1000;
+  function historyWindowStart(now) {
+    return (Number(now) || Date.now()) - HISTORY_WINDOW_MS;
+  }
 
   function db() {
     if (!global.firebase || !global.firebase.firestore) {
@@ -128,7 +138,199 @@
     return snapshot.docs.map(item => ({ ...item.data(), id: item.id }));
   }
 
+  function timestampFromMillis(ms) {
+    return global.firebase.firestore.Timestamp.fromMillis(Number(ms) || 0);
+  }
+
+  function isIndexError(err) {
+    return !!err && (err.code === 'failed-precondition'
+      || /requires an index/i.test(String(err.message || '')));
+  }
+
+  // دمج قوائم مستندات بلا تكرار (نفس المستند قد يظهر في استعلام createdAt
+  // واستعلام date القديم معًا).
+  function mergeById(...lists) {
+    const byId = new Map();
+    lists.forEach(list => (Array.isArray(list) ? list : []).forEach(item => {
+      if (item && item.id !== undefined && !byId.has(String(item.id))) byId.set(String(item.id), item);
+    }));
+    return [...byId.values()];
+  }
+
+  function sortByDateDesc(items) {
+    return items.map(withDate).sort((a, b) => Number(b.date || 0) - Number(a.date || 0));
+  }
+
+  // مبيعات داخل نافذة زمنية [startMs, ∞). المستندات الجديدة تحمل createdAt
+  // (Timestamp الخادم) والقديمة المرحّلة تحمل date عدديًا فقط، لذا استعلامان
+  // بفهرس مفرد لكل منهما ودمج بلا تكرار — لا فهرس مركب للمدير.
+  // الكاشير يحتاج cashierId + التاريخ معًا (القواعد ترفض استعلامًا لا يثبت
+  // أن النتائج مبيعاته)، وهذا فهرس مركب معرّف في firestore.indexes.json؛
+  // إن لم يُبنَ الفهرس بعد، نرجع لقراءة مبيعاته كلها ونصفّي محليًا حتى لا
+  // ينكسر الدخول أبدًا بسبب فهرس ناقص (قراءات أكثر مؤقتًا، صحة كاملة).
+  async function readSalesWindow(currentUser, startMs) {
+    const isCashier = !!(currentUser && currentUser.role === 'cashier');
+    if (!isCashier) {
+      const [byCreatedAt, byLegacyDate] = await Promise.all([
+        collection('sales').where('createdAt', '>=', timestampFromMillis(startMs)).get(),
+        collection('sales').where('date', '>=', startMs).get()
+      ]);
+      return mergeById(
+        byCreatedAt.docs.map(item => ({ ...item.data(), id: item.id })),
+        byLegacyDate.docs.map(item => ({ ...item.data(), id: item.id }))
+      );
+    }
+    const cashierId = String(currentUser.id);
+    try {
+      const [byCreatedAt, byLegacyDate] = await Promise.all([
+        collection('sales').where('cashierId', '==', cashierId)
+          .where('createdAt', '>=', timestampFromMillis(startMs)).get(),
+        collection('sales').where('cashierId', '==', cashierId)
+          .where('date', '>=', startMs).get()
+      ]);
+      return mergeById(
+        byCreatedAt.docs.map(item => ({ ...item.data(), id: item.id })),
+        byLegacyDate.docs.map(item => ({ ...item.data(), id: item.id }))
+      );
+    } catch (err) {
+      if (!isIndexError(err)) throw err;
+      const own = await readFiltered('sales', 'cashierId', '==', cashierId);
+      return own.map(withDate).filter(item => Number(item.date || 0) >= startMs);
+    }
+  }
+
+  // حركات مخزون داخل النافذة — نفس منطق createdAt/date، والقراءة مسموحة
+  // لكل الموظفين فلا فهرس مركب.
+  async function readMovesWindow(startMs) {
+    const [byCreatedAt, byLegacyDate] = await Promise.all([
+      collection('stockMoves').where('createdAt', '>=', timestampFromMillis(startMs)).get(),
+      collection('stockMoves').where('date', '>=', startMs).get()
+    ]);
+    return mergeById(
+      byCreatedAt.docs.map(item => ({ ...item.data(), id: item.id })),
+      byLegacyDate.docs.map(item => ({ ...item.data(), id: item.id }))
+    );
+  }
+
+  // مبيعات الوردية المفتوحة وحدها مهما كان عمرها، حتى يبقى حساب نقدها
+  // صحيحًا دون تمديد نافذة القراءة كلها لبدايتها (وردية منسية منذ شهور
+  // كانت ستسحب مبيعات الشهور كلها). للكاشير فهرس مركب cashierId+shiftId
+  // مع بديل قراءة مبيعاته وتصفيتها إن لم يُبنَ بعد.
+  async function readOpenShiftSales(currentUser, shifts) {
+    const openShifts = (Array.isArray(shifts) ? shifts : [])
+      .filter(shift => shift.deleted !== true && shift.status === 'open'
+        && (!currentUser || String(shift.openedById || '') === String(currentUser.id)));
+    if (!openShifts.length) return [];
+    const isCashier = !!(currentUser && currentUser.role === 'cashier');
+    const lists = await Promise.all(openShifts.map(async shift => {
+      if (!isCashier) {
+        const snapshot = await collection('sales').where('shiftId', '==', String(shift.id)).get();
+        return snapshot.docs.map(item => ({ ...item.data(), id: item.id }));
+      }
+      try {
+        const snapshot = await collection('sales')
+          .where('cashierId', '==', String(currentUser.id))
+          .where('shiftId', '==', String(shift.id))
+          .get();
+        return snapshot.docs.map(item => ({ ...item.data(), id: item.id }));
+      } catch (err) {
+        if (!isIndexError(err)) throw err;
+        const own = await readFiltered('sales', 'cashierId', '==', String(currentUser.id));
+        return own.filter(item => String(item.shiftId || '') === String(shift.id));
+      }
+    }));
+    return mergeById(...lists);
+  }
+
+  // طلبات مطبخ غير مسلّمة مهما كان عمرها (للمدير): طلب قديم لم يُسلَّم لا
+  // يجب أن يختفي من الشاشة لمجرد خروجه من النافذة. الأحدث أولًا وبحد 200
+  // حتى لا يبتلع تراكم قديم ضخم الحصة؛ طلب اليوم داخل النافذة أصلًا فيظهر
+  // حتى لو لم يُبنَ الفهرس المركب (kitchenStatus + createdAt) بعد.
+  async function readKitchenPending() {
+    try {
+      const snapshot = await collection('sales')
+        .where('kitchenStatus', 'in', ['new', 'preparing', 'ready'])
+        .orderBy('createdAt', 'desc')
+        .limit(200)
+        .get();
+      return snapshot.docs.map(item => ({ ...item.data(), id: item.id }));
+    } catch (err) {
+      if (isIndexError(err)) return [];
+      throw err;
+    }
+  }
+
+  // التاريخ الأقدم من النافذة عند الطلب فقط (تقرير «الكل»): مبيعات وحركات
+  // قبل beforeMs، بنفس منطق createdAt/date وقيود الكاشير.
+  async function fetchOlderHistory(currentUser, beforeMs) {
+    const isCashier = !!(currentUser && currentUser.role === 'cashier');
+    let sales;
+    if (!isCashier) {
+      const [byCreatedAt, byLegacyDate] = await Promise.all([
+        collection('sales').where('createdAt', '<', timestampFromMillis(beforeMs)).get(),
+        collection('sales').where('date', '<', beforeMs).get()
+      ]);
+      sales = mergeById(
+        byCreatedAt.docs.map(item => ({ ...item.data(), id: item.id })),
+        byLegacyDate.docs.map(item => ({ ...item.data(), id: item.id }))
+      );
+    } else {
+      const cashierId = String(currentUser.id);
+      try {
+        const [byCreatedAt, byLegacyDate] = await Promise.all([
+          collection('sales').where('cashierId', '==', cashierId)
+            .where('createdAt', '<', timestampFromMillis(beforeMs)).get(),
+          collection('sales').where('cashierId', '==', cashierId)
+            .where('date', '<', beforeMs).get()
+        ]);
+        sales = mergeById(
+          byCreatedAt.docs.map(item => ({ ...item.data(), id: item.id })),
+          byLegacyDate.docs.map(item => ({ ...item.data(), id: item.id }))
+        );
+      } catch (err) {
+        if (!isIndexError(err)) throw err;
+        const own = await readFiltered('sales', 'cashierId', '==', cashierId);
+        sales = own.map(withDate).filter(item => Number(item.date || 0) < beforeMs);
+      }
+    }
+    const [movesByCreatedAt, movesByLegacyDate] = await Promise.all([
+      collection('stockMoves').where('createdAt', '<', timestampFromMillis(beforeMs)).get(),
+      collection('stockMoves').where('date', '<', beforeMs).get()
+    ]);
+    const moves = mergeById(
+      movesByCreatedAt.docs.map(item => ({ ...item.data(), id: item.id })),
+      movesByLegacyDate.docs.map(item => ({ ...item.data(), id: item.id }))
+    );
+    return {
+      sales: sortByDateDesc(sales).filter(item => Number(item.date || 0) < beforeMs),
+      moves: sortByDateDesc(moves).filter(item => Number(item.date || 0) < beforeMs)
+    };
+  }
+
+  // التاريخ الكامل عند الطلب للنسخ الاحتياطي فقط — النسخة يجب أن تكون
+  // كاملة لا نافذة 90 يومًا، وثمن قراءتها الكاملة يُدفع مرة عند إنشائها
+  // بطلب صريح من المدير، لا عند كل دخول.
+  async function fetchFullHistory(currentUser) {
+    const isCashier = !!(currentUser && currentUser.role === 'cashier');
+    const [sales, moves, expenses] = await Promise.all([
+      isCashier
+        ? readFiltered('sales', 'cashierId', '==', String(currentUser.id))
+        : readCollection('sales'),
+      readCollection('stockMoves'),
+      readCollection('expenses')
+    ]);
+    return {
+      sales: sortByDateDesc(sales),
+      moves: sortByDateDesc(moves),
+      expenses: expenses.filter(item => item.deleted !== true)
+    };
+  }
+
   // الكاشير يقرأ سجله هو فقط + مبيعاته هو فقط؛ المدير يقرأ كل شيء.
+  // المبيعات والحركات بنافذة 90 يومًا، وباقي المجموعات محدودة الحجم
+  // بطبيعتها (منيو، مستخدمون، ورديات — رقم الوردية يعتمد على عددها كله)
+  // فتُقرأ كاملة. مبيعات الوردية المفتوحة تُجلب وحدها مهما كان عمرها
+  // (انظر readOpenShiftSales) حتى لا يمدّد عمر وردية منسية النافذة كلها.
   // currentUser اختياري: قبل تسجيل الدخول يُقرأ كل شيء (وأي رفض من القواعد
   // يلتقطه loadAll كالمعتاد ويحوّل للوضع الاحتياطي).
   async function readState(currentUser) {
@@ -137,13 +339,8 @@
       ? collection('users').doc(String(currentUser.id)).get()
         .then(snap => (snap.exists ? [{ id: snap.id, ...snap.data() }] : []))
       : readCollection('users');
-    const salesPromise = isCashier
-      ? readFiltered('sales', 'cashierId', '==', String(currentUser.id))
-      : readCollection('sales');
-    const [products, sales, stockMoves, categories, settings, users, suppliers, parkedOrders, expenses, shifts] = await Promise.all([
+    const [products, categories, settings, users, suppliers, parkedOrders, expenses, shifts] = await Promise.all([
       readCollection('products'),
-      salesPromise,
-      readCollection('stockMoves'),
       readCollection('categories'),
       collection('settings').doc('main').get(),
       usersPromise,
@@ -152,14 +349,24 @@
       readCollection('expenses'),
       readCollection('shifts')
     ]);
+    const windowStart = historyWindowStart();
+    const [windowSales, stockMoves, kitchenPending, openShiftSales] = await Promise.all([
+      readSalesWindow(currentUser, windowStart),
+      readMovesWindow(windowStart),
+      isCashier ? Promise.resolve([]) : readKitchenPending(),
+      readOpenShiftSales(currentUser, shifts)
+    ]);
+    const sales = mergeById(windowSales, kitchenPending, openShiftSales);
     const result = {
+      historyWindowStart: windowStart,
+      salesWindowStart: windowStart,
       products: products.filter(item => item.deleted !== true),
       // المحذوفة تُقرأ من نفس القراءة (بلا قراءة إضافية) لكن في قائمة
       // منفصلة للسلة فقط، فلا تظهر في البيع أو التقارير أو المنيو.
       deletedProducts: products.filter(item => item.deleted === true)
         .sort((a, b) => Number(b.deletedAt || 0) - Number(a.deletedAt || 0)),
-      sales: sales.map(withDate).sort((a, b) => Number(b.date || 0) - Number(a.date || 0)),
-      moves: stockMoves.map(withDate).sort((a, b) => Number(b.date || 0) - Number(a.date || 0)),
+      sales: sortByDateDesc(sales),
+      moves: sortByDateDesc(stockMoves),
       categories: categories.filter(item => item.deleted !== true).map(item => String(item.name || '')).filter(Boolean),
       settings: settings.exists ? settings.data() : {},
       // أي مستخدم قديم من غير حقل active يُعامل كنشط (active: true) — الحقل ده
@@ -175,6 +382,8 @@
         .sort((a, b) => Number(b.openedAt || 0) - Number(a.openedAt || 0))
     };
     // بذر لقطات الحفظ التفاضلي بما هو موجود فعلًا في Firestore الآن.
+    // لقطتا sales/moves نافذتان فقط، وهذا آمن: الحفظ لا يحذف ناعمًا منهما
+    // (ليستا في SOFT_DELETE_ON_REMOVE) فالمستندات الأقدم لا تُمس.
     ['products', 'sales', 'moves', 'categories', 'users', 'suppliers', 'parked', 'expenses', 'shifts']
       .forEach(name => seedSnapshot(name, result[name]));
     return result;
@@ -271,11 +480,81 @@
     }, onError);
   }
 
-  // اشتراك الكاشير في مبيعاته هو فقط (اشتراك غير مفلتر مرفوض من القواعد).
-  function subscribeOwnSales(cashierId, onChange, onError) {
-    return collection('sales').where('cashierId', '==', String(cashierId)).onSnapshot(snapshot => {
-      onChange(snapshot.docs.map(item => withDate({ ...item.data(), id: item.id })));
-    }, onError);
+  // اشتراك نافذ زمنيًا لمجموعة تحمل createdAt و/أو date قديمًا (مبيعات
+  // المدير): اشتراكان بفهرس مفرد يُدمجان، فلا تعيد اللقطة الأولى قراءة
+  // تاريخ المتجر كله بعد أن قرأه loadAll نافذًا للتو.
+  function subscribeWindowedCollection(name, startMs, onChange, onError) {
+    let byCreatedAt = null;
+    let byLegacyDate = null;
+    const emit = () => {
+      if (byCreatedAt === null || byLegacyDate === null) return;
+      const items = sortByDateDesc(mergeById(byCreatedAt, byLegacyDate));
+      seedSnapshot(stateNameFor(name), items.filter(item => item.deleted !== true));
+      onChange(items);
+    };
+    const unsubCreatedAt = collection(name)
+      .where('createdAt', '>=', timestampFromMillis(startMs))
+      .onSnapshot(snapshot => {
+        byCreatedAt = snapshot.docs.map(item => ({ ...item.data(), id: item.id }));
+        emit();
+      }, onError);
+    const unsubLegacyDate = collection(name)
+      .where('date', '>=', startMs)
+      .onSnapshot(snapshot => {
+        byLegacyDate = snapshot.docs.map(item => ({ ...item.data(), id: item.id }));
+        emit();
+      }, onError);
+    return () => { unsubCreatedAt(); unsubLegacyDate(); };
+  }
+
+  // اشتراك الكاشير في مبيعاته هو فقط داخل النافذة (اشتراك غير مفلتر مرفوض
+  // من القواعد، والنافذة مع cashierId تحتاج الفهرس المركب المعرّف في
+  // firestore.indexes.json). إن لم يُبنَ الفهرس بعد، نرجع لاشتراك مبيعاته
+  // كلها مع تصفية محلية للنافذة — تحديث لحظي صحيح دائمًا، بقراءات أكثر
+  // مؤقتًا فقط.
+  function subscribeOwnSales(cashierId, onChange, onError, startMs) {
+    const windowStart = Number(startMs) || historyWindowStart();
+    let byCreatedAt = null;
+    let byLegacyDate = null;
+    let fallbackUnsub = null;
+    let stopped = false;
+    const emit = () => {
+      if (byCreatedAt === null || byLegacyDate === null) return;
+      onChange(sortByDateDesc(mergeById(byCreatedAt, byLegacyDate)));
+    };
+    const startFallback = () => {
+      if (stopped || fallbackUnsub) return;
+      fallbackUnsub = collection('sales').where('cashierId', '==', String(cashierId))
+        .onSnapshot(snapshot => {
+          const items = snapshot.docs.map(item => withDate({ ...item.data(), id: item.id }))
+            .filter(item => Number(item.date || 0) >= windowStart);
+          onChange(sortByDateDesc(items));
+        }, onError);
+    };
+    const handleError = err => {
+      if (isIndexError(err)) { startFallback(); return; }
+      if (onError) onError(err);
+    };
+    const unsubCreatedAt = collection('sales')
+      .where('cashierId', '==', String(cashierId))
+      .where('createdAt', '>=', timestampFromMillis(windowStart))
+      .onSnapshot(snapshot => {
+        byCreatedAt = snapshot.docs.map(item => ({ ...item.data(), id: item.id }));
+        emit();
+      }, handleError);
+    const unsubLegacyDate = collection('sales')
+      .where('cashierId', '==', String(cashierId))
+      .where('date', '>=', windowStart)
+      .onSnapshot(snapshot => {
+        byLegacyDate = snapshot.docs.map(item => ({ ...item.data(), id: item.id }));
+        emit();
+      }, handleError);
+    return () => {
+      stopped = true;
+      unsubCreatedAt();
+      unsubLegacyDate();
+      if (fallbackUnsub) fallbackUnsub();
+    };
   }
 
   // تحديث حالة المطبخ فقط — القواعد تسمح للموظف بتغيير حقول المطبخ فقط على الفاتورة.
@@ -778,7 +1057,13 @@
     readState,
     writeState,
     subscribeCollection,
+    subscribeWindowedCollection,
     subscribeProducts,
+    fetchOlderHistory,
+    fetchFullHistory,
+    fetchMovesWindow: readMovesWindow,
+    historyWindowStart,
+    HISTORY_WINDOW_DAYS,
     createSaleRequest,
     processSaleRequest,
     createReturnRequest,

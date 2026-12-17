@@ -79,7 +79,13 @@ function stopIdleTimer(){
   document.addEventListener(evt, () => { if(currentUser) resetIdleTimer(); }, { passive: true });
 });
 let returnInProgress = false; // يمنع الضغط المزدوج على زر استرجاع الفاتورة
-let lastBackupCheckDone = false;
+// نافذة التاريخ المحمّلة حاليًا (90 يومًا من المستودع): الأقدم منها يُجلب
+// عند الطلب فقط (تقرير «الكل»)، والاشتراكات اللحظية لا تمسحه عند وصولها.
+let historyWindowStartMs = 0;
+let olderHistoryLoaded = false;
+let olderHistoryLoading = null;
+let realtimeStartedFor = null; // معرّف المستخدم الذي تعمل اشتراكاته الآن
+let lastMovesFetchAt = 0;
 
 /* ---- Firebase (shared, cross-device) ---- */
 const firebaseConfig = {
@@ -365,13 +371,18 @@ async function syncDirtyLocalData(){
   // بعد العمل دون إنترنت تظل storageMode = browser-offline حتى تعود الشبكة؛
   // لا تجعل هذه الحالة المزامنة تخرج مبكرًا، ما دام Firestore والمستخدم متاحين.
   if(!navigator.onLine || !db || !currentUser) return;
-  for(const key of readOfflineDirty()){
+  const dirtyKeys = readOfflineDirty();
+  // لا شيء محلي بانتظار الرفع: لا إعادة تحميل كاملة ولا إعادة اشتراك —
+  // كانت كل عودة للشبكة تكلّف قراءة المتجر كله من جديد بلا سبب.
+  if(!dirtyKeys.length) return;
+  let uploaded = 0;
+  for(const key of dirtyKeys){
     try{
       const value = await idbGet(key);
-      if(value != null){ await fsSet(key, value); clearOfflineDirty(key); }
+      if(value != null){ await fsSet(key, value); clearOfflineDirty(key); uploaded += 1; }
     }catch(error){ console.warn('تعذر رفع التعديل المحلي:', key, error); }
   }
-  await loadAll();
+  if(uploaded) await loadAll();
   startRealtimeSync();
 }
 
@@ -407,6 +418,9 @@ async function loadAll(){
     // مستندات storeData القديمة إلا إذا بقي العلم مغلقًا.
     if(COLLECTIONS_BACKEND_ENABLED){
       const next = await MatgarCollections.readState(currentUser);
+      historyWindowStartMs = next.historyWindowStart || 0;
+      olderHistoryLoaded = false;
+      lastMovesFetchAt = Date.now();
       state.products = next.products || [];
       state.deletedProducts = next.deletedProducts || [];
       state.sales = next.sales || [];
@@ -463,6 +477,37 @@ async function loadAll(){
   }
 }
 
+// دمج عناصر أقدم/أحدث بلا تكرار مع الحفاظ على ترتيب الأحدث أولًا.
+function mergeHistoryItems(existing, incoming){
+  const byId = new Map();
+  [...(existing || []), ...(incoming || [])].forEach(item => {
+    if(item && item.id !== undefined) byId.set(String(item.id), item);
+  });
+  return [...byId.values()].sort((a,b) => Number(b.date || 0) - Number(a.date || 0));
+}
+// جلب التاريخ الأقدم من النافذة عند الطلب فقط (تقرير «الكل») مرة واحدة
+// في الجلسة، بدل قراءته عند كل دخول.
+async function ensureOlderHistory(){
+  if(olderHistoryLoaded || !COLLECTIONS_BACKEND_ENABLED || !db || !currentUser) return true;
+  if(olderHistoryLoading) return olderHistoryLoading;
+  olderHistoryLoading = (async () => {
+    try{
+      const older = await MatgarCollections.fetchOlderHistory(currentUser, historyWindowStartMs || Date.now());
+      state.sales = mergeHistoryItems(state.sales, older.sales);
+      state.moves = mergeHistoryItems(state.moves, older.moves);
+      olderHistoryLoaded = true;
+      return true;
+    }catch(e){
+      console.warn('تعذر جلب التاريخ الأقدم:', e);
+      toast('تعذر جلب الفواتير الأقدم من 90 يومًا — المعروض هو آخر 90 يومًا فقط');
+      return false;
+    }finally{
+      olderHistoryLoading = null;
+    }
+  })();
+  return olderHistoryLoading;
+}
+
 function simpleHash(str){
   let h = 0;
   for(let i=0;i<str.length;i++){ h = (h*31 + str.charCodeAt(i)) >>> 0; }
@@ -503,29 +548,44 @@ function save(which){
 function stopRealtimeSync(){
   realtimeUnsubs.forEach(u => { try{ u(); }catch(e){} });
   realtimeUnsubs = [];
+  realtimeStartedFor = null;
+}
+// دمج لقطة اشتراك نافذة مع الحالة: العناصر الأقدم من النافذة (جُلبت عند
+// الطلب أو طلبات مطبخ قديمة) تبقى، وداخل النافذة اللقطة هي الحقيقة.
+function mergeWindowedItems(existing, incoming){
+  const incomingIds = new Set((incoming || []).map(item => String(item.id)));
+  const keptOlder = (existing || []).filter(item =>
+    Number(item.date || 0) < historyWindowStartMs && !incomingIds.has(String(item.id)));
+  return mergeHistoryItems(keptOlder, incoming);
 }
 function startRealtimeSync(){
-  if(!db) return;
+  if(!db || !currentUser) return;
+  // اشتراكات هذا المستخدم تعمل أصلًا: إعادة الاشتراك تعيد قراءة اللقطة
+  // الأولى كاملة بلا أي فائدة.
+  if(realtimeStartedFor === String(currentUser.id) && realtimeUnsubs.length) return;
   stopRealtimeSync();
+  realtimeStartedFor = String(currentUser.id);
   if(COLLECTIONS_BACKEND_ENABLED){
     const rerender = () => {
       if(!currentUser) return;
       const modalOpen = document.getElementById('modalBack').classList.contains('open');
       if(!modalOpen) scheduleRender();
     };
+    // اشتراكان فقط: المنتجات (محدودة، وكمية المخزون لحظية) والمبيعات داخل
+    // نافذة 90 يومًا. حركات المخزون بلا اشتراك: لقطتها الأولى كانت تعيد
+    // قراءة آلاف الحركات بعد loadAll مباشرة، وحركات البيع/الاسترجاع
+    // المحلية تُضاف فورًا، وحركات الأجهزة الأخرى تصل عند فتح شاشة
+    // المخزون (تحديث نافذ عند الطلب) أو إعادة الدخول.
     realtimeUnsubs.push(MatgarCollections.subscribeProducts((items, deletedItems) => { state.products = items; state.deletedProducts = deletedItems || []; invalidateProductIndex(); rerender(); }, () => {}));
-    if(currentUser && currentUser.role === 'cashier'){
+    if(currentUser.role === 'cashier'){
       realtimeUnsubs.push(MatgarCollections.subscribeOwnSales(currentUser.id, items => {
-        state.sales = items.sort((a,b) => Number(b.date || b.createdAt?.toMillis?.() || 0) - Number(a.date || a.createdAt?.toMillis?.() || 0)); rerender();
-      }, () => {}));
+        state.sales = mergeWindowedItems(state.sales, items); rerender();
+      }, () => {}, historyWindowStartMs));
     } else {
-      realtimeUnsubs.push(MatgarCollections.subscribeCollection('sales', items => {
-        state.sales = items.sort((a,b) => Number(b.date || b.createdAt?.toMillis?.() || 0) - Number(a.date || a.createdAt?.toMillis?.() || 0)); rerender();
+      realtimeUnsubs.push(MatgarCollections.subscribeWindowedCollection('sales', historyWindowStartMs, items => {
+        state.sales = mergeWindowedItems(state.sales, items); rerender();
       }, () => {}));
     }
-    realtimeUnsubs.push(MatgarCollections.subscribeCollection('stockMoves', items => {
-      state.moves = items.sort((a,b) => Number(b.date || 0) - Number(a.date || 0)); rerender();
-    }, () => {}));
     return;
   }
   Object.entries(KEYS).forEach(([stateKey, docKey]) => {
@@ -618,38 +678,52 @@ async function cleanupLegacyPasswordHashes(){
   }catch(e){ console.warn('تعذر تنظيف هاشات كلمات المرور القديمة:', e); }
 }
 
-/* ---------------- نسخة احتياطية تلقائية يومية ----------------
-   بتتاخد مرة كل 24 ساعة كحد أقصى، بتتخزن في Firestore نفسه (مجموعة
-   منفصلة backups)، وبتفضل موجودة حتى لو حد مسح بياناته بالغلط. */
-async function maybeAutoBackup(){
-  if(!db || lastBackupCheckDone) return;
-  lastBackupCheckDone = true;
+/* ---------------- نسخة احتياطية سحابية عند الطلب ----------------
+   لم تعد تلقائية يومية: النسخة الكاملة في مستند واحد كانت تقترب من حد
+   1MB وتفشل بصمت، وتقليمها يقرأ كل النسخ. الآن ينشئها المدير بزر صريح:
+   يُجلب التاريخ الكامل وقتها فقط، ويُفحص الحجم قبل الكتابة، والفشل
+   مُعلن برسالة واضحة لا صامت. */
+function backupsCollection(){
+  return (typeof MatgarCollections !== 'undefined' && MatgarCollections.collection)
+    ? MatgarCollections.collection('backups')
+    : db.collection('backups');
+}
+async function createCloudBackup(){
+  if(!db || !currentUser || currentUser.role !== 'admin'){
+    toast('النسخة السحابية للمدير فقط');
+    return;
+  }
   try{
-    // النسخ السحابية تحت stores/{storeId}/backups، وعلامة آخر نسخة حقل في settings/main.
-    const backupsColl = (typeof MatgarCollections !== 'undefined' && MatgarCollections.collection)
-      ? MatgarCollections.collection('backups')
-      : db.collection('backups');
+    toast('جاري تجهيز النسخة الاحتياطية الكاملة...');
+    const backup = await buildFullBackupPayload();
+    const bytes = MatgarUtils.estimateJsonBytes(backup);
+    const decision = MatgarUtils.cloudBackupDecision(bytes);
+    const sizeMb = (bytes / 1024 / 1024).toFixed(2);
+    if(decision === 'too-large'){
+      toast(`النسخة الكاملة (${sizeMb} ميجابايت) أكبر من حد المستند السحابي — نزّلها كملف من زر «تنزيل نسخة احتياطية» بدلًا من ذلك`);
+      return;
+    }
+    if(decision === 'warn' && !confirm(`حجم النسخة ${sizeMb} ميجابايت ويقترب من حد المستند السحابي (1 ميجابايت). المتابعة؟`)) return;
+    backup.sizeBytes = bytes;
+    await backupsCollection().add(backup);
     const settingsRef = (typeof MatgarCollections !== 'undefined' && MatgarCollections.collection)
       ? MatgarCollections.collection('settings').doc('main')
       : null;
-    const marker = settingsRef
-      ? await settingsRef.get()
-      : await db.collection('storeData').doc('lastAutoBackupAt').get();
-    const lastAt = marker.exists ? (marker.data().lastAutoBackupAt || marker.data().value || 0) : 0;
-    if(Date.now() - (lastAt||0) < 24*60*60*1000) return; // اتاخدت نسخة في آخر 24 ساعة
-    const backup = buildBackupPayload();
-    await backupsColl.add(backup);
-    if(settingsRef) await settingsRef.set({ lastAutoBackupAt: Date.now() }, { merge: true });
-    else await db.collection('storeData').doc('lastAutoBackupAt').set({ value: Date.now() });
-    await pruneOldBackups(30); // نحتفظ بآخر 30 نسخة بس، ومسح الأقدم عشان مساحة التخزين متتراكمش بلا حد
-  }catch(e){ /* لو فشلت، هتتحاول تاني في الجلسة الجاية */ }
+    if(settingsRef) await settingsRef.set({ lastCloudBackupAt: Date.now(), lastAutoBackupAt: Date.now() }, { merge: true });
+    await pruneOldBackups(30);
+    logAudit('إنشاء نسخة احتياطية سحابية', 'backups', { sizeBytes: bytes, sales: backup.sales.length });
+    toast(`تم إنشاء النسخة السحابية بنجاح ✅ (${sizeMb} ميجابايت)`);
+  }catch(e){
+    console.error('cloud backup failed', e);
+    toast('فشل إنشاء النسخة السحابية — تحقق من الاتصال وحاول مرة أخرى');
+  }
 }
 async function pruneOldBackups(keep){
   try{
-    const backupsColl = (typeof MatgarCollections !== 'undefined' && MatgarCollections.collection)
-      ? MatgarCollections.collection('backups')
-      : db.collection('backups');
-    const snap = await backupsColl.orderBy('exportedAt','desc').get();
+    // قراءة محدودة: أحدث 100 نسخة فقط، يُحذف ما بعد الاحتفاظ به منها.
+    // إن تراكم أكثر من ذلك يُستكمل التقليم في الإنشاءات التالية بدل
+    // قراءة كل النسخ دفعة واحدة.
+    const snap = await backupsCollection().orderBy('exportedAt','desc').limit(100).get();
     const extra = snap.docs.slice(keep);
     await Promise.all(extra.map(d => d.ref.delete()));
   }catch(e){ /* تجاهل أي خطأ هنا، مش عملية حرجة */ }
@@ -657,10 +731,11 @@ async function pruneOldBackups(keep){
 async function loadAutoBackups(limit){
   if(!db) return [];
   try{
-    const backupsColl = (typeof MatgarCollections !== 'undefined' && MatgarCollections.collection)
-      ? MatgarCollections.collection('backups')
-      : db.collection('backups');
-    const snap = await backupsColl.orderBy('exportedAt','desc').limit(limit||10).get();
+    // قائمة النسخ بحقول خفيفة فقط — لا قراءة محتوى كل نسخة (حتى 1MB
+    // للواحدة) لمجرد عرض تاريخها؛ المحتوى يُجلب عند التنزيل فقط.
+    let query = backupsCollection().orderBy('exportedAt','desc').limit(limit||10);
+    if(typeof query.select === 'function') query = query.select('exportedAt','schemaVersion','sizeBytes');
+    const snap = await query.get();
     return snap.docs.map(d => ({ id:d.id, ...d.data() }));
   }catch(e){ return []; }
 }
@@ -1481,12 +1556,18 @@ document.getElementById('openMoveBtn').addEventListener('click', () => {
 
 /* ================= RENDER: REPORTS ================= */
 let currentRange = 'today';
-document.getElementById('rangeChips').addEventListener('click', e => {
+document.getElementById('rangeChips').addEventListener('click', async e => {
   const chip = e.target.closest('[data-range]');
   if(!chip) return;
   currentRange = chip.getAttribute('data-range');
   document.querySelectorAll('#rangeChips .chip').forEach(c => c.classList.remove('active'));
   chip.classList.add('active');
+  // «الكل» وحده يحتاج ما قبل نافذة 90 يومًا — يُجلب عند الطلب مرة واحدة
+  // في الجلسة بدل قراءته عند كل دخول.
+  if(currentRange === 'all' && !olderHistoryLoaded){
+    toast('جاري جلب الفواتير الأقدم من 90 يومًا...');
+    await ensureOlderHistory();
+  }
   renderReports();
 });
 function rangeStart(){
@@ -1695,7 +1776,25 @@ function openSaleDetail(saleId){
             items: s.items.map(item => ({ productId: item.productId, qty: item.qty }))
           });
           await MatgarCollections.processReturnRequest(requestId);
-          await loadAll();
+          // تحديث محلي فوري بدل إعادة تحميل المتجر كله بعد كل استرجاع:
+          // الفاتورة مرتجعة، الكميات رجعت، وحركات الدخول ظاهرة في
+          // المخزون. اشتراك المنتجات/المبيعات يؤكد نفس الحالة من الخادم.
+          s.returned = true;
+          s.returnedAt = Date.now();
+          const returnedByProduct = new Map();
+          (s.items || []).forEach(item => {
+            const key = String(item.productId || '');
+            if(!key) return;
+            const group = returnedByProduct.get(key) || { qty: 0, name: saleItemName(item) };
+            group.qty += Number(item.qty || 0);
+            returnedByProduct.set(key, group);
+          });
+          returnedByProduct.forEach((group, productId) => {
+            const p = findProduct(productId);
+            if(p) p.qty = Number(p.qty || 0) + group.qty;
+            state.moves.unshift({ id: uid(), date: Date.now(), productId, productName: group.name, type:'in', qty: group.qty, reason:'استرجاع فاتورة #'+s.invoiceNo });
+          });
+          invalidateProductIndex();
         } else if(db && storageMode === 'firebase'){
           // نفس أسلوب الحماية المستخدم في عملية البيع: معاملة ذرية تقرأ
           // أحدث نسخة من المستندات وقت التنفيذ، عشان لو حركة مخزون أو بيع
@@ -1770,7 +1869,12 @@ function kitchenStationLabel(value){ return ({main:'المطبخ',grill:'الش�
 function renderKitchen(){
   const wrap = document.getElementById('kitchenBoard');
   if(!wrap) return;
-  const pending = (state.sales||[]).filter(s => !s.returned && s.kitchenStatus !== 'served' && Array.isArray(s.items)).slice(0,40);
+  // الأحدث أولًا قبل الحد: طلبات اليوم لا تختفي خلف تراكم قديم غير مسلّم
+  // (كان أول 40 بترتيب القائمة يخفي طلبات اليوم تمامًا).
+  const pending = (state.sales||[])
+    .filter(s => !s.returned && s.kitchenStatus !== 'served' && Array.isArray(s.items))
+    .sort((a,b) => Number(b.date || 0) - Number(a.date || 0))
+    .slice(0,40);
   if(!pending.length){ wrap.innerHTML = '<div class="empty">لا توجد طلبات معلقة في المطبخ الآن.</div>'; return; }
   const groups = {};
   pending.forEach(s => (s.items||[]).forEach(item => {
@@ -1810,7 +1914,9 @@ document.getElementById('kitchenBoard')?.addEventListener('click', e => { const 
 function renderTables(){
   const wrap = document.getElementById('tablesBoard');
   if(!wrap) return;
-  const dineIn = (state.sales||[]).filter(s => !s.returned && s.restaurantOrder?.orderType === 'dine_in' && s.restaurantOrder?.reference);
+  const dineIn = (state.sales||[])
+    .filter(s => !s.returned && s.restaurantOrder?.orderType === 'dine_in' && s.restaurantOrder?.reference)
+    .sort((a,b) => Number(b.date || 0) - Number(a.date || 0));
   const latest = new Map();
   dineIn.forEach(s => { const key=String(s.restaurantOrder.reference).trim(); if(key && !latest.has(key)) latest.set(key,s); });
   const names = [...latest.keys()].sort((a,b)=>a.localeCompare(b,'ar',{numeric:true}));
@@ -1838,6 +1944,42 @@ function updatePageContext(view){
   if(subtitle) subtitle.textContent = context[1];
   document.title = `${context[0]} · ${state.settings.storeName || 'مطعم وكافيه العشري'}`;
 }
+// حركات المخزون بلا اشتراك لحظي (توفير قراءات اللقطة الأولى): تُحدَّث
+// نافذًا عند فتح شاشة المخزون إن مرت 5 دقائق على آخر جلب، فتصل حركات
+// الأجهزة الأخرى دون دفع ثمن اشتراك دائم.
+async function maybeRefreshMoves(){
+  if(!COLLECTIONS_BACKEND_ENABLED || !db || !currentUser || !navigator.onLine) return;
+  if(Date.now() - lastMovesFetchAt < 5 * 60 * 1000) return;
+  lastMovesFetchAt = Date.now();
+  try{
+    const fresh = await MatgarCollections.fetchMovesWindow(historyWindowStartMs || Date.now());
+    const freshIds = new Set(fresh.map(item => String(item.id)));
+    const keptOlder = (state.moves || []).filter(item =>
+      Number(item.date || 0) < historyWindowStartMs && !freshIds.has(String(item.id)));
+    state.moves = mergeHistoryItems(keptOlder, fresh.map(item => ({ ...item, date: Number(item.date || 0) || (item.createdAt?.toMillis ? item.createdAt.toMillis() : 0) })));
+    if(activeView() === 'stock') renderStockView();
+  }catch(e){
+    console.warn('تعذر تحديث حركات المخزون:', e);
+  }
+}
+function activeView(){
+  return document.querySelector('nav.tabbar button.active')?.getAttribute('data-view')
+    || document.querySelector('.view.active')?.id?.replace('view-', '')
+    || 'cashier';
+}
+function renderView(view){
+  if(view === 'cashier'){
+    (window.renderPosChips || renderPosChips)();
+    (window.renderPosList || renderPosList)();
+    renderCart(); renderParkedSection();
+  }
+  else if(view === 'stock') renderStockView();
+  else if(view === 'products') renderProdMgmt();
+  else if(view === 'kitchen') renderKitchen();
+  else if(view === 'tables') renderTables();
+  else if(view === 'reports') renderReports();
+}
+
 document.querySelector('nav.tabbar').addEventListener('click', e => {
   const btn = e.target.closest('button[data-view]');
   if(!btn || btn.classList.contains('hidden')) return;
@@ -1848,9 +1990,10 @@ document.querySelector('nav.tabbar').addEventListener('click', e => {
   const view = btn.getAttribute('data-view');
   updatePageContext(view);
   document.getElementById('checkoutBar').style.display = (view==='cashier' && cart.length) ? 'block' : 'none';
-  if(view === 'reports') renderReports();
-  if(view === 'kitchen') renderKitchen();
-  if(view === 'tables') renderTables();
+  // الشاشة تُرسم عند فتحها (renderAll لم يعد يرسم الكل في الخلفية).
+  renderView(view);
+  if(view === 'stock') maybeRefreshMoves();
+  applyPlatformLanguage(document.getElementById('view-' + view));
 });
 
 /* ================= AUTH / LOGIN ================= */
@@ -1918,7 +2061,8 @@ function showApp(){
     logAudit('تسجيل دخول', 'session', { username: currentUser.username });
     resetIdleTimer();
   }
-  if(currentUser && currentUser.role === 'admin') maybeAutoBackup();
+  // لا نسخة احتياطية تلقائية عند الدخول — إنشاؤها قرار صريح من المدير
+  // في الإعدادات (حجم واعٍ وفشل مُعلن بدل فشل صامت عند حد 1MB).
 }
 function logout(reason){
   const auditPromise = currentUser
@@ -2112,14 +2256,11 @@ document.getElementById('loginForm').addEventListener('submit', async (event) =>
       migratedLegacy = true;
     }
     if(cred?.user?.email) rememberAuthEmail(username, cred.user.email);
-    // بعد نجاح Authentication فقط نقرأ users من Firestore؛ لا نعيد إنشاء
-    // سجل المستخدم ولا نكتب فوقه عندما تكون القراءة قبل الدخول ممنوعة.
-    if(!state.users.length) await loadAll();
+    // لا loadAll مبكر هنا: كان يقرأ المتجر كله قبل تعيين currentUser
+    // (فيرفضه للكاشير أصلًا) ثم يُعاد كاملًا بعد تعيينه — قراءتان لكل
+    // دخول. التحققات التالية تكفيها قراءة مستند المستخدم المباشرة،
+    // والتحميل الوحيد يحدث بعد تعيين currentUser بالأسفل.
     const userByAuthId = state.users.find(u => u.id === cred.user.uid);
-    if(userByAuthId && normalizeUsername(userByAuthId.username) !== username){
-      try{ await auth.signOut(); }catch(_e){}
-      throw Object.assign(new Error('username-changed'), { code:'auth/username-changed' });
-    }
     // تحقق مباشر من وجود سجل المتجر لهذا الحساب: قراءة مستند واحد مسموحة
     // لصاحبه نفسه بموجب القواعد، فغياب المستند يعني أن الحساب محذوف من
     // المتجر — ولا نكمل ولو كانت نسخة محلية قديمة ما زالت تحمله، ولو كان
@@ -2148,6 +2289,13 @@ document.getElementById('loginForm').addEventListener('submit', async (event) =>
         try{ await auth.signOut(); }catch(_e){}
         clearOfflineSession(username);
         throw Object.assign(new Error('user-inactive'), { code:'auth/user-inactive' });
+      }
+      // اسم المستخدم تغيّر: السجل المباشر يحمل الاسم الجديد، والدخول
+      // بالقديم مرفوض برسالة واضحة (كان يُكتشف من قائمة محمّلة مبكرًا).
+      const recordUsername = recordData?.username || userByAuthId?.username;
+      if(recordUsername && normalizeUsername(recordUsername) !== username){
+        try{ await auth.signOut(); }catch(_e){}
+        throw Object.assign(new Error('username-changed'), { code:'auth/username-changed' });
       }
     }
     let user = userByAuthId || findStoreUser(username)
@@ -2273,16 +2421,26 @@ applyTheme();
 function backupUser(user){
   return { id:user.id, name:user.name, username:user.username, role:user.role, authEmail:user.authEmail || '', active: user.active !== false };
 }
-function buildBackupPayload(){
+function buildBackupPayload(history){
   return {
     schemaVersion: 2,
     exportedAt: Date.now(),
     exportedBy: currentUser ? { id:currentUser.id, username:currentUser.username } : null,
-    products: [...state.products, ...(state.deletedProducts || [])], sales: state.sales, moves: state.moves,
+    products: [...state.products, ...(state.deletedProducts || [])],
+    // التاريخ الكامل يُمرَّر من buildFullBackupPayload؛ الحالة المحلية
+    // وحدها نافذة 90 يومًا فلا تصلح نسخة كاملة.
+    sales: history?.sales || state.sales, moves: history?.moves || state.moves,
     categories: state.categories, settings: state.settings,
     users: state.users.map(backupUser), suppliers: state.suppliers,
-    parked: state.parked, expenses: state.expenses, shifts: state.shifts
+    parked: state.parked, expenses: history?.expenses || state.expenses, shifts: state.shifts
   };
+}
+// نسخة كاملة فعلًا: يجلب المبيعات والحركات والمصروفات كلها وقت الإنشاء
+// فقط، بدل نسخ حالة النافذة المحلية وادعاء أنها كاملة.
+async function buildFullBackupPayload(){
+  if(!COLLECTIONS_BACKEND_ENABLED || !db || !currentUser) return buildBackupPayload();
+  const history = await MatgarCollections.fetchFullHistory(currentUser);
+  return buildBackupPayload(history);
 }
 function lastCloudSyncAt(){
   try{ return Number(localStorage.getItem('matgar-last-cloud-sync-v1') || 0); }catch(_e){ return 0; }
@@ -2380,13 +2538,14 @@ function openSettings(){
     <div id="usersList"></div>
     <hr class="line">
     <div class="h2" style="margin:12px 0 8px;">النسخ الاحتياطي</div>
-    <div class="muted" style="margin-bottom:8px;">نزّل نسخة من كل بياناتك (منتجات، مبيعات، مستخدمين) كملف تقدر تستعيدها بيه على أي نسخة تانية من النظام.</div>
+    <div class="muted" style="margin-bottom:8px;">نزّل نسخة كاملة من كل بياناتك (منتجات، مبيعات، مستخدمين) كملف تقدر تستعيدها بيه على أي نسخة تانية من النظام، أو أنشئ نسخة سحابية عند الحاجة — تُجلب البيانات كاملة وقت الإنشاء ويُفحص حجمها قبل الحفظ.</div>
     <button class="btn btn-outline btn-block" id="exportBtn" style="margin-bottom:8px;">تنزيل نسخة احتياطية</button>
     <label class="btn btn-ghost btn-block" style="text-align:center; margin-bottom:8px;">
       استيراد نسخة احتياطية
       <input type="file" id="importFile" accept="application/json" style="display:none;">
     </label>
-    ${db ? '<button class="btn btn-ghost btn-block" id="viewBackupsBtn" style="margin-bottom:16px;">📦 نسخ تلقائية سابقة (سحابية)</button>' : ''}
+    ${db ? '<button class="btn btn-outline btn-block" id="createCloudBackupBtn" style="margin-bottom:8px;">☁️ إنشاء نسخة سحابية الآن</button>' : ''}
+    ${db ? '<button class="btn btn-ghost btn-block" id="viewBackupsBtn" style="margin-bottom:16px;">📦 نسخ سحابية سابقة</button>' : ''}
     ${db ? `
     <hr class="line">
     <div class="h2" style="margin:12px 0 8px;">سجل المراجعة</div>
@@ -2489,6 +2648,8 @@ function openSettings(){
     if(auditBtn) auditBtn.addEventListener('click', openAuditLogViewer);
     const backupsBtn = document.getElementById('viewBackupsBtn');
     if(backupsBtn) backupsBtn.addEventListener('click', openAutoBackupsViewer);
+    const createCloudBackupBtn = document.getElementById('createCloudBackupBtn');
+    if(createCloudBackupBtn) createCloudBackupBtn.addEventListener('click', createCloudBackup);
     document.getElementById('resetAllBtn').addEventListener('click', async () => {
       if(!confirm('سيتم حذف كل البيانات نهائيًا، هل أنت متأكد؟')) return;
       if(prompt('اكتب كلمة "تأكيد" بالظبط عشان تكمل المسح:') !== 'تأكيد'){ toast('اتلغت العملية'); return; }
@@ -2764,35 +2925,51 @@ async function openAuditLogViewer(){
   }).join('');
 }
 async function openAutoBackupsViewer(){
-  openModal(`<div class="modal-title">نسخ تلقائية سابقة</div><div id="autoBackupsList" class="stack"><div class="empty">جاري التحميل...</div></div>`);
+  openModal(`<div class="modal-title">نسخ سحابية سابقة</div><div id="autoBackupsList" class="stack"><div class="empty">جاري التحميل...</div></div>`);
   const backups = await loadAutoBackups(15);
   const wrap = document.getElementById('autoBackupsList');
   if(!wrap) return;
-  if(backups.length === 0){ wrap.innerHTML = '<div class="empty">لسه مفيش نسخ تلقائية اتاخدت (بتتاخد أوتوماتيك أول ما مدير يدخل، مرة كل 24 ساعة).</div>'; return; }
+  if(backups.length === 0){ wrap.innerHTML = '<div class="empty">لسه مفيش نسخ سحابية — أنشئ واحدة من زر «إنشاء نسخة سحابية الآن» في الإعدادات.</div>'; return; }
   wrap.innerHTML = backups.map(b => `
     <div class="card row between">
       <div>
         <div style="font-weight:700; font-size:13.5px;">${fmtDateTime(b.exportedAt)}</div>
-        <div class="muted" style="font-size:11.5px;">${(b.products||[]).length} منتج · ${(b.sales||[]).length} فاتورة</div>
+        <div class="muted" style="font-size:11.5px;">${b.sizeBytes ? (Number(b.sizeBytes)/1024).toFixed(0) + ' كيلوبايت' : ((b.products||[]).length + ' منتج · ' + (b.sales||[]).length + ' فاتورة')}</div>
       </div>
       <button class="btn btn-outline btn-sm" data-dlbackup="${b.id}">تنزيل</button>
     </div>
   `).join('');
   wrap.querySelectorAll('[data-dlbackup]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const b = backups.find(x => x.id === btn.getAttribute('data-dlbackup'));
-      if(!b) return;
-      const blob = new Blob([JSON.stringify(b, null, 2)], { type:'application/json' });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = `نسخة-تلقائية-${b.exportedAt}.json`;
-      a.click();
+    btn.addEventListener('click', async () => {
+      // القائمة قُرئت بحقول خفيفة؛ محتوى النسخة يُجلب الآن فقط.
+      try{
+        const snap = await backupsCollection().doc(btn.getAttribute('data-dlbackup')).get();
+        if(!snap.exists){ toast('النسخة دي لم تعد موجودة'); return; }
+        const b = { id: snap.id, ...snap.data() };
+        const blob = new Blob([JSON.stringify(b, null, 2)], { type:'application/json' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `نسخة-سحابية-${b.exportedAt}.json`;
+        a.click();
+        URL.revokeObjectURL(a.href);
+      }catch(e){
+        toast('تعذر تنزيل النسخة — تحقق من الاتصال وحاول مرة أخرى');
+      }
     });
   });
 }
 
-function exportBackup(){
-  const backup = buildBackupPayload();
+async function exportBackup(){
+  let backup;
+  try{
+    toast('جاري تجهيز النسخة الاحتياطية الكاملة...');
+    backup = await buildFullBackupPayload();
+  }catch(e){
+    // لا تنزيل صامت لنسخة ناقصة (نافذة 90 يومًا) على أنها كاملة.
+    console.error('export backup failed', e);
+    toast('تعذر تجهيز النسخة الكاملة — تحقق من الاتصال وحاول مرة أخرى');
+    return;
+  }
   const blob = new Blob([JSON.stringify(backup, null, 2)], { type:'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -2950,15 +3127,24 @@ const PLATFORM_TRANSLATIONS = {
   'تسجيل الدخول':'Sign in','ادخل بيانات حسابك للمتابعة':'Enter your account details to continue','دخول':'Sign in','اسم المستخدم':'Username','كلمة المرور':'Password',
   '⚙':'⚙','مزامنة الآن':'Sync now','فتح مركز المزامنة':'Open sync center','مظهر المنصة':'Appearance','حفظ':'Save','إلغاء':'Cancel','إغلاق':'Close'
 };
-function applyPlatformLanguage(){
+// ترجمة النصوص الثابتة. بلا وسيط: الصفحة كلها (تبديل اللغة والتهيئة).
+// بوسيط: نطاق واحد فقط (الشاشة الظاهرة بعد إعادة رسمها) — مسح TreeWalker
+// على الصفحة كلها عند كل رسم كان عملًا مهدورًا، وفي العربية لا حاجة لأي
+// مسح أصلًا لأن النصوص المرسومة عربية كما هي.
+function applyPlatformLanguage(rootEl){
   const english = getWelcomeLanguage() === 'en';
   const root = document.documentElement;
   root.lang = english ? 'en' : 'ar';
   root.dir = english ? 'ltr' : 'rtl';
   const app = document.getElementById('app');
   if(app) app.dir = english ? 'ltr' : 'rtl';
+  const btn = document.getElementById('platformLangBtn');
+  if(btn) btn.textContent = english ? 'العربية' : 'EN';
+  if(rootEl && !english) return;
+  const scope = rootEl || document.body;
+  if(!scope) return;
   const map = english ? PLATFORM_TRANSLATIONS : Object.fromEntries(Object.entries(PLATFORM_TRANSLATIONS).map(([ar,en]) => [en,ar]));
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
   const nodes=[];
   while(walker.nextNode()) nodes.push(walker.currentNode);
   nodes.forEach(node => {
@@ -2966,12 +3152,10 @@ function applyPlatformLanguage(){
     if(!value || !map[value] || node.parentElement?.closest('script,style')) return;
     node.nodeValue = node.nodeValue.replace(value, map[value]);
   });
-  document.querySelectorAll('input[placeholder],textarea[placeholder]').forEach(el => {
+  scope.querySelectorAll('input[placeholder],textarea[placeholder]').forEach(el => {
     const translated = map[el.getAttribute('placeholder')];
     if(translated) el.setAttribute('placeholder', translated);
   });
-  const btn = document.getElementById('platformLangBtn');
-  if(btn) btn.textContent = english ? 'العربية' : 'EN';
 }
 document.getElementById('splashLangBtn')?.addEventListener('click', toggleWelcomeLanguage);
 document.getElementById('loginLangBtn')?.addEventListener('click', toggleWelcomeLanguage);
@@ -2997,12 +3181,15 @@ document.getElementById('startupNotice')?.querySelector('.startup-notice-close')
 function renderAll(){
   perfStart('renderAll');
   updateBranding();
-  (window.renderPosChips || renderPosChips)();
-  (window.renderPosList || renderPosList)();
-  renderCart(); renderParkedSection();
-  renderProdMgmt(); renderStockView(); renderReports();
-  renderKitchen(); renderTables();
-  applyPlatformLanguage();
+  updateShiftBadge();
+  // الشاشة الظاهرة فقط: رسم الشاشات الست كلها عند كل لقطة لحظية وكل بيع
+  // كان يحرق وقت المعالج في DOM لا يراه أحد. الباقي يُرسم عند فتحه من
+  // شريط التنقل، والشارات الظاهرة (الوردية) تُحدَّث هنا دائمًا.
+  const view = activeView();
+  renderView(view);
+  applyPlatformLanguage(document.getElementById('view-' + view));
+  const modalBack = document.getElementById('modalBack');
+  if(modalBack?.classList.contains('open')) applyPlatformLanguage(modalBack);
   perfEnd('renderAll');
 }
 window.MatgarUI = {

@@ -635,7 +635,21 @@ async function confirmSale(options = {}){
       };
       // مزامنة أوفلاين معادة لفاتورة اكتملت أصلًا: الفاتورة موجودة في
       // القائمة من التحميل، فلا نكررها محليًا.
-      if(!state.sales.some(s => s.id === sale.id)) state.sales = [sale, ...state.sales];
+      if(!state.sales.some(s => s.id === sale.id)){
+        state.sales = [sale, ...state.sales];
+        // حركات المخزون بلا اشتراك لحظي: تُضاف محليًا فورًا مجمّعة لكل
+        // منتج كما كتبتها المعاملة، وتُستبدل بنسخة الخادم عند تحديث
+        // شاشة المخزون.
+        const soldByProduct = new Map();
+        cartLines.forEach(c => {
+          const group = soldByProduct.get(String(c.productId)) || { qty: 0, name: c.name };
+          group.qty += Number(c.qty || 0);
+          soldByProduct.set(String(c.productId), group);
+        });
+        soldByProduct.forEach((group, productId) => {
+          state.moves.unshift({ id: uid(), date: Date.now(), productId, productName: group.name, type:'out', qty: group.qty, reason:'بيع فاتورة #'+sale.invoiceNo });
+        });
+      }
     } else if(db){
       // معاملة ذرية (transaction): بتقرأ أحدث نسخة من المخزون والفواتير في
       // نفس لحظة الحفظ، مش النسخة القديمة المخزّنة عندك في المتصفح.
@@ -734,12 +748,10 @@ async function confirmSale(options = {}){
     if(sale && !saleAlreadyPresent && Array.isArray(sale.items) && sale.items.length){
       sale.kitchenStatus = sale.kitchenStatus || 'new';
       sale.kitchenCreatedAt = sale.kitchenCreatedAt || Date.now();
-      // النموذج الجديد: الفواتير لا تُكتب من المتصفح إلا في حقول المطبخ فقط.
-      if(COLLECTIONS_BACKEND_ENABLED && typeof MatgarCollections !== 'undefined' && MatgarCollections.updateSaleKitchenStatus){
-        try{ await MatgarCollections.updateSaleKitchenStatus(sale.id, { kitchenStatus: sale.kitchenStatus, kitchenCreatedAt: sale.kitchenCreatedAt }); }catch(e){ /* الفشل هنا لا يوقف البيع */ }
-      } else {
-        await save('sales');
-      }
+      // معاملة البيع تكتب kitchenStatus/kitchenCreatedAt في مستند
+      // الفاتورة نفسه — كتابة إضافية من هنا كانت حرقًا لحصة الكتابة
+      // بلا أي أثر. المسار المحلي فقط يحفظ الحالة مع الفاتورة.
+      if(!COLLECTIONS_BACKEND_ENABLED) await save('sales');
     }
     if(sale?.shiftId){
       const shift = (state.shifts||[]).find(item => item.id === sale.shiftId);
