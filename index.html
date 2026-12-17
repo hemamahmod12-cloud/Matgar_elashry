@@ -17,7 +17,7 @@
 <link id="favicon512" rel="icon" type="image/png" sizes="512x512" href="icon-512.png">
 <link id="appleIcon" rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="مطعم وكافيه العشري">
 <meta name="mobile-web-app-capable" content="yes">
 <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
@@ -165,6 +165,18 @@
 
   <main>
 
+    <!-- ===== PHONE STORE OVERVIEW ===== -->
+    <section class="view" id="view-overview" aria-labelledby="overviewTitle">
+      <div class="page-head overview-head">
+        <div>
+          <h1 id="overviewTitle">متابعة المحل</h1>
+          <p id="overviewSubtitle">حال المحل الآن في نظرة سريعة</p>
+        </div>
+        <div class="page-mark" aria-hidden="true">📱</div>
+      </div>
+      <div id="overviewContent" class="overview-content" aria-live="polite"></div>
+    </section>
+
     <!-- ===== CASHIER VIEW ===== -->
     <section class="view active" id="view-cashier">
       <div class="page-head"><div><h1>الطلبات والكاشير</h1><p>استقبل طلبات الصالة والسفري والدليفري من شاشة واحدة</p></div><div class="page-mark">🧾</div></div>
@@ -302,6 +314,7 @@
   </div>
 
   <nav class="tabbar" aria-label="التنقل الرئيسي">
+    <button data-view="overview" aria-label="شاشة متابعة المحل"><span class="ic">📱</span>المتابعة</button>
     <button data-view="cashier" class="active" aria-label="شاشة الطلبات والكاشير"><span class="ic">🧾</span>الطلبات</button>
     <button data-view="stock" data-admin-only="1" aria-label="مخزون المكونات"><span class="ic">📦</span>المكونات</button>
     <button data-view="products" data-admin-only="1" aria-label="إدارة المنيو"><span class="ic">🍽️</span>المنيو</button>

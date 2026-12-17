@@ -202,7 +202,8 @@ function renderPosList(){
 function renderCart(){
   const bar = document.getElementById('checkoutBar');
   renderCartSection();
-  if(cart.length === 0){ bar.style.display = 'none'; return; }
+  const cashierActive = document.getElementById('view-cashier')?.classList.contains('active');
+  if(cart.length === 0 || !cashierActive){ bar.style.display = 'none'; return; }
   bar.style.display = 'block';
   document.getElementById('cartTotal').textContent = money(cartTotal());
 }

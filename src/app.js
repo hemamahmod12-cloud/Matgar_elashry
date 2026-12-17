@@ -2037,8 +2037,130 @@ function renderTables(){
   </article>`; }).join('');
 }
 
+/* ================= PHONE STORE OVERVIEW =================
+   شاشة متابعة سريعة لصاحب المحل على الفون، ومتاحة أيضًا من تنقل
+   الديسكتوب. كل أرقامها من state المحمّلة أصلًا (نافذة 90 يومًا
+   والاشتراكات الحالية) — لا قراءات Firestore إضافية عند فتحها أو
+   تحديثها. الحساب النقي في MatgarUtils.storeOverviewSummary يفرض
+   الصلاحيات: المدير يرى المحل، والكاشير يرى مبيعاته وورديته فقط. */
+function overviewWaitLabel(minutes){
+  if(minutes < 1) return 'منذ أقل من دقيقة';
+  if(minutes === 1) return 'منذ دقيقة';
+  if(minutes === 2) return 'منذ دقيقتين';
+  if(minutes < 60) return `منذ ${minutes} دقيقة`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest ? `منذ ${hours} ساعة و${rest} دقيقة` : `منذ ${hours} ساعة`;
+}
+function renderOverview(){
+  const wrap = document.getElementById('overviewContent');
+  if(!wrap || !currentUser) return;
+  const summary = MatgarUtils.storeOverviewSummary({
+    sales: state.sales,
+    products: state.products,
+    shifts: state.shifts,
+    expenses: state.expenses,
+    currentUser,
+    nowMs: Date.now()
+  });
+  const subtitle = document.getElementById('overviewSubtitle');
+  if(subtitle) subtitle.textContent = summary.isAdmin
+    ? 'حال المحل الآن في نظرة سريعة'
+    : 'مبيعاتك وورديتك الآن في نظرة سريعة';
+  const change = summary.today.changePercent;
+  const changeText = change === null
+    ? (summary.today.yesterdayTotal > 0 ? '' : 'لا توجد مبيعات أمس للمقارنة')
+    : `${change >= 0 ? 'أعلى' : 'أقل'} من أمس بنسبة ${Math.abs(change).toFixed(1)}٪`;
+  const shift = summary.shift;
+  const kitchen = summary.kitchen;
+  const lowStockNames = summary.lowStock.slice(0, 6);
+  wrap.innerHTML = `
+    <section class="overview-hero card" aria-label="مبيعات اليوم">
+      <div class="overview-eyebrow">${summary.isAdmin ? 'مبيعات اليوم' : 'مبيعاتك اليوم'}</div>
+      <div class="overview-total num">${money(summary.today.total)}</div>
+      <div class="overview-compare ${change !== null && change < 0 ? 'is-down' : 'is-up'}">
+        ${esc(changeText)}${summary.today.yesterdayTotal > 0 ? ` · أمس ${money(summary.today.yesterdayTotal)}` : ''}
+      </div>
+      <div class="overview-metrics">
+        <div><strong class="num">${summary.today.count}</strong><span>فاتورة اليوم</span></div>
+        <div><strong class="num">${money(summary.today.average)}</strong><span>متوسط الفاتورة</span></div>
+      </div>
+    </section>
+
+    <div class="overview-grid">
+      <section class="overview-card card" aria-label="الوردية المفتوحة">
+        <div class="overview-card-head"><h2>الوردية</h2><span class="pill ${shift ? 'pill-ok' : 'pill-warn'}">${shift ? 'مفتوحة' : 'غير مفتوحة'}</span></div>
+        ${shift ? `
+          <div class="overview-big num">#${esc(shift.shiftNo ?? '—')}</div>
+          <div class="overview-lines">
+            <div><span>بدأت</span><strong>${esc(fmtDateShort(shift.openedAtMs))}</strong></div>
+            ${shift.openedByName ? `<div><span>فتحها</span><strong>${esc(shift.openedByName)}</strong></div>` : ''}
+            <div><span>النقد المتوقع الآن</span><strong class="num">${money(shift.expectedCash)}</strong></div>
+            ${shift.openShiftCount > 1 ? `<div><span>ورديات مفتوحة أخرى</span><strong class="num">${shift.openShiftCount - 1}</strong></div>` : ''}
+          </div>` : '<p class="overview-empty">لا توجد وردية مفتوحة الآن.</p>'}
+      </section>
+
+      <section class="overview-card card" aria-label="طلبات المطبخ المعلقة">
+        <div class="overview-card-head"><h2>المطبخ</h2><span class="pill ${kitchen.total ? 'pill-warn' : 'pill-ok'}">${kitchen.total} معلق</span></div>
+        <div class="overview-kitchen-counts">
+          <div><strong class="num">${kitchen.counts.new}</strong><span>جديد</span></div>
+          <div><strong class="num">${kitchen.counts.preparing}</strong><span>قيد التحضير</span></div>
+          <div><strong class="num">${kitchen.counts.ready}</strong><span>جاهز</span></div>
+        </div>
+        ${kitchen.oldest
+          ? `<p class="overview-note">أقدم طلب منتظر <strong>#${esc(kitchen.oldest.invoiceNo ?? '—')}</strong> · ${esc(overviewWaitLabel(kitchen.oldest.waitMinutes))}</p>`
+          : '<p class="overview-empty">لا توجد طلبات معلقة في المطبخ.</p>'}
+      </section>
+    </div>
+
+    ${summary.isAdmin ? `
+    <section class="overview-card card" aria-label="تنبيهات المخزون">
+      <div class="overview-card-head"><h2>تنبيهات المخزون</h2><span class="pill ${summary.lowStock.length ? 'pill-bad' : 'pill-ok'}">${summary.lowStock.length} صنف</span></div>
+      ${summary.lowStock.length ? `
+        <div class="overview-stock-list">
+          ${lowStockNames.map(product => `
+            <div class="overview-list-row">
+              <span>${esc(product.name)}</span>
+              <strong class="num ${product.qty <= 0 ? 'text-danger' : ''}">${product.qty <= 0 ? 'نافد' : `${product.qty} ${esc(product.unit)}`}</strong>
+            </div>`).join('')}
+        </div>
+        ${summary.lowStock.length > lowStockNames.length ? `<p class="overview-note">و${summary.lowStock.length - lowStockNames.length} صنف آخر يحتاج متابعة.</p>` : ''}`
+        : '<p class="overview-empty">لا توجد أصناف منخفضة أو نافدة الآن.</p>'}
+    </section>` : ''}
+
+    <div class="overview-grid">
+      <section class="overview-card card" aria-label="الأكثر طلبًا اليوم">
+        <div class="overview-card-head"><h2>الأكثر طلبًا اليوم</h2></div>
+        ${summary.topItems.length ? `<div class="overview-list">
+          ${summary.topItems.map((item, index) => `
+            <div class="overview-list-row"><span><b class="overview-rank num">${index + 1}</b>${esc(item.name)}</span><strong class="num">${item.qty}</strong></div>`).join('')}
+        </div>` : '<p class="overview-empty">لا توجد مبيعات اليوم بعد.</p>'}
+      </section>
+
+      <section class="overview-card card" aria-label="آخر الفواتير">
+        <div class="overview-card-head"><h2>آخر الفواتير</h2></div>
+        ${summary.latestSales.length ? `<div class="overview-list">
+          ${summary.latestSales.map(sale => `
+            <div class="overview-list-row overview-invoice-row">
+              <span><strong>#${esc(sale.invoiceNo ?? '—')}</strong>${sale.returned ? ' <span class="pill pill-bad">مرتجعة</span>' : ''}<small>${esc(fmtDateShort(sale.date))} · ${esc(sale.paymentMethod)}</small></span>
+              <strong class="num">${money(sale.total)}</strong>
+            </div>`).join('')}
+        </div>` : '<p class="overview-empty">لا توجد فواتير بعد.</p>'}
+      </section>
+    </div>
+
+    <nav class="overview-actions" aria-label="أزرار سريعة">
+      <button type="button" class="btn btn-primary" data-overview-nav="cashier"><span aria-hidden="true">🧾</span> الكاشير</button>
+      <button type="button" class="btn btn-outline" data-overview-nav="kitchen"><span aria-hidden="true">👨‍🍳</span> المطبخ</button>
+      ${summary.isAdmin
+        ? '<button type="button" class="btn btn-outline" data-overview-nav="reports"><span aria-hidden="true">📊</span> التقارير</button>'
+        : '<button type="button" class="btn btn-outline" data-overview-nav="tables"><span aria-hidden="true">🪑</span> الطاولات</button>'}
+    </nav>`;
+}
+
 /* ================= NAV ================= */
 const PAGE_CONTEXT = {
+  overview: ['متابعة المحل','حال المحل الآن في نظرة سريعة'],
   cashier: ['الطلبات والكاشير','استقبال طلبات الصالة والسفري والدليفري'],
   stock: ['مخزون المكونات والحركات','متابعة الكميات والإضافات والنواقص'],
   products: ['إدارة المنيو','إضافة وتعديل واستيراد أصناف المطعم والكافيه'],
@@ -2078,7 +2200,8 @@ function activeView(){
     || 'cashier';
 }
 function renderView(view){
-  if(view === 'cashier'){
+  if(view === 'overview') renderOverview();
+  else if(view === 'cashier'){
     (window.renderPosChips || renderPosChips)();
     (window.renderPosList || renderPosList)();
     renderCart(); renderParkedSection();
@@ -2090,20 +2213,30 @@ function renderView(view){
   else if(view === 'reports') renderReports();
 }
 
-document.querySelector('nav.tabbar').addEventListener('click', e => {
-  const btn = e.target.closest('button[data-view]');
-  if(!btn || btn.classList.contains('hidden')) return;
+function selectView(view){
+  const btn = document.querySelector(`nav.tabbar button[data-view="${view}"]`);
+  const section = document.getElementById('view-' + view);
+  if(!btn || !section || btn.classList.contains('hidden')) return false;
   document.querySelectorAll('nav.tabbar button').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
   document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
-  document.getElementById('view-' + btn.getAttribute('data-view')).classList.add('active');
-  const view = btn.getAttribute('data-view');
+  section.classList.add('active');
+  document.getElementById('app')?.classList.toggle('overview-active', view === 'overview');
   updatePageContext(view);
   document.getElementById('checkoutBar').style.display = (view==='cashier' && cart.length) ? 'block' : 'none';
   // الشاشة تُرسم عند فتحها (renderAll لم يعد يرسم الكل في الخلفية).
   renderView(view);
   if(view === 'stock') maybeRefreshMoves();
-  applyPlatformLanguage(document.getElementById('view-' + view));
+  applyPlatformLanguage(section);
+  return true;
+}
+document.querySelector('nav.tabbar').addEventListener('click', e => {
+  const btn = e.target.closest('button[data-view]');
+  if(btn) selectView(btn.getAttribute('data-view'));
+});
+document.getElementById('overviewContent')?.addEventListener('click', e => {
+  const btn = e.target.closest('button[data-overview-nav]');
+  if(btn) selectView(btn.getAttribute('data-overview-nav'));
 });
 
 /* ================= AUTH / LOGIN ================= */
@@ -2113,10 +2246,17 @@ function applyRolePermissions(){
     btn.classList.toggle('hidden', !isAdmin);
   });
   if(!isAdmin){
-    document.querySelectorAll('nav.tabbar button').forEach(b => b.classList.remove('active'));
-    document.querySelector('nav.tabbar button[data-view="cashier"]').classList.add('active');
-    document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
-    document.getElementById('view-cashier').classList.add('active');
+    // الكاشير يبقى على أي شاشة مسموحة له (المتابعة/الكاشير/المطبخ/
+    // الطاولات) أثناء التحديثات اللحظية؛ لا يُعاد للكاشير إلا إن كانت
+    // الشاشة الحالية للمدير فقط.
+    const activeButton = document.querySelector('nav.tabbar button.active');
+    if(!activeButton || activeButton.classList.contains('hidden')){
+      document.querySelectorAll('nav.tabbar button').forEach(b => b.classList.remove('active'));
+      document.querySelector('nav.tabbar button[data-view="cashier"]').classList.add('active');
+      document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+      document.getElementById('view-cashier').classList.add('active');
+      document.getElementById('app')?.classList.remove('overview-active');
+    }
   }
   updatePageContext(document.querySelector('nav.tabbar button.active')?.getAttribute('data-view') || 'cashier');
 }
@@ -2162,6 +2302,11 @@ function showApp(){
   document.getElementById('loginScreen').style.display = 'none';
   document.getElementById('app').style.display = '';
   applyRolePermissions();
+  // على الفون يفتح التطبيق على متابعة المحل؛ بداية الديسكتوب كما هي.
+  const phoneViewport = typeof window.matchMedia === 'function'
+    ? window.matchMedia('(max-width: 760px)').matches
+    : window.innerWidth <= 760;
+  if(phoneViewport) selectView('overview');
   renderAll();
   renderStartupNotice();
   updatePageContext(document.querySelector('nav.tabbar button.active')?.getAttribute('data-view') || 'cashier');

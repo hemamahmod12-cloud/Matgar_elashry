@@ -417,6 +417,130 @@
     };
   }
 
+  // ملخص «متابعة المحل» على الفون: حساب نقي من البيانات المحمّلة أصلًا في
+  // state، بلا أي قراءة إضافية. الصلاحيات تُفرض هنا أيضًا كخط دفاع أخير:
+  // المدير يرى كل ما حُمّل، وأي دور آخر لا يرى إلا مبيعاته وورديته هو،
+  // ولا تُحسب له تنبيهات المخزون (شاشة المكونات للمدير فقط في الواجهة).
+  function overviewTimestamp(value) {
+    if (value && typeof value.toMillis === 'function') return Number(value.toMillis()) || 0;
+    if (value && Number.isFinite(Number(value.seconds))) return Number(value.seconds) * 1000;
+    return Number(value) || 0;
+  }
+  function storeOverviewSummary(input) {
+    const data = input || {};
+    const user = data.currentUser || {};
+    const isAdmin = user.role === 'admin';
+    const nowMs = Number(data.nowMs) || Date.now();
+    const today = new Date(nowMs);
+    today.setHours(0, 0, 0, 0);
+    const todayStart = today.getTime();
+    const tomorrow = new Date(today);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const tomorrowStart = tomorrow.getTime();
+    const yesterday = new Date(today);
+    yesterday.setDate(yesterday.getDate() - 1);
+    const yesterdayStart = yesterday.getTime();
+    const saleTime = sale => overviewTimestamp(sale && (sale.date || sale.createdAt));
+    const visibleSales = (Array.isArray(data.sales) ? data.sales : [])
+      .filter(sale => sale && (isAdmin || String(sale.cashierId || '') === String(user.id || '')))
+      .map(sale => ({ ...sale, _overviewTime: saleTime(sale) }))
+      .sort((a, b) => b._overviewTime - a._overviewTime);
+    const activeSales = visibleSales.filter(sale => !sale.returned);
+    const inRange = (sale, start, end) => sale._overviewTime >= start && sale._overviewTime < end;
+    const todaySales = activeSales.filter(sale => inRange(sale, todayStart, tomorrowStart));
+    const yesterdaySales = activeSales.filter(sale => inRange(sale, yesterdayStart, todayStart));
+    const sumSales = list => list.reduce((sum, sale) => sum + (Number(sale.total) || 0), 0);
+    const todayTotal = sumSales(todaySales);
+    const yesterdayTotal = sumSales(yesterdaySales);
+
+    const soldMap = new Map();
+    todaySales.forEach(sale => {
+      (Array.isArray(sale.items) ? sale.items : []).forEach(item => {
+        const name = String((item && (item.name || item.nameSnapshot)) || '').trim();
+        if (!name) return;
+        soldMap.set(name, (soldMap.get(name) || 0) + (Number(item.qty) || 0));
+      });
+    });
+    const topItems = [...soldMap.entries()]
+      .map(([name, qty]) => ({ name, qty }))
+      .sort((a, b) => b.qty - a.qty || a.name.localeCompare(b.name, 'ar'))
+      .slice(0, 5);
+
+    const openShifts = (Array.isArray(data.shifts) ? data.shifts : [])
+      .filter(shift => shift && shift.deleted !== true && shift.status === 'open'
+        && (isAdmin || String(shift.openedById || '') === String(user.id || '')))
+      .sort((a, b) => overviewTimestamp(b.openedAt) - overviewTimestamp(a.openedAt));
+    const openShift = openShifts[0] || null;
+    const shiftCash = openShift
+      ? shiftCashSummary(openShift, visibleSales, data.expenses, nowMs)
+      : null;
+
+    const kitchenStatuses = ['new', 'preparing', 'ready'];
+    const kitchenPending = visibleSales
+      .filter(sale => !sale.returned && kitchenStatuses.includes(sale.kitchenStatus || 'new'))
+      .sort((a, b) => a._overviewTime - b._overviewTime);
+    const kitchenCounts = { new: 0, preparing: 0, ready: 0 };
+    kitchenPending.forEach(sale => { kitchenCounts[sale.kitchenStatus || 'new'] += 1; });
+    const oldestKitchen = kitchenPending[0] || null;
+
+    const lowStock = isAdmin
+      ? (Array.isArray(data.products) ? data.products : [])
+        .filter(product => product && product.deleted !== true && product.active !== false
+          && (Number(product.qty) || 0) <= (Number(product.minQty) || 0))
+        .map(product => ({
+          id: product.id,
+          name: String(product.name || ''),
+          qty: Number(product.qty) || 0,
+          minQty: Number(product.minQty) || 0,
+          unit: String(product.unit || '')
+        }))
+        .sort((a, b) => (a.qty <= 0 ? 0 : 1) - (b.qty <= 0 ? 0 : 1)
+          || (a.qty - a.minQty) - (b.qty - b.minQty)
+          || a.name.localeCompare(b.name, 'ar'))
+      : [];
+
+    return {
+      isAdmin,
+      today: {
+        total: todayTotal,
+        count: todaySales.length,
+        average: todaySales.length ? todayTotal / todaySales.length : 0,
+        yesterdayTotal,
+        yesterdayCount: yesterdaySales.length,
+        changePercent: yesterdayTotal > 0 ? ((todayTotal - yesterdayTotal) / yesterdayTotal) * 100 : null
+      },
+      shift: openShift ? {
+        ...openShift,
+        openedAtMs: overviewTimestamp(openShift.openedAt),
+        expectedCash: shiftCash.expectedCash,
+        cashSales: shiftCash.cashSales,
+        shiftExpenses: shiftCash.shiftExpenses,
+        openShiftCount: openShifts.length
+      } : null,
+      kitchen: {
+        counts: kitchenCounts,
+        total: kitchenPending.length,
+        oldest: oldestKitchen ? {
+          id: oldestKitchen.id,
+          invoiceNo: oldestKitchen.invoiceNo,
+          status: oldestKitchen.kitchenStatus || 'new',
+          date: oldestKitchen._overviewTime,
+          waitMinutes: Math.max(0, Math.floor((nowMs - oldestKitchen._overviewTime) / 60000))
+        } : null
+      },
+      lowStock,
+      topItems,
+      latestSales: visibleSales.slice(0, 5).map(sale => ({
+        id: sale.id,
+        invoiceNo: sale.invoiceNo,
+        date: sale._overviewTime,
+        total: Number(sale.total) || 0,
+        paymentMethod: String(sale.paymentMethod || 'نقدي'),
+        returned: !!sale.returned
+      }))
+    };
+  }
+
   // محقّق كلمة مرور جلسة الأوفلاين: PBKDF2-SHA256 بملح عشوائي بدل
   // simpleHash الضعيف في localStorage. يرجع null لو WebCrypto غير متاح
   // (سياق غير آمن) فيسقط المستدعي للهاش القديم مع نفس مدة الانتهاء.
@@ -476,7 +600,7 @@
   global.MatgarUtils = Object.freeze({
     escapeHtml, roundMoney, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl,
     csvCells, mapCsvHeader, parseCSV, parseCSVWithMeta, prepareMenuImport, importNumber,
-    csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary,
+    csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary, storeOverviewSummary,
     createPasswordVerifier, verifyPasswordVerifier,
     estimateJsonBytes, cloudBackupDecision, CLOUD_BACKUP_WARN_BYTES, CLOUD_BACKUP_MAX_BYTES
   });
