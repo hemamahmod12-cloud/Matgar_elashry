@@ -40,16 +40,18 @@ function rebuildProductIndex(){
     if(!product.deleted && product.active !== false) active.push(product);
   });
   productIndex = { source: products, all: products, active, byId,
-    names: products.map(product => ({ product, name: String(product.name || '').toLowerCase(), barcode: String(product.barcode || '') })) };
+    names: products.map(product => ({ product, name: String(product.name || '').toLowerCase(), barcode: MatgarUtils.normalizeBarcode(product.barcode).toLowerCase(), barcodeKey: MatgarUtils.barcodeKey(product.barcode) })) };
 }
 function invalidateProductIndex(){ productIndex.source = null; rebuildProductIndex(); }
 function searchProducts(term, limit, includeDeleted = false){
   rebuildProductIndex();
   const normalized = String(term || '').trim().toLowerCase();
+  const normalizedBarcode = MatgarUtils.normalizeBarcode(term).toLowerCase();
+  const termBarcodeKey = MatgarUtils.barcodeKey(term);
   if(!normalized) return limit ? productIndex.active.slice(0, limit) : productIndex.active.slice();
   const result = [];
   for(const entry of productIndex.names){
-    if((includeDeleted || !entry.product.deleted) && (entry.name.includes(normalized) || entry.barcode.includes(normalized))){
+    if((includeDeleted || !entry.product.deleted) && (entry.name.includes(normalized) || entry.barcode.includes(normalizedBarcode) || (termBarcodeKey && entry.barcodeKey === termBarcodeKey))){
       result.push(entry.product);
       if(limit && result.length >= limit) break;
     }
@@ -122,7 +124,10 @@ let returnInProgress = false; // يمنع الضغط المزدوج على زر 
 // نافذة التاريخ المحمّلة حاليًا (90 يومًا من المستودع): الأقدم منها يُجلب
 // عند الطلب فقط (تقرير «الكل»)، والاشتراكات اللحظية لا تمسحه عند وصولها.
 let historyWindowStartMs = 0;
-let olderHistoryLoaded = false;
+let salesLoadedFromMs = 0;
+let salesHistoryCompleteFromMs = 0;
+let salesHistoryExpanded = false;
+let reportHistoryIncomplete = false;
 let olderHistoryLoading = null;
 let realtimeStartedFor = null; // معرّف المستخدم الذي تعمل اشتراكاته الآن
 let lastMovesFetchAt = 0;
@@ -459,7 +464,10 @@ async function loadAll(){
     if(COLLECTIONS_BACKEND_ENABLED){
       const next = await MatgarCollections.readState(currentUser);
       historyWindowStartMs = next.historyWindowStart || 0;
-      olderHistoryLoaded = false;
+      salesLoadedFromMs = next.salesLoadedFromMs || historyWindowStartMs;
+      salesHistoryCompleteFromMs = next.salesHistoryCompleteFromMs ?? historyWindowStartMs;
+      salesHistoryExpanded = false;
+      reportHistoryIncomplete = false;
       lastMovesFetchAt = Date.now();
       state.products = next.products || [];
       state.deletedProducts = next.deletedProducts || [];
@@ -525,21 +533,53 @@ function mergeHistoryItems(existing, incoming){
   });
   return [...byId.values()].sort((a,b) => Number(b.date || 0) - Number(a.date || 0));
 }
-// جلب التاريخ الأقدم من النافذة عند الطلب فقط (تقرير «الكل») مرة واحدة
-// في الجلسة، بدل قراءته عند كل دخول.
-async function ensureOlderHistory(){
-  if(olderHistoryLoaded || !COLLECTIONS_BACKEND_ENABLED || !db || !currentUser) return true;
+// تحذير حصة قبل أي جلب تاريخي ضخم: التقدير بعدّ التجميع في المستودع،
+// ولا يُجلب شيء فوق الحد إلا بتأكيد صريح. إن تعذر التقدير نحذّر عمومًا
+// بدل ادعاء رقم.
+async function confirmLargeHistoryFetch(estimate, actionLabel){
+  const threshold = MatgarCollections.LARGE_HISTORY_FETCH_THRESHOLD || 3000;
+  if(estimate && Number.isFinite(estimate.documents) && estimate.documents <= threshold) return true;
+  const estimateText = estimate && Number.isFinite(estimate.documents)
+    ? `حوالي ${estimate.documents.toLocaleString('ar-EG')} مستند (${estimate.estimatedReads.toLocaleString('ar-EG')} قراءة تقريبًا من حصة Firebase اليومية)`
+    : 'عددًا كبيرًا غير معروف من المستندات قد يستهلك جزءًا كبيرًا من حصة Firebase اليومية';
+  return confirm(`${actionLabel} يحتاج جلب ${estimateText}.\n\nالمتابعة الآن؟`);
+}
+
+// جلب مبيعات فترة تقرير عند الطلب فقط إن قصّها السقف العددي عند الدخول.
+// الجلب مقيد بالجزء الناقص من الفترة، لا بالتاريخ كله، ويُحذَّر منه قبل
+// تنفيذه إن كان ضخمًا. الرفض لا يعرض أرقامًا ناقصة بصمت: تُعلَّم الفترة
+// جزئية في عنوان التقرير.
+async function ensureSalesHistoryForRange(startMs, label){
+  const fromMs = Math.max(0, Number(startMs) || 0);
+  if(!COLLECTIONS_BACKEND_ENABLED || !db || !currentUser) return true;
+  if(salesHistoryCompleteFromMs <= fromMs){
+    reportHistoryIncomplete = false;
+    return true;
+  }
   if(olderHistoryLoading) return olderHistoryLoading;
   olderHistoryLoading = (async () => {
     try{
-      const older = await MatgarCollections.fetchOlderHistory(currentUser, historyWindowStartMs || Date.now());
-      state.sales = mergeHistoryItems(state.sales, older.sales);
-      state.moves = mergeHistoryItems(state.moves, older.moves);
-      olderHistoryLoaded = true;
+      const beforeMs = (salesLoadedFromMs || Date.now()) + 1;
+      const estimate = await MatgarCollections.estimateHistoryFetch(currentUser, {
+        startMs: fromMs, beforeMs, includeSales: true
+      });
+      if(!await confirmLargeHistoryFetch(estimate, `تقرير ${label || 'الفترة المختارة'}`)){
+        reportHistoryIncomplete = true;
+        toast('لم يُجلب باقي الفترة — أرقام التقرير جزئية');
+        return false;
+      }
+      toast('جاري جلب باقي فواتير الفترة...');
+      const missing = await MatgarCollections.fetchSalesBetween(currentUser, fromMs, beforeMs);
+      state.sales = mergeHistoryItems(state.sales, missing);
+      salesLoadedFromMs = Math.min(salesLoadedFromMs || beforeMs, fromMs);
+      salesHistoryCompleteFromMs = fromMs;
+      salesHistoryExpanded = true;
+      reportHistoryIncomplete = false;
       return true;
     }catch(e){
-      console.warn('تعذر جلب التاريخ الأقدم:', e);
-      toast('تعذر جلب الفواتير الأقدم من 90 يومًا — المعروض هو آخر 90 يومًا فقط');
+      console.warn('تعذر جلب باقي تاريخ المبيعات:', e);
+      reportHistoryIncomplete = true;
+      toast('تعذر جلب باقي فواتير الفترة — أرقام التقرير جزئية');
       return false;
     }finally{
       olderHistoryLoading = null;
@@ -594,8 +634,15 @@ function stopRealtimeSync(){
 // الطلب أو طلبات مطبخ قديمة) تبقى، وداخل النافذة اللقطة هي الحقيقة.
 function mergeWindowedItems(existing, incoming){
   const incomingIds = new Set((incoming || []).map(item => String(item.id)));
+  const openShiftIds = new Set((state.shifts || [])
+    .filter(shift => shift.status === 'open' && shift.deleted !== true)
+    .map(shift => String(shift.id)));
   const keptOlder = (existing || []).filter(item =>
-    Number(item.date || 0) < historyWindowStartMs && !incomingIds.has(String(item.id)));
+    !incomingIds.has(String(item.id))
+    && (salesHistoryExpanded
+      || Number(item.date || 0) < historyWindowStartMs
+      || openShiftIds.has(String(item.shiftId || ''))
+      || ['new','preparing','ready'].includes(item.kitchenStatus)));
   return mergeHistoryItems(keptOlder, incoming);
 }
 function startRealtimeSync(){
@@ -736,6 +783,7 @@ async function createCloudBackup(){
   try{
     toast('جاري تجهيز النسخة الاحتياطية الكاملة...');
     const backup = await buildFullBackupPayload();
+    if(!backup){ toast('أُلغي إنشاء النسخة الاحتياطية'); return; }
     const bytes = MatgarUtils.estimateJsonBytes(backup);
     const decision = MatgarUtils.cloudBackupDecision(bytes);
     const sizeMb = (bytes / 1024 / 1024).toFixed(2);
@@ -751,6 +799,8 @@ async function createCloudBackup(){
       : null;
     if(settingsRef) await settingsRef.set({ lastCloudBackupAt: Date.now(), lastAutoBackupAt: Date.now() }, { merge: true });
     await pruneOldBackups(30);
+    // النسخة السحابية نسخة ناجحة أيضًا — تُصفّر عدّاد الأسبوعية.
+    saveWeeklyBackupState({ lastSuccessAt: Date.now(), lastSizeBytes: bytes, lastSalesCount: backup.sales.length });
     logAudit('إنشاء نسخة احتياطية سحابية', 'backups', { sizeBytes: bytes, sales: backup.sales.length });
     toast(`تم إنشاء النسخة السحابية بنجاح ✅ (${sizeMb} ميجابايت)`);
   }catch(e){
@@ -778,6 +828,131 @@ async function loadAutoBackups(limit){
     const snap = await query.get();
     return snap.docs.map(d => ({ id:d.id, ...d.data() }));
   }catch(e){ return []; }
+}
+
+/* ---------------- نسخة احتياطية تلقائية أسبوعية على جهاز المدير ----------------
+   النسخة السحابية عند الطلب وحدها لا تحمي من خلل في قاعدة البيانات إن لم
+   يتذكر المدير إنشاءها؛ لذلك تُنزَّل نسخة JSON كاملة تلقائيًا على جهاز
+   المدير عند دخوله إن مرّت 7 أيام منذ آخر نسخة ناجحة (محلية أو سحابية).
+   التنزيل محلي فقط — لا كتابات Firestore جديدة — ويتم من سياق الدخول
+   نفسه حتى لا يحجبه المتصفح. الفشل أو رفض تحذير الحصة يُسجَّل فشلًا
+   ويُعلَن ببانر ثابت بزر تنزيل يدوي، ولا يُسجَّل نجاحًا بصمت.
+   الكاشير لا يشمله هذا إطلاقًا، وبدون إنترنت يُؤجَّل لأول دخول متصل. */
+const WEEKLY_BACKUP_KEY = 'matgar-weekly-backup-v1';
+let weeklyBackupAttemptedThisSession = false;
+let weeklyBackupInProgress = false;
+function weeklyBackupState(){
+  try{ return JSON.parse(localStorage.getItem(WEEKLY_BACKUP_KEY) || '{}') || {}; }catch(_e){ return {}; }
+}
+function saveWeeklyBackupState(patch){
+  try{ localStorage.setItem(WEEKLY_BACKUP_KEY, JSON.stringify({ ...weeklyBackupState(), ...patch })); }catch(_e){}
+}
+function weeklyBackupStatusText(){
+  const st = weeklyBackupState();
+  const last = Number(st.lastSuccessAt) || 0;
+  if(!last) return 'لم تُنزَّل أي نسخة احتياطية تلقائية بعد على هذا الجهاز';
+  const size = st.lastSizeBytes ? ` · ${(Number(st.lastSizeBytes)/1024).toFixed(0)} كيلوبايت` : '';
+  return `آخر نسخة احتياطية ناجحة: ${new Date(last).toLocaleDateString('ar-EG')}${size}`;
+}
+function downloadBackupFile(backup){
+  // التنزيل من سياق تفاعل (دخول أو ضغطة زر) حتى لا يحجبه المتصفح.
+  // click() نفسه لا يرجع نجاحًا/فشلًا؛ الفشل الحقيقي يأتي من تجهيز
+  // النسخة، وهو ما يُفحص قبل هذه النقطة.
+  const blob = new Blob([JSON.stringify(backup, null, 2)], { type:'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'نسخة-احتياطية-' + new Date().toISOString().slice(0,10) + '.json';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function recordWeeklyBackupSuccess(backup){
+  const bytes = MatgarUtils.estimateJsonBytes(backup);
+  saveWeeklyBackupState({ lastSuccessAt: Date.now(), lastSizeBytes: bytes, lastSalesCount: (backup.sales || []).length, lastFailureAt: 0 });
+  return bytes;
+}
+async function runWeeklyBackupDownload(){
+  // 'ok' | 'cancelled' | 'failed' — الإلغاء والفشل لا يُسجَّلان نجاحًا.
+  let backup;
+  try{
+    // يقدّر الحجم ويحذّر من استهلاك الحصة قبل جلب التاريخ الكامل.
+    backup = await buildFullBackupPayload();
+    if(!backup) return 'cancelled';
+  }catch(e){
+    console.error('weekly backup prepare failed', e);
+    return 'failed';
+  }
+  try{ downloadBackupFile(backup); }catch(e){
+    console.error('weekly backup download failed', e);
+    return 'failed';
+  }
+  recordWeeklyBackupSuccess(backup);
+  return 'ok';
+}
+async function maybeAutoWeeklyBackup(){
+  if(!currentUser || currentUser.role !== 'admin') return;
+  if(weeklyBackupAttemptedThisSession) return;
+  if(!navigator.onLine) return; // بدون إنترنت يُؤجَّل لأول دخول متصل
+  if(!MatgarUtils.weeklyBackupDue(weeklyBackupState().lastSuccessAt, Date.now())) return;
+  weeklyBackupAttemptedThisSession = true;
+  saveWeeklyBackupState({ lastAttemptAt: Date.now() });
+  const result = await runWeeklyBackupDownload();
+  if(result === 'ok'){
+    toast(`تم تنزيل نسخة احتياطية تلقائية بتاريخ ${new Date().toLocaleDateString('ar-EG')} — تحقق من مجلد التنزيلات`);
+    await maybeAutoMonthlySheet();
+    renderAll();
+  }else if(result === 'cancelled'){
+    saveWeeklyBackupState({ lastFailureAt: Date.now() });
+    toast('لم تُنزَّل النسخة الاحتياطية الأسبوعية — نزّلها من الإعدادات أو من بانر المتابعة');
+    renderAll();
+  }else{
+    saveWeeklyBackupState({ lastFailureAt: Date.now() });
+    toast('تعذّر تنزيل النسخة الاحتياطية الأسبوعية — جرّب من الإعدادات أو من بانر المتابعة');
+    renderAll();
+  }
+}
+async function downloadWeeklyBackupNow(){
+  if(!currentUser || currentUser.role !== 'admin') return;
+  if(weeklyBackupInProgress){ toast('جاري تجهيز النسخة الاحتياطية...'); return; }
+  weeklyBackupInProgress = true;
+  try{
+    toast('جاري تجهيز النسخة الاحتياطية الكاملة...');
+    const result = await runWeeklyBackupDownload();
+    if(result === 'ok') toast(`تم تنزيل النسخة الاحتياطية بتاريخ ${new Date().toLocaleDateString('ar-EG')} — تحقق من مجلد التنزيلات`);
+    else if(result === 'cancelled') toast('أُلغي تنزيل النسخة الاحتياطية');
+    else toast('تعذّر تنزيل النسخة الاحتياطية — تحقق من الاتصال وحاول مرة أخرى');
+    renderAll();
+  }finally{ weeklyBackupInProgress = false; }
+}
+async function maybeAutoMonthlySheet(){
+  // مع أول نسخة أسبوعية في شهر جديد، يُنزَّل شيت الشهر المنتهي إن كانت
+  // بياناته محمّلة وكاملة؛ وإلا يُكتفى بنسخة JSON ولا يُنزَّل شيت ناقص.
+  const latest = latestMonthlySummary();
+  if(!latest.hasActivity || latest.partial) return;
+  if(weeklyBackupState().monthSheetDownloadedFor === latest.key) return;
+  try{
+    await downloadReportSheet(latest.report, { ...latest.range, label: monthLabel(latest.range.startMs) }, `ملخص شهر ${monthLabel(latest.range.startMs)}`, false, 'ملخص-شهري');
+    saveWeeklyBackupState({ monthSheetDownloadedFor: latest.key });
+  }catch(e){ console.warn('monthly sheet auto download failed', e); }
+}
+function weeklyBackupBannerHtml(){
+  if(!currentUser || currentUser.role !== 'admin') return '';
+  const st = weeklyBackupState();
+  const last = Number(st.lastSuccessAt) || 0;
+  const failed = Number(st.lastFailureAt || 0) > last;
+  const overdue = MatgarUtils.weeklyBackupDue(last, Date.now());
+  if(!overdue && !failed) return '';
+  return `<div class="card" style="margin-bottom:12px;border-color:var(--accent);">
+    <div class="row between" style="gap:10px;flex-wrap:wrap;align-items:center;">
+      <div>
+        <div class="h2" style="margin:0;">💾 النسخة الاحتياطية الأسبوعية ${failed ? 'تعذّر تنزيلها' : 'مستحقة'}</div>
+        <div class="muted" style="font-size:13px;margin-top:3px;">${esc(weeklyBackupStatusText())} · تُنزَّل تلقائيًا عند دخول المدير كل 7 أيام.</div>
+      </div>
+      <button class="btn btn-primary btn-sm" data-weekly-backup-now="1">تنزيل النسخة الآن</button>
+    </div>
+  </div>`;
 }
 
 /* ---------------- helpers ---------------- */
@@ -857,13 +1032,22 @@ function ensureXlsx(){
   return xlsxLoadPromise;
 }
 async function exportProductsCsv(){
-  const products = activeProducts();
+  // التصدير يشمل الأصناف المخفية (active:false) مع عمود «ظاهر للبيع»،
+  // وإلا اختفت من الملف ولم تعد عند الاستيراد. سلة المحذوفات وحدها لا
+  // تُصدَّر حتى لا يستعيدها الاستيراد دون قصد.
+  const products = state.products.filter(product => product.deleted !== true);
   if(!products.length){ toast('لا توجد منتجات متاحة للحفظ'); return; }
   try{ await ensureXlsx(); }catch(_e){ toast('تعذر تحميل مكوّن Excel؛ جرّب مرة أخرى'); return; }
   const headers = ['اسم الصنف','الباركود','الفئة','تكلفة الصنف','سعر البيع','الكمية','حد التنبيه','الوحدة','نوع الصنف في المنيو','الوصف','الأحجام','الإضافات','مدة التحضير','محطة التحضير','ظاهر للبيع'];
-  const rows = products.map(p => [p.name,p.barcode||'',p.category||'عام',p.buyPrice??0,p.sellPrice??0,p.qty??0,p.minQty??0,p.unit||'قطعة',p.type||'food',p.description||'',JSON.stringify(p.sizes||[]),JSON.stringify(p.modifiers||[]),p.preparationTime||0,p.kitchenStation||'main',p.active === false ? 'لا' : 'نعم']);
+  const rows = products.map(p => [p.name,MatgarUtils.normalizeBarcode(p.barcode),p.category||'عام',p.buyPrice??0,p.sellPrice??0,p.qty??0,p.minQty??0,p.unit||'قطعة',p.type||'food',p.description||'',JSON.stringify(p.sizes||[]),JSON.stringify(p.modifiers||[]),p.preparationTime||0,p.kitchenStation||'main',p.active === false ? 'لا' : 'نعم']);
   if(typeof XLSX !== 'undefined'){
     const sheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+    // الباركود نص دائمًا في Excel حتى لا تضيع الأصفار البادئة أو يتحول
+    // الطويل منه إلى صيغة علمية عند فتح الملف وإعادة استيراده.
+    rows.forEach((_row, index) => {
+      const cell = sheet[XLSX.utils.encode_cell({ r: index + 1, c: 1 })];
+      if(cell){ cell.t = 's'; cell.z = '@'; }
+    });
     sheet['!cols'] = [{wch:28},{wch:18},{wch:18},{wch:14},{wch:14},{wch:12},{wch:14},{wch:12}];
     const book = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(book, sheet, 'المنيو');
@@ -925,6 +1109,15 @@ async function importProductsCsv(e){
         const firstSheet = book.Sheets[book.SheetNames[0]];
         const rawRows = XLSX.utils.sheet_to_json(firstSheet, { header:1, defval:'' });
         const headers = (rawRows.shift() || []).map(h => MatgarUtils.mapCsvHeader(String(h)));
+        // خلية باركود رقمية بتنسيق 000000 تحمل قيمتها المعروضة في w؛
+        // أخذها يحفظ الأصفار البادئة التي يفقدها الرقم الخام.
+        const barcodeColumn = headers.indexOf('barcode');
+        if(barcodeColumn >= 0){
+          rawRows.forEach((cells, index) => {
+            const cell = firstSheet[XLSX.utils.encode_cell({ r: index + 1, c: barcodeColumn })];
+            if(cell && cell.t === 'n' && cell.w) cells[barcodeColumn] = cell.w;
+          });
+        }
         const presentFields = [...new Set(headers.filter(Boolean))];
         rowEntries = rawRows.map((cells, index) => {
           const values = {};
@@ -1036,7 +1229,7 @@ function renderProdMgmt(){
   const term = prodSearchTerm.trim().toLowerCase();
   const pool = showingTrash ? trashProducts() : activeProducts();
   const list = !term ? pool : showingTrash
-    ? pool.filter(product => String(product.name || '').toLowerCase().includes(term) || String(product.barcode || '').toLowerCase().includes(term))
+    ? pool.filter(product => String(product.name || '').toLowerCase().includes(term) || MatgarUtils.normalizeBarcode(product.barcode).toLowerCase().includes(MatgarUtils.normalizeBarcode(term).toLowerCase()) || (MatgarUtils.barcodeKey(term) && MatgarUtils.barcodeKey(product.barcode) === MatgarUtils.barcodeKey(term)))
     : searchProducts(term);
   const wrap = document.getElementById('prodMgmtList');
   const moreWrap = document.getElementById('prodLoadMoreWrap');
@@ -1201,7 +1394,7 @@ function openProductForm(p, overrides){
     </div>
     <div class="field"><label>وصف الصنف للمنيو</label><textarea id="f_description" rows="2" maxlength="300" placeholder="وصف مختصر يظهر للكاشير...">${esc(v.description)}</textarea></div>
     <div class="field-row">
-      <div class="field" style="flex:1.5;"><label>الباركود / الكود</label><div class="row"><input id="f_barcode" value="${esc(v.barcode)}" inputmode="numeric"><button class="btn btn-outline barcode-camera-btn" type="button" id="scanProductBarcodeBtn" aria-label="مسح باركود بالكاميرا" title="مسح باركود بالكاميرا" style="flex:0 0 auto; padding:10px 12px;">📷</button></div></div>
+      <div class="field" style="flex:1.5;"><label>الباركود / الكود</label><div class="row"><input id="f_barcode" value="${esc(v.barcode)}" inputmode="text" autocomplete="off"><button class="btn btn-outline barcode-camera-btn" type="button" id="scanProductBarcodeBtn" aria-label="مسح باركود بالكاميرا" title="مسح باركود بالكاميرا" style="flex:0 0 auto; padding:10px 12px;">📷</button></div></div>
       <div class="field">
         <label>الفئة</label>
         <select id="f_category">${catOptions(v.category)}<option value="__new__">+ فئة جديدة</option></select>
@@ -1242,7 +1435,7 @@ function openProductForm(p, overrides){
     // لما نرجع بعد المسح نرجّع نفس البيانات بدل ما تضيع (كانت هي المشكلة الأصلية).
     const snapshot = {
       name: document.getElementById('f_name').value,
-      barcode: document.getElementById('f_barcode').value,
+      barcode: MatgarUtils.normalizeBarcode(document.getElementById('f_barcode').value),
       category: document.getElementById('f_category').value,
       buyPrice: document.getElementById('f_buy').value,
       sellPrice: document.getElementById('f_sell').value,
@@ -1289,7 +1482,7 @@ function openProductForm(p, overrides){
     const data = {
       name,
       deleted: false, // القواعد تشترط deleted is bool عند إنشاء المنتج
-      barcode: document.getElementById('f_barcode').value.trim(),
+      barcode: MatgarUtils.normalizeBarcode(document.getElementById('f_barcode').value),
       category: document.getElementById('f_category').value,
       buyPrice, sellPrice, minQty,
       unit: document.getElementById('f_unit').value,
@@ -1479,7 +1672,7 @@ document.getElementById('openMoveBtn').addEventListener('click', () => {
     closeModal();
     document.getElementById('openMoveBtn').click();
     setTimeout(() => {
-      const match = activeProducts().find(p => String(p.barcode || '').trim() === value);
+      const match = activeProducts().find(p => MatgarUtils.barcodeKey(p.barcode) && MatgarUtils.barcodeKey(p.barcode) === MatgarUtils.barcodeKey(value));
       const nextSearch = document.getElementById('m_prod_search');
       const nextId = document.getElementById('m_prod_id');
       const nextResults = document.getElementById('m_prod_results');
@@ -1616,12 +1809,9 @@ document.getElementById('rangeChips').addEventListener('click', async e => {
   salesHistoryLimit = 50;
   document.querySelectorAll('#rangeChips .chip').forEach(c => c.classList.remove('active'));
   chip.classList.add('active');
-  // «الكل» وحده يحتاج ما قبل نافذة 90 يومًا — يُجلب عند الطلب مرة واحدة
-  // في الجلسة بدل قراءته عند كل دخول.
-  if(currentRange === 'all' && !olderHistoryLoaded){
-    toast('جاري جلب الفواتير الأقدم من 90 يومًا...');
-    await ensureOlderHistory();
-  }
+  // أي فترة قصّها السقف العددي عند الدخول تُجلب عند الطلب فقط، مع
+  // تحذير حصة قبل الجلب الضخم؛ الفترات المكتملة لا تكلّف قراءة واحدة.
+  await ensureSalesHistoryForRange(rangeStart(), reportRangeLabel());
   renderReports();
 });
 function rangeStart(){
@@ -1661,7 +1851,7 @@ function renderReports(){
   // الزر داخل قالب يُعاد رسمه كل مرة — نربطه بعد الرسم (مثل زر الوردية في الشريط العلوي).
   document.getElementById('openShiftReportBtn')?.addEventListener('click', openShiftManager);
   const periodLabel = document.getElementById('reportPeriodLabel');
-  if(periodLabel) periodLabel.textContent = `ملخص ${reportRangeLabel()} · آخر تحديث ${fmtDateShort(Date.now())}`;
+  if(periodLabel) periodLabel.textContent = `ملخص ${reportRangeLabel()}${salesHistoryCompleteFromMs > start ? ' · بيانات جزئية (اضغط الفترة لجلب الباقي)' : ''} · آخر تحديث ${fmtDateShort(Date.now())}`;
   const lowCount = activeProducts().filter(p => p.qty <= p.minQty).length;
   const averageTicket = activeSales.length ? revenue / activeSales.length : 0;
   const payments = ['نقدي','بطاقة','محفظة'].map(method => ({
@@ -1725,13 +1915,21 @@ function renderReports(){
     </div>
   `).join('') + (sales.length > salesHistoryLimit ? `<button class="btn btn-ghost btn-block" id="salesHistoryMoreBtn" style="margin-top:6px;">عرض المزيد (متبقي ${sales.length - salesHistoryLimit})</button>` : '') : '<div class="empty">لا توجد فواتير في هذه الفترة.</div>';
   document.getElementById('salesHistoryMoreBtn')?.addEventListener('click', () => { salesHistoryLimit = sales.length; renderReports(); });
+  renderPeriodReport();
+  renderMonthlySummaries();
+  renderMonthlyBanner();
 }
 
 /* ---------------- تصدير تقرير الفترة (CSV) ----------------
    نفس أرقام الشاشة المعروضة (الفترة المختارة): ملخص ثم الفواتير ثم
    الأكثر طلبًا ثم المصروفات. ملف UTF-16LE يفتح عربيًا سليمًا في Excel. */
-function exportReportsCsv(){
+async function exportReportsCsv(){
   const start = rangeStart();
+  // لا تصدير صامت لأرقام ناقصة: أكمل الفترة أولًا أو ألغِ التصدير.
+  if(!await ensureSalesHistoryForRange(start, reportRangeLabel())){
+    toast('أُلغي تصدير التقرير لأن بيانات الفترة غير مكتملة');
+    return;
+  }
   const sales = state.sales.filter(s => Number(s.date || 0) >= start);
   const activeSales = sales.filter(s => !s.returned);
   const revenue = activeSales.reduce((s,x)=>s+Number(x.total || 0),0);
@@ -1781,6 +1979,303 @@ function exportReportsCsv(){
   toast(`تم تنزيل تقرير ${reportRangeLabel()} (${sales.length} فاتورة)`);
 }
 document.getElementById('exportReportBtn')?.addEventListener('click', exportReportsCsv);
+
+/* ================= تقرير المحل الدوري + الملخص الشهري =================
+   للمدير فقط، وشاشة وشيت من حساب نقي واحد (MatgarUtils.storePeriodReport)
+   فلا تختلف أرقامهما. الأرشيف محلي فقط: الملخص الشهري يُحفظ أن المدير
+   رآه في localStorage، بلا أي كتابة Firestore جديدة. الجزئية لا تُخفى:
+   فترة قصّها سقف حماية الحصة تُعلَّم جزئية ويُجلب باقيها عند الطلب مع
+   تحذير الحصة، وإن رُفض الجلب يُعلَّم الشيت جزئيًا صراحة بدل إلغائه. */
+const MONTHLY_SUMMARY_SEEN_KEY = 'matgar-monthly-summary-seen-v1';
+let periodReportDays = 7;
+let periodReportMonth = null; // { monthsAgo, key } أو null للتقرير الدوري بالأيام
+function isHistoryCompleteFromMs(fromMs) {
+  if (!COLLECTIONS_BACKEND_ENABLED || !db) return true;
+  return Number(salesHistoryCompleteFromMs || 0) <= Number(fromMs) || 0;
+}
+function monthLabel(startMs) {
+  return new Date(Number(startMs) || 0).toLocaleDateString('ar-EG', { month: 'long', year: 'numeric' });
+}
+function periodReportRange() {
+  if (periodReportMonth) {
+    const range = MatgarUtils.monthSummaryRange(Date.now(), periodReportMonth.monthsAgo);
+    const previous = MatgarUtils.monthSummaryRange(Date.now(), periodReportMonth.monthsAgo + 1);
+    return { ...range, previousStartMs: previous.startMs, previousEndMs: previous.endMs, label: monthLabel(range.startMs), key: range.key, mode: 'month' };
+  }
+  const days = Math.min(60, Math.max(7, Number(periodReportDays) || 7));
+  const end = new Date();
+  end.setHours(0, 0, 0, 0);
+  end.setDate(end.getDate() + 1);
+  const start = new Date(end);
+  start.setDate(start.getDate() - days);
+  const duration = end.getTime() - start.getTime();
+  return {
+    startMs: start.getTime(), endMs: end.getTime(), days,
+    previousStartMs: start.getTime() - duration, previousEndMs: start.getTime(),
+    label: days === 7 ? 'آخر 7 أيام' : days === 14 ? 'آخر 14 يومًا' : days === 30 ? 'آخر 30 يومًا' : `آخر ${days} يومًا`,
+    key: `days-${days}`, mode: 'days'
+  };
+}
+function periodReportData(range) {
+  const report = MatgarUtils.storePeriodReport({
+    sales: state.sales, expenses: state.expenses, shifts: state.shifts,
+    products: state.products, deletedProducts: state.deletedProducts,
+    startMs: range.startMs, endMs: range.endMs,
+    previousStartMs: range.previousStartMs, previousEndMs: range.previousEndMs
+  });
+  const partial = !isHistoryCompleteFromMs(range.startMs);
+  const comparisonPartial = !isHistoryCompleteFromMs(range.previousStartMs);
+  return { report, range, partial, comparisonPartial };
+}
+function formatChangePercent(value) {
+  if (value === null || value === undefined || !Number.isFinite(value)) return 'لا توجد فترة سابقة للمقارنة';
+  const sign = value >= 0 ? 'أعلى' : 'أقل';
+  return `${sign} بنسبة ${Math.abs(value).toFixed(1)}٪ عن الفترة السابقة`;
+}
+function monthlySummarySeen() {
+  try { return JSON.parse(localStorage.getItem(MONTHLY_SUMMARY_SEEN_KEY) || '{}'); } catch (_) { return {}; }
+}
+function markMonthlySummarySeen(key) {
+  try {
+    const seen = monthlySummarySeen();
+    seen[key] = Date.now();
+    localStorage.setItem(MONTHLY_SUMMARY_SEEN_KEY, JSON.stringify(seen));
+  } catch (_) {}
+}
+function latestMonthlySummary() {
+  const range = MatgarUtils.monthSummaryRange(Date.now(), 1);
+  const previous = MatgarUtils.monthSummaryRange(Date.now(), 2);
+  const report = MatgarUtils.storePeriodReport({
+    sales: state.sales, expenses: state.expenses, shifts: state.shifts,
+    products: state.products, deletedProducts: state.deletedProducts,
+    startMs: range.startMs, endMs: range.endMs,
+    previousStartMs: previous.startMs, previousEndMs: previous.endMs
+  });
+  const hasActivity = report.totals.invoiceCount > 0 || report.totals.expenses > 0 || report.shifts.length > 0;
+  return { range, report, key: range.key, hasActivity, partial: !isHistoryCompleteFromMs(range.startMs) };
+}
+function monthlySummaryBannerHtml() {
+  if (!currentUser || currentUser.role !== 'admin') return '';
+  const latest = latestMonthlySummary();
+  if (!latest.hasActivity || monthlySummarySeen()[latest.key]) return '';
+  return `<div class="card monthly-banner" style="margin-bottom:12px;border-color:var(--accent);">
+    <div class="row between" style="gap:10px;flex-wrap:wrap;align-items:center;">
+      <div>
+        <div class="h2" style="margin:0;">📅 ملخص شهر ${esc(monthLabel(latest.range.startMs))} جاهز</div>
+        <div class="muted" style="font-size:13px;margin-top:3px;">إيرادات ${money(latest.report.totals.revenue)} · مصاريف ${money(latest.report.totals.expenses)} · صافي ${money(latest.report.totals.net)} · ${latest.report.totals.invoiceCount} فاتورة${latest.partial ? ' · بيانات جزئية' : ''}</div>
+      </div>
+      <div class="row" style="gap:8px;">
+        <button class="btn btn-primary btn-sm" data-monthly-open="1">عرض الملخص</button>
+        <button class="btn btn-ghost btn-sm" data-monthly-dismiss="${esc(latest.key)}">تم، إخفاء</button>
+      </div>
+    </div>
+  </div>`;
+}
+function periodItemStatusPill(status) {
+  return status === 'hidden' ? '<span class="pill pill-warn">مخفي</span>'
+    : status === 'deleted' ? '<span class="pill pill-bad">محذوف</span>'
+    : status === 'unknown' ? '<span class="pill">غير موجود في المنيو</span>' : '';
+}
+function renderPeriodReport() {
+  const wrap = document.getElementById('periodReportContent');
+  const card = document.getElementById('periodReportCard');
+  if (!wrap || !card || !currentUser || currentUser.role !== 'admin') { if (card) card.style.display = 'none'; return; }
+  card.style.display = '';
+  const { report, range, partial, comparisonPartial } = periodReportData(periodReportRange());
+  const totals = report.totals;
+  const periodTitle = document.getElementById('periodReportTitle');
+  if (periodTitle) periodTitle.textContent = periodReportMonth ? `ملخص شهر ${monthLabel(range.startMs)}` : 'تقرير المحل الدوري';
+  const itemRow = item => `
+    <div class="period-list-row">
+      <span>${esc(item.name)} ${periodItemStatusPill(item.status)}</span>
+      <span class="muted" style="font-size:12px;">${esc(item.category || '')}</span>
+      <strong class="num">${item.qty} · ${money(item.revenue)}</strong>
+    </div>`;
+  wrap.innerHTML = `
+    ${partial ? `<div class="partial-banner"><b>⚠️ بيانات جزئية:</b> لم تُجلب كل فواتير هذه الفترة بعد بسبب سقف حماية الحصة.
+      <button class="btn btn-outline btn-sm" data-period-fetch="1" type="button">جلب باقي الفترة</button></div>` : ''}
+    <div class="muted" style="margin-bottom:10px;">${esc(range.label)} · من ${esc(new Date(range.startMs).toLocaleDateString('ar-EG'))} إلى ${esc(new Date(range.endMs - 1).toLocaleDateString('ar-EG'))}${partial ? ' · بيانات جزئية' : ''}</div>
+    <div class="stat-grid period-stats">
+      <div class="stat-box"><div class="v num">${money(totals.revenue)}</div><div class="l">إجمالي الإيرادات</div></div>
+      <div class="stat-box"><div class="v num">${money(totals.expenses)}</div><div class="l">المصاريف</div></div>
+      <div class="stat-box"><div class="v num">${money(totals.net)}</div><div class="l">الصافي (إيرادات − مصاريف)</div></div>
+      <div class="stat-box"><div class="v num">${money(totals.netProfit)}</div><div class="l">صافي الربح (هامش − مصاريف)</div></div>
+      <div class="stat-box"><div class="v num">${totals.invoiceCount}</div><div class="l">عدد الفواتير · متوسط ${money(totals.averageInvoice)}</div></div>
+      <div class="stat-box"><div class="v num">${money(totals.margin)}</div><div class="l">هامش الربح قبل المصاريف</div></div>
+      <div class="stat-box"><div class="v num">${totals.returnsCount}</div><div class="l">مرتجعات · ${money(totals.returnsTotal)}</div></div>
+      <div class="stat-box"><div class="v num">${money(totals.discountTotal)}</div><div class="l">إجمالي الخصومات</div></div>
+    </div>
+    <div class="period-compare">${comparisonPartial ? '⚠️ مقارنة جزئية: الفترة السابقة غير مكتملة التحميل.' : esc(formatChangePercent(report.comparison.revenueChangePercent)) + ` · الإيرادات السابقة ${money(report.comparison.previous.revenue)} · صافي الفترة السابقة ${money(report.comparison.previous.net)}`}</div>
+    <div class="period-grid">
+      <section class="card period-panel">
+        <div class="h2">طرق الدفع</div>
+        ${report.payments.length ? report.payments.map(payment => `
+          <div class="period-list-row"><span>${esc(payment.method)}</span><span class="muted">${payment.count} فاتورة · ${payment.share.toFixed(1)}٪</span><strong class="num">${money(payment.total)}</strong></div>`).join('') : '<div class="empty">لا توجد مبيعات في هذه الفترة.</div>'}
+        <div class="h2" style="margin-top:14px;">المصاريف بالفئة</div>
+        ${report.expensesByCategory.length ? report.expensesByCategory.map(entry => `
+          <div class="period-list-row"><span>${esc(entry.category)}</span><span class="muted">${entry.count} مصروف</span><strong class="num">${money(entry.total)}</strong></div>`).join('') : '<div class="empty">لا توجد مصروفات في هذه الفترة.</div>'}
+      </section>
+      <section class="card period-panel">
+        <div class="h2">الورديات (${report.shiftTotals.count})</div>
+        ${report.shifts.length ? report.shifts.map(shift => `
+          <div class="period-list-row">
+            <span>وردية #${esc(shift.shiftNo ?? '—')} · ${esc(shift.openedByName || '')}</span>
+            <span class="muted">${shift.status === 'open' ? 'مفتوحة' : `فارق ${money(shift.cashDifference || 0)}`}</span>
+            <strong class="num">${shift.invoiceCount} فاتورة · ${money(shift.salesTotal)}</strong>
+          </div>`).join('') + (report.shiftTotals.closedCount ? `<div class="period-note">إجمالي الورديات المغلقة: متوقع ${money(report.shiftTotals.expectedCash)} · فعلي ${money(report.shiftTotals.actualCash)} · فارق ${money(report.shiftTotals.cashDifference)}</div>` : '') : '<div class="empty">لا توجد ورديات في هذه الفترة.</div>'}
+      </section>
+      <section class="card period-panel">
+        <div class="h2">الأصناف الشغالة حلو</div>
+        ${report.topItems.length ? report.topItems.map(itemRow).join('') : '<div class="empty">لا توجد مبيعات في هذه الفترة.</div>'}
+      </section>
+      <section class="card period-panel">
+        <div class="h2">الأقل سحبًا</div>
+        ${report.slowItems.length ? report.slowItems.map(itemRow).join('') : '<div class="empty">لا توجد أصناف في المنيو.</div>'}
+        ${report.zeroSalesCount ? `<div class="period-note">${report.zeroSalesCount} صنف بلا أي مبيعات في هذه الفترة.</div>` : ''}
+      </section>
+    </div>
+    <div class="card period-panel" style="margin-top:12px;">
+      <div class="h2">تفصيل كل يوم</div>
+      <div class="period-daily">
+        ${report.daily.map(day => `
+          <div class="period-list-row">
+            <span>${esc(day.dateKey)}</span>
+            <span class="muted">${day.invoiceCount} فاتورة${day.returnsCount ? ` · ${day.returnsCount} مرتجعة` : ''}</span>
+            <strong class="num">إيراد ${money(day.revenue)} · صافي ${money(day.net)}</strong>
+          </div>`).join('')}
+      </div>
+    </div>`;
+}
+function renderMonthlySummaries() {
+  const wrap = document.getElementById('monthlySummaryList');
+  const card = document.getElementById('monthlySummariesCard');
+  if (!wrap || !card || !currentUser || currentUser.role !== 'admin') { if (card) card.style.display = 'none'; return; }
+  card.style.display = '';
+  const months = [1, 2, 3].map(monthsAgo => {
+    const range = MatgarUtils.monthSummaryRange(Date.now(), monthsAgo);
+    const previous = MatgarUtils.monthSummaryRange(Date.now(), monthsAgo + 1);
+    const report = MatgarUtils.storePeriodReport({
+      sales: state.sales, expenses: state.expenses, shifts: state.shifts,
+      products: state.products, deletedProducts: state.deletedProducts,
+      startMs: range.startMs, endMs: range.endMs,
+      previousStartMs: previous.startMs, previousEndMs: previous.endMs
+    });
+    const hasActivity = report.totals.invoiceCount > 0 || report.totals.expenses > 0 || report.shifts.length > 0;
+    return { monthsAgo, range, report, hasActivity, partial: !isHistoryCompleteFromMs(range.startMs) };
+  }).filter(month => month.hasActivity || month.monthsAgo === 1);
+  wrap.innerHTML = months.length ? months.map(month => `
+    <div class="period-list-row monthly-row">
+      <span><b>${esc(monthLabel(month.range.startMs))}</b> ${month.partial ? '<span class="pill pill-warn">بيانات جزئية</span>' : ''}<br>
+      <small class="muted">إيرادات ${money(month.report.totals.revenue)} · مصاريف ${money(month.report.totals.expenses)} · صافي ${money(month.report.totals.net)} · ${month.report.totals.invoiceCount} فاتورة · أفضل صنف ${esc(month.report.topItems[0]?.name || '—')}</small></span>
+      <span class="row" style="gap:8px;">
+        <button class="btn btn-outline btn-sm" data-monthly-open="${month.monthsAgo}" type="button">عرض</button>
+        <button class="btn btn-ghost btn-sm" data-monthly-download="${month.monthsAgo}" type="button">⬇ الشيت</button>
+      </span>
+    </div>`).join('') : '<div class="empty">لا توجد بيانات لأي شهر منتهٍ ضمن البيانات المحمّلة بعد.</div>';
+}
+function renderMonthlyBanner() {
+  const wrap = document.getElementById('monthlySummaryBanner');
+  if (wrap) wrap.innerHTML = monthlySummaryBannerHtml();
+}
+async function downloadReportSheet(report, range, label, partial, filenameBase) {
+  if (partial && !confirm('بيانات هذه الفترة جزئية — لم تُجلب كل فواتيرها بعد. تنزيل الشيت معلَّمًا جزئيًا بوضوح؟')) {
+    toast('أُلغي تنزيل الشيت — بيانات الفترة غير مكتملة');
+    return false;
+  }
+  const rows = MatgarUtils.periodReportCsvRows(report, {
+    title: label,
+    storeName: state.settings.storeName || 'مطعم وكافيه العشري',
+    periodLabel: range.label,
+    generatedLabel: new Date().toLocaleDateString('ar-EG'),
+    partial
+  });
+  const csv = 'sep=;\r\n' + MatgarUtils.toCsvRows(rows);
+  downloadCsvFile(csv, `${filenameBase}-${range.key}${partial ? '-جزئي' : ''}-${new Date().toISOString().slice(0, 10)}.csv`);
+  toast(`تم تنزيل ${label}${partial ? ' (بيانات جزئية)' : ''}`);
+  return true;
+}
+async function downloadPeriodReportSheet() {
+  if (!currentUser || currentUser.role !== 'admin') return;
+  const range = periodReportRange();
+  await ensureSalesHistoryForRange(range.previousStartMs, range.label);
+  const { report, partial } = periodReportData(range);
+  await downloadReportSheet(report, range, range.mode === 'month' ? `ملخص شهر ${monthLabel(range.startMs)}` : 'تقرير المحل الدوري', partial, range.mode === 'month' ? 'ملخص-شهري' : 'تقرير-المحل-الدوري');
+}
+async function downloadMonthlySummarySheet(monthsAgo) {
+  if (!currentUser || currentUser.role !== 'admin') return;
+  const range = MatgarUtils.monthSummaryRange(Date.now(), monthsAgo);
+  const previous = MatgarUtils.monthSummaryRange(Date.now(), monthsAgo + 1);
+  await ensureSalesHistoryForRange(previous.startMs, monthLabel(range.startMs));
+  const report = MatgarUtils.storePeriodReport({
+    sales: state.sales, expenses: state.expenses, shifts: state.shifts,
+    products: state.products, deletedProducts: state.deletedProducts,
+    startMs: range.startMs, endMs: range.endMs,
+    previousStartMs: previous.startMs, previousEndMs: previous.endMs
+  });
+  const partial = !isHistoryCompleteFromMs(range.startMs);
+  await downloadReportSheet(report, { ...range, label: monthLabel(range.startMs) }, `ملخص شهر ${monthLabel(range.startMs)}`, partial, 'ملخص-شهري');
+}
+document.getElementById('periodReportChips')?.addEventListener('click', async e => {
+  const chip = e.target.closest('[data-period-days]');
+  if (!chip) return;
+  periodReportDays = Number(chip.getAttribute('data-period-days')) || 7;
+  periodReportMonth = null;
+  document.querySelectorAll('#periodReportChips .chip').forEach(c => c.classList.remove('active'));
+  chip.classList.add('active');
+  const range = periodReportRange();
+  await ensureSalesHistoryForRange(range.previousStartMs, range.label);
+  renderPeriodReport();
+});
+document.getElementById('periodReportCustomBtn')?.addEventListener('click', async () => {
+  const input = document.getElementById('periodReportCustomDays');
+  const days = Number(input?.value);
+  if (!Number.isInteger(days) || days < 7 || days > 60) { toast('أدخل عدد أيام صحيح من 7 إلى 60'); return; }
+  periodReportDays = days;
+  periodReportMonth = null;
+  document.querySelectorAll('#periodReportChips .chip').forEach(c => c.classList.remove('active'));
+  const range = periodReportRange();
+  await ensureSalesHistoryForRange(range.previousStartMs, range.label);
+  renderPeriodReport();
+});
+document.getElementById('downloadPeriodReportBtn')?.addEventListener('click', downloadPeriodReportSheet);
+document.getElementById('periodReportContent')?.addEventListener('click', async e => {
+  const fetchBtn = e.target.closest('[data-period-fetch]');
+  if (!fetchBtn) return;
+  const range = periodReportRange();
+  await ensureSalesHistoryForRange(range.previousStartMs, range.label);
+  renderPeriodReport();
+});
+document.getElementById('monthlySummaryList')?.addEventListener('click', async e => {
+  const openBtn = e.target.closest('[data-monthly-open]');
+  const downloadBtn = e.target.closest('[data-monthly-download]');
+  if (openBtn) {
+    periodReportMonth = { monthsAgo: Number(openBtn.getAttribute('data-monthly-open')) || 1 };
+    document.querySelectorAll('#periodReportChips .chip').forEach(c => c.classList.remove('active'));
+    const range = periodReportRange();
+    await ensureSalesHistoryForRange(range.previousStartMs, range.label);
+    markMonthlySummarySeen(range.key);
+    renderPeriodReport(); renderMonthlyBanner(); renderMonthlySummaries();
+    document.getElementById('periodReportCard')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } else if (downloadBtn) {
+    await downloadMonthlySummarySheet(Number(downloadBtn.getAttribute('data-monthly-download')) || 1);
+  }
+});
+document.getElementById('monthlySummaryBanner')?.addEventListener('click', async e => {
+  const openBtn = e.target.closest('[data-monthly-open]');
+  const dismissBtn = e.target.closest('[data-monthly-dismiss]');
+  if (openBtn) {
+    periodReportMonth = { monthsAgo: 1 };
+    document.querySelectorAll('#periodReportChips .chip').forEach(c => c.classList.remove('active'));
+    const range = periodReportRange();
+    await ensureSalesHistoryForRange(range.previousStartMs, range.label);
+    markMonthlySummarySeen(range.key);
+    renderPeriodReport(); renderMonthlyBanner(); renderMonthlySummaries();
+    document.getElementById('periodReportCard')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } else if (dismissBtn) {
+    markMonthlySummarySeen(dismissBtn.getAttribute('data-monthly-dismiss'));
+    renderMonthlyBanner();
+  }
+});
 
 /* ---------------- المصروفات ---------------- */
 const EXPENSE_CATEGORIES = ['إيجار','كهرباء ومياه','رواتب','صيانة','نقل وتوصيل','أخرى'];
@@ -2075,6 +2570,8 @@ function renderOverview(){
   const kitchen = summary.kitchen;
   const lowStockNames = summary.lowStock.slice(0, 6);
   wrap.innerHTML = `
+    ${weeklyBackupBannerHtml()}
+    ${monthlySummaryBannerHtml()}
     <section class="overview-hero card" aria-label="مبيعات اليوم">
       <div class="overview-eyebrow">${summary.isAdmin ? 'مبيعات اليوم' : 'مبيعاتك اليوم'}</div>
       <div class="overview-total num">${money(summary.today.total)}</div>
@@ -2180,20 +2677,22 @@ function updatePageContext(view){
 // نافذًا عند فتح شاشة المخزون إن مرت 5 دقائق على آخر جلب، فتصل حركات
 // الأجهزة الأخرى دون دفع ثمن اشتراك دائم.
 async function maybeRefreshMoves(){
-  if(!COLLECTIONS_BACKEND_ENABLED || !db || !currentUser || !navigator.onLine) return;
+  if(!COLLECTIONS_BACKEND_ENABLED || !db || !currentUser || currentUser.role === 'cashier' || !navigator.onLine) return;
   if(Date.now() - lastMovesFetchAt < 5 * 60 * 1000) return;
-  lastMovesFetchAt = Date.now();
   try{
-    const fresh = await MatgarCollections.fetchMovesWindow(historyWindowStartMs || Date.now());
-    const freshIds = new Set(fresh.map(item => String(item.id)));
-    const keptOlder = (state.moves || []).filter(item =>
-      Number(item.date || 0) < historyWindowStartMs && !freshIds.has(String(item.id)));
-    state.moves = mergeHistoryItems(keptOlder, fresh.map(item => ({ ...item, date: Number(item.date || 0) || (item.createdAt?.toMillis ? item.createdAt.toMillis() : 0) })));
+    // تحديث تزايدي: حركات ما بعد آخر جلب فقط (مع دقيقة تداخل للأمان)،
+    // بدل إعادة قراءة سقف 6000 حركة عند كل فتح لشاشة المخزون.
+    const sinceMs = Math.max(historyWindowStartMs || 0, lastMovesFetchAt - 60 * 1000);
+    const fresh = await MatgarCollections.fetchMovesWindow(sinceMs);
+    lastMovesFetchAt = Date.now();
+    state.moves = mergeHistoryItems(state.moves, fresh.map(item => ({ ...item, date: Number(item.date || 0) || (item.createdAt?.toMillis ? item.createdAt.toMillis() : 0) })))
+      .slice(0, MatgarCollections.MOVES_HISTORY_LIMIT || 6000);
     if(activeView() === 'stock') renderStockView();
   }catch(e){
     console.warn('تعذر تحديث حركات المخزون:', e);
   }
 }
+
 function activeView(){
   return document.querySelector('nav.tabbar button.active')?.getAttribute('data-view')
     || document.querySelector('.view.active')?.id?.replace('view-', '')
@@ -2234,9 +2733,25 @@ document.querySelector('nav.tabbar').addEventListener('click', e => {
   const btn = e.target.closest('button[data-view]');
   if(btn) selectView(btn.getAttribute('data-view'));
 });
-document.getElementById('overviewContent')?.addEventListener('click', e => {
+document.getElementById('overviewContent')?.addEventListener('click', async e => {
+  const backupBtn = e.target.closest('[data-weekly-backup-now]');
+  if(backupBtn){ downloadWeeklyBackupNow(); return; }
   const btn = e.target.closest('button[data-overview-nav]');
-  if(btn) selectView(btn.getAttribute('data-overview-nav'));
+  if(btn) { selectView(btn.getAttribute('data-overview-nav')); return; }
+  const openBtn = e.target.closest('[data-monthly-open]');
+  const dismissBtn = e.target.closest('[data-monthly-dismiss]');
+  if (openBtn) {
+    periodReportMonth = { monthsAgo: 1 };
+    document.querySelectorAll('#periodReportChips .chip').forEach(c => c.classList.remove('active'));
+    const range = periodReportRange();
+    await ensureSalesHistoryForRange(range.previousStartMs, range.label);
+    markMonthlySummarySeen(range.key);
+    selectView('reports');
+    document.getElementById('periodReportCard')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } else if (dismissBtn) {
+    markMonthlySummarySeen(dismissBtn.getAttribute('data-monthly-dismiss'));
+    renderOverview();
+  }
 });
 
 /* ================= AUTH / LOGIN ================= */
@@ -2317,8 +2832,11 @@ function showApp(){
     resetIdleTimer();
     restoreStashedCart();
   }
-  // لا نسخة احتياطية تلقائية عند الدخول — إنشاؤها قرار صريح من المدير
-  // في الإعدادات (حجم واعٍ وفشل مُعلن بدل فشل صامت عند حد 1MB).
+  // نسخة أسبوعية تلقائية على جهاز المدير: إن مرّت 7 أيام منذ آخر نسخة
+  // ناجحة (محلية أو سحابية) تُنزَّل نسخة JSON كاملة عند هذا الدخول، من
+  // سياق الدخول نفسه حتى لا يحجب المتصفح التنزيل. الفشل يُعلَن ببانر
+  // ثابت ولا يُسجَّل نجاحًا. لا بيانات تُرفع للسحابة هنا.
+  maybeAutoWeeklyBackup().catch(e => console.error('weekly auto backup failed', e));
 }
 function logout(reason){
   const auditPromise = currentUser
@@ -2789,6 +3307,12 @@ function buildBackupPayload(history){
 // فقط، بدل نسخ حالة النافذة المحلية وادعاء أنها كاملة.
 async function buildFullBackupPayload(){
   if(!COLLECTIONS_BACKEND_ENABLED || !db || !currentUser) return buildBackupPayload();
+  // النسخة الكاملة تقرأ التاريخ كله؛ عند حجم كبير قد تتجاوز وحدها حصة
+  // اليوم، فلا تُجلب إلا بعد تقدير وتحذير وتأكيد صريح.
+  const estimate = await MatgarCollections.estimateHistoryFetch(currentUser, {
+    startMs: 0, fullHistory: true
+  });
+  if(!await confirmLargeHistoryFetch(estimate, 'إنشاء النسخة الاحتياطية الكاملة')) return null;
   const history = await MatgarCollections.fetchFullHistory(currentUser);
   return buildBackupPayload(history);
 }
@@ -2799,9 +3323,11 @@ function markCloudSyncSuccess(){
   try{ localStorage.setItem('matgar-last-cloud-sync-v1', String(Date.now())); }catch(_e){}
 }
 async function getSystemHealthSnapshot(){
+  perfStart('healthCheck');
   const queue = window.MatgarOfflineQueue;
   const items = queue ? await queue.list().catch(() => []) : [];
   const estimate = navigator.storage?.estimate ? await navigator.storage.estimate().catch(() => ({})) : {};
+  perfEnd('healthCheck');
   const perf = window.MatgarPerf?.snapshot ? window.MatgarPerf.snapshot() : { durations:{}, counts:{} };
   return { online:navigator.onLine, cloud:!!db && storageMode === 'firebase', storageMode, pending:items.filter(x => x.status === 'pending' || x.status === 'syncing').length, failed:items.filter(x => x.status === 'failed').length, lastError:items.find(x => x.lastError)?.lastError || '', lastSync:lastCloudSyncAt(), products:state.products.length, sales:state.sales.length, localBytes:estimate.usage || 0, quotaBytes:estimate.quota || 0, perf };
 }
@@ -2814,12 +3340,16 @@ async function openSystemHealth(){
   const cloudCls = h.cloud ? 'pill-ok' : (h.online ? 'pill-bad' : 'pill-warn');
   const last = h.lastSync ? new Date(h.lastSync).toLocaleString('ar-EG') : 'لم تتم مزامنة ناجحة بعد';
   const used = h.localBytes ? `${(h.localBytes/1024/1024).toFixed(2)} ميجابايت` : 'غير متاح';
-  const perfRows = Object.entries(h.perf.durations || {}).slice(-4).map(([name,v]) => `<div class="rline"><span>${esc(name)}</span><b>${Number(v.last || 0).toFixed(1)} ms</b></div>`).join('');
+  const perfLabels = { loadAll:'تحميل البيانات', renderAll:'رسم الشاشة', healthCheck:'فحص الصحة' };
+  const perfRows = Object.entries(h.perf.durations || {})
+    .filter(([_name, v]) => Number(v.samples || 0) > 0)
+    .slice(-4)
+    .map(([name,v]) => `<div class="rline"><span>${esc(perfLabels[name] || name)}</span><b>${Number(v.lastMs || 0).toFixed(1)} ms</b><span class="muted">متوسط ${Number(v.averageMs || 0).toFixed(1)} · ${Number(v.samples || 0)} قياس</span></div>`).join('');
   panel.innerHTML = `
     <div class="card"><div class="row between"><b>الاتصال السحابي</b><span class="pill ${cloudCls}">${cloudText}</span></div><div class="muted" style="margin-top:7px;">آخر مزامنة ناجحة: ${esc(last)}</div></div>
     <div class="card"><div class="rline"><span>فواتير بانتظار المزامنة</span><b>${h.pending}</b></div><div class="rline"><span>فواتير فشلت</span><b>${h.failed}</b></div>${h.lastError ? `<div class="muted" style="color:var(--danger);">آخر سبب: ${esc(h.lastError)}</div>` : '<div class="muted">لا توجد أخطاء مسجلة في الطابور</div>'}</div>
     <div class="card"><div class="rline"><span>المنيو</span><b>${h.products}</b></div><div class="rline"><span>الفواتير</span><b>${h.sales}</b></div><div class="rline"><span>التخزين المحلي المستخدم</span><b>${used}</b></div></div>
-    ${perfRows ? `<div class="card"><b>قياسات الأداء الأخيرة</b>${perfRows}</div>` : ''}
+    <div class="card"><b>قياسات الأداء الأخيرة</b>${perfRows || '<div class="muted" style="margin-top:6px;">لا قياسات بعد في هذه الجلسة</div>'}</div>
     <button class="btn btn-primary btn-block" id="healthRefreshBtn">إعادة الفحص</button>`;
   document.getElementById('healthRefreshBtn')?.addEventListener('click', openSystemHealth);
 }
@@ -2890,6 +3420,8 @@ function openSettings(){
     <div class="h2" style="margin:12px 0 8px;">النسخ الاحتياطي</div>
     <div class="muted" style="margin-bottom:8px;">نزّل نسخة كاملة من كل بياناتك (منتجات، مبيعات، مستخدمين) كملف تقدر تستعيدها بيه على أي نسخة تانية من النظام، أو أنشئ نسخة سحابية عند الحاجة — تُجلب البيانات كاملة وقت الإنشاء ويُفحص حجمها قبل الحفظ.</div>
     <button class="btn btn-outline btn-block" id="exportBtn" style="margin-bottom:8px;">تنزيل نسخة احتياطية</button>
+    <div class="muted" style="margin-bottom:8px;" id="weeklyBackupStatus"></div>
+    <button class="btn btn-outline btn-block" id="weeklyBackupNowBtn" style="margin-bottom:8px;">💾 تنزيل نسخة أسبوعية الآن</button>
     <label class="btn btn-ghost btn-block" style="text-align:center; margin-bottom:8px;">
       استيراد نسخة احتياطية
       <input type="file" id="importFile" accept="application/json" style="display:none;">
@@ -2988,6 +3520,9 @@ function openSettings(){
     });
     document.getElementById('addUserBtn').addEventListener('click', openUserForm);
     document.getElementById('exportBtn').addEventListener('click', exportBackup);
+    const weeklyStatus = document.getElementById('weeklyBackupStatus');
+    if(weeklyStatus) weeklyStatus.textContent = weeklyBackupStatusText();
+    document.getElementById('weeklyBackupNowBtn')?.addEventListener('click', downloadWeeklyBackupNow);
     document.getElementById('importFile').addEventListener('change', importBackup);
     const auditBtn = document.getElementById('auditLogBtn');
     if(auditBtn) auditBtn.addEventListener('click', openAuditLogViewer);
@@ -3386,21 +3921,16 @@ async function exportBackup(){
   try{
     toast('جاري تجهيز النسخة الاحتياطية الكاملة...');
     backup = await buildFullBackupPayload();
+    if(!backup){ toast('أُلغي تنزيل النسخة الاحتياطية'); return; }
   }catch(e){
     // لا تنزيل صامت لنسخة ناقصة (نافذة 90 يومًا) على أنها كاملة.
     console.error('export backup failed', e);
     toast('تعذر تجهيز النسخة الكاملة — تحقق من الاتصال وحاول مرة أخرى');
     return;
   }
-  const blob = new Blob([JSON.stringify(backup, null, 2)], { type:'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'نسخة-احتياطية-' + new Date().toISOString().slice(0,10) + '.json';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
+  downloadBackupFile(backup);
+  // التنزيل اليدوي نسخة كاملة ناجحة أيضًا — تُصفّر عدّاد الأسبوعية.
+  recordWeeklyBackupSuccess(backup);
 }
 function importBackup(e){
   const file = e.target.files[0];

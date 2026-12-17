@@ -267,6 +267,35 @@
         </div>
         <div class="report-health" id="reportHealthBadge">الأداء مستقر</div>
       </div>
+      <div id="monthlySummaryBanner"></div>
+      <section class="card period-report-card" id="periodReportCard" aria-labelledby="periodReportTitle">
+        <div class="row between" style="align-items:center;gap:10px;flex-wrap:wrap;">
+          <div>
+            <div class="h2" id="periodReportTitle" style="margin:0;">تقرير المحل الدوري</div>
+            <div class="muted" style="font-size:12.5px;margin-top:3px;">إيرادات ومصاريف وورديات وتحليل منيو لأي فترة من أسبوع إلى 60 يومًا — اقرأه هنا أو نزّله شيتًا تحتفظ به.</div>
+          </div>
+          <button class="btn btn-primary btn-sm" id="downloadPeriodReportBtn" type="button">⬇ تنزيل الشيت</button>
+        </div>
+        <div class="period-controls">
+          <div class="chips" id="periodReportChips" style="margin:0;padding-bottom:2px;">
+            <div class="chip active" data-period-days="7">أسبوع</div>
+            <div class="chip" data-period-days="14">أسبوعان</div>
+            <div class="chip" data-period-days="30">شهر</div>
+            <div class="chip" data-period-days="60">60 يومًا</div>
+          </div>
+          <div class="period-custom">
+            <label for="periodReportCustomDays">أيام مخصصة (7–60)</label>
+            <input id="periodReportCustomDays" type="number" inputmode="numeric" min="7" max="60" step="1" placeholder="مثال: 21">
+            <button class="btn btn-outline btn-sm" id="periodReportCustomBtn" type="button">عرض</button>
+          </div>
+        </div>
+        <div id="periodReportContent" aria-live="polite"></div>
+      </section>
+      <section class="card" id="monthlySummariesCard" style="margin-bottom:12px;" aria-labelledby="monthlySummariesTitle">
+        <div class="h2" id="monthlySummariesTitle">الملخصات الشهرية</div>
+        <div class="muted" style="font-size:12.5px;margin:-4px 0 10px;">ملخص دقيق لكل شهر منتهٍ ضمن البيانات المحمّلة — افتحه أو نزّل شيت الشهر أرشيفًا معك.</div>
+        <div id="monthlySummaryList"></div>
+      </section>
       <div class="chips" id="rangeChips">
         <div class="chip active" data-range="today">اليوم</div>
         <div class="chip" data-range="week">آخر 7 أيام</div>

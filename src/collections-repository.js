@@ -14,6 +14,14 @@
   // المجانية (50 ألف قراءة يوميًا) مع نمو البيانات.
   const HISTORY_WINDOW_DAYS = 90;
   const HISTORY_WINDOW_MS = HISTORY_WINDOW_DAYS * 24 * 60 * 60 * 1000;
+  // سقف عددي فوق السقف الزمني: نافذة 90 يومًا وحدها لا تحمي الحصة عند
+  // 500 أو 1000 فاتورة يوميًا (45–90 ألف فاتورة في النافذة). أحدث 3000
+  // فاتورة تغطي اليوم وأمس حتى عند 1000/يوم، وشهرًا كاملًا عند 100/يوم؛
+  // الفترات الأطول عند الحجم الكبير تُجلب عند الطلب بعد تحذير بالحصة.
+  // الحركات ضعف الفواتير تقريبًا (صنفان في الفاتورة غالبًا) فسقفها 6000.
+  const SALES_HISTORY_LIMIT = 3000;
+  const MOVES_HISTORY_LIMIT = 6000;
+  const LARGE_HISTORY_FETCH_THRESHOLD = 5000;
   function historyWindowStart(now) {
     return (Number(now) || Date.now()) - HISTORY_WINDOW_MS;
   }
@@ -161,55 +169,113 @@
     return items.map(withDate).sort((a, b) => Number(b.date || 0) - Number(a.date || 0));
   }
 
-  // مبيعات داخل نافذة زمنية [startMs, ∞). المستندات الجديدة تحمل createdAt
-  // (Timestamp الخادم) والقديمة المرحّلة تحمل date عدديًا فقط، لذا استعلامان
-  // بفهرس مفرد لكل منهما ودمج بلا تكرار — لا فهرس مركب للمدير.
-  // الكاشير يحتاج cashierId + التاريخ معًا (القواعد ترفض استعلامًا لا يثبت
-  // أن النتائج مبيعاته)، وهذا فهرس مركب معرّف في firestore.indexes.json؛
-  // إن لم يُبنَ الفهرس بعد، نرجع لقراءة مبيعاته كلها ونصفّي محليًا حتى لا
-  // ينكسر الدخول أبدًا بسبب فهرس ناقص (قراءات أكثر مؤقتًا، صحة كاملة).
+  function docsFromSnapshot(snapshot) {
+    return snapshot.docs.map(item => ({ ...item.data(), id: item.id }));
+  }
+
+  function historyFieldValue(field, ms) {
+    return field === 'createdAt' ? timestampFromMillis(ms) : Number(ms) || 0;
+  }
+
+  // أحدث N مستند داخل النافذة: orderBy تصاعدي + limitToLast يبقي الفهرس
+  // المركب الحالي للكاشير (cashierId + createdAt/date تصاعدي) صالحًا كما
+  // هو، وللمدير فهرس مفرد. لا فهرس جديد لهذا التغيير.
+  function limitedWindowQuery(base, field, startMs, limit) {
+    return base
+      .where(field, '>=', historyFieldValue(field, startMs))
+      .orderBy(field, 'asc')
+      .limitToLast(limit);
+  }
+
+  function rangeQuery(base, field, startMs, beforeMs) {
+    let query = base.where(field, '>=', historyFieldValue(field, startMs));
+    if (Number.isFinite(beforeMs)) {
+      query = query.where(field, '<', historyFieldValue(field, beforeMs));
+    }
+    return query.orderBy(field, 'asc');
+  }
+
+  // نتيجة قراءة تاريخ محدودة: العناصر الأحدث، وهل قُصّت عند السقف، ومن
+  // أي تاريخ البيانات مكتملة فعلًا. completeFromMs هو ما تعتمد عليه
+  // التقارير لتعرف إن كانت الفترة المعروضة كاملة أم تحتاج جلبًا إضافيًا.
+  function historyResult(items, limit, startMs, queryHitLimit) {
+    const sorted = sortByDateDesc(items)
+      .filter(item => Number(item.date || 0) >= startMs);
+    const sliced = sorted.slice(0, limit);
+    const loadedFromMs = sliced.length
+      ? Number(sliced[sliced.length - 1].date || startMs)
+      : startMs;
+    const truncated = !!queryHitLimit || sorted.length > limit;
+    return {
+      items: sliced,
+      limit,
+      truncated,
+      loadedFromMs,
+      completeFromMs: truncated ? loadedFromMs + 1 : startMs
+    };
+  }
+
+  function salesBaseQuery(currentUser) {
+    return currentUser && currentUser.role === 'cashier'
+      ? collection('sales').where('cashierId', '==', String(currentUser.id))
+      : collection('sales');
+  }
+
+  // استعلاما التاريخ المزدوجان: المستندات الجديدة تحمل createdAt
+  // (Timestamp الخادم) والقديمة المرحّلة تحمل date عدديًا فقط.
+  function salesHistoryQueries(currentUser, startMs, beforeMs, limit) {
+    const base = salesBaseQuery(currentUser);
+    return ['createdAt', 'date'].map(field => limit
+      ? limitedWindowQuery(base, field, startMs, limit)
+      : rangeQuery(base, field, startMs, beforeMs));
+  }
+
+  function movesHistoryQueries(startMs, beforeMs, limit) {
+    const base = collection('stockMoves');
+    return ['createdAt', 'date'].map(field => limit
+      ? limitedWindowQuery(base, field, startMs, limit)
+      : rangeQuery(base, field, startMs, beforeMs));
+  }
+
+  // مبيعات داخل نافذة زمنية وبسقف عددي معًا — أيهما أصغر. كل استعلام من
+  // استعلامي createdAt/date محدود بالسقف نفسه، ثم يُدمجان ويُقصّان
+  // للأحدث؛ في البيانات الحالية (createdAt فقط) القراءة هي السقف نفسه،
+  // وفي خليط قديم/جديد ضخم الحد الأقصى ضعف السقف لا تاريخ المتجر كله.
+  // الكاشير يحتاج cashierId + التاريخ (فهرس مركب معرّف أصلًا)؛ إن لم
+  // يُبنَ بعد، البديل قراءة مبيعاته وتصفيتها وقصّها محليًا — صحيح دائمًا
+  // لكن قراءاته غير محدودة حتى يُبنى الفهرس.
   async function readSalesWindow(currentUser, startMs) {
     const isCashier = !!(currentUser && currentUser.role === 'cashier');
-    if (!isCashier) {
-      const [byCreatedAt, byLegacyDate] = await Promise.all([
-        collection('sales').where('createdAt', '>=', timestampFromMillis(startMs)).get(),
-        collection('sales').where('date', '>=', startMs).get()
-      ]);
-      return mergeById(
-        byCreatedAt.docs.map(item => ({ ...item.data(), id: item.id })),
-        byLegacyDate.docs.map(item => ({ ...item.data(), id: item.id }))
-      );
-    }
-    const cashierId = String(currentUser.id);
     try {
-      const [byCreatedAt, byLegacyDate] = await Promise.all([
-        collection('sales').where('cashierId', '==', cashierId)
-          .where('createdAt', '>=', timestampFromMillis(startMs)).get(),
-        collection('sales').where('cashierId', '==', cashierId)
-          .where('date', '>=', startMs).get()
-      ]);
-      return mergeById(
-        byCreatedAt.docs.map(item => ({ ...item.data(), id: item.id })),
-        byLegacyDate.docs.map(item => ({ ...item.data(), id: item.id }))
-      );
+      const snapshots = await Promise.all(
+        salesHistoryQueries(currentUser, startMs, Infinity, SALES_HISTORY_LIMIT + 1)
+          .map(query => query.get()));
+      return historyResult(
+        mergeById(...snapshots.map(docsFromSnapshot)),
+        SALES_HISTORY_LIMIT,
+        startMs,
+        snapshots.some(snapshot => snapshot.size > SALES_HISTORY_LIMIT));
     } catch (err) {
-      if (!isIndexError(err)) throw err;
-      const own = await readFiltered('sales', 'cashierId', '==', cashierId);
-      return own.map(withDate).filter(item => Number(item.date || 0) >= startMs);
+      if (!isCashier || !isIndexError(err)) throw err;
+      const own = await readFiltered('sales', 'cashierId', '==', String(currentUser.id));
+      return historyResult(own, SALES_HISTORY_LIMIT, startMs, false);
     }
   }
 
-  // حركات مخزون داخل النافذة — نفس منطق createdAt/date، والقراءة مسموحة
-  // لكل الموظفين فلا فهرس مركب.
+  // حركات مخزون داخل النافذة وبسقف عددي — نفس منطق createdAt/date.
+  async function readMovesWindowDetailed(startMs) {
+    const snapshots = await Promise.all(
+      movesHistoryQueries(startMs, Infinity, MOVES_HISTORY_LIMIT + 1)
+        .map(query => query.get()));
+    return historyResult(
+      mergeById(...snapshots.map(docsFromSnapshot)),
+      MOVES_HISTORY_LIMIT,
+      startMs,
+      snapshots.some(snapshot => snapshot.size > MOVES_HISTORY_LIMIT));
+  }
+
   async function readMovesWindow(startMs) {
-    const [byCreatedAt, byLegacyDate] = await Promise.all([
-      collection('stockMoves').where('createdAt', '>=', timestampFromMillis(startMs)).get(),
-      collection('stockMoves').where('date', '>=', startMs).get()
-    ]);
-    return mergeById(
-      byCreatedAt.docs.map(item => ({ ...item.data(), id: item.id })),
-      byLegacyDate.docs.map(item => ({ ...item.data(), id: item.id }))
-    );
+    return (await readMovesWindowDetailed(startMs)).items;
   }
 
   // مبيعات الوردية المفتوحة وحدها مهما كان عمرها، حتى يبقى حساب نقدها
@@ -260,56 +326,102 @@
     }
   }
 
-  // التاريخ الأقدم من النافذة عند الطلب فقط (تقرير «الكل»): مبيعات وحركات
-  // قبل beforeMs، بنفس منطق createdAt/date وقيود الكاشير.
-  async function fetchOlderHistory(currentUser, beforeMs) {
+  // جلب فترة محددة عند الطلب فقط (تقرير أسبوع/شهر/الكل عند حجم كبير، أو
+  // نسخة كاملة): بلا سقف عددي لأن المستخدم وافق بعد تحذير الحصة، لكن
+  // مقيد بالفترة المطلوبة بدل قراءة ما هو محمّل أصلًا مرة أخرى.
+  async function fetchSalesBetween(currentUser, startMs, beforeMs) {
+    const fromMs = Math.max(0, Number(startMs) || 0);
+    const untilMs = Number.isFinite(beforeMs) ? Number(beforeMs) : Infinity;
     const isCashier = !!(currentUser && currentUser.role === 'cashier');
-    let sales;
-    if (!isCashier) {
-      const [byCreatedAt, byLegacyDate] = await Promise.all([
-        collection('sales').where('createdAt', '<', timestampFromMillis(beforeMs)).get(),
-        collection('sales').where('date', '<', beforeMs).get()
-      ]);
-      sales = mergeById(
-        byCreatedAt.docs.map(item => ({ ...item.data(), id: item.id })),
-        byLegacyDate.docs.map(item => ({ ...item.data(), id: item.id }))
-      );
-    } else {
-      const cashierId = String(currentUser.id);
-      try {
-        const [byCreatedAt, byLegacyDate] = await Promise.all([
-          collection('sales').where('cashierId', '==', cashierId)
-            .where('createdAt', '<', timestampFromMillis(beforeMs)).get(),
-          collection('sales').where('cashierId', '==', cashierId)
-            .where('date', '<', beforeMs).get()
-        ]);
-        sales = mergeById(
-          byCreatedAt.docs.map(item => ({ ...item.data(), id: item.id })),
-          byLegacyDate.docs.map(item => ({ ...item.data(), id: item.id }))
-        );
-      } catch (err) {
-        if (!isIndexError(err)) throw err;
-        const own = await readFiltered('sales', 'cashierId', '==', cashierId);
-        sales = own.map(withDate).filter(item => Number(item.date || 0) < beforeMs);
-      }
+    try {
+      const snapshots = await Promise.all(
+        salesHistoryQueries(currentUser, fromMs, untilMs, 0).map(query => query.get()));
+      return sortByDateDesc(mergeById(...snapshots.map(docsFromSnapshot)))
+        .filter(item => Number(item.date || 0) >= fromMs && Number(item.date || 0) < untilMs);
+    } catch (err) {
+      if (!isCashier || !isIndexError(err)) throw err;
+      const own = await readFiltered('sales', 'cashierId', '==', String(currentUser.id));
+      return sortByDateDesc(own)
+        .filter(item => Number(item.date || 0) >= fromMs && Number(item.date || 0) < untilMs);
     }
-    const [movesByCreatedAt, movesByLegacyDate] = await Promise.all([
-      collection('stockMoves').where('createdAt', '<', timestampFromMillis(beforeMs)).get(),
-      collection('stockMoves').where('date', '<', beforeMs).get()
-    ]);
-    const moves = mergeById(
-      movesByCreatedAt.docs.map(item => ({ ...item.data(), id: item.id })),
-      movesByLegacyDate.docs.map(item => ({ ...item.data(), id: item.id }))
-    );
+  }
+
+  async function fetchMovesBetween(startMs, beforeMs) {
+    const fromMs = Math.max(0, Number(startMs) || 0);
+    const untilMs = Number.isFinite(beforeMs) ? Number(beforeMs) : Infinity;
+    const snapshots = await Promise.all(
+      movesHistoryQueries(fromMs, untilMs, 0).map(query => query.get()));
+    return sortByDateDesc(mergeById(...snapshots.map(docsFromSnapshot)))
+      .filter(item => Number(item.date || 0) >= fromMs && Number(item.date || 0) < untilMs);
+  }
+
+  // تقدير حجم جلب تاريخي قبل تنفيذه، بعدّ التجميع (count) بدل قراءة
+  // المستندات: كل استعلام عدّ يُحسب قراءة لكل 1000 مدخل فهرس مطابق
+  // بحد أدنى قراءة واحدة. العدد حد أعلى لأن مستندًا يحمل الحقلين معًا
+  // قد يُعد مرتين. إن تعذر العدّ (SDK قديم/فهرس ناقص) نرجع null فيحذّر
+  // التطبيق تحذيرًا عامًا بدل ادعاء رقم.
+  async function countQueries(queries) {
+    let documents = 0;
+    let aggregationReads = 0;
+    for (const query of queries) {
+      if (!query || typeof query.count !== 'function') return null;
+      const snapshot = await query.count().get();
+      const count = Number(snapshot.data().count || 0);
+      documents += count;
+      aggregationReads += Math.max(1, Math.ceil(count / 1000));
+    }
+    return { documents, aggregationReads };
+  }
+
+  async function estimateHistoryFetch(currentUser, options) {
+    const opts = options || {};
+    const startMs = Math.max(0, Number(opts.startMs) || 0);
+    const beforeMs = Number.isFinite(opts.beforeMs) ? Number(opts.beforeMs) : Infinity;
+    const parts = [];
+    try {
+      if (opts.fullHistory) {
+        // عدّ المجموعات كاملة للنسخة الاحتياطية، بما فيها أي مستند قديم
+        // بلا createdAt ولا date.
+        parts.push(await countQueries([salesBaseQuery(currentUser)]));
+        parts.push(await countQueries([collection('stockMoves')]));
+        parts.push(await countQueries([collection('expenses')]));
+      } else if (opts.includeSales !== false) {
+        parts.push(await countQueries(salesHistoryQueries(currentUser, startMs, beforeMs, 0)));
+      }
+      if (!opts.fullHistory && opts.includeMoves) {
+        parts.push(await countQueries(movesHistoryQueries(startMs, beforeMs, 0)));
+      }
+      if (!opts.fullHistory && opts.includeExpenses) {
+        parts.push(await countQueries([collection('expenses')]));
+      }
+    } catch (_) {
+      return { documents: null, estimatedReads: null, exact: false };
+    }
+    if (!parts.length || parts.some(part => !part)) {
+      return { documents: null, estimatedReads: null, exact: false };
+    }
+    const documents = parts.reduce((sum, part) => sum + part.documents, 0);
+    const aggregationReads = parts.reduce((sum, part) => sum + part.aggregationReads, 0);
     return {
-      sales: sortByDateDesc(sales).filter(item => Number(item.date || 0) < beforeMs),
-      moves: sortByDateDesc(moves).filter(item => Number(item.date || 0) < beforeMs)
+      documents,
+      estimatedReads: documents + aggregationReads,
+      exact: false, // حد أعلى: مستند بالحقلين قد يُعد مرتين
+      threshold: LARGE_HISTORY_FETCH_THRESHOLD
     };
+  }
+
+  // التاريخ الأقدم من حد معين عند الطلب (توافق مع المستدعين القدامى).
+  async function fetchOlderHistory(currentUser, beforeMs) {
+    const [sales, moves] = await Promise.all([
+      fetchSalesBetween(currentUser, 0, beforeMs),
+      fetchMovesBetween(0, beforeMs)
+    ]);
+    return { sales, moves };
   }
 
   // التاريخ الكامل عند الطلب للنسخ الاحتياطي فقط — النسخة يجب أن تكون
   // كاملة لا نافذة 90 يومًا، وثمن قراءتها الكاملة يُدفع مرة عند إنشائها
-  // بطلب صريح من المدير، لا عند كل دخول.
+  // بطلب صريح من المدير وبعد تحذير الحصة، لا عند كل دخول.
   async function fetchFullHistory(currentUser) {
     const isCashier = !!(currentUser && currentUser.role === 'cashier');
     const [sales, moves, expenses] = await Promise.all([
@@ -350,23 +462,53 @@
       readCollection('shifts')
     ]);
     const windowStart = historyWindowStart();
-    const [windowSales, stockMoves, kitchenPending, openShiftSales] = await Promise.all([
+    // حركات المخزون لشاشة المكونات (مدير فقط)؛ الكاشير لا يحتاجها في
+    // البيع/المتابعة/المطبخ، فلا يدفع كل جهاز كاشير 6000 قراءة عند الدخول.
+    const emptyMoves = {
+      items: [], limit: MOVES_HISTORY_LIMIT, truncated: false,
+      loadedFromMs: windowStart, completeFromMs: windowStart
+    };
+    const [salesHistory, movesHistory, kitchenPending] = await Promise.all([
       readSalesWindow(currentUser, windowStart),
-      readMovesWindow(windowStart),
-      isCashier ? Promise.resolve([]) : readKitchenPending(),
-      readOpenShiftSales(currentUser, shifts)
+      isCashier ? Promise.resolve(emptyMoves) : readMovesWindowDetailed(windowStart),
+      isCashier ? Promise.resolve([]) : readKitchenPending()
     ]);
-    const sales = mergeById(windowSales, kitchenPending, openShiftSales);
+    // مبيعات الوردية المفتوحة تُجلب وحدها فقط إن كان السقف قد قصّ جزءًا
+    // منها؛ إن فتحت بعد تاريخ اكتمال المبيعات فهي محمّلة أصلًا ولا نعيد
+    // قراءتها. المقارنة بعدد فواتير الوردية المسجل خط دفاع ثانٍ.
+    const loadedShiftCounts = new Map();
+    salesHistory.items.forEach(sale => {
+      const shiftId = String(sale.shiftId || '');
+      if (shiftId) loadedShiftCounts.set(shiftId, (loadedShiftCounts.get(shiftId) || 0) + 1);
+    });
+    const shiftsNeedingSales = shifts.filter(shift =>
+      shift.deleted !== true && shift.status === 'open'
+      && (!currentUser || String(shift.openedById || '') === String(currentUser.id))
+      && (Number(shift.openedAt || 0) < salesHistory.completeFromMs
+        || (Number(shift.salesCount || 0) > 0
+          && (loadedShiftCounts.get(String(shift.id)) || 0) < Number(shift.salesCount || 0))));
+    const openShiftSales = shiftsNeedingSales.length
+      ? await readOpenShiftSales(currentUser, shiftsNeedingSales)
+      : [];
+    const sales = mergeById(salesHistory.items, kitchenPending, openShiftSales);
     const result = {
       historyWindowStart: windowStart,
       salesWindowStart: windowStart,
+      salesHistoryLimit: SALES_HISTORY_LIMIT,
+      movesHistoryLimit: MOVES_HISTORY_LIMIT,
+      salesHistoryTruncated: salesHistory.truncated,
+      movesHistoryTruncated: movesHistory.truncated,
+      salesLoadedFromMs: salesHistory.loadedFromMs,
+      movesLoadedFromMs: movesHistory.loadedFromMs,
+      salesHistoryCompleteFromMs: salesHistory.completeFromMs,
+      movesHistoryCompleteFromMs: movesHistory.completeFromMs,
       products: products.filter(item => item.deleted !== true),
       // المحذوفة تُقرأ من نفس القراءة (بلا قراءة إضافية) لكن في قائمة
       // منفصلة للسلة فقط، فلا تظهر في البيع أو التقارير أو المنيو.
       deletedProducts: products.filter(item => item.deleted === true)
         .sort((a, b) => Number(b.deletedAt || 0) - Number(a.deletedAt || 0)),
       sales: sortByDateDesc(sales),
-      moves: sortByDateDesc(stockMoves),
+      moves: sortByDateDesc(movesHistory.items),
       categories: categories.filter(item => item.deleted !== true).map(item => String(item.name || '')).filter(Boolean),
       settings: settings.exists ? settings.data() : {},
       // أي مستخدم قديم من غير حقل active يُعامل كنشط (active: true) — الحقل ده
@@ -488,20 +630,20 @@
     let byLegacyDate = null;
     const emit = () => {
       if (byCreatedAt === null || byLegacyDate === null) return;
-      const items = sortByDateDesc(mergeById(byCreatedAt, byLegacyDate));
+      const limit = name === 'sales' ? SALES_HISTORY_LIMIT : MOVES_HISTORY_LIMIT;
+      const items = sortByDateDesc(mergeById(byCreatedAt, byLegacyDate)).slice(0, limit);
       seedSnapshot(stateNameFor(name), items.filter(item => item.deleted !== true));
       onChange(items);
     };
-    const unsubCreatedAt = collection(name)
-      .where('createdAt', '>=', timestampFromMillis(startMs))
+    const limit = name === 'sales' ? SALES_HISTORY_LIMIT : MOVES_HISTORY_LIMIT;
+    const unsubCreatedAt = limitedWindowQuery(collection(name), 'createdAt', startMs, limit + 1)
       .onSnapshot(snapshot => {
-        byCreatedAt = snapshot.docs.map(item => ({ ...item.data(), id: item.id }));
+        byCreatedAt = docsFromSnapshot(snapshot);
         emit();
       }, onError);
-    const unsubLegacyDate = collection(name)
-      .where('date', '>=', startMs)
+    const unsubLegacyDate = limitedWindowQuery(collection(name), 'date', startMs, limit + 1)
       .onSnapshot(snapshot => {
-        byLegacyDate = snapshot.docs.map(item => ({ ...item.data(), id: item.id }));
+        byLegacyDate = docsFromSnapshot(snapshot);
         emit();
       }, onError);
     return () => { unsubCreatedAt(); unsubLegacyDate(); };
@@ -520,7 +662,7 @@
     let stopped = false;
     const emit = () => {
       if (byCreatedAt === null || byLegacyDate === null) return;
-      onChange(sortByDateDesc(mergeById(byCreatedAt, byLegacyDate)));
+      onChange(sortByDateDesc(mergeById(byCreatedAt, byLegacyDate)).slice(0, SALES_HISTORY_LIMIT));
     };
     const startFallback = () => {
       if (stopped || fallbackUnsub) return;
@@ -528,25 +670,22 @@
         .onSnapshot(snapshot => {
           const items = snapshot.docs.map(item => withDate({ ...item.data(), id: item.id }))
             .filter(item => Number(item.date || 0) >= windowStart);
-          onChange(sortByDateDesc(items));
+          onChange(sortByDateDesc(items).slice(0, SALES_HISTORY_LIMIT));
         }, onError);
     };
     const handleError = err => {
       if (isIndexError(err)) { startFallback(); return; }
       if (onError) onError(err);
     };
-    const unsubCreatedAt = collection('sales')
-      .where('cashierId', '==', String(cashierId))
-      .where('createdAt', '>=', timestampFromMillis(windowStart))
+    const ownSales = collection('sales').where('cashierId', '==', String(cashierId));
+    const unsubCreatedAt = limitedWindowQuery(ownSales, 'createdAt', windowStart, SALES_HISTORY_LIMIT + 1)
       .onSnapshot(snapshot => {
-        byCreatedAt = snapshot.docs.map(item => ({ ...item.data(), id: item.id }));
+        byCreatedAt = docsFromSnapshot(snapshot);
         emit();
       }, handleError);
-    const unsubLegacyDate = collection('sales')
-      .where('cashierId', '==', String(cashierId))
-      .where('date', '>=', windowStart)
+    const unsubLegacyDate = limitedWindowQuery(ownSales, 'date', windowStart, SALES_HISTORY_LIMIT + 1)
       .onSnapshot(snapshot => {
-        byLegacyDate = snapshot.docs.map(item => ({ ...item.data(), id: item.id }));
+        byLegacyDate = docsFromSnapshot(snapshot);
         emit();
       }, handleError);
     return () => {
@@ -1060,10 +1199,16 @@
     subscribeWindowedCollection,
     subscribeProducts,
     fetchOlderHistory,
+    fetchSalesBetween,
+    fetchMovesBetween,
+    estimateHistoryFetch,
     fetchFullHistory,
     fetchMovesWindow: readMovesWindow,
     historyWindowStart,
     HISTORY_WINDOW_DAYS,
+    SALES_HISTORY_LIMIT,
+    MOVES_HISTORY_LIMIT,
+    LARGE_HISTORY_FETCH_THRESHOLD,
     createSaleRequest,
     processSaleRequest,
     createReturnRequest,

@@ -524,6 +524,28 @@ label{display:block;margin-bottom:6px;color:var(--muted);font-size:13px;font-wei
   #view-cashier>#cartSection{position:static}
 }
 
+/* ===== تقرير المحل الدوري والملخص الشهري ===== */
+.period-report-card{margin-bottom:12px}
+.period-controls{display:flex;gap:14px;flex-wrap:wrap;align-items:flex-end;margin:14px 0 4px}
+.period-custom{display:flex;gap:8px;align-items:flex-end}
+.period-custom label{margin:0 0 6px}
+.period-custom input{width:110px;min-height:44px}
+.period-stats{margin-bottom:12px}
+.period-compare{margin-bottom:12px;padding:10px 14px;border:1px solid var(--line-soft);border-radius:13px;background:var(--surface-2);color:var(--muted);font-size:13.5px;line-height:1.65}
+.period-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.period-panel{padding:18px}
+.period-panel .h2{margin-bottom:10px}
+.period-list-row{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:42px;padding:7px 0;border-bottom:1px solid var(--line-soft);font-size:13.5px}
+.period-list-row:last-child{border-bottom:0}
+.period-list-row>span{min-width:0;overflow-wrap:anywhere}
+.period-list-row>strong{flex:0 0 auto;white-space:nowrap}
+.period-note{margin-top:10px;color:var(--muted);font-size:12.5px;line-height:1.65}
+.period-daily{max-height:320px;overflow-y:auto;padding-inline-end:4px}
+.partial-banner{margin-bottom:12px;padding:12px 14px;border:1px solid var(--warn);border-radius:13px;background:var(--warn-soft);color:var(--warn);font-size:13.5px;line-height:1.7}
+.partial-banner .btn{margin-inline-start:8px}
+.monthly-row small{display:block;margin-top:3px;line-height:1.6}
+.monthly-banner .h2{font-size:16.5px}
+
 /* ===== الهاتف والتجاوب ===== */
 @media (max-width:759px){
   header.topbar{min-height:70px;gap:10px;padding:12px 14px}
@@ -542,6 +564,9 @@ label{display:block;margin-bottom:6px;color:var(--muted);font-size:13px;font-wei
   nav.tabbar{padding-inline:4px}
   nav.tabbar button{padding-inline:1px;font-size:10.5px;white-space:nowrap;overflow:hidden}
   .overview-grid{grid-template-columns:1fr}
+  .period-grid{grid-template-columns:1fr}
+  .period-controls{flex-direction:column;align-items:stretch}
+  .period-custom input{flex:1}
   .overview-hero{padding:19px 17px}
   .overview-card{padding:16px}
   .page-head{align-items:center;margin-bottom:14px;padding-bottom:12px}

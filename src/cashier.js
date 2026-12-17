@@ -390,7 +390,7 @@ async function openBarcodeScanner(onDetected, title='مسح باركود الص�
   }
 }
 document.getElementById('scanBarcodeBtn').addEventListener('click', () => openBarcodeScanner(value => {
-  const match = activeProducts().find(p => p.barcode && p.barcode === value);
+  const match = activeProducts().find(p => MatgarUtils.barcodeKey(p.barcode) && MatgarUtils.barcodeKey(p.barcode) === MatgarUtils.barcodeKey(value));
   if(match){ addToCart(match); barcodeSuccessFeedback(match.name); }
   else toast('مفيش منتج بالباركود ده: ' + value);
 }));
@@ -405,7 +405,7 @@ document.getElementById('posSearch').addEventListener('keydown', e => {
   if(e.key !== 'Enter') return;
   const term = posSearchTerm.trim();
   if(!term) return;
-  const match = activeProducts().find(p => p.barcode && p.barcode === term);
+  const match = activeProducts().find(p => MatgarUtils.barcodeKey(p.barcode) && MatgarUtils.barcodeKey(p.barcode) === MatgarUtils.barcodeKey(term));
   if(match){
     addToCart(match);
     barcodeSuccessFeedback(match.name);
