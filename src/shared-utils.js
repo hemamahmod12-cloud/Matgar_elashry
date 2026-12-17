@@ -3,15 +3,15 @@
   'use strict';
 
   const CSV_HEADER_MAP = {
-    name: 'name', 'اسم المنتج': 'name', 'الاسم': 'name',
+    name: 'name', 'اسم المنتج': 'name', 'الاسم': 'name', 'اسم الصنف': 'name',
     barcode: 'barcode', 'باركود': 'barcode', 'الباركود': 'barcode', 'كود': 'barcode',
     category: 'category', 'فئة': 'category', 'الفئة': 'category',
-    buyprice: 'buyPrice', 'buy price': 'buyPrice', 'سعر الشراء': 'buyPrice',
+    buyprice: 'buyPrice', 'buy price': 'buyPrice', 'سعر الشراء': 'buyPrice', 'تكلفة الصنف': 'buyPrice',
     sellprice: 'sellPrice', 'sell price': 'sellPrice', 'سعر البيع': 'sellPrice',
     qty: 'qty', quantity: 'qty', 'الكمية': 'qty',
     minqty: 'minQty', 'min qty': 'minQty', 'الحد الادنى': 'minQty', 'حد التنبيه': 'minQty',
     unit: 'unit', 'الوحدة': 'unit',
-    type: 'type', 'نوع الصنف': 'type',
+    type: 'type', 'نوع الصنف': 'type', 'نوع الصنف في المنيو': 'type',
     description: 'description', 'الوصف': 'description',
     sizes: 'sizes', 'الأحجام': 'sizes', 'المقاسات': 'sizes',
     modifiers: 'modifiers', 'الإضافات': 'modifiers',
