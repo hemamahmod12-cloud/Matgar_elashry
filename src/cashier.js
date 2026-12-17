@@ -752,7 +752,9 @@ async function confirmSale(options = {}){
         await save('shifts'); updateShiftBadge();
       }
     }
-    logAudit('بيع فاتورة', 'sales', { invoiceNo: sale.invoiceNo, total: sale.total, shiftId: sale.shiftId || null, clientOperationId: activeOfflineOperationId || null });
+    // معاملة البيع في النموذج الجديد تسجّل قيد المراجعة بنفسها؛ هذا
+    // التسجيل للمسار المحلي فقط حتى لا يتكرر القيد.
+    if(!COLLECTIONS_BACKEND_ENABLED) logAudit('بيع فاتورة', 'sales', { invoiceNo: sale.invoiceNo, total: sale.total, shiftId: sale.shiftId || null, clientOperationId: activeOfflineOperationId || null });
     if(!silent) showReceipt(sale);
     if(!fromOfflineQueue){
       cart = [];

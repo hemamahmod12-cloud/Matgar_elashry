@@ -136,10 +136,22 @@ service cloud.firestore {
       match /users/{uid} {
         allow read: if isAdmin(storeId)
           || (signedIn() && request.auth.uid == uid);
+        // لا هاشات كلمات مرور جديدة في مستندات المستخدمين: الإنشاء بلا
+        // حقل password أصلًا، والتحديث إما يمسحه (تنظيف المدير) أو يبقي
+        // الهاش القديم كما هو دون تغيير حتى يرحَّل صاحبه إلى Auth —
+        // إضافته أو تغيير قيمته مرفوضة.
         allow create: if isAdmin(storeId)
-          && validUser(request.resource.data);
+          && validUser(request.resource.data)
+          && !('password' in request.resource.data)
+          && !('passwordHash' in request.resource.data);
         allow update: if isAdmin(storeId)
-          && validUser(request.resource.data);
+          && validUser(request.resource.data)
+          && (!('password' in request.resource.data)
+            || (('password' in resource.data)
+              && request.resource.data.password == resource.data.password))
+          && (!('passwordHash' in request.resource.data)
+            || (('passwordHash' in resource.data)
+              && request.resource.data.passwordHash == resource.data.passwordHash));
         // الحذف للمدير فقط — الخطة المجانية (Spark) بدون دوال سحابية،
         // فيُحذف سجل الموظف من المتصفح (حساب Auth يبقى ويُحذف من Console).
         allow delete: if isAdmin(storeId);

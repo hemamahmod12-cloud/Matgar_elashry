@@ -113,21 +113,223 @@
     return records;
   }
 
-  function parseCSV(text) {
+  // قراءة CSV مع بيانات الصفوف اللازمة لتقرير الاستيراد: رقم الصف والأعمدة
+  // الموجودة فعلًا في الملف. غياب عمود (الكمية مثلًا) يختلف عن وجوده بقيمة
+  // صفر؛ الأول يعني «لا تغيير» عند تحديث صنف موجود، والثاني قيمة مقصودة.
+  function parseCSVWithMeta(text) {
     let records = csvRecords(text);
-    if (records[0] && /^sep\s*=\s*[,;\t]$/i.test(records[0].trim())) records = records.slice(1);
-    if (records.length < 2) return [];
+    let firstRowNumber = 1;
+    if (records[0] && /^sep\s*=\s*[,;\t]$/i.test(records[0].trim())) {
+      records = records.slice(1);
+      firstRowNumber = 2;
+    }
+    if (records.length < 1) return { headers: [], rows: [] };
     const delimiters = [',', ';', '\t'];
     const delimiter = delimiters.sort((a, b) => csvCells(records[0], b).length - csvCells(records[0], a).length)[0];
     const headers = csvCells(records[0], delimiter).map(mapCsvHeader);
+    const presentFields = [...new Set(headers.filter(Boolean))];
     const rows = [];
     for (let i = 1; i < records.length; i += 1) {
       const cells = csvCells(records[i], delimiter);
-      const row = {};
-      headers.forEach((key, index) => { if (key) row[key] = (cells[index] || '').trim(); });
-      if (row.name) rows.push(row);
+      const values = {};
+      headers.forEach((key, index) => { if (key) values[key] = (cells[index] || '').trim(); });
+      if (Object.values(values).some(value => String(value ?? '').trim())) {
+        rows.push({ rowNumber: firstRowNumber + i, values, presentFields });
+      }
     }
-    return rows;
+    return { headers: presentFields, rows };
+  }
+
+  function parseCSV(text) {
+    return parseCSVWithMeta(text).rows
+      .map(row => row.values)
+      .filter(row => row.name);
+  }
+
+  // تجهيز استيراد المنيو كدالة نقية قابلة للاختبار: دمج مع الموجود، منع
+  // التكرار داخل الملف نفسه، وعدم تصفير المخزون أو إظهار المخفي عند غياب
+  // العمود/الخلية. ترجع أيضًا تقرير الصفوف المرفوضة وسبب كل رفض.
+  function prepareMenuImport(rowEntries, existingProducts, createId) {
+    const merged = (Array.isArray(existingProducts) ? existingProducts : []).map(product => ({ ...product }));
+    const writes = [];
+    const rejected = [];
+    const accepted = [];
+    const categories = [];
+    const byBarcode = new Map();
+    const byName = new Map();
+    const seenBarcodes = new Map();
+    const seenNames = new Map();
+    const norm = value => String(value ?? '').trim().toLowerCase();
+    const isBlank = value => String(value ?? '').trim() === '';
+    let added = 0;
+    let updated = 0;
+
+    merged.forEach((product, index) => {
+      if (norm(product.barcode) && !byBarcode.has(norm(product.barcode))) byBarcode.set(norm(product.barcode), index);
+      if (norm(product.name) && !byName.has(norm(product.name))) byName.set(norm(product.name), index);
+    });
+
+    function reject(entry, reason) {
+      rejected.push({
+        rowNumber: entry.rowNumber,
+        name: String(entry.values?.name ?? '').trim(),
+        reason
+      });
+    }
+
+    function parseMenuOptions(value, label) {
+      if (isBlank(value)) return [];
+      let parsed;
+      try { parsed = JSON.parse(String(value).trim()); } catch (_) {
+        throw new Error(`${label} ليست JSON صحيحًا`);
+      }
+      if (!Array.isArray(parsed)) throw new Error(`${label} يجب أن تكون قائمة JSON`);
+      return parsed.slice(0, 30).map(item => {
+        const name = String(item?.name ?? '').trim().slice(0, 80);
+        const price = importNumber(item?.price, NaN);
+        if (!name || !Number.isFinite(price) || price < 0) {
+          throw new Error(`${label} تحتوي عنصرًا بلا اسم أو بسعر غير صحيح`);
+        }
+        return { name, price };
+      });
+    }
+
+    for (const entry of Array.isArray(rowEntries) ? rowEntries : []) {
+      const values = entry.values || {};
+      const present = new Set(entry.presentFields || Object.keys(values));
+      const name = String(values.name ?? '').trim();
+      if (!name) { reject(entry, 'اسم الصنف فارغ'); continue; }
+      if (name.length > 200) { reject(entry, 'اسم الصنف أطول من 200 حرف'); continue; }
+
+      const barcode = present.has('barcode') ? String(values.barcode ?? '').trim() : '';
+      const barcodeKey = norm(barcode);
+      const nameKey = norm(name);
+      if (barcodeKey && seenBarcodes.has(barcodeKey)) {
+        reject(entry, `باركود مكرر داخل الملف (ظهر أولًا في الصف ${seenBarcodes.get(barcodeKey)})`);
+        continue;
+      }
+      if (seenNames.has(nameKey)) {
+        reject(entry, `اسم صنف مكرر داخل الملف (ظهر أولًا في الصف ${seenNames.get(nameKey)})`);
+        continue;
+      }
+
+      const patch = { name };
+      let invalidReason = '';
+      const numericFields = [
+        ['buyPrice', 'تكلفة الصنف', false],
+        ['sellPrice', 'سعر البيع', false],
+        ['qty', 'الكمية', true],
+        ['minQty', 'حد التنبيه', true],
+        ['preparationTime', 'مدة التحضير', true]
+      ];
+      for (const [field, label, integer] of numericFields) {
+        if (!present.has(field) || isBlank(values[field])) continue;
+        const number = importNumber(values[field], NaN);
+        if (!Number.isFinite(number) || number < 0) {
+          invalidReason = `${label} ليست رقمًا صحيحًا غير سالب`;
+          break;
+        }
+        patch[field] = integer ? Math.floor(number) : number;
+      }
+      if (invalidReason) { reject(entry, invalidReason); continue; }
+
+      if (present.has('barcode')) patch.barcode = barcode;
+      if (present.has('category') && !isBlank(values.category)) {
+        const category = String(values.category).trim();
+        if (category.length > 100) { reject(entry, 'اسم الفئة أطول من 100 حرف'); continue; }
+        patch.category = category;
+      }
+      if (present.has('unit') && !isBlank(values.unit)) patch.unit = String(values.unit).trim();
+      if (present.has('type') && !isBlank(values.type)) {
+        const type = String(values.type).trim();
+        if (!['food', 'drink', 'dessert', 'addon', 'other'].includes(type)) {
+          reject(entry, 'نوع الصنف غير معروف');
+          continue;
+        }
+        patch.type = type;
+      }
+      if (present.has('description')) {
+        const description = String(values.description ?? '').trim();
+        if (description.length > 300) { reject(entry, 'الوصف أطول من 300 حرف'); continue; }
+        patch.description = description;
+      }
+      try {
+        if (present.has('sizes')) patch.sizes = parseMenuOptions(values.sizes, 'الأحجام');
+        if (present.has('modifiers')) patch.modifiers = parseMenuOptions(values.modifiers, 'الإضافات');
+      } catch (error) {
+        reject(entry, error.message);
+        continue;
+      }
+      if (present.has('kitchenStation') && !isBlank(values.kitchenStation)) {
+        patch.kitchenStation = String(values.kitchenStation).trim();
+      }
+      if (present.has('active') && !isBlank(values.active)) {
+        const activeText = norm(values.active);
+        if (['لا', 'no', 'false', '0', 'مخفي'].includes(activeText)) patch.active = false;
+        else if (['نعم', 'yes', 'true', '1', 'ظاهر'].includes(activeText)) patch.active = true;
+        else { reject(entry, 'قيمة «ظاهر للبيع» غير مفهومة'); continue; }
+      }
+
+      const barcodeIndex = barcodeKey && byBarcode.has(barcodeKey) ? byBarcode.get(barcodeKey) : undefined;
+      const nameIndex = byName.has(nameKey) ? byName.get(nameKey) : undefined;
+      if (barcodeIndex !== undefined && nameIndex !== undefined && barcodeIndex !== nameIndex) {
+        reject(entry, 'الباركود والاسم يطابقان صنفين مختلفين في المنيو الحالية');
+        continue;
+      }
+      const existingIndex = barcodeIndex !== undefined ? barcodeIndex : nameIndex;
+
+      // لا نحجز الاسم/الباركود إلا بعد قبول الصف؛ صف مرفوض لسبب آخر لا
+      // يجب أن يمنع صفًا صحيحًا لاحقًا بنفس الاسم.
+      if (barcodeKey) seenBarcodes.set(barcodeKey, entry.rowNumber);
+      seenNames.set(nameKey, entry.rowNumber);
+
+      if (existingIndex === undefined) {
+        const product = {
+          id: createId(),
+          barcode: '',
+          category: 'عام',
+          buyPrice: 0,
+          sellPrice: 0,
+          qty: 0,
+          minQty: 5,
+          unit: 'قطعة',
+          type: 'food',
+          description: '',
+          sizes: [],
+          modifiers: [],
+          preparationTime: 0,
+          kitchenStation: 'main',
+          active: true,
+          ...patch,
+          deleted: false
+        };
+        merged.push(product);
+        writes.push({ ...product });
+        const newIndex = merged.length - 1;
+        if (norm(product.barcode)) byBarcode.set(norm(product.barcode), newIndex);
+        byName.set(norm(product.name), newIndex);
+        if (product.category && !categories.includes(product.category)) categories.push(product.category);
+        added += 1;
+        accepted.push({ rowNumber: entry.rowNumber, name, action: 'added', restored: false });
+      } else {
+        const existing = merged[existingIndex];
+        const updatedProduct = { ...existing, ...patch, id: existing.id, deleted: false };
+        delete updatedProduct.deletedAt;
+        merged[existingIndex] = updatedProduct;
+        // الحفظ merge في Firestore: إرسال الحقول المعدّلة فقط يحفظ باقي
+        // بيانات الصنف (ومنها الكمية والظهور) كما هي عند غياب أعمدتها.
+        if (Object.keys(patch).length > 1 || existing.deleted || patch.name !== existing.name) {
+          writes.push({ id: existing.id, ...patch, deleted: false });
+        }
+        if (norm(updatedProduct.barcode)) byBarcode.set(norm(updatedProduct.barcode), existingIndex);
+        byName.set(norm(updatedProduct.name), existingIndex);
+        if (patch.category && !categories.includes(patch.category)) categories.push(patch.category);
+        updated += 1;
+        accepted.push({ rowNumber: entry.rowNumber, name, action: 'updated', restored: existing.deleted === true });
+      }
+    }
+
+    return { merged, writes, added, updated, rejected, accepted, categories };
   }
 
   function importNumber(value, fallback = 0) {
@@ -140,8 +342,46 @@
     return Number.isFinite(number) ? number : fallback;
   }
 
+  // محقّق كلمة مرور جلسة الأوفلاين: PBKDF2-SHA256 بملح عشوائي بدل
+  // simpleHash الضعيف في localStorage. يرجع null لو WebCrypto غير متاح
+  // (سياق غير آمن) فيسقط المستدعي للهاش القديم مع نفس مدة الانتهاء.
+  function bytesToBase64(bytes) {
+    let binary = '';
+    bytes.forEach(byte => { binary += String.fromCharCode(byte); });
+    return global.btoa(binary);
+  }
+  function base64ToBytes(value) {
+    const binary = global.atob(String(value || ''));
+    return Uint8Array.from(binary, char => char.charCodeAt(0));
+  }
+  async function derivePasswordBits(password, salt, iterations) {
+    const key = await global.crypto.subtle.importKey(
+      'raw', new TextEncoder().encode(String(password)), 'PBKDF2', false, ['deriveBits']);
+    return global.crypto.subtle.deriveBits(
+      { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' }, key, 256);
+  }
+  async function createPasswordVerifier(password) {
+    if (!global.crypto || !global.crypto.subtle || typeof global.btoa !== 'function') return null;
+    const iterations = 120000;
+    const salt = global.crypto.getRandomValues(new Uint8Array(16));
+    const bits = await derivePasswordBits(password, salt, iterations);
+    return { algo: 'PBKDF2-SHA256', iterations, salt: bytesToBase64(salt), hash: bytesToBase64(new Uint8Array(bits)) };
+  }
+  async function verifyPasswordVerifier(password, verifier) {
+    if (!verifier || verifier.algo !== 'PBKDF2-SHA256' || !global.crypto || !global.crypto.subtle) return false;
+    try {
+      const bits = await derivePasswordBits(password, base64ToBytes(verifier.salt), Number(verifier.iterations) || 120000);
+      const actual = bytesToBase64(new Uint8Array(bits));
+      const expected = String(verifier.hash || '');
+      let diff = actual.length ^ expected.length;
+      for (let i = 0; i < actual.length; i += 1) diff |= actual.charCodeAt(i) ^ expected.charCodeAt(i);
+      return diff === 0;
+    } catch (_) { return false; }
+  }
+
   global.MatgarUtils = Object.freeze({
     escapeHtml, roundMoney, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl,
-    csvCells, mapCsvHeader, parseCSV, importNumber
+    csvCells, mapCsvHeader, parseCSV, parseCSVWithMeta, prepareMenuImport, importNumber,
+    createPasswordVerifier, verifyPasswordVerifier
   });
 }(window));

@@ -91,6 +91,10 @@
     // شبكة أمان: المنتجات والمصروفات والطلبات المعلقة والموردون تشترط
     // قواعدهم deleted is bool عند الإنشاء — أكمل الحقل إن غاب من أي مسار.
     if ((name === 'products' || name === 'expenses' || name === 'parked' || name === 'suppliers') && data.deleted === undefined) data.deleted = false;
+    // هاش كلمة المرور القديم لا يُكتب أبدًا من العميل: حسابات Auth لا
+    // تحتاجه، والمستخدم القديم غير المرحَّل يحتفظ بنسخته الموجودة في
+    // Firestore (الحفظ merge لا يمسحها) حتى يرحَّل أو ينظّفها المدير.
+    if (name === 'users') { delete data.password; delete data.passwordHash; }
     return { id, data };
   }
 
@@ -115,13 +119,13 @@
 
   async function readCollection(name) {
     const snapshot = await collection(name).get();
-    return snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
+    return snapshot.docs.map(item => ({ ...item.data(), id: item.id }));
   }
 
   // قراءة بفلتر — للكاشير: مبيعاته هو فقط (القواعد تمنع قراءة مبيعات غيره).
   async function readFiltered(name, field, op, value) {
     const snapshot = await collection(name).where(field, op, value).get();
-    return snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
+    return snapshot.docs.map(item => ({ ...item.data(), id: item.id }));
   }
 
   // الكاشير يقرأ سجله هو فقط + مبيعاته هو فقط؛ المدير يقرأ كل شيء.
@@ -150,6 +154,10 @@
     ]);
     const result = {
       products: products.filter(item => item.deleted !== true),
+      // المحذوفة تُقرأ من نفس القراءة (بلا قراءة إضافية) لكن في قائمة
+      // منفصلة للسلة فقط، فلا تظهر في البيع أو التقارير أو المنيو.
+      deletedProducts: products.filter(item => item.deleted === true)
+        .sort((a, b) => Number(b.deletedAt || 0) - Number(a.deletedAt || 0)),
       sales: sales.map(withDate).sort((a, b) => Number(b.date || 0) - Number(a.date || 0)),
       moves: stockMoves.map(withDate).sort((a, b) => Number(b.date || 0) - Number(a.date || 0)),
       categories: categories.filter(item => item.deleted !== true).map(item => String(item.name || '')).filter(Boolean),
@@ -255,7 +263,7 @@
 
   function subscribeCollection(name, onChange, onError) {
     return collection(name).onSnapshot(snapshot => {
-      const items = snapshot.docs.map(item => withDate({ id: item.id, ...item.data() }));
+      const items = snapshot.docs.map(item => withDate({ ...item.data(), id: item.id }));
       // اللقطة تتبع ما في Firestore فعلًا — تغيير جهاز آخر لا يُعاد كتابته
       // عند أول حفظ محلي، ولا تُمسح كمية نقصت ببيع على جهاز ثانٍ.
       seedSnapshot(stateNameFor(name), items.filter(item => item.deleted !== true));
@@ -266,7 +274,7 @@
   // اشتراك الكاشير في مبيعاته هو فقط (اشتراك غير مفلتر مرفوض من القواعد).
   function subscribeOwnSales(cashierId, onChange, onError) {
     return collection('sales').where('cashierId', '==', String(cashierId)).onSnapshot(snapshot => {
-      onChange(snapshot.docs.map(item => withDate({ id: item.id, ...item.data() })));
+      onChange(snapshot.docs.map(item => withDate({ ...item.data(), id: item.id })));
     }, onError);
   }
 
@@ -282,8 +290,86 @@
 
   function subscribeProducts(onChange, onError) {
     return subscribeCollection('products', items => {
-      onChange(items.filter(item => item.deleted !== true).sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ar')));
+      const visible = items.filter(item => item.deleted !== true)
+        .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ar'));
+      const deleted = items.filter(item => item.deleted === true)
+        .sort((a, b) => Number(b.deletedAt || 0) - Number(a.deletedAt || 0));
+      onChange(visible, deleted);
     }, onError);
+  }
+
+  // حذف نهائي لصنف من سلة المحذوفات — حذف المستند نفسه (القواعد للمدير
+  // فقط)، لا مجرد إزالته من حالة التطبيق فيعود عند إعادة التحميل.
+  async function deleteProduct(productId) {
+    const id = String(productId || '');
+    if (!id) throw new Error('معرّف الصنف غير موجود');
+    await collection('products').doc(id).delete();
+    const snapshot = lastWritten.get('products');
+    if (snapshot) snapshot.delete(id);
+    return true;
+  }
+
+  function hasLegacyPassword(user) {
+    return !!user && ['password', 'passwordHash'].some(field =>
+      Object.prototype.hasOwnProperty.call(user, field)
+      && user[field] !== undefined
+      && user[field] !== null
+      && user[field] !== '');
+  }
+
+  // حساب Auth معروف إما ببريد داخلي مسجل، أو بمعرّف بصيغة Firebase UID
+  // (28 حرفًا أبجديًا رقميًا) — معرّفات المستخدمين القدامى قبل Auth كانت
+  // قصيرة مولّدة محليًا، فلا تُمس هاشاتهم لأنهم يحتاجونها للترحيل.
+  function hasAuthAccount(user) {
+    return !!user && (!!String(user.authEmail || '').trim()
+      || /^[A-Za-z0-9]{28}$/.test(String(user.id || '')));
+  }
+
+  // تنظيف هاشات كلمات المرور القديمة عند دخول المدير: تُمسح من مستندات
+  // من لديهم حساب Auth (FieldValue.delete فعليًا، لأن الحفظ merge لا يمسح
+  // الحقول)، ويُحذف المستند القديم المكرر إذا وُجد لنفس اسم المستخدم سجل
+  // Auth مرحَّل. المستخدم القديم الوحيد بلا Auth لا يُمس — هاشه هو وسيلة
+  // دخوله وترحيله الوحيدة.
+  async function cleanupLegacyPasswordHashes(users) {
+    const list = Array.isArray(users) ? users : [];
+    const norm = value => String(value || '').trim().toLowerCase();
+    const authUsernames = new Set(list.filter(hasAuthAccount).map(user => norm(user.username)).filter(Boolean));
+    const ops = [];
+    const cleanedIds = [];
+    const removedDuplicateIds = [];
+    list.forEach(user => {
+      if (!hasLegacyPassword(user) || !user.id) return;
+      if (!hasAuthAccount(user) && authUsernames.has(norm(user.username))) {
+        ops.push({ type: 'delete', ref: collection('users').doc(String(user.id)) });
+        removedDuplicateIds.push(String(user.id));
+      } else if (hasAuthAccount(user)) {
+        ops.push({
+          type: 'update',
+          ref: collection('users').doc(String(user.id)),
+          data: {
+            password: global.firebase.firestore.FieldValue.delete(),
+            passwordHash: global.firebase.firestore.FieldValue.delete(),
+            // مستندات قديمة قد تفتقد active الذي تشترطه القواعد عند
+            // التحديث — نطبّعه مع الحفاظ على الإيقاف المتعمد.
+            active: user.active !== false
+          }
+        });
+        cleanedIds.push(String(user.id));
+      }
+    });
+    for (let start = 0; start < ops.length; start += 400) {
+      const batch = db().batch();
+      ops.slice(start, start + 400).forEach(op => {
+        if (op.type === 'delete') batch.delete(op.ref);
+        else batch.update(op.ref, op.data);
+      });
+      await batch.commit();
+    }
+    if (ops.length) {
+      const removed = new Set(removedDuplicateIds);
+      seedSnapshot('users', list.filter(user => !removed.has(String(user.id))));
+    }
+    return { cleanedIds, removedDuplicateIds };
   }
 
   async function createSaleRequest(payload, providedRequestId) {
@@ -505,6 +591,8 @@
           invoiceNo,
           total,
           byUserId: uid,
+          byUserName: String(saleRequest.cashierName || ''),
+          details: { invoiceNo, total, shiftId: sale.shiftId },
           createdAt: now
         });
 
@@ -605,7 +693,9 @@
           targetType: 'sales',
           targetId: saleRef.id,
           invoiceNo: sale.invoiceNo,
+          total: sale.total,
           byUserId: uid,
+          details: { invoiceNo: sale.invoiceNo, total: sale.total },
           createdAt: now
         });
         return { status: 'completed', saleId: saleRef.id };
@@ -695,6 +785,8 @@
     processReturnRequest,
     createStockMove,
     bulkSave,
+    deleteProduct,
+    cleanupLegacyPasswordHashes,
     adminDeleteUserAccount,
     wipeTestData,
     subscribeOwnSales,
