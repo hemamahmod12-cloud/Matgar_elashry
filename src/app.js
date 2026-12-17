@@ -194,7 +194,7 @@ function loginEmailCandidates(username, knownUser){
   const suppliedEmail = String(username || '').includes('@') ? String(username).trim().toLowerCase() : '';
   const generatedAlias = authAliases[normalizeUsername(username)] || '';
   const legacyAliases = normalizeUsername(username) === 'manager1'
-    ? ['manager@matgar-elashry.app', 'admin@matgar-elashry.app', 'admin1@matgar-elashry.app']
+    ? ['manager@matgar-elashry.app', 'admin@matgar-elashry.app', 'admin1@matgar-elashry.app', 'admin2@matgar-elashry.app']
     : [];
   return [...new Set([
     suppliedEmail,
