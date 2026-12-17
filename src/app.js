@@ -1,6 +1,6 @@
 // ES module: was the inline <script> in index.html (IIFE removed;
 // module scope replaces it). No logic changes, only import/export.
-import { cart, toast, openModal, closeModal, renderPosChips, renderPosList, renderCart, renderParkedSection, printSale, openBarcodeScanner, barcodeSuccessFeedback, openOfflineSalesViewer, retryOfflineQueue, posFilterCat, posSearchTerm, posRenderLimit, setCart } from './cashier.js';
+import { cart, toast, openModal, closeModal, renderPosChips, renderPosList, renderCart, renderParkedSection, printSale, openBarcodeScanner, barcodeSuccessFeedback, openOfflineSalesViewer, retryOfflineQueue, setCart } from './cashier.js';
 
 
 /* ---------------- storage layer ---------------- */
@@ -66,14 +66,54 @@ function scheduleRender(){
    لو حد سايب الشاشة مفتوحة (كاشير نسي يقفل مثلًا)، النظام بيسجّل خروج
    تلقائي بعد 15 دقيقة من غير أي تفاعل، حماية لبيانات المتجر. */
 let idleTimer = null;
+let idleWarnTimer = null;
 const IDLE_LIMIT_MS = 15 * 60 * 1000;
+const IDLE_WARN_MS = 14 * 60 * 1000; // تحذير قبل الخروج التلقائي بدقيقة
 function resetIdleTimer(){
   if(idleTimer) clearTimeout(idleTimer);
+  if(idleWarnTimer) clearTimeout(idleWarnTimer);
   if(!currentUser) return;
+  idleWarnTimer = setTimeout(() => { if(currentUser) showIdleWarning(); }, IDLE_WARN_MS);
   idleTimer = setTimeout(() => { if(currentUser) logout('idle'); }, IDLE_LIMIT_MS);
 }
 function stopIdleTimer(){
   if(idleTimer){ clearTimeout(idleTimer); idleTimer = null; }
+  if(idleWarnTimer){ clearTimeout(idleWarnTimer); idleWarnTimer = null; }
+}
+// تحذير بمودال فقط إن لم يكن مودال آخر مفتوحًا، حتى لا نطيح بنافذة
+// دفع أو فورم مفتوحة؛ والسلة محفوظة في كل الأحوال (أدناه).
+function showIdleWarning(){
+  if(document.getElementById('modalBack')?.classList.contains('open')) return;
+  openModal(`
+    <div class="modal-title">لسه موجود؟</div>
+    <div class="muted" style="line-height:1.7; margin-bottom:12px;">مفيش تفاعل من 14 دقيقة، والجلسة هتتقفل تلقائيًا بعد دقيقة لحماية بيانات المتجر. السلة محفوظة وهترجع بعد الدخول تاني.</div>
+    <button class="btn btn-primary btn-block" id="idleStayBtn">أنا هنا — استمر</button>
+  `);
+  document.getElementById('idleStayBtn')?.addEventListener('click', () => { closeModal(); resetIdleTimer(); });
+}
+// سلة الخروج التلقائي: تُحفظ محليًا وتُستعاد بعد الدخول التالي لنفس
+// المستخدم على نفس الجهاز، حتى لا تضيع سلة مفتوحة بسبب الخمول.
+const STASHED_CART_KEY = 'matgar-stashed-cart-v1';
+function stashCartForIdleLogout(){
+  try{
+    if(!currentUser || !cart.length) return;
+    localStorage.setItem(STASHED_CART_KEY, JSON.stringify({ username: normalizeUsername(currentUser.username), cart, savedAt: Date.now() }));
+  }catch(_e){}
+}
+function restoreStashedCart(){
+  try{
+    const raw = localStorage.getItem(STASHED_CART_KEY);
+    if(!raw) return;
+    localStorage.removeItem(STASHED_CART_KEY);
+    const stash = JSON.parse(raw);
+    if(!stash || !Array.isArray(stash.cart) || !stash.cart.length) return;
+    if(Date.now() - Number(stash.savedAt || 0) > 24 * 3600 * 1000) return;
+    if(!currentUser || normalizeUsername(currentUser.username) !== normalizeUsername(stash.username)) return;
+    if(cart.length) return;
+    setCart(stash.cart);
+    renderCart();
+    toast('تمت استعادة سلّتك من قبل الخروج التلقائي');
+  }catch(_e){}
 }
 ['click','keydown','touchstart','mousemove'].forEach(evt => {
   document.addEventListener(evt, () => { if(currentUser) resetIdleTimer(); }, { passive: true });
@@ -1269,6 +1309,18 @@ function openProductForm(p, overrides){
       errEl.style.display = 'block';
       return;
     }
+    // منع تكرار الاسم أو الباركود: صنف نشط آخر بنفس الاسم أو الباركود
+    // يُرفض برسالة واضحة، وإن كان في سلة المحذوفات نوجّه للاسترجاع
+    // بدل إنشاء مكرر يربك البيع والمسح.
+    const dup = MatgarUtils.findDuplicateProduct(state.products, { name: data.name, barcode: data.barcode }, editing ? p.id : null, state.deletedProducts);
+    if(dup){
+      const trashed = String(dup.field).includes('trash');
+      errEl.textContent = trashed
+        ? (String(dup.field).startsWith('name') ? 'اسم الصنف ده موجود في سلة المحذوفات — استرجعه من هناك بدل إضافته من جديد.' : 'الباركود ده موجود في سلة المحذوفات — استرجع الصنف من هناك بدل إضافته من جديد.')
+        : (dup.field === 'name' ? 'اسم الصنف ده موجود بالفعل — غيّر الاسم أو عدّل الصنف الموجود.' : 'الباركود ده مستخدم في صنف آخر — استخدم باركود مختلف.');
+      errEl.style.display = 'block';
+      return;
+    }
     if(data.supplier && !state.suppliers.includes(data.supplier)){
       state.suppliers.push(data.supplier);
       await save('suppliers');
@@ -1350,12 +1402,12 @@ function renderStockView(){
   let bannerHtml = '';
   if(low.length){
     bannerHtml += `<div class="card" style="background:var(--amber-soft); border-color:#EAD8AE; margin-bottom:8px;">
-      <b style="color:var(--amber);">تنبيه:</b> ${low.length} منتج بحاجة لإعادة تعبئة (${low.slice(0,3).map(p=>p.name).join('، ')}${low.length>3?'...':''})
+      <b style="color:var(--amber);">تنبيه:</b> ${low.length} منتج بحاجة لإعادة تعبئة (${low.slice(0,3).map(p=>esc(p.name)).join('، ')}${low.length>3?'...':''})
     </div>`;
   }
   if(expiring.length){
     bannerHtml += `<div class="card" style="background:var(--danger-soft); border-color:#F0CFC9; margin-bottom:8px;">
-      <b style="color:var(--danger);">صلاحية:</b> ${expiring.length} منتج قربت أو انتهت صلاحيته (${expiring.slice(0,3).map(p=>p.name).join('، ')}${expiring.length>3?'...':''})
+      <b style="color:var(--danger);">صلاحية:</b> ${expiring.length} منتج قربت أو انتهت صلاحيته (${expiring.slice(0,3).map(p=>esc(p.name)).join('، ')}${expiring.length>3?'...':''})
     </div>`;
   }
   banner.innerHTML = bannerHtml;
@@ -1365,7 +1417,7 @@ function renderStockView(){
   wrap.innerHTML = recent.map(m => `
     <div class="move-item">
       <div class="top">
-        <span>${m.productName}</span>
+        <span>${esc(m.productName)}</span>
         <span class="num" style="color:${m.type==='in'?'var(--primary-dark)':(m.type==='out'?'var(--danger)':'var(--amber)')}">
           ${m.type==='in'?'+':(m.type==='out'?'-':'~')}${m.qty}
         </span>
@@ -1556,10 +1608,12 @@ document.getElementById('openMoveBtn').addEventListener('click', () => {
 
 /* ================= RENDER: REPORTS ================= */
 let currentRange = 'today';
+let salesHistoryLimit = 50; // سجل الفواتير يعرض 50 أولًا ثم الكل بزر
 document.getElementById('rangeChips').addEventListener('click', async e => {
   const chip = e.target.closest('[data-range]');
   if(!chip) return;
   currentRange = chip.getAttribute('data-range');
+  salesHistoryLimit = 50;
   document.querySelectorAll('#rangeChips .chip').forEach(c => c.classList.remove('active'));
   chip.classList.add('active');
   // «الكل» وحده يحتاج ما قبل نافذة 90 يومًا — يُجلب عند الطلب مرة واحدة
@@ -1660,7 +1714,7 @@ function renderReports(){
   `).join('') : '<div class="empty">لا يوجد نواقص حاليًا 👍</div>';
 
   const wrapHist = document.getElementById('salesHistory');
-  const recentSales = sales.slice(0, 20);
+  const recentSales = sales.slice(0, salesHistoryLimit);
   wrapHist.innerHTML = recentSales.length ? recentSales.map(s => `
     <div class="row between" style="padding:7px 0; border-bottom:1px solid var(--line-soft); font-size:13px;" data-sale="${s.id}">
       <div>
@@ -1669,8 +1723,64 @@ function renderReports(){
       </div>
       <div class="num" style="font-weight:700;">${money(s.total)}</div>
     </div>
-  `).join('') : '<div class="empty">لا توجد فواتير في هذه الفترة.</div>';
+  `).join('') + (sales.length > salesHistoryLimit ? `<button class="btn btn-ghost btn-block" id="salesHistoryMoreBtn" style="margin-top:6px;">عرض المزيد (متبقي ${sales.length - salesHistoryLimit})</button>` : '') : '<div class="empty">لا توجد فواتير في هذه الفترة.</div>';
+  document.getElementById('salesHistoryMoreBtn')?.addEventListener('click', () => { salesHistoryLimit = sales.length; renderReports(); });
 }
+
+/* ---------------- تصدير تقرير الفترة (CSV) ----------------
+   نفس أرقام الشاشة المعروضة (الفترة المختارة): ملخص ثم الفواتير ثم
+   الأكثر طلبًا ثم المصروفات. ملف UTF-16LE يفتح عربيًا سليمًا في Excel. */
+function exportReportsCsv(){
+  const start = rangeStart();
+  const sales = state.sales.filter(s => Number(s.date || 0) >= start);
+  const activeSales = sales.filter(s => !s.returned);
+  const revenue = activeSales.reduce((s,x)=>s+Number(x.total || 0),0);
+  const profit = activeSales.reduce((s,x)=> {
+    const itemsProfit = (Array.isArray(x.items) ? x.items : []).reduce((s2,i)=> s2 + (Number(i.price || i.unitPrice || 0)-Number(i.buyPrice || 0))*Number(i.qty || 0) - Number(i.discount || i.lineDiscount || 0), 0);
+    return s + itemsProfit - Number(x.discount || 0);
+  }, 0);
+  const periodExpenses = (state.expenses||[]).filter(ex => ex.deleted !== true && Number(ex.date || 0) >= start);
+  const expensesTotal = periodExpenses.reduce((s,e)=>s+Number(e.amount || 0),0);
+  const soldMap = {};
+  activeSales.forEach(s => (s.items||[]).forEach(i => { soldMap[saleItemName(i)] = (soldMap[saleItemName(i)]||0) + Number(i.qty || 0); }));
+  const top = Object.entries(soldMap).sort((a,b)=>b[1]-a[1]).slice(0, 10);
+  const rows = [
+    ['تقرير مطعم وكافيه العشري'],
+    ['الفترة', reportRangeLabel()],
+    ['تاريخ التصدير', new Date().toLocaleDateString('ar-EG')],
+    [],
+    ['الملخص'],
+    ['عدد الفواتير', activeSales.length],
+    ['إجمالي المبيعات', revenue],
+    ['هامش الربح (قبل المصروفات)', profit],
+    ['المصروفات', expensesTotal],
+    ['صافي الربح', profit - expensesTotal],
+    [],
+    ['الفواتير'],
+    ['رقم الفاتورة', 'التاريخ', 'الكاشير', 'طريقة الدفع', 'عدد الأصناف', 'الإجمالي', 'مرتجعة'],
+    ...sales.map(s => [
+      s.invoiceNo ?? '—',
+      fmtDateShort(s.date),
+      s.cashierName || '',
+      s.paymentMethod || 'نقدي',
+      (s.items || []).reduce((n,i)=>n+Number(i.qty||0),0),
+      Number(s.total || 0),
+      s.returned ? 'نعم' : 'لا'
+    ]),
+    [],
+    ['الأكثر طلبًا'],
+    ['الصنف', 'الكمية المباعة'],
+    ...top.map(([name, qty]) => [name, qty]),
+    [],
+    ['المصروفات'],
+    ['التاريخ', 'الفئة', 'ملاحظة', 'المبلغ'],
+    ...periodExpenses.map(e => [fmtDateShort(e.date), e.category || '', e.note || '', Number(e.amount || 0)])
+  ];
+  const csv = 'sep=;\r\n' + MatgarUtils.toCsvRows(rows);
+  downloadCsvFile(csv, `تقرير-العشري-${currentRange}-${new Date().toISOString().slice(0,10)}.csv`);
+  toast(`تم تنزيل تقرير ${reportRangeLabel()} (${sales.length} فاتورة)`);
+}
+document.getElementById('exportReportBtn')?.addEventListener('click', exportReportsCsv);
 
 /* ---------------- المصروفات ---------------- */
 const EXPENSE_CATEGORIES = ['إيجار','كهرباء ومياه','رواتب','صيانة','نقل وتوصيل','أخرى'];
@@ -1748,7 +1858,7 @@ function openSaleDetail(saleId){
     <div class="receipt card" style="margin-bottom:12px;">
       <div class="muted" style="margin-bottom:4px;">${fmtDateShort(s.date)} · الكاشير: ${esc(s.cashierName||'—')}</div>
       <hr class="line">
-      ${s.items.map(i => `<div class="rline"><span>${esc(saleItemLabel(i))} × ${i.qty}</span><span class="num">${money(saleItemPrice(i)*i.qty)}</span></div>`).join('')}
+      ${s.items.map(i => `<div class="rline"><span>${esc(saleItemLabel(i))} × ${i.qty}</span><span class="num">${money(Math.max(0, saleItemPrice(i)*i.qty - Number(i.discount ?? i.lineDiscount ?? 0)))}</span></div>`).join('')}
       <hr class="line">
       <div class="rline"><span>الإجمالي الفرعي</span><span class="num">${money(s.subtotal ?? s.total)}</span></div>
       ${s.discount ? `<div class="rline"><span>الخصم</span><span class="num">-${money(s.discount)}</span></div>` : ''}
@@ -2060,6 +2170,7 @@ function showApp(){
   if(currentUser){
     logAudit('تسجيل دخول', 'session', { username: currentUser.username });
     resetIdleTimer();
+    restoreStashedCart();
   }
   // لا نسخة احتياطية تلقائية عند الدخول — إنشاؤها قرار صريح من المدير
   // في الإعدادات (حجم واعٍ وفشل مُعلن بدل فشل صامت عند حد 1MB).
@@ -2073,6 +2184,8 @@ function logout(reason){
   // أي تسجيل خروج (صريح أو تلقائي لعدم النشاط) يلغي الدخول دون إنترنت
   // على هذا الجهاز حتى الدخول التالي بالإنترنت.
   clearOfflineSession();
+  if(reason === 'idle') stashCartForIdleLogout();
+  else { try{ localStorage.removeItem(STASHED_CART_KEY); }catch(_e){} }
   currentUser = null;
   setCart([]);
   // قيد الخروج يُكتب قبل إنهاء جلسة Auth (القواعد تشترط مستخدمًا
@@ -2342,6 +2455,67 @@ document.getElementById('loginForm').addEventListener('submit', async (event) =>
   }
 });
 
+/* ---------------- نسيت كلمة المرور ----------------
+   حسابات المنصة تُنشأ من اسم مستخدم ببريد Firebase داخلي وهمي
+   (@matgar-elashry.app) لا يصله بريد، فرابط إعادة التعيين بالإيميل
+   يعمل فقط للحسابات التي لها بريد حقيقي مسجل (من إعداد أولي ببريد
+   حقيقي أو من إعادة تعيين ببريد حقيقي). غير ذلك: رسالة واضحة توجّه
+   للمدير، والمدير يعيد التعيين من شاشة المستخدمين (حساب Auth جديد
+   وربط السجل به) — بلا دوال سحابية. */
+const SYNTHETIC_AUTH_DOMAIN = '@matgar-elashry.app';
+function resolveRealAuthEmail(username){
+  const knownUser = findStoreUser(username);
+  const candidates = [
+    knownUser && knownUser.authEmail,
+    cachedAuthEmail(username),
+    authAliases[normalizeUsername(username)]
+  ].filter(Boolean).map(e => String(e).trim().toLowerCase());
+  return candidates.find(e => e.includes('@') && !e.endsWith(SYNTHETIC_AUTH_DOMAIN)) || '';
+}
+document.getElementById('forgotPwBtn')?.addEventListener('click', () => {
+  openModal(`
+    <div class="modal-title">نسيت كلمة المرور؟</div>
+    <div class="muted" style="margin-bottom:12px; line-height:1.7;">اكتب اسم المستخدم، وإن كان حسابك مربوطًا ببريد حقيقي سنرسل رابط إعادة تعيين عليه. الحسابات بلا بريد حقيقي يعيد المدير تعيينها من شاشة المستخدمين.</div>
+    <div class="field"><label>اسم المستخدم</label><input id="fp_username" autocomplete="username"></div>
+    <div id="fpMsg" class="muted" style="display:none; line-height:1.7;"></div>
+    <div id="fpError" class="login-error" style="display:none;"></div>
+    <button class="btn btn-primary btn-block" id="fpSendBtn">إرسال رابط إعادة التعيين</button>
+  `);
+  document.getElementById('fpSendBtn').addEventListener('click', async () => {
+    const username = normalizeUsername(document.getElementById('fp_username').value);
+    const errEl = document.getElementById('fpError');
+    const msgEl = document.getElementById('fpMsg');
+    errEl.style.display = 'none'; msgEl.style.display = 'none';
+    if(!username){ errEl.textContent = 'اكتب اسم المستخدم أولًا'; errEl.style.display = 'block'; return; }
+    if(!navigator.onLine){ errEl.textContent = 'إرسال الرابط يحتاج إنترنت — تحقق من الاتصال وحاول مرة أخرى'; errEl.style.display = 'block'; return; }
+    if(!auth){ errEl.textContent = 'خدمة الدخول غير متاحة الآن — أعد فتح الصفحة وحاول مرة أخرى'; errEl.style.display = 'block'; return; }
+    const email = resolveRealAuthEmail(username);
+    if(!email){
+      msgEl.textContent = 'حسابك مربوط ببريد داخلي لا يصله بريد، فلا يمكن إرسال رابط. تواصل مع المدير ليعيد تعيين كلمة مرورك من شاشة المستخدمين.';
+      msgEl.style.display = 'block';
+      return;
+    }
+    const btn = document.getElementById('fpSendBtn');
+    btn.disabled = true; btn.textContent = 'جاري الإرسال...';
+    try{
+      await auth.sendPasswordResetEmail(email);
+      msgEl.textContent = 'تم إرسال رابط إعادة التعيين إلى بريدك. افتح الرابط من بريدك واختر كلمة مرور جديدة، ثم ادخل بها.';
+      msgEl.style.display = 'block';
+    }catch(e){
+      // لا نكشف إن كان البريد مسجلًا أم لا — نفس الرسالة في الحالتين.
+      if(e && (e.code === 'auth/user-not-found' || e.code === 'auth/invalid-email')){
+        msgEl.textContent = 'إن كان لحسابك بريد حقيقي مسجل، ستصلك رسالة إعادة تعيين عليه. وإلا تواصل مع المدير.';
+        msgEl.style.display = 'block';
+      } else {
+        errEl.textContent = 'تعذر إرسال الرابط — تحقق من الاتصال وحاول مرة أخرى' + (e && e.code ? ` (${e.code})` : '');
+        errEl.style.display = 'block';
+      }
+    }finally{
+      btn.disabled = false; btn.textContent = 'إرسال رابط إعادة التعيين';
+    }
+  });
+});
+
 /* ================= SHIFTS ================= */
 function currentOpenShift(){
   const userId = currentUser?.id;
@@ -2373,10 +2547,12 @@ function openShiftManager(){
     return;
   }
   const sales = shiftSales(shift);
-  const cashSales = sales.filter(s => s.paymentMethod === 'نقدي').reduce((sum,s)=>sum+Number(s.total||0),0);
-  const expectedCash = Number(shift.openingCash||0) + cashSales;
+  // النقد المتوقع = رصيد الافتتاح + مبيعات نقدية − مصروفات الوردية.
+  const shiftCash = MatgarUtils.shiftCashSummary(shift, sales, state.expenses);
+  const cashSales = shiftCash.cashSales;
+  const expectedCash = shiftCash.expectedCash;
   openModal(`<div class="modal-title">الوردية #${shift.shiftNo}</div>
-    <div class="card" style="margin-bottom:12px;"><div class="rline"><span>بدأت</span><b>${fmtDateShort(shift.openedAt)}</b></div><div class="rline"><span>عدد الفواتير</span><b>${sales.length}</b></div><div class="rline"><span>إجمالي المبيعات</span><b>${money(sales.reduce((n,s)=>n+Number(s.total||0),0))}</b></div><div class="rline"><span>النقد المتوقع</span><b>${money(expectedCash)}</b></div></div>
+    <div class="card" style="margin-bottom:12px;"><div class="rline"><span>بدأت</span><b>${fmtDateShort(shift.openedAt)}</b></div><div class="rline"><span>عدد الفواتير</span><b>${sales.length}</b></div><div class="rline"><span>إجمالي المبيعات</span><b>${money(sales.reduce((n,s)=>n+Number(s.total||0),0))}</b></div><div class="rline"><span>مصروفات الوردية</span><b>-${money(shiftCash.shiftExpenses)}</b></div><div class="rline"><span>النقد المتوقع</span><b>${money(expectedCash)}</b></div></div>
     <div class="field"><label>النقد الفعلي عند الإغلاق</label><input id="shiftClosingCash" type="number" inputmode="decimal" value="${expectedCash}"></div>
     <button class="btn btn-danger btn-block" id="closeShiftBtn">إغلاق الوردية وطباعة ملخصها</button>`);
   document.getElementById('closeShiftBtn').addEventListener('click', async () => {
@@ -2388,8 +2564,9 @@ function openShiftManager(){
 function printShift(shift, sales){
   const popup = window.open('', '_blank', 'width=420,height=720');
   if(!popup){ toast('اسمح بالنوافذ المنبثقة لطباعة ملخص الوردية'); return; }
-  const total = sales.reduce((n,s)=>n+Number(s.total||0),0), cash = sales.filter(s=>s.paymentMethod==='نقدي').reduce((n,s)=>n+Number(s.total||0),0);
-  popup.document.write(`<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>ملخص الوردية #${shift.shiftNo}</title><style>body{font-family:Arial;margin:18px;color:#111}.line{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:8px 0}h2{text-align:center}</style><h2>${esc(state.settings.storeName||'مطعم وكافيه العشري')}</h2><h3>ملخص الوردية #${shift.shiftNo}</h3><div class="line"><span>الكاشير</span><b>${esc(shift.openedByName)}</b></div><div class="line"><span>عدد الفواتير</span><b>${sales.length}</b></div><div class="line"><span>إجمالي المبيعات</span><b>${money(total)}</b></div><div class="line"><span>النقد المتوقع</span><b>${money(Number(shift.openingCash||0)+cash)}</b></div><div class="line"><span>النقد الفعلي</span><b>${money(shift.closingCash)}</b></div><div class="line"><span>الفارق</span><b>${money(shift.cashDifference)}</b></div><script>onload=()=>{print();onafterprint=()=>close()}<\/script>`); popup.document.close();
+  const total = sales.reduce((n,s)=>n+Number(s.total||0),0);
+  const shiftCash = MatgarUtils.shiftCashSummary(shift, sales, state.expenses);
+  popup.document.write(`<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>ملخص الوردية #${shift.shiftNo}</title><style>body{font-family:Arial;margin:18px;color:#111}.line{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:8px 0}h2{text-align:center}</style><h2>${esc(state.settings.storeName||'مطعم وكافيه العشري')}</h2><h3>ملخص الوردية #${shift.shiftNo}</h3><div class="line"><span>الكاشير</span><b>${esc(shift.openedByName)}</b></div><div class="line"><span>عدد الفواتير</span><b>${sales.length}</b></div><div class="line"><span>إجمالي المبيعات</span><b>${money(total)}</b></div><div class="line"><span>مصروفات الوردية</span><b>-${money(shiftCash.shiftExpenses)}</b></div><div class="line"><span>النقد المتوقع</span><b>${money(shiftCash.expectedCash)}</b></div><div class="line"><span>النقد الفعلي</span><b>${money(shift.closingCash)}</b></div><div class="line"><span>الفارق</span><b>${money(shift.cashDifference)}</b></div><script>onload=()=>{print();onafterprint=()=>close()}<\/script>`); popup.document.close();
 }
 document.getElementById('shiftBadge').addEventListener('click', openShiftManager);
 
@@ -2629,7 +2806,7 @@ function openSettings(){
       state.settings.contactPhone = document.getElementById('s_phone')?.value.trim().slice(0, 40) || '';
       state.settings.contactWhatsapp = document.getElementById('s_whatsapp')?.value.trim().slice(0, 40) || '';
       state.settings.contactAddress = document.getElementById('s_address')?.value.trim().slice(0, 160) || '';
-      state.settings.taxRate = Math.max(0, parseFloat(document.getElementById('s_tax').value) || 0);
+      state.settings.taxRate = Math.min(100, Math.max(0, parseFloat(document.getElementById('s_tax').value) || 0));
       state.settings.currency = document.getElementById('s_currency').value.trim() || 'ج.م';
       state.settings.startupNotice = document.getElementById('s_startupNotice')?.value.trim().slice(0, 500) || '';
       await save('settings');
@@ -2724,7 +2901,7 @@ function renderUsersList(){
 function openEditUserForm(u){
   const isSelf = u.id === currentUser.id;
   openModal(`
-    <div class="modal-title">تعديل بيانات ${isSelf ? '(أنت)' : u.name}</div>
+    <div class="modal-title">تعديل بيانات ${isSelf ? '(أنت)' : esc(u.name)}</div>
     <div class="field"><label>الاسم</label><input id="eu_name" value="${esc(u.name)}"></div>
     ${isSelf ? `
       <div class="field"><label>اسم المستخدم (للدخول)</label><input id="eu_username" value="${esc(u.username)}" autocomplete="off"></div>
@@ -2740,7 +2917,8 @@ function openEditUserForm(u){
         </select>
       </div>
       <div class="field" style="display:flex;align-items:center;gap:8px;"><input id="eu_active" type="checkbox" ${u.active !== false ? 'checked' : ''} style="width:auto;"><label for="eu_active">الحساب مفعّل (إلغاء التفعيل يمنع الدخول فورًا)</label></div>
-      <div class="muted" style="font-size:12px; margin-bottom:10px;">لتغيير باسورد هذا المستخدم: احذفه وأضِفه من جديد بباسورد جديد من نفس الشاشة.</div>
+      <div class="muted" style="font-size:12px; margin-bottom:10px;">لتغيير باسورد هذا المستخدم استخدم زر إعادة التعيين بالأسفل — ينشئ حساب دخول جديد بنفس الاسم ويبطل الباسورد القديم فورًا.</div>
+      <button class="btn btn-outline btn-block" id="resetUserPwBtn" type="button" style="margin-bottom:10px;">🔑 إعادة تعيين كلمة المرور</button>
     `}
     <div id="euError" class="login-error" style="display:none;"></div>
     <button class="btn btn-primary btn-block" id="saveEditUserBtn">حفظ التعديلات</button>
@@ -2826,6 +3004,82 @@ function openEditUserForm(u){
       };
       errEl.textContent = authMessages[e.code] || ('تعذر حفظ التعديلات — ' + (e.code || e.message || ''));
       errEl.style.display = 'block';
+    }
+  });
+  document.getElementById('resetUserPwBtn')?.addEventListener('click', () => resetUserPassword(u));
+}
+
+/* إعادة تعيين كلمة مرور مستخدم بواسطة المدير (بلا دوال سحابية).
+   Firebase Auth لا يسمح للمدير بتغيير باسورد مستخدم آخر مباشرة،
+   فالمسار هو: إنشاء حساب Auth جديد ببريد فريد وكلمة المرور الجديدة
+   عبر secondaryAuth، ثم ربط سجل المتجر بالحساب الجديد وحذف السجل
+   القديم. حساب Auth القديم يبقى في Firebase Console ويُحذف يدويًا؛
+   ومبيعات المستخدم القديمة تبقى مربوطة بمعرّفه القديم. المستخدم
+   يحتاج دخولًا واحدًا بالإنترنت بالباسورد الجديد قبل أن يعمل الدخول
+   دون إنترنت على جهازه. */
+async function resetUserPassword(u){
+  const isSelf = u.id === currentUser.id;
+  openModal(`
+    <div class="modal-title">إعادة تعيين كلمة مرور ${esc(u.name)}</div>
+    <div class="muted" style="margin-bottom:12px; line-height:1.7;">سيُنشأ حساب دخول جديد لنفس اسم المستخدم (${esc(u.username)}) بالباسورد الجديد، ويبطل الباسورد القديم فورًا. حساب الدخول القديم يبقى في Firebase Console ويُحذف يدويًا لاحقًا.</div>
+    <div class="field"><label>كلمة المرور الجديدة (6 أحرف على الأقل)</label><input id="rp_password" type="password" autocomplete="new-password"></div>
+    <div class="field"><label>بريد حقيقي لاستقبال روابط إعادة التعيين مستقبلًا (اختياري)</label><input id="rp_email" type="email" placeholder="مثال: name@gmail.com" autocomplete="off"></div>
+    <div id="rpError" class="login-error" style="display:none;"></div>
+    <button class="btn btn-primary btn-block" id="rpConfirmBtn">إعادة التعيين</button>
+  `);
+  document.getElementById('rpConfirmBtn').addEventListener('click', async () => {
+    const errEl = document.getElementById('rpError');
+    errEl.style.display = 'none';
+    const newPassword = document.getElementById('rp_password').value;
+    const realEmail = document.getElementById('rp_email').value.trim().toLowerCase();
+    if(!newPassword || newPassword.length < 6){ errEl.textContent = 'كلمة المرور 6 أحرف على الأقل'; errEl.style.display = 'block'; return; }
+    if(realEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(realEmail)){ errEl.textContent = 'اكتب بريدًا صحيحًا أو اترك الحقل فارغًا'; errEl.style.display = 'block'; return; }
+    if(!secondaryAuth){ errEl.textContent = 'خدمة إنشاء الحسابات غير متاحة الآن — أعد فتح الصفحة وحاول مرة أخرى'; errEl.style.display = 'block'; return; }
+    const btn = document.getElementById('rpConfirmBtn');
+    btn.disabled = true; btn.textContent = 'جاري إعادة التعيين...';
+    try{
+      const email = realEmail || `${normalizeUsername(u.username)}.r${Date.now().toString(36)}@matgar-elashry.app`;
+      const cred = await secondaryAuth.createUserWithEmailAndPassword(email, newPassword);
+      await secondaryAuth.signOut();
+      const oldId = u.id;
+      const oldAuthEmail = u.authEmail || '';
+      // احذف السجل القديم أولًا ثم اربط السجل بالحساب الجديد؛ save('users')
+      // يكتب السجل الجديد. وإن فشل الحفظ نسترجع الربط القديم حتى لا يبقى
+      // المستخدم بلا سجل (حساب Auth القديم ما زال موجودًا بباسورده القديم).
+      let relinked = false;
+      try{
+        await MatgarCollections.adminDeleteUserAccount(oldId);
+        u.id = cred.user.uid;
+        u.authEmail = email;
+        relinked = await save('users');
+      }catch(_e){ relinked = false; }
+      if(!relinked){
+        u.id = oldId;
+        u.authEmail = oldAuthEmail;
+        await save('users').catch(()=>{});
+        throw Object.assign(new Error('users-save-failed'), { code:'store/users-save-failed' });
+      }
+      clearOfflineSession(u.username);
+      logAudit('إعادة تعيين كلمة مرور', 'users', { username: u.username });
+      if(isSelf){
+        closeModal();
+        toast('تمت إعادة تعيين كلمة مرورك — ادخل بالباسورد الجديد');
+        logout();
+        return;
+      }
+      closeModal();
+      openSettings();
+      toast('تمت إعادة تعيين كلمة المرور — أخبر المستخدم بالباسورد الجديد، وسيحتاج دخولًا واحدًا بالإنترنت به قبل الدخول دون إنترنت');
+    }catch(e){
+      const messages = {
+        'auth/email-already-in-use': 'البريد ده مستخدم في حساب آخر — استخدم بريدًا مختلفًا أو اترك الحقل فارغًا',
+        'auth/invalid-email': 'البريد غير صالح',
+        'auth/operation-not-allowed': 'إنشاء الحسابات غير مفعّل في Firebase. فعّل Email/Password من Authentication ← Sign-in method',
+        'store/users-save-failed': 'تم إنشاء حساب الدخول الجديد لكن تعذر حفظ ربطه في Firestore — لا تكرر العملية، الحساب القديم ما زال يعمل، وراجع القواعد ثم أعد المحاولة'
+      };
+      errEl.textContent = messages[e.code] || ('تعذر إعادة التعيين — ' + (e.code || e.message || ''));
+      errEl.style.display = 'block';
+      btn.disabled = false; btn.textContent = 'إعادة التعيين';
     }
   });
 }
@@ -3192,17 +3446,44 @@ function renderAll(){
   if(modalBack?.classList.contains('open')) applyPlatformLanguage(modalBack);
   perfEnd('renderAll');
 }
-window.MatgarUI = {
-  activeProducts,
-  getCategory: () => posFilterCat,
-  setCategory: value => { posFilterCat = value; },
-  getSearch: () => posSearchTerm,
-  getLimit: () => posRenderLimit,
-  setLimit: value => { posRenderLimit = value; },
-  esc,
-  money
-};
 function continueAfter(ms){ return new Promise(resolve => setTimeout(resolve, ms)); }
+/* استعادة جلسة Firebase عند إعادة فتح الصفحة: Persistence.LOCAL تحفظ
+   مستخدم Auth، لكن التطبيق كان يعرض شاشة الدخول دائمًا. هنا ننتظر
+   أول حالة Auth (بمهلة 2.5 ثانية)، وإن وُجد مستخدم نقرأ سجله مباشرة
+   (مسموح لصاحبه نفسه بالقواعد) ونتحقق من تفعيله قبل الدخول التلقائي.
+   سجل مفقود أو موقوف → تسجيل خروج وعرض شاشة الدخول؛ تعذّر القراءة
+   (بلا إنترنت) → شاشة الدخول كالمعتاد مع مسار الدخول دون إنترنت. */
+async function tryRestoreAuthSession(){
+  if(!auth) return false;
+  try{
+    const user = await new Promise(resolve => {
+      const unsub = auth.onAuthStateChanged(u => { if(u){ unsub(); resolve(u); } });
+      setTimeout(() => { try{ unsub(); }catch(_e){} resolve(auth.currentUser || null); }, 2500);
+    });
+    if(!user) return false;
+    const snap = await MatgarCollections.collection('users').doc(String(user.uid)).get();
+    if(!snap.exists){
+      try{ await auth.signOut(); }catch(_e){}
+      return false;
+    }
+    const record = { id: snap.id, ...snap.data() };
+    if(!isActiveUser(record)){
+      try{ await auth.signOut(); }catch(_e){}
+      return false;
+    }
+    currentUser = record;
+    await loadAll();
+    const fresh = state.users.find(u => u.id === record.id);
+    if(fresh && !isActiveUser(fresh)){
+      currentUser = null;
+      try{ await auth.signOut(); }catch(_e){}
+      return false;
+    }
+    currentUser = fresh || record;
+    showApp();
+    return true;
+  }catch(_e){ currentUser = null; return false; }
+}
 (async function init(){
   document.getElementById('todayDate').textContent = todayStr();
   // لا نقرأ مستندات Firestore المحمية قبل تسجيل الدخول.
@@ -3216,6 +3497,7 @@ function continueAfter(ms){ return new Promise(resolve => setTimeout(resolve, ms
   applyWelcomeLanguage();
   applyPlatformLanguage();
   document.getElementById('splash').style.display = 'none';
+  if(await tryRestoreAuthSession()) return;
   showLoginScreen();
   if(!storageOK) toast('تنبيه: المتصفح ده مش بيدعم الحفظ الدائم، البيانات هتُحفظ لهذه الجلسة فقط');
 })();

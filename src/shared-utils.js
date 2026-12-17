@@ -332,14 +332,89 @@
     return { merged, writes, added, updated, rejected, accepted, categories };
   }
 
+  // تحويل رقم مستورَد (CSV/XLSX/إدخال يدوي) إلى عدد.
+  // القاعدة: الفاصلة العربية ٫ فاصلة عشرية، و٬ فاصل آلاف يُحذف؛ والفاصلة
+  // اللاتينية , فاصل آلاف إن جاءت بمجموعات ثلاثية (1,000 → 1000)، وإلا
+  // فاصلة عشرية (12,5 → 12.5). الكود القديم كان يحوّل أول فاصلة إلى نقطة
+  // فيحوّل "1,000" إلى 1 خطأً.
   function importNumber(value, fallback = 0) {
     let normalized = String(value ?? '').trim()
       .replace(/[٠-٩]/g, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
-      .replace(/[٫٬]/g, '.');
-    if (normalized.includes(',') && !normalized.includes('.')) normalized = normalized.replace(',', '.');
-    normalized = normalized.replace(/\s/g, '').replace(/,/g, '');
+      .replace(/٫/g, '.')
+      .replace(/٬/g, '');
+    normalized = normalized.replace(/\s/g, '');
+    if (normalized.includes(',')) {
+      if (normalized.includes('.')) {
+        // «1,000.50»: الفاصلة فاصل آلاف.
+        normalized = normalized.replace(/,/g, '');
+      } else if (/^-?\d{1,3}(,\d{3})+$/.test(normalized)) {
+        // «1,000» أو «1,000,000»: فواصل آلاف.
+        normalized = normalized.replace(/,/g, '');
+      } else {
+        // «12,5»: فاصلة عشرية واحدة.
+        normalized = normalized.replace(',', '.');
+      }
+    }
     const number = parseFloat(normalized);
     return Number.isFinite(number) ? number : fallback;
+  }
+
+  // خلية CSV واحدة مع تهريب علامات التنصيص (RFC 4180).
+  function csvCell(value) {
+    return `"${String(value ?? '').replace(/"/g, '""')}"`;
+  }
+
+  // بناء نص CSV من صفوف (كل صف مصفوفة خلايا) بفاصل ; كما في قوالب المنصة.
+  function toCsvRows(rows) {
+    return rows.map(row => row.map(csvCell).join(';')).join('\r\n') + '\r\n';
+  }
+
+  // كشف تكرار صنف في نموذج المنيو قبل الحفظ: نفس الاسم أو نفس الباركود
+  // غير الفارغ (بغض النظر عن حالة الأحرف والمسافات)، باستثناء الصنف
+  // الجاري تعديله. يرجع {field:'name'|'barcode', existing} أو null.
+  // فحص سلة المحذوفات اختياري عبر deletedProducts فيرجع field مضافًا
+  // إليه ':trash' ليعرض رسالة استرجاع بدل رفض.
+  function findDuplicateProduct(products, { name, barcode }, excludeId, deletedProducts) {
+    const cleanName = String(name || '').trim().toLowerCase();
+    const cleanBarcode = String(barcode || '').trim();
+    const list = Array.isArray(products) ? products : [];
+    const dup = list.find(p =>
+      String(p.id) !== String(excludeId) &&
+      ((cleanName && String(p.name || '').trim().toLowerCase() === cleanName) ||
+       (cleanBarcode && String(p.barcode || '').trim() === cleanBarcode)));
+    if (dup) {
+      const field = cleanName && String(dup.name || '').trim().toLowerCase() === cleanName ? 'name' : 'barcode';
+      return { field, existing: dup };
+    }
+    if (Array.isArray(deletedProducts)) {
+      const trashed = deletedProducts.find(p =>
+        (cleanName && String(p.name || '').trim().toLowerCase() === cleanName) ||
+        (cleanBarcode && String(p.barcode || '').trim() === cleanBarcode));
+      if (trashed) {
+        const field = cleanName && String(trashed.name || '').trim().toLowerCase() === cleanName ? 'name:trash' : 'barcode:trash';
+        return { field, existing: trashed };
+      }
+    }
+    return null;
+  }
+
+  // ملخص نقد الوردية: رصيد الافتتاح + مبيعات نقدية غير مرتجعة للوردية
+  // − مصروفات الوردية (تاريخها داخل زمن الوردية). النقد المتوقع القديم
+  // كان يتجاهل المصروفات فيضخّم الدرج.
+  function shiftCashSummary(shift, sales, expenses, nowMs) {
+    const openedAt = Number(shift.openedAt || 0);
+    const closedAt = Number(shift.closedAt || nowMs || Date.now());
+    const cashSales = (Array.isArray(sales) ? sales : [])
+      .filter(s => s.shiftId === shift.id && !s.returned && s.paymentMethod === 'نقدي')
+      .reduce((sum, s) => sum + Number(s.total || 0), 0);
+    const shiftExpenses = (Array.isArray(expenses) ? expenses : [])
+      .filter(e => e.deleted !== true && Number(e.date || 0) >= openedAt && Number(e.date || 0) <= closedAt)
+      .reduce((sum, e) => sum + Number(e.amount || 0), 0);
+    return {
+      cashSales,
+      shiftExpenses,
+      expectedCash: Math.max(0, Number(shift.openingCash || 0) + cashSales - shiftExpenses)
+    };
   }
 
   // محقّق كلمة مرور جلسة الأوفلاين: PBKDF2-SHA256 بملح عشوائي بدل
@@ -401,6 +476,7 @@
   global.MatgarUtils = Object.freeze({
     escapeHtml, roundMoney, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl,
     csvCells, mapCsvHeader, parseCSV, parseCSVWithMeta, prepareMenuImport, importNumber,
+    csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary,
     createPasswordVerifier, verifyPasswordVerifier,
     estimateJsonBytes, cloudBackupDecision, CLOUD_BACKUP_WARN_BYTES, CLOUD_BACKUP_MAX_BYTES
   });

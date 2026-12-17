@@ -1,21 +1,8 @@
 /* متجر العشري — Velvet Beige Premium UI
  * هوية هادئة وفاخرة، بطاقات مربعة، ومساحات محسوبة.
+ * (متغيرات velvet حُذفت: تعريفات بلا أي استخدام var(--velvet-...) في
+ * أي ملف؛ التوكنات الحية في style.css طبقة التصميم المعتمدة.)
  */
-:root{
-  --velvet-bg:#e7e0d4;
-  --velvet-bg-deep:#e7e0d4;
-  --velvet-surface:var(--surface);
-  --velvet-surface-2:var(--soft);
-  --velvet-ink:var(--ink);
-  --velvet-muted:var(--muted);
-  --velvet-brown:var(--primary-dark);
-  --velvet-gold:var(--accent);
-  --velvet-gold-soft:var(--soft);
-  --velvet-line:var(--line);
-  --velvet-green:var(--primary);
-  --velvet-shadow:none;
-  --velvet-shadow-hover:none;
-}
 
 /* الخلفية: بيج قطيفي هادئ بدل الأبيض البارد */
 html,body{background:#e7e0d4!important;color:var(--ink)}
@@ -149,4 +136,11 @@ html,body,#app{max-width:100vw;overflow-x:hidden}
   nav.tabbar button.active{background:rgba(255,255,255,.12);color:var(--bar-ink)}
   nav.tabbar button.active::before{top:50%;right:auto;left:0;transform:translateY(-50%);width:4px;height:28px;border-radius:0 4px 4px 0;background:var(--accent)}
   main{width:min(1500px,calc(100% - 286px));margin-left:262px;margin-right:24px}
+  /* شريط الدفع: القاعدة الأساسية في style.css (متمركز 480px مرتفع 60px)
+     تأتي بعد قاعدة الديسكتوب فتكسب عليها — نعيد تأكيده هنا بمحاذاة
+     منطقة المحتوى (الشريط الجانبي على اليسار 238px). */
+  .checkout-bar{left:238px;right:0;transform:none;width:auto;max-width:none;bottom:0;padding:14px 24px}
+  /* إحصائيات التقارير: القاعدة الأساسية عمودان تأتي بعد قاعدة الديسكتوب
+     الأربع أعمدة فتكسب عليها — نعيد تأكيد الأربعة هنا. */
+  .stat-grid{grid-template-columns:repeat(4,1fr);gap:14px}
 }

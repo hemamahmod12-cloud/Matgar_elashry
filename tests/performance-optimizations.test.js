@@ -6,7 +6,6 @@ const html = ['index.html', 'src/app.js', 'src/cashier.js', 'style.css']
   .map((file) => fs.readFileSync(file, 'utf8')).join('\n'); // التطبيق صار وحدات ES والتنسيق في style.css
 const queue = fs.readFileSync('src/offline-queue.js', 'utf8');
 const sw = fs.readFileSync('sw.js', 'utf8');
-const categoryPatch = fs.readFileSync('category-filter-patch.js', 'utf8');
 
 assert.match(html, /src\/performance-metrics\.js/);
 // النموذج الجديد مفعّل بعد ترحيل البيانات v2 (2026-12-14) — لا رجوع للعلم false
@@ -28,9 +27,6 @@ assert.match(html, /walletBalance: payment\.walletBalance/);
 assert.match(html, /const productsSaved = await save\('products'\)/);
 assert.match(html, /لم يتم إغلاق النموذج/);
 assert.match(html, /originalFields = \['paymentMethod','cashReceived','walletBalance','discountInput'\]/);
-assert.match(html, /window\.MatgarUI = \{/);
-assert.doesNotMatch(categoryPatch, /(?<![.\w])activeProducts\(\)/);
-assert.match(categoryPatch, /app\.activeProducts\(\)/);
 assert.match(queue, /let dbPromise = null;/);
 assert.match(queue, /if \(dbPromise\) return dbPromise;/);
 assert.match(queue, /status === 'pending' && Number\(item\.nextAttemptAt \|\| 0\) <= now/);
@@ -49,27 +45,24 @@ assert.doesNotMatch(html, /users: state\.users,\s*suppliers/);
 assert.match(html, /function applyTheme\(mode = getThemeMode\(\)\)/);
 assert.match(html, /matgar-theme-v1/);
 assert.match(html, /data-theme-choice/);
-assert.match(html, /html\[data-theme="dark"\]/);
-assert.match(html, /dark-theme\.css/);
-const darkTheme = fs.readFileSync('dark-theme.css', 'utf8');
-assert.match(darkTheme, /color-scheme:dark/);
-assert.match(darkTheme, /\.card.*background:rgba\(20,39,53/);
-assert.match(darkTheme, /input.*background:#102431/);
-assert.match(darkTheme, /nav\.tabbar.*background:linear-gradient/);
-assert.match(darkTheme, /\.muted.*color:#a9bec1/);
+assert.match(html, /html\[data-theme="warm"\]/);
+// الوضع الداكن متقاعد: السمات الأربع فقط (warm/green/navy/charcoal) وملف
+// الوضع الداكن متقاعد: السمات الأربع فقط، وملف dark-theme.css والـpatch حُذفا.
+assert.doesNotMatch(html, /dark-theme\.css/);
+assert.doesNotMatch(html, /html\[data-theme="dark"\]/);
 assert.match(html, /button:active\{transform:scale\(\.975\)\}/);
 assert.match(html, /<form id="loginForm" novalidate>/);
 assert.match(html, /loginForm'\)\.addEventListener\('submit'/);
 assert.match(html, /id="loginSubmitBtn"/);
 assert.match(html, /id="l_username"[^>]+autocomplete="username"/);
 assert.match(html, /id="l_password"[^>]+autocomplete="current-password"/);
-assert.match(sw, /matgar-elashry-shell-v20/);
-assert.match(sw, /\.\/dark-theme\.css/);
+assert.match(sw, /matgar-elashry-shell-v21/);
+assert.doesNotMatch(sw, /dark-theme\.css/);
+assert.doesNotMatch(sw, /category-filter-patch\.js/);
 assert.match(sw, /\.\/src\/performance-metrics\.js/);
 assert.match(sw, /\.\/style\.css/);
 assert.match(sw, /\.\/src\/app\.js/);
 assert.match(sw, /\.\/src\/cashier\.js/);
-assert.match(sw, /\.\/category-filter-patch\.js/);
 
 const context = { window: {}, performance: { now: () => 100 } };
 context.window.performance = context.performance;

@@ -84,6 +84,10 @@ function removeCartLine(lineKey){
   scheduleCartRender();
 }
 function lineTotal(c){ return Math.max(0, c.price*c.qty - (c.discount||0)); }
+// إجمالي سطر فاتورة محفوظة بعد خصم السطر نفسه (سعر الوحدة قد يكون في
+// price أو unitPrice للفواتير القديمة). سطور الإيصال كانت تعرض
+// السعر × الكمية وتتجاهل خصم السطر فلا تجمع للإجمالي.
+function saleLineTotal(i){ return Math.max(0, saleItemPrice(i) * Number(i.qty || 0) - Number(i.discount ?? i.lineDiscount ?? 0)); }
 function cartTotal(){ return cart.reduce((s,c) => s + lineTotal(c), 0); }
 
 /* ---------------- toast ---------------- */
@@ -138,10 +142,23 @@ let posSearchTerm = '';
 let posRenderLimit = 60;
 
 function renderPosChips(){
-  const cats = ['الكل', ...state.categories];
-  document.getElementById('posChips').innerHTML = cats.map(c =>
-    `<div class="chip ${c===posFilterCat?'active':''}" data-cat="${esc(c)}">${esc(c)}</div>`
-  ).join('');
+  // الفئات مشتقة من المنتجات الموجودة فعلًا (بعدّاداتها) بدل قائمة الفئات
+  // المحفوظة، حتى لا تظهر فئة فارغة ولا يختفي صنف بلا فئة مسجلة.
+  // كان هذا المنطق في category-filter-patch.js عبر MatgarUI المكسورة
+  // (تعيين لمتغير مستورد يرمي TypeError في ESM) — دُمج هنا مباشرة.
+  const counts = new Map();
+  activeProducts().forEach(p => {
+    const category = String(p.category || 'عام').trim() || 'عام';
+    counts.set(category, (counts.get(category) || 0) + 1);
+  });
+  const categories = [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0], 'ar'));
+  if(posFilterCat !== 'الكل' && !counts.has(posFilterCat)) posFilterCat = 'الكل';
+  const total = activeProducts().length;
+  document.getElementById('posChips').innerHTML = [
+    `<div class="chip ${posFilterCat==='الكل'?'active':''}" data-cat="الكل">الكل <span>${total}</span></div>`,
+    ...categories.map(([name, count]) =>
+      `<div class="chip ${name===posFilterCat?'active':''}" data-cat="${esc(name)}">${esc(name)} <span>${count}</span></div>`)
+  ].join('');
 }
 
 function renderPosList(){
@@ -314,7 +331,7 @@ async function openBarcodeScanner(onDetected, title='مسح باركود الص�
     return;
   }
   openModal(`
-    <div class="modal-title">${title}</div>
+    <div class="modal-title">${esc(title)}</div>
     <div style="border-radius:12px; overflow:hidden; background:#000; position:relative;">
       <video id="scanVideo" autoplay playsinline muted style="width:100%; max-height:60vh; object-fit:cover;"></video>
     </div>
@@ -932,7 +949,7 @@ if(navigator.serviceWorker){
 function printSale(sale){
   const logoSrc = safeLogoSrc();
   const logo = logoSrc ? `<img src="${logoSrc}" alt="شعار المتجر" class="print-logo">` : '';
-  const rows = (sale.items||[]).map(i => `<tr><td>${esc(saleItemLabel(i))}</td><td>${i.qty}</td><td>${money(saleItemPrice(i))}</td><td>${money(saleItemPrice(i)*i.qty)}</td></tr>`).join('');
+  const rows = (sale.items||[]).map(i => `<tr><td>${esc(saleItemLabel(i))}</td><td>${i.qty}</td><td>${money(saleItemPrice(i))}</td><td>${money(saleLineTotal(i))}</td></tr>`).join('');
   const popup = window.open('', '_blank', 'width=420,height=720');
   if(!popup){ toast('اسمح بالنوافذ المنبثقة لإعادة طباعة الفاتورة'); return; }
   popup.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>فاتورة #${sale.invoiceNo}</title>
@@ -950,14 +967,14 @@ function showReceipt(sale){
       <div class="muted" style="margin-bottom:2px;">فاتورة رقم #${sale.invoiceNo} · الكاشير: ${esc(sale.cashierName || '—')}</div>
       <hr class="line">
       ${sale.items.map(i => `
-        <div class="rline"><span>${esc(saleItemLabel(i))} × ${i.qty}</span><span class="num">${money(saleItemPrice(i)*i.qty)}</span></div>
+        <div class="rline"><span>${esc(saleItemLabel(i))} × ${i.qty}</span><span class="num">${money(saleLineTotal(i))}</span></div>
       `).join('')}
       <hr class="line">
       <div class="rline"><span>الإجمالي الفرعي</span><span class="num">${money(sale.subtotal)}</span></div>
       ${sale.discount ? `<div class="rline"><span>الخصم</span><span class="num">-${money(sale.discount)}</span></div>` : ''}
       ${sale.tax ? `<div class="rline"><span>الضريبة</span><span class="num">${money(sale.tax)}</span></div>` : ''}
       <div class="rline tot"><span>الإجمالي</span><span class="num">${money(sale.total)}</span></div>
-      <div class="rline"><span>طريقة الدفع</span><span class="num">${sale.paymentMethod||'نقدي'}</span></div>
+      <div class="rline"><span>طريقة الدفع</span><span class="num">${esc(sale.paymentMethod||'نقدي')}</span></div>
       <div class="rline"><span>المستلم</span><span class="num">${money(sale.received)}</span></div>
       <div class="rline"><span>الباقي</span><span class="num">${money(sale.change)}</span></div>
     </div>

@@ -1,5 +1,11 @@
 # ترحيل storeData إلى Collections
 
+> **الحالة: الترحيل تم وانتهى، والبيانات تعيش في Collections منذ
+> 2026-12-14. لا تشغّل `scripts/migrate-store-data.cjs` ولا دالة
+> `migrateLegacyStoreData` على هذا المتجر — إعادة التشغيل على بيانات
+> حية قد تكرر أو تفسد السجلات. هذا الملف والأداة محفوظان كمرجع تاريخي
+> فقط، ووثيقة الخطة في `docs/COLLECTIONS-VALIDATION-PLAN.md`.**
+
 أضيفت أداة `scripts/migrate-store-data.cjs` لترحيل البيانات القديمة من `storeData/{key}` إلى `stores/main/{collection}/{id}` دون حذف المصدر القديم.
 
 ## المتطلبات

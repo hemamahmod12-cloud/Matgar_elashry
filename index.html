@@ -30,7 +30,6 @@
 <script defer src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
   <link rel="stylesheet" href="./style.css">
   <link rel="stylesheet" href="./desktop-layout-fix.css">
-  <link rel="stylesheet" href="./dark-theme.css">
 </head>
 <body>
 
@@ -106,6 +105,7 @@
       </div>
       <div id="loginError" class="login-error" style="display:none;"></div>
       <button type="submit" class="btn btn-primary btn-block" id="loginSubmitBtn">دخول</button>
+      <button type="button" class="btn btn-ghost btn-block" id="forgotPwBtn" style="margin-top:8px;">نسيت كلمة المرور؟</button>
       <div id="offlineLoginHint" class="muted" style="text-align:center;font-size:11px;margin-top:12px;line-height:1.6;"></div>
       </form>
     </div>
@@ -239,6 +239,9 @@
         <div class="chip" data-range="month">آخر 30 يوم</div>
         <div class="chip" data-range="all">الكل</div>
       </div>
+      <div class="row" style="margin-bottom:12px;">
+        <button class="btn btn-outline btn-sm" id="exportReportBtn">⬇ تصدير تقرير الفترة (CSV)</button>
+      </div>
       <div class="stat-grid" id="statGrid"></div>
       <div class="card" id="shiftSummary" style="margin-bottom:12px;"></div>
       <div class="dashboard-grid" id="dashboardInsights"></div>
@@ -301,7 +304,5 @@
 <script src="src/offline-status.js"></script>
 <!-- AUTH_ALIASES_START --><script>window.__MATGAR_AUTH_ALIASES__={};</script><!-- AUTH_ALIASES_END -->
 <script type="module" src="src/app.js"></script>
-
-  <script type="module" src="./category-filter-patch.js"></script>
 </body>
 </html>
