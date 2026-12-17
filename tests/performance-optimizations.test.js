@@ -63,7 +63,7 @@ assert.match(html, /loginForm'\)\.addEventListener\('submit'/);
 assert.match(html, /id="loginSubmitBtn"/);
 assert.match(html, /id="l_username"[^>]+autocomplete="username"/);
 assert.match(html, /id="l_password"[^>]+autocomplete="current-password"/);
-assert.match(sw, /matgar-elashry-shell-v17/);
+assert.match(sw, /matgar-elashry-shell-v18/);
 assert.match(sw, /\.\/dark-theme\.css/);
 assert.match(sw, /\.\/src\/performance-metrics\.js/);
 assert.match(sw, /\.\/style\.css/);

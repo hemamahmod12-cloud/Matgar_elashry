@@ -2000,19 +2000,22 @@ function storageModeLabel(){
   if(storageMode === 'browser') return { text:'📱 حفظ محلي على هذا الجهاز فقط', cls:'pill-warn' };
   return { text:'⚠️ بدون حفظ دائم (بيانات هذه الجلسة فقط)', cls:'pill-bad' };
 }
+const THEME_CHOICES = ['warm','green','navy','charcoal'];
 function getThemeMode(){
-  try{ return ['light','dark','system'].includes(localStorage.getItem('matgar-theme-v1')) ? localStorage.getItem('matgar-theme-v1') : 'light'; }catch(_e){ return 'light'; }
+  try{
+    const saved = localStorage.getItem('matgar-theme-v1');
+    if(THEME_CHOICES.includes(saved)) return saved;
+    return 'warm'; // القيم القديمة (light/dark/system) تُهاجَر للدافئة المعتمدة
+  }catch(_e){ return 'warm'; }
 }
 function applyTheme(mode = getThemeMode()){
-  const chosen = ['light','dark','system'].includes(mode) ? mode : 'light';
-  const resolved = chosen === 'system' ? (window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : chosen;
-  document.documentElement.dataset.theme = resolved;
+  const chosen = THEME_CHOICES.includes(mode) ? mode : 'warm';
+  document.documentElement.dataset.theme = chosen;
   document.documentElement.dataset.themeMode = chosen;
   try{ localStorage.setItem('matgar-theme-v1', chosen); }catch(_e){}
   return chosen;
 }
 applyTheme();
-window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change', () => { if(getThemeMode() === 'system') applyTheme('system'); });
 function backupUser(user){
   return { id:user.id, name:user.name, username:user.username, role:user.role, authEmail:user.authEmail || '', active: user.active !== false };
 }
@@ -2086,7 +2089,7 @@ function openSettings(){
     <div class="card" style="margin-bottom:14px;">
       <div class="row between"><b>مظهر المنصة</b><span class="muted">يُحفظ تلقائيًا</span></div>
       <div class="theme-choice" role="group" aria-label="اختيار مظهر المنصة">
-        ${[['light','☀️ فاتح'],['dark','🌙 داكن'],['system','⚙️ تلقائي']].map(([value,label]) => `<button type="button" class="btn btn-ghost ${getThemeMode()===value?'is-selected':''}" data-theme-choice="${value}">${label}</button>`).join('')}
+        ${[['warm','دافئة'],['green','خضراء'],['navy','كحلية'],['charcoal','رمادية']].map(([value,label]) => `<button type="button" class="btn btn-ghost ${getThemeMode()===value?'is-selected':''}" data-theme-choice="${value}"><span class="theme-dot" data-dot="${value}"></span>${label}</button>`).join('')}
       </div>
     </div>
     <div style="clear:both;"></div>
@@ -2148,7 +2151,7 @@ function openSettings(){
   document.querySelectorAll('[data-theme-choice]').forEach(button => button.addEventListener('click', () => {
     const mode = applyTheme(button.dataset.themeChoice);
     document.querySelectorAll('[data-theme-choice]').forEach(item => item.classList.toggle('is-selected', item.dataset.themeChoice === mode));
-    toast(mode === 'dark' ? 'تم تفعيل المظهر الداكن' : mode === 'system' ? 'تم تفعيل المظهر التلقائي' : 'تم تفعيل المظهر الفاتح');
+    toast({ warm:'تم تفعيل السمة الدافئة', green:'تم تفعيل السمة الخضراء', navy:'تم تفعيل السمة الكحلية', charcoal:'تم تفعيل السمة الرمادية' }[mode] || 'تم تغيير السمة');
   }));
   if(window.MatgarOfflineQueue){
     window.MatgarOfflineQueue.count().then(count => {

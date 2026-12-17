@@ -675,3 +675,304 @@
   #startupNotice .startup-notice-close{border:0;background:transparent;color:inherit;cursor:pointer;font-size:18px;line-height:1;padding:2px 4px;flex:0 0 auto}
   html[data-theme="dark"] #startupNotice{background:linear-gradient(135deg,#3a3021,#24313a);border-color:#806d43;color:#f4dfaa}
   @media (prefers-color-scheme:dark){html[data-theme="system"]{color-scheme:dark}}
+/* IBM Plex Sans Arabic — مستضاف محليًا من معاينة التصميم المعتمدة */
+@font-face{
+  font-family:"IBM Plex Sans Arabic"; font-style:normal;
+  font-weight:400; font-display:swap;
+  src:url("assets/fonts/ibm-plex-sans-arabic-400-arabic.woff2") format("woff2");
+  unicode-range:U+0600-06FF, U+0750-077F, U+0870-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC, U+102E0-102FB, U+10E60-10E7E, U+10EC2-10EC7, U+10EC9-10EEE, U+10EF0-10EFF, U+1EE00-1EE03, U+1EE05-1EE1F, U+1EE21-1EE22, U+1EE24, U+1EE27, U+1EE29-1EE32, U+1EE34-1EE37, U+1EE39, U+1EE3B, U+1EE42, U+1EE47, U+1EE49, U+1EE4B, U+1EE4D-1EE4F, U+1EE51-1EE52, U+1EE54, U+1EE57, U+1EE59, U+1EE5B, U+1EE5D, U+1EE5F, U+1EE61-1EE62, U+1EE64, U+1EE67-1EE6A, U+1EE6C-1EE72, U+1EE74-1EE77, U+1EE79-1EE7C, U+1EE7E, U+1EE80-1EE89, U+1EE8B-1EE9B, U+1EEA1-1EEA3, U+1EEA5-1EEA9, U+1EEAB-1EEBB, U+1EEF0-1EEF1;
+}
+@font-face{
+  font-family:"IBM Plex Sans Arabic"; font-style:normal;
+  font-weight:400; font-display:swap;
+  src:url("assets/fonts/ibm-plex-sans-arabic-400-latin.woff2") format("woff2");
+  unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face{
+  font-family:"IBM Plex Sans Arabic"; font-style:normal;
+  font-weight:500; font-display:swap;
+  src:url("assets/fonts/ibm-plex-sans-arabic-500-arabic.woff2") format("woff2");
+  unicode-range:U+0600-06FF, U+0750-077F, U+0870-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC, U+102E0-102FB, U+10E60-10E7E, U+10EC2-10EC7, U+10EC9-10EEE, U+10EF0-10EFF, U+1EE00-1EE03, U+1EE05-1EE1F, U+1EE21-1EE22, U+1EE24, U+1EE27, U+1EE29-1EE32, U+1EE34-1EE37, U+1EE39, U+1EE3B, U+1EE42, U+1EE47, U+1EE49, U+1EE4B, U+1EE4D-1EE4F, U+1EE51-1EE52, U+1EE54, U+1EE57, U+1EE59, U+1EE5B, U+1EE5D, U+1EE5F, U+1EE61-1EE62, U+1EE64, U+1EE67-1EE6A, U+1EE6C-1EE72, U+1EE74-1EE77, U+1EE79-1EE7C, U+1EE7E, U+1EE80-1EE89, U+1EE8B-1EE9B, U+1EEA1-1EEA3, U+1EEA5-1EEA9, U+1EEAB-1EEBB, U+1EEF0-1EEF1;
+}
+@font-face{
+  font-family:"IBM Plex Sans Arabic"; font-style:normal;
+  font-weight:500; font-display:swap;
+  src:url("assets/fonts/ibm-plex-sans-arabic-500-latin.woff2") format("woff2");
+  unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face{
+  font-family:"IBM Plex Sans Arabic"; font-style:normal;
+  font-weight:600; font-display:swap;
+  src:url("assets/fonts/ibm-plex-sans-arabic-600-arabic.woff2") format("woff2");
+  unicode-range:U+0600-06FF, U+0750-077F, U+0870-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC, U+102E0-102FB, U+10E60-10E7E, U+10EC2-10EC7, U+10EC9-10EEE, U+10EF0-10EFF, U+1EE00-1EE03, U+1EE05-1EE1F, U+1EE21-1EE22, U+1EE24, U+1EE27, U+1EE29-1EE32, U+1EE34-1EE37, U+1EE39, U+1EE3B, U+1EE42, U+1EE47, U+1EE49, U+1EE4B, U+1EE4D-1EE4F, U+1EE51-1EE52, U+1EE54, U+1EE57, U+1EE59, U+1EE5B, U+1EE5D, U+1EE5F, U+1EE61-1EE62, U+1EE64, U+1EE67-1EE6A, U+1EE6C-1EE72, U+1EE74-1EE77, U+1EE79-1EE7C, U+1EE7E, U+1EE80-1EE89, U+1EE8B-1EE9B, U+1EEA1-1EEA3, U+1EEA5-1EEA9, U+1EEAB-1EEBB, U+1EEF0-1EEF1;
+}
+@font-face{
+  font-family:"IBM Plex Sans Arabic"; font-style:normal;
+  font-weight:600; font-display:swap;
+  src:url("assets/fonts/ibm-plex-sans-arabic-600-latin.woff2") format("woff2");
+  unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face{
+  font-family:"IBM Plex Sans Arabic"; font-style:normal;
+  font-weight:700; font-display:swap;
+  src:url("assets/fonts/ibm-plex-sans-arabic-700-arabic.woff2") format("woff2");
+  unicode-range:U+0600-06FF, U+0750-077F, U+0870-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC, U+102E0-102FB, U+10E60-10E7E, U+10EC2-10EC7, U+10EC9-10EEE, U+10EF0-10EFF, U+1EE00-1EE03, U+1EE05-1EE1F, U+1EE21-1EE22, U+1EE24, U+1EE27, U+1EE29-1EE32, U+1EE34-1EE37, U+1EE39, U+1EE3B, U+1EE42, U+1EE47, U+1EE49, U+1EE4B, U+1EE4D-1EE4F, U+1EE51-1EE52, U+1EE54, U+1EE57, U+1EE59, U+1EE5B, U+1EE5D, U+1EE5F, U+1EE61-1EE62, U+1EE64, U+1EE67-1EE6A, U+1EE6C-1EE72, U+1EE74-1EE77, U+1EE79-1EE7C, U+1EE7E, U+1EE80-1EE89, U+1EE8B-1EE9B, U+1EEA1-1EEA3, U+1EEA5-1EEA9, U+1EEAB-1EEBB, U+1EEF0-1EEF1;
+}
+@font-face{
+  font-family:"IBM Plex Sans Arabic"; font-style:normal;
+  font-weight:700; font-display:swap;
+  src:url("assets/fonts/ibm-plex-sans-arabic-700-latin.woff2") format("woff2");
+  unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* ===== التصميم المعتمد — الدافئ + 4 سمات (2026-12-17) ===== */
+/* واجهة فقط: لا تغيير في منطق البيع أو الدفع أو Firebase أو البيانات. */
+/* التوكنات منقولة حرفيًا من معاينة التصميم المعتمدة. الأخضر هو الافتراضي
+   (:root)؛ الدافئة نشطة افتراضيًا عبر data-theme="warm" على <html>.
+   لا تدرجات ولا ظلال ناعمة إطلاقًا — ألوان مسطحة، زوايا 4px. */
+:root{
+  --bar:#21473c; --bar-ink:#eef3f0; --bar-dim:#a9c0b6;
+  --primary:#1c6b52; --primary-dark:#15533f; --accent:#e8a33d;
+  --bg:#eceeea; --app-bg:#eceeea; --surface:#ffffff;
+  --ink:#20241f; --muted:#4a4f49; --muted-2:#6d726a; --faint:#7a7f78; --fainter:#8a8f87;
+  --line:#d4d7d2; --soft:#f4f4f1; --border:#cdd0c9; --border-strong:#bfc3bc;
+  --frame:#aeb1a7; --row-line:#e6e7e2; --line-soft:#e6e7e2;
+  --disabled:#b9bcb2; --disabled-ink:#ffffff;
+  --danger:#a32c1c; --danger-border:#ddb7b0; --danger-soft:#f7e7e2;
+  --ok:#1c6b52; --live:#57c785; --amber:#8a6d1f;
+  --ink-soft:var(--muted); --ink-faint:var(--faint);
+  --primary-soft:var(--soft);
+  --gold:var(--accent); --gold-soft:var(--soft); --amber-soft:var(--soft);
+  --radius-sm:4px; --radius:4px; --radius-lg:4px;
+  --shadow-sm:none; --shadow-md:none; --shadow-lg:none;
+  --lux-navy:var(--bar); --lux-teal:var(--primary); --lux-mint:var(--soft); --lux-sand:var(--accent);
+  --lux-cream:var(--surface); --lux-border:var(--line); --lux-shadow:none;
+  --velvet-bg:#e7e0d4; --velvet-bg-deep:#e7e0d4; --velvet-surface:var(--surface); --velvet-surface-2:var(--soft);
+  --velvet-ink:var(--ink); --velvet-muted:var(--muted); --velvet-brown:var(--primary-dark);
+  --velvet-gold:var(--accent); --velvet-gold-soft:var(--soft); --velvet-line:var(--line);
+  --velvet-green:var(--primary); --velvet-shadow:none; --velvet-shadow-hover:none;
+}
+html[data-theme="warm"]{
+  --bar:#3a2a1e; --bar-ink:#f8f1e5; --bar-dim:#d2bda4;
+  --accent:#c99345; --primary:#7c4a1f; --primary-dark:#603812;
+  --bg:#e9dcc6; --app-bg:#e9dcc6; --surface:#fffaf1;
+  --ink:#2f241a; --muted:#665343; --muted-2:#6e5a48; --faint:#7d6a56; --fainter:#7a6652;
+  --line:#e0d0b8; --soft:#f4ebdb; --border:#d9c6a9; --border-strong:#c8ad86;
+  --frame:#b99f7c; --row-line:#eadfc9; --line-soft:#eadfc9;
+  --disabled:#d8c8ae; --disabled-ink:#6e5a48;
+  --danger:#9c3320; --danger-border:#dcb3a3; --danger-soft:#f8e9df;
+  --ok:#4f6b35; --live:#a9c46a; --amber:#8a5a1d;
+}
+html[data-theme="navy"]{
+  --bar:#24384e; --bar-dim:#a3b4c6; --primary:#24507e; --primary-dark:#1a3c60;
+}
+html[data-theme="charcoal"]{
+  --bar:#2c2c2a; --bar-dim:#b5b3ad; --primary:#a63d14; --primary-dark:#84300f; --accent:#d96a35;
+}
+html{color-scheme:light;}
+/* إطار الصفحة خارج التطبيق — ثابت دافئ، لا يتغير مع السمة */
+html,body{background:#e7e0d4;}
+body{
+  font-family:'IBM Plex Sans Arabic','Segoe UI',Tahoma,sans-serif;
+  font-size:16px; line-height:1.65; color:var(--ink); background:#e7e0d4;
+}
+body::before{display:none;}
+#app{background:var(--bg);}
+.num,.amt,.product-price,.prod-item .price,.stat-box .v,.checkout-bar .amt{font-variant-numeric:tabular-nums;}
+
+/* الهيدر: شريط مسطح بلون السمة */
+header.topbar{background:var(--bar); color:var(--bar-ink); box-shadow:none; border-bottom:0; min-height:76px;}
+header.topbar::before{display:none;}
+header.topbar::after{display:none;}
+header.topbar .store-name{color:var(--bar-ink); font-size:1.02rem;}
+header.topbar .date{color:var(--bar-dim);}
+.topbar-logo{border-radius:4px; box-shadow:none; background:#fff;}
+.topbar-logo-fallback{background:rgba(255,255,255,.14); color:var(--bar-ink);}
+header.topbar .gear{background:rgba(255,255,255,.12); border:1px solid rgba(255,255,255,.18); color:var(--bar-ink); border-radius:4px;}
+header.topbar .gear:hover{background:rgba(255,255,255,.22); transform:none;}
+.page-context strong{color:var(--bar-ink);}
+.page-context span{color:var(--bar-dim);}
+.shift-badge{border:1px solid var(--bar-dim); background:transparent; color:var(--bar-ink); border-radius:4px;}
+.shift-badge.open{background:rgba(255,255,255,.12); border-color:var(--live); color:var(--bar-ink);}
+
+/* التنقل: مسطح بلون السمة، والنشط بخط تمييز 3px */
+nav.tabbar{background:var(--bar); border-top:1px solid var(--bar); box-shadow:none;}
+nav.tabbar button{color:var(--bar-dim);}
+nav.tabbar button.active{color:var(--bar-ink);}
+nav.tabbar button.active::before{background:var(--accent); height:3px;}
+nav.tabbar button:hover{background:rgba(255,255,255,.08); transform:none;}
+@media (min-width:760px) and (hover:hover){
+  nav.tabbar{background:var(--bar); border-left:1px solid var(--bar); box-shadow:none;}
+  nav.tabbar button{color:var(--bar-dim); font-size:.95rem; border-radius:4px;}
+  nav.tabbar button.active{background:rgba(255,255,255,.12); color:var(--bar-ink);}
+  nav.tabbar button.active::before{background:var(--accent);}
+  nav.tabbar::after{color:var(--bar-dim);}
+  #view-cashier.active{grid-template-columns:minmax(0,1fr) 332px; min-height:560px;}
+}
+
+/* البطاقات والعناوين: مسطحة، حدود 1px، زوايا 4px */
+.card,.stat-box{border:1px solid var(--line); border-radius:4px; background:var(--surface); box-shadow:none; backdrop-filter:none;}
+.card:hover{border-color:var(--border-strong);}
+.h2{font-size:16px; color:var(--ink);}
+.view > .card:first-child::before{background:var(--accent); opacity:1;}
+.page-head{border-bottom:1px solid var(--line);}
+.page-head h1{margin:0; color:var(--ink); font-size:1.65rem; font-weight:700;}
+.page-head p{color:var(--muted);}
+.page-head .page-mark{width:44px; height:44px; border-radius:4px; background:var(--soft); color:var(--primary-dark); box-shadow:none; font-size:20px;}
+.stat-box .v{color:var(--primary-dark);}
+.stat-box .l{color:var(--faint);}
+.muted{color:var(--muted);}
+
+/* الأزرار: مسطحة؛ الأساسي primary بخط أبيض، والثانوي surface بحد border-strong */
+.btn{border-radius:4px; min-height:36px; box-shadow:none;}
+.btn::after{display:none;}
+.btn:hover{transform:none;}
+.btn-primary{background:var(--primary); color:#fff; box-shadow:none; border:1px solid var(--primary);}
+.btn-primary:hover{background:var(--primary-dark); border-color:var(--primary-dark); filter:none; box-shadow:none;}
+.btn-primary:active{background:var(--primary-dark);}
+.btn-primary:disabled{background:var(--disabled); color:var(--disabled-ink); border-color:var(--disabled); cursor:not-allowed;}
+.btn-outline{background:var(--surface); border:1px solid var(--border-strong); color:var(--ink); box-shadow:none;}
+.btn-outline:hover{border-color:var(--primary); color:var(--primary-dark); background:var(--surface);}
+.btn-ghost{background:var(--surface); border:1px solid var(--border-strong); color:var(--ink); box-shadow:none;}
+.btn-ghost:hover{border-color:var(--primary); color:var(--primary-dark); background:var(--surface);}
+.btn-danger{background:var(--surface); color:var(--danger); border:1px solid var(--danger-border); box-shadow:none;}
+.btn-danger:hover{background:var(--danger-soft); color:var(--danger);}
+.btn-sm{border-radius:4px;}
+.pill{border-radius:4px;}
+.pill-ok{background:var(--soft); color:var(--primary-dark);}
+.pill-warn{background:var(--soft); color:var(--amber);}
+.pill-bad{background:var(--danger-soft); color:var(--danger);}
+
+/* الحقول: زوايا 4px، والتركيز outline 2px بلون primary */
+input,select,textarea{border:1px solid var(--border); border-radius:4px; background:var(--surface); color:var(--ink); box-shadow:none; min-height:36px;}
+input:focus,select:focus,textarea:focus{border-color:var(--primary); box-shadow:none; outline:2px solid var(--primary); outline-offset:0; background:var(--surface);}
+button:focus-visible{outline:2px solid var(--primary); outline-offset:1px;}
+input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--primary); outline-offset:0;}
+label{color:var(--muted);}
+.search-wrap{filter:none;}
+.search-wrap input{box-shadow:none;}
+.search-wrap .sic{color:var(--faint);}
+
+/* فئات المنيو: النشطة بلون الشريط */
+.chips{gap:8px;}
+.chip{border-radius:4px; background:var(--surface); border:1px solid var(--border); color:var(--muted); box-shadow:none;}
+.chip:hover{transform:none; box-shadow:none; border-color:var(--border-strong);}
+.chip.active{background:var(--bar); border-color:var(--bar); color:var(--bar-ink); font-weight:600; box-shadow:none;}
+
+/* أصناف المنيو: بطاقات مسطحة */
+.prod-item{border-radius:4px; background:var(--surface); border:1px solid var(--row-line); box-shadow:none;}
+.prod-item:hover{transform:none; box-shadow:none; border-color:var(--border-strong);}
+.prod-item:active{background:var(--soft);}
+.prod-item .name{color:var(--ink); font-size:.98rem; font-weight:600;}
+.prod-item .sub{color:var(--faint);}
+.prod-item .price{color:var(--primary-dark); font-weight:700;}
+.product-tile,.admin-product-card{border-radius:4px; background:var(--surface); border:1px solid var(--line); box-shadow:none;}
+.product-tile:hover,.admin-product-card:hover{transform:none; border-color:var(--border-strong); box-shadow:none;}
+.product-tile::after{display:none;}
+.product-avatar{background:var(--soft); color:var(--primary-dark); border-radius:4px; box-shadow:none;}
+.product-category{background:var(--soft); color:var(--muted); border-radius:4px;}
+.product-tile-name{color:var(--ink); font-size:.98rem; font-weight:600;}
+.product-price{color:var(--primary-dark); font-weight:700;}
+.product-stock{color:var(--faint);}
+.product-stock.is-low{color:var(--amber);}
+.admin-product-card.is-deleted{background:var(--surface);}
+.admin-product-heading h3{color:var(--ink);}
+.admin-product-heading span{color:var(--faint);}
+.admin-product-qty b{color:var(--ink);}
+.admin-product-qty small{color:var(--faint);}
+.admin-product-meta{border-top:1px solid var(--row-line);}
+.admin-product-meta small{color:var(--faint);}
+.admin-product-meta b{color:var(--muted);}
+.admin-product-meta b.is-selling{color:var(--primary-dark);}
+.admin-product-hint{border-top:1px dashed var(--row-line); color:var(--faint);}
+.admin-product-status .pill{white-space:nowrap;}
+
+/* السلة والدفع */
+.cart-line{border-bottom:1px solid var(--row-line);}
+.cart-line .cname{color:var(--ink);}
+.cart-line .cline-total{color:var(--ink);}
+.stepper button{width:36px; height:36px; border-radius:4px; border:1px solid var(--border); background:var(--surface); color:var(--ink);}
+.stepper .qty{color:var(--ink);}
+.rm{color:var(--danger);}
+.checkout-bar{background:var(--surface); border-top:1px solid var(--line); box-shadow:none; border-radius:0; backdrop-filter:none;}
+.checkout-bar .totals .lbl{color:var(--muted);}
+.checkout-bar .totals .amt{color:var(--primary-dark); font-size:1.18rem; font-weight:700;}
+.receipt{font-family:'IBM Plex Sans Arabic','Segoe UI',Tahoma,sans-serif;}
+.receipt .rline.tot{color:var(--primary-dark); border-top:1.5px dashed var(--line);}
+
+/* النوافذ المنبثقة */
+.modal-back{background:rgba(15,20,19,.5); backdrop-filter:none;}
+.modal{border-radius:4px; background:var(--surface); box-shadow:none; border:1px solid var(--line);}
+.modal::before{background:var(--line);}
+.modal-title{color:var(--ink); font-size:1.1rem;}
+.modal-close{border-radius:4px; background:var(--soft); color:var(--muted);}
+.modal-close:hover{background:var(--soft); transform:none;}
+@media (max-width:759px){.modal{border-radius:4px 4px 0 0;}}
+
+/* شاشة الترحيب وتسجيل الدخول */
+#splash{background:var(--bar); color:var(--bar-ink);}
+#splash .logo{border-radius:4px; background:rgba(255,255,255,.13); border:1px solid rgba(255,255,255,.35); box-shadow:none;}
+#splash .logo img{border-radius:4px; background:#fff;}
+#splash .spin{border-top-color:var(--accent);}
+.welcome-tools button,.login-welcome-tools button{border-radius:4px; backdrop-filter:none;}
+.welcome-contact,.login-contact{border-radius:4px;}
+.login-screen{background:#e7e0d4;}
+.login-screen::before{background:var(--bar); border-radius:0; box-shadow:none; height:40vh;}
+.login-hero{color:var(--bar-ink);}
+.login-hero .mark{width:44px; height:44px; line-height:44px; font-size:22px; border-radius:4px; background:rgba(255,255,255,.14); border:1px solid rgba(255,255,255,.25); box-shadow:none;}
+.login-hero .mark img{border-radius:4px;}
+.login-hero .tag{color:var(--bar-dim);}
+.login-notice{border-radius:4px;}
+.login-card-wrap{max-width:372px;}
+.login-card{max-width:372px; padding:30px 28px 26px; border-radius:4px; background:var(--surface); border:1px solid var(--line); box-shadow:none;}
+.login-title{color:var(--ink); font-size:1.25rem;}
+.login-error{background:var(--danger-soft); color:var(--danger); border-radius:4px;}
+.input-icon{color:var(--faint);}
+.input-toggle{color:var(--muted);}
+
+/* التقارير والمطبخ والمخزون */
+.report-hero{background:var(--bar); color:var(--bar-ink); border-radius:4px; box-shadow:none; border:0;}
+.report-hero::after{display:none;}
+.report-eyebrow{color:var(--bar-dim);}
+.report-title{color:var(--bar-ink); font-size:1.3rem;}
+.report-hero .muted{color:var(--bar-dim);}
+.report-health{border:1px solid var(--accent); background:transparent; color:var(--accent); border-radius:4px;}
+.insight-card{background:var(--surface); border:1px solid var(--line); border-radius:4px; box-shadow:none;}
+.insight-card .insight-title{color:var(--ink);}
+.insight-kpi{color:var(--primary-dark);}
+.insight-caption{color:var(--faint);}
+.trend-bars{border-bottom:1px solid var(--row-line);}
+.trend-bar{background:var(--primary); border-radius:4px 4px 0 0; opacity:1;}
+.trend-bar span{color:var(--faint);}
+.pay-track{background:var(--row-line); border-radius:4px;}
+.pay-fill{background:var(--primary); border-radius:4px;}
+#view-reports .stat-box::after{display:none;}
+#view-stock .move-item{border-bottom-color:var(--row-line);}
+#view-stock .move-item .top{color:var(--ink);}
+#view-products>.muted{background:var(--soft); border:1px solid var(--line); border-radius:4px; color:var(--muted);}
+.menu-option{border-radius:4px; border:1px solid var(--border); background:var(--surface);}
+.menu-option:has(input:checked){border-color:var(--primary); background:var(--soft);}
+.menu-badge{border-radius:4px; background:var(--soft); color:var(--muted);}
+
+/* شريط حالة الاتصال */
+.offline-status-bar{border-radius:4px; background:var(--surface); border:1px solid var(--line); box-shadow:none; backdrop-filter:none; color:var(--ink);}
+.connection-dot{width:8px; height:8px; flex:0 0 8px; border-radius:50%;}
+.offline-status-bar.is-online .connection-dot{background:var(--live); box-shadow:0 0 0 4px rgba(0,0,0,.06);}
+.offline-status-bar.is-offline .connection-dot{background:var(--danger);}
+.offline-status-bar.is-offline{color:var(--danger); background:var(--danger-soft); border-color:var(--danger-border);}
+.offline-status-separator{background:var(--row-line);}
+.pending-invoices{color:var(--primary-dark); border-radius:4px;}
+.pending-invoices:hover,.pending-invoices:focus-visible{background:var(--soft);}
+.pending-invoices strong{background:var(--accent); color:#fff; border-radius:4px;}
+.last-sync-text{color:var(--faint);}
+#startupNotice{background:var(--soft); border:1px solid var(--line); color:var(--ink); border-radius:4px; box-shadow:none;}
+
+/* مبدّل السمات في الإعدادات: نقطة لون 16px بزوايا 3px + الاسم */
+.theme-choice{display:flex; gap:8px; margin-top:10px;}
+.theme-choice button{flex:1; min-height:42px; display:inline-flex; align-items:center; justify-content:center; gap:7px; border-radius:4px;}
+.theme-choice button.is-selected{border-color:var(--primary); box-shadow:none; background:var(--soft); color:var(--primary-dark);}
+.theme-dot{width:16px; height:16px; flex:0 0 16px; border-radius:3px; display:inline-block; box-shadow:inset 0 0 0 1px rgba(0,0,0,.12);}
+.theme-dot[data-dot="warm"]{background:#3a2a1e;}
+.theme-dot[data-dot="green"]{background:#21473c;}
+.theme-dot[data-dot="navy"]{background:#24384e;}
+.theme-dot[data-dot="charcoal"]{background:#2c2c2a;}
