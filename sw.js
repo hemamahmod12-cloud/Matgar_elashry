@@ -1,4 +1,4 @@
-const CACHE_NAME = 'matgar-elashry-shell-v18';
+const CACHE_NAME = 'matgar-elashry-shell-v19';
 const SAME_ORIGIN_SHELL = [
   './',
   './index.html',
@@ -96,9 +96,9 @@ self.addEventListener('fetch', event => {
       url.pathname.includes('/firestore') ||
       url.pathname.includes('/identitytoolkit')) return;
 
+  // ملفات التطبيق (CSS/JS): الشبكة أولًا حتى تصل التحديثات فورًا بعد النشر
+  // حتى لو لم يتغير sw.js نفسه، والكاش احتياطي عند انقطاع الاتصال.
   event.respondWith((async () => {
-    const cached = await caches.match(request);
-    if (cached) return cached;
     try {
       const response = await fetch(request);
       if (response.ok && url.origin === self.location.origin) {
@@ -107,7 +107,8 @@ self.addEventListener('fetch', event => {
       }
       return response;
     } catch (_) {
-      return caches.match('./index.html');
+      const cached = await caches.match(request);
+      return cached || caches.match('./index.html');
     }
   })());
 });
