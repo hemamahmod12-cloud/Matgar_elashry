@@ -72,6 +72,7 @@
   // واحد لا يجب أن يكلّف كتابة المنيو كله. تُبذَر اللقطة من readState
   // والاشتراكات اللحظية، وتُحدَّث بعد كل حفظ ناجح.
   const lastWritten = new Map();
+  let lastSettingsKeys = null;
 
   // بصمة ثابتة للبيانات بصرف النظر عن ترتيب المفاتيح.
   function fingerprint(value) {
@@ -482,6 +483,7 @@
       expensesPromise,
       shiftsPromise
     ]);
+    lastSettingsKeys = settings.exists ? Object.keys(settings.data() || {}) : [];
     // حركات المخزون لشاشة المكونات (مدير فقط)؛ الكاشير لا يحتاجها في
     // البيع/المتابعة/المطبخ، فلا يدفع كل جهاز كاشير 6000 قراءة عند الدخول.
     const emptyMoves = {
@@ -567,7 +569,25 @@
 
   async function writeState(name, value) {
     if (name === 'settings') {
-      await collection('settings').doc('main').set(value || {}, { merge: true });
+      const data = value && typeof value === 'object' ? value : {};
+      const removed = global.MatgarUtils && global.MatgarUtils.settingsRemovedKeys
+        ? global.MatgarUtils.settingsRemovedKeys(lastSettingsKeys, data) : [];
+      const ref = collection('settings').doc('main');
+      if (removed.length && global.firebase && global.firebase.firestore
+        && global.firebase.firestore.FieldValue) {
+        // حذف فعلي للحقول المحذوفة محليًا (الشعار مثلًا): merge وحده
+        // لا يحذف، فكان الشعار المحذوف يعود بعد إعادة التحميل.
+        const patch = { ...data };
+        removed.forEach((key) => { patch[key] = global.firebase.firestore.FieldValue.delete(); });
+        try { await ref.update(patch); }
+        catch (error) {
+          if (error && error.code === 'not-found') await ref.set(data);
+          else throw error;
+        }
+      } else {
+        await ref.set(data, { merge: true });
+      }
+      lastSettingsKeys = Object.keys(data);
       return true;
     }
     const entries = (Array.isArray(value) ? value : []).map((item, index) => entryFor(name, item, index));

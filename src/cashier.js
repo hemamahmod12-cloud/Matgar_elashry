@@ -1050,8 +1050,9 @@ if(navigator.serviceWorker){
 }
 
 function printSale(sale){
-  const logoSrc = safeLogoSrc();
-  const logo = logoSrc ? `<img src="${logoSrc}" alt="شعار المتجر" class="print-logo">` : '';
+  const logoSrc = safeLogoSrc()
+    || new URL('icon-192.png', window.location.href).href;
+  const logo = `<img src="${logoSrc}" alt="شعار المتجر" class="print-logo">`;
   const rows = (sale.items||[]).map(i => `<tr><td>${esc(saleItemLabel(i))}</td><td>${esc(i.qty)}</td><td>${money(saleItemPrice(i))}</td><td>${money(saleLineTotal(i))}</td></tr>`).join('');
   const popup = window.open('', '_blank', 'width=420,height=720');
   if(!popup){ toast('اسمح بالنوافذ المنبثقة لإعادة طباعة الفاتورة'); return; }
@@ -1065,7 +1066,7 @@ function showReceipt(sale){
   openModal(`
     <div class="modal-title">تمت عملية البيع بنجاح ✅</div>
     <div class="receipt card">
-      ${safeLogoSrc() ? `<div style="text-align:center; margin-bottom:6px;"><img src="${safeLogoSrc()}" style="max-height:56px; max-width:100%;"></div>` : ''}
+      <div style="text-align:center; margin-bottom:6px;"><img src="${safeLogoSrc() || 'icon-192.png'}" alt="شعار المتجر" style="max-height:56px; max-width:100%;object-fit:contain;"></div>
       <div class="row between"><b>${esc(state.settings.storeName)}</b><span class="muted">${fmtDateShort(sale.date)}</span></div>
       <div class="muted" style="margin-bottom:2px;">فاتورة رقم #${esc(sale.invoiceNo)} · الكاشير: ${esc(sale.cashierName || '—')}</div>
       <hr class="line">

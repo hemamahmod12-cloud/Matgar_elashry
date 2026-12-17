@@ -108,6 +108,16 @@
     return /^data:image\/(?:png|jpeg|gif|webp);base64,[a-z0-9+/=]+$/i.test(source) ? source : '';
   }
 
+  // مفاتيح إعدادات حُذفت محليًا ويجب أن يصل حذفها إلى Firestore:
+  // الكتابة بـ merge وحدها لا تحذف شيئًا، فكان حذف الشعار لا يصل أبدًا
+  // ويعود بعد إعادة التحميل. الخطة: الحقول الحالية تُكتب، والمحذوفة
+  // تُرسل بـ FieldValue.delete في المستودع.
+  function settingsRemovedKeys(previousKeys, value) {
+    const current = value && typeof value === 'object' ? value : {};
+    return (Array.isArray(previousKeys) ? previousKeys : [])
+      .filter((key) => !(key in current));
+  }
+
   function csvCells(line, delimiter) {
     const cells = [];
     let cell = '';
@@ -308,10 +318,13 @@
       const barcodeIndex = importedBarcodeKey && byBarcode.has(importedBarcodeKey) ? byBarcode.get(importedBarcodeKey) : undefined;
       const nameIndex = byName.has(nameKey) ? byName.get(nameKey) : undefined;
       if (barcodeIndex !== undefined && nameIndex !== undefined && barcodeIndex !== nameIndex) {
-        reject(entry, 'الباركود والاسم يطابقان صنفين مختلفين في المنيو الحالية');
+        reject(entry, `تعارض: الباركود يخص «${merged[barcodeIndex].name}» والاسم يخص «${merged[nameIndex].name}» — صحّح الاسم أو الباركود في هذا الصف ثم أعد الاستيراد`);
         continue;
       }
+      // الباركود هو الهوية الثابتة: إن طابق صنفًا موجودًا حُدّث ذلك الصنف
+      // نفسه بما فيه اسمه الجديد، فلا ينشأ صنف مكرر عند إعادة التسمية.
       const existingIndex = barcodeIndex !== undefined ? barcodeIndex : nameIndex;
+      const matchedBy = barcodeIndex !== undefined ? 'barcode' : (nameIndex !== undefined ? 'name' : null);
 
       // لا نحجز الاسم/الباركود إلا بعد قبول الصف؛ صف مرفوض لسبب آخر لا
       // يجب أن يمنع صفًا صحيحًا لاحقًا بنفس الاسم.
@@ -345,9 +358,10 @@
         byName.set(norm(product.name), newIndex);
         if (product.category && !categories.includes(product.category)) categories.push(product.category);
         added += 1;
-        accepted.push({ rowNumber: entry.rowNumber, name, action: 'added', restored: false });
+        accepted.push({ rowNumber: entry.rowNumber, name, action: 'added', restored: false, matchedBy: null, previousName: '', barcode: product.barcode || '', hasBarcode: Boolean(importedBarcodeKey) });
       } else {
         const existing = merged[existingIndex];
+        const previousName = String(existing.name || '');
         // مطابقة رقمية بلا أصفار بادئة لا تمحو تمثيل الباركود المحفوظ.
         if (importedBarcodeKey && importedBarcodeKey === barcodeKey(existing.barcode)) {
           patch.barcode = normalizeBarcode(existing.barcode);
@@ -360,15 +374,38 @@
         if (Object.keys(patch).length > 1 || existing.deleted || patch.name !== existing.name) {
           writes.push({ id: existing.id, ...patch, deleted: false });
         }
+        // إعادة التسمية أو تغيير الباركود: نظّف مفاتيح الهوية القديمة حتى
+        // لا يطابق صف لاحق في نفس الملف الاسم/الباركود الذي لم يعد موجودًا.
+        if (norm(previousName) !== nameKey && byName.get(norm(previousName)) === existingIndex) {
+          byName.delete(norm(previousName));
+        }
+        const oldBarcodeKey = barcodeKey(existing.barcode);
+        if (oldBarcodeKey && oldBarcodeKey !== barcodeKey(updatedProduct.barcode) && byBarcode.get(oldBarcodeKey) === existingIndex) {
+          byBarcode.delete(oldBarcodeKey);
+        }
         if (barcodeKey(updatedProduct.barcode)) byBarcode.set(barcodeKey(updatedProduct.barcode), existingIndex);
         byName.set(norm(updatedProduct.name), existingIndex);
         if (patch.category && !categories.includes(patch.category)) categories.push(patch.category);
         updated += 1;
-        accepted.push({ rowNumber: entry.rowNumber, name, action: 'updated', restored: existing.deleted === true });
+        accepted.push({
+          rowNumber: entry.rowNumber, name, action: 'updated',
+          restored: existing.deleted === true, matchedBy,
+          previousName: norm(previousName) !== nameKey ? previousName : '',
+          barcode: updatedProduct.barcode || '',
+          hasBarcode: Boolean(importedBarcodeKey)
+        });
       }
     }
 
-    return { merged, writes, added, updated, rejected, accepted, categories };
+    // بلا باركود تكون هوية الصنف هي اسمه: تغيير الاسم في الملف يضيفه
+    // كصنف جديد ويبقي القديم في المنيو. نعلن ذلك صراحة في المعاينة
+    // والتقرير بدل أن يكتشفه المدير بعد الاستيراد.
+    const missingBarcode = accepted.filter(row => !row.hasBarcode);
+    const warnings = missingBarcode.length ? [
+      `${missingBarcode.length} صنف في الملف بلا باركود: تغيير اسم صنف بلا باركود يضيفه كصنف جديد ويبقي القديم في المنيو — احذف القديم من المنيو أو أضف باركودًا ثابتًا لكل صنف.`
+    ] : [];
+
+    return { merged, writes, added, updated, rejected, accepted, categories, warnings, missingBarcodeCount: missingBarcode.length };
   }
 
   // تحويل رقم مستورَد (CSV/XLSX/إدخال يدوي) إلى عدد.
@@ -998,6 +1035,395 @@
     return rows;
   }
 
+  /* ===== ملفات Excel احترافية منظمة =====
+     مكتبة xlsx الكسولة (SheetJS المجانية) تتجاهل الألوان والحدود فعليًا،
+     فالشيتات كانت تنزل خامًا غير منظمة. هذا مولّد XLSX صغير يبني ملفًا
+     حقيقيًا منسقًا بهوية المنصة الفاتحة: ورقة RTL، عناوين ملوّنة، حدود،
+     أرقام كأرقام بتنسيق مالي، تجميد عناوين، وإعداد طباعة. بلا مكتبة
+     جديدة وبلا ضغط (ZIP مخزّن) — الحجم صغير لملفات التقارير. */
+  const XLSX_STYLE_IDS = {
+    default: 0, title: 1, subtitle: 2, section: 3, header: 4, label: 5,
+    labelBold: 6, money: 7, moneyTotal: 8, int: 9, percent: 10,
+    text: 11, center: 12, date: 13, datetime: 14, warn: 15, total: 16
+  };
+  function xlsxEscape(value) {
+    return String(value ?? '')
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+  function xlsxColumnName(index) {
+    let name = '';
+    let n = index + 1;
+    while (n > 0) { const rest = (n - 1) % 26; name = String.fromCharCode(65 + rest) + name; n = Math.floor((n - 1) / 26); }
+    return name;
+  }
+  function xlsxDateSerial(ms) {
+    const time = Number(ms);
+    if (!Number.isFinite(time) || time <= 0) return null;
+    // Excel serial: أيام منذ 1899-12-30 بتوقيت UTC؛ نعوّض فرق المنطقة
+    // الزمنية المحلية حتى يظهر التاريخ/الوقت كما في المنصة.
+    const local = new Date(time);
+    const utc = Date.UTC(local.getFullYear(), local.getMonth(), local.getDate(),
+      local.getHours(), local.getMinutes(), local.getSeconds());
+    return utc / 86400000 + 25569;
+  }
+  const XLSX_CRC_TABLE = (() => {
+    const table = new Int32Array(256);
+    for (let n = 0; n < 256; n += 1) {
+      let c = n;
+      for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+      table[n] = c;
+    }
+    return table;
+  })();
+  function xlsxCrc32(bytes) {
+    let crc = -1;
+    for (let i = 0; i < bytes.length; i += 1) crc = (crc >>> 8) ^ XLSX_CRC_TABLE[(crc ^ bytes[i]) & 0xFF];
+    return (crc ^ -1) >>> 0;
+  }
+  function xlsxZipStored(files) {
+    const encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : {
+      encode: text => Uint8Array.from(unescape(encodeURIComponent(text)), ch => ch.charCodeAt(0))
+    };
+    const chunks = [];
+    const central = [];
+    let offset = 0;
+    const u16 = value => [value & 0xFF, (value >> 8) & 0xFF];
+    const u32 = value => [value & 0xFF, (value >> 8) & 0xFF, (value >> 16) & 0xFF, (value >> 24) & 0xFF];
+    for (const file of files) {
+      const nameBytes = encoder.encode(file.name);
+      const data = typeof file.data === 'string' ? encoder.encode(file.data) : file.data;
+      const crc = xlsxCrc32(data);
+      const local = new Uint8Array([
+        ...u32(0x04034B50), ...u16(20), ...u16(0x0800), ...u16(0),
+        ...u16(0), ...u16(0x21), ...u32(crc), ...u32(data.length), ...u32(data.length),
+        ...u16(nameBytes.length), ...u16(0)
+      ]);
+      chunks.push(local, nameBytes, data);
+      central.push(new Uint8Array([
+        ...u32(0x02014B50), ...u16(20), ...u16(20), ...u16(0x0800), ...u16(0),
+        ...u16(0), ...u16(0x21), ...u32(crc), ...u32(data.length), ...u32(data.length),
+        ...u16(nameBytes.length), ...u16(0), ...u16(0), ...u16(0), ...u16(0),
+        ...u32(0), ...u32(offset)
+      ]), nameBytes);
+      offset += local.length + nameBytes.length + data.length;
+    }
+    const centralSize = central.reduce((sum, chunk) => sum + chunk.length, 0);
+    const end = new Uint8Array([
+      ...u32(0x06054B50), ...u16(0), ...u16(0), ...u16(files.length), ...u16(files.length),
+      ...u32(centralSize), ...u32(offset), ...u16(0)
+    ]);
+    const total = offset + centralSize + end.length;
+    const out = new Uint8Array(total);
+    let pos = 0;
+    for (const chunk of [...chunks, ...central, end]) { out.set(chunk, pos); pos += chunk.length; }
+    return out;
+  }
+  function xlsxStylesXml() {
+    const font = (size, color, bold) =>
+      `<font>${bold ? '<b/>' : ''}<sz val="${size}"/><color rgb="FF${color}"/><name val="Calibri"/></font>`;
+    const fill = color => `<fill><patternFill patternType="solid"><fgColor rgb="FF${color}"/><bgColor rgb="FF${color}"/></patternFill></fill>`;
+    const border = '<border><left style="thin"><color rgb="FFC9DFD3"/></left><right style="thin"><color rgb="FFC9DFD3"/></right><top style="thin"><color rgb="FFC9DFD3"/></top><bottom style="thin"><color rgb="FFC9DFD3"/></bottom></border>';
+    const xf = (fontId, fillId, borderId, numFmtId, alignment) =>
+      `<xf numFmtId="${numFmtId}" fontId="${fontId}" fillId="${fillId}" borderId="${borderId}" xfId="0"` +
+      `${numFmtId ? ' applyNumberFormat="1"' : ''} applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">` +
+      `<alignment ${alignment}/></xf>`;
+    const right = 'horizontal="right" vertical="center" wrapText="1"';
+    const center = 'horizontal="center" vertical="center" wrapText="1"';
+    const left = 'horizontal="left" vertical="center" wrapText="1"';
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+      '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      '<numFmts count="4">' +
+      '<numFmt numFmtId="164" formatCode="#,##0.00"/>' +
+      '<numFmt numFmtId="165" formatCode="#,##0"/>' +
+      '<numFmt numFmtId="166" formatCode="0.0&quot;%&quot;"/>' +
+      '<numFmt numFmtId="167" formatCode="yyyy-mm-dd"/>' +
+      '</numFmts>' +
+      '<fonts count="7">' +
+      font(11, '1D2B24', false) + font(16, 'FFFFFF', true) + font(11, '5A6B61', false) +
+      font(12, 'FFFFFF', true) + font(11, 'FFFFFF', true) + font(11, '1D2B24', true) +
+      font(11, '92560F', true) +
+      '</fonts>' +
+      '<fills count="7">' +
+      '<fill><patternFill patternType="none"/></fill>' +
+      '<fill><patternFill patternType="gray125"/></fill>' +
+      fill('0C6F5A') + fill('D9EFE3') + fill('EEF7F2') + fill('095844') + fill('FAEAD2') +
+      '</fills>' +
+      `<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>${border}</borders>` +
+      '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+      '<cellXfs count="17">' +
+      xf(0, 0, 0, 0, right) +          // 0 default
+      xf(1, 2, 0, 0, right) +          // 1 title
+      xf(2, 4, 0, 0, right) +          // 2 subtitle
+      xf(3, 5, 0, 0, right) +          // 3 section
+      xf(4, 2, 1, 0, center) +         // 4 header
+      xf(0, 0, 1, 0, right) +          // 5 label
+      xf(5, 4, 1, 0, right) +          // 6 labelBold
+      xf(0, 0, 1, 164, left) +         // 7 money
+      xf(5, 3, 1, 164, left) +         // 8 moneyTotal
+      xf(0, 0, 1, 165, center) +       // 9 int
+      xf(0, 0, 1, 166, center) +       // 10 percent
+      xf(0, 0, 1, 0, right) +          // 11 text
+      xf(0, 0, 1, 0, center) +         // 12 center
+      xf(0, 0, 1, 167, center) +       // 13 date
+      xf(0, 0, 1, 167, center) +       // 14 datetime (نفس التنسيق؛ القيمة تحمل الوقت)
+      xf(6, 6, 1, 0, right) +          // 15 warn
+      xf(5, 3, 1, 0, right) +          // 16 total
+      '</cellXfs>' +
+      '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
+      '</styleSheet>';
+  }
+  function xlsxCellXml(cell, rowIndex, colIndex) {
+    const ref = xlsxColumnName(colIndex) + (rowIndex + 1);
+    if (cell === null || cell === undefined || cell === '') return '';
+    const value = typeof cell === 'object' ? cell.v : cell;
+    const styleName = typeof cell === 'object' && cell.style ? cell.style : (typeof value === 'number' ? 'money' : 'text');
+    const styleId = XLSX_STYLE_IDS[styleName] ?? 0;
+    if (value === null || value === undefined || value === '') {
+      return `<c r="${ref}" s="${styleId}"/>`;
+    }
+    if (styleName === 'date' || styleName === 'datetime') {
+      const serial = xlsxDateSerial(value);
+      if (serial === null) return `<c r="${ref}" s="${styleId}" t="inlineStr"><is><t xml:space="preserve">${xlsxEscape(value)}</t></is></c>`;
+      return `<c r="${ref}" s="${styleId}"><v>${serial}</v></c>`;
+    }
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return `<c r="${ref}" s="${styleId}"><v>${value}</v></c>`;
+    }
+    return `<c r="${ref}" s="${styleId}" t="inlineStr"><is><t xml:space="preserve">${xlsxEscape(value)}</t></is></c>`;
+  }
+  function xlsxSheetXml(sheet) {
+    const rows = Array.isArray(sheet.rows) ? sheet.rows : [];
+    const colCount = Math.max(1, ...rows.map(row => (Array.isArray(row) ? row.length : 0)));
+    const widths = [];
+    for (let col = 0; col < colCount; col += 1) {
+      if (sheet.colWidths && sheet.colWidths[col]) { widths.push(sheet.colWidths[col]); continue; }
+      let maxLen = 10;
+      for (const row of rows) {
+        const cell = Array.isArray(row) ? row[col] : null;
+        const value = cell && typeof cell === 'object' ? cell.v : cell;
+        if (value === null || value === undefined) continue;
+        const text = typeof value === 'number' ? value.toLocaleString('en-US') : String(value);
+        // الحرف العربي أعرض من اللاتيني في Excel؛ عامل تقريبي آمن.
+        const len = [...text].reduce((sum, ch) => sum + (/[\u0600-\u06FF]/.test(ch) ? 1.35 : 1), 0);
+        if (len > maxLen) maxLen = len;
+      }
+      widths.push(Math.min(44, Math.max(12, Math.ceil(maxLen) + 3)));
+    }
+    const merges = [];
+    const rowXml = rows.map((row, rowIndex) => {
+      const cells = Array.isArray(row) ? row : [];
+      const first = cells[0];
+      const firstStyle = first && typeof first === 'object' ? first.style : '';
+      const height = firstStyle === 'title' ? 30 : firstStyle === 'section' ? 24 : firstStyle === 'header' ? 32 : 20;
+      const cellXml = cells.map((cell, colIndex) => {
+        if (cell && typeof cell === 'object' && cell.span > 1) {
+          merges.push(`<mergeCell ref="${xlsxColumnName(colIndex)}${rowIndex + 1}:${xlsxColumnName(colIndex + cell.span - 1)}${rowIndex + 1}"/>`);
+        }
+        return xlsxCellXml(cell, rowIndex, colIndex);
+      }).join('');
+      return `<row r="${rowIndex + 1}" ht="${height}" customHeight="1">${cellXml}</row>`;
+    }).join('');
+    const freeze = Number(sheet.freezeRows) || 0;
+    const pane = freeze > 0
+      ? `<pane ySplit="${freeze}" topLeftCell="A${freeze + 1}" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A${freeze + 1}" sqref="A${freeze + 1}"/>`
+      : '<selection activeCell="A1" sqref="A1"/>';
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>' +
+      `<sheetViews><sheetView workbookViewId="0" rightToLeft="1" showGridLines="0">${pane}</sheetView></sheetViews>` +
+      `<sheetFormatPr defaultRowHeight="20"/>` +
+      `<cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>` +
+      `<sheetData>${rowXml}</sheetData>` +
+      (merges.length ? `<mergeCells count="${merges.length}">${merges.join('')}</mergeCells>` : '') +
+      `<pageSetup paperSize="9" orientation="${sheet.landscape ? 'landscape' : 'portrait'}" fitToWidth="1" fitToHeight="0"/>` +
+      '<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/>' +
+      '<headerFooter><oddFooter><C>&amp;P / &amp;N</C></oddFooter></headerFooter>' +
+      '</worksheet>';
+  }
+  // sheets: [{ name, rows, colWidths?, freezeRows?, landscape?, printTitleRows? }]
+  // الخلية: قيمة خام أو { v, style, span }.
+  function buildStyledXlsx(sheets) {
+    const list = (Array.isArray(sheets) ? sheets : []).filter(sheet => sheet && sheet.name);
+    if (!list.length) throw new Error('لا أوراق لبناء ملف Excel');
+    const usedNames = new Set();
+    const safeName = name => {
+      let clean = String(name).replace(/[\\/?*[\]:]/g, ' ').trim().slice(0, 31) || 'ورقة';
+      let candidate = clean;
+      let suffix = 2;
+      while (usedNames.has(candidate)) { candidate = `${clean.slice(0, 28)} ${suffix}`; suffix += 1; }
+      usedNames.add(candidate);
+      return candidate;
+    };
+    const named = list.map(sheet => ({ ...sheet, name: safeName(sheet.name) }));
+    const printTitles = named.map((sheet, index) => {
+      const rows = Number(sheet.printTitleRows) || 0;
+      if (!rows) return '';
+      return `<definedName name="_xlnm.Print_Titles" localSheetId="${index}">'${xlsxEscape(sheet.name.replace(/'/g, "''"))}'!$1:$${rows}</definedName>`;
+    }).join('');
+    const workbookXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+      '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ' +
+      'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+      '<bookViews><workbookView activeTab="0"/></bookViews>' +
+      `<sheets>${named.map((sheet, i) => `<sheet name="${xlsxEscape(sheet.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets>` +
+      (printTitles ? `<definedNames>${printTitles}</definedNames>` : '') +
+      '</workbook>';
+    const workbookRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      named.map((_sheet, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('') +
+      `<Relationship Id="rId${named.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` +
+      '</Relationships>';
+    const contentTypes = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+      '<Default Extension="xml" ContentType="application/xml"/>' +
+      '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+      named.map((_sheet, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('') +
+      '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
+      '</Types>';
+    const rootRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>' +
+      '</Relationships>';
+    return xlsxZipStored([
+      { name: '[Content_Types].xml', data: contentTypes },
+      { name: '_rels/.rels', data: rootRels },
+      { name: 'xl/workbook.xml', data: workbookXml },
+      { name: 'xl/_rels/workbook.xml.rels', data: workbookRels },
+      { name: 'xl/styles.xml', data: xlsxStylesXml() },
+      ...named.map((sheet, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: xlsxSheetXml(sheet) }))
+    ]);
+  }
+
+  // أوراق تقرير المحل الدوري/الملخص الشهري من نفس كائن حساب الشاشة.
+  function periodReportXlsxSheets(report, meta) {
+    const info = meta || {};
+    const statusLabel = { active: 'ظاهر', hidden: 'مخفي', deleted: 'محذوف', unknown: 'غير موجود في المنيو الحالية' };
+    const pct = value => value === null || value === undefined ? '' : Math.round(value * 10) / 10;
+    const title = info.title || 'تقرير المحل الدوري';
+    const header = cells => cells.map(v => ({ v, style: 'header' }));
+    const summaryRows = [
+      [{ v: title, style: 'title', span: 4 }],
+      [{ v: `${info.storeName || ''} · ${info.periodLabel || ''}`, style: 'subtitle', span: 4 }],
+      [{ v: 'المحل', style: 'labelBold' }, { v: info.storeName || '', style: 'text', span: 3 }],
+      [{ v: 'الفترة', style: 'labelBold' }, { v: info.periodLabel || '', style: 'text', span: 3 }],
+      [{ v: 'من', style: 'labelBold' }, { v: report.startMs, style: 'date' }, { v: 'إلى', style: 'labelBold' }, { v: report.endMs - 1, style: 'date' }],
+      [{ v: 'تاريخ إنشاء التقرير', style: 'labelBold' }, { v: info.generatedLabel || '', style: 'text', span: 3 }],
+      [{ v: 'حالة البيانات', style: 'labelBold' },
+        { v: info.partial ? 'بيانات جزئية — لم تُجلب كل فواتير الفترة' : 'بيانات مكتملة', style: info.partial ? 'warn' : 'text', span: 3 }],
+      [],
+      [{ v: 'الملخص', style: 'section', span: 4 }],
+      header(['البند', 'القيمة', '', '']),
+      [{ v: 'إجمالي الإيرادات', style: 'label' }, { v: report.totals.revenue, style: 'moneyTotal' }],
+      [{ v: 'المصاريف', style: 'label' }, { v: report.totals.expenses, style: 'money' }],
+      [{ v: 'الصافي (إيرادات - مصاريف)', style: 'labelBold' }, { v: report.totals.net, style: 'moneyTotal' }],
+      [{ v: 'هامش الربح قبل المصاريف', style: 'label' }, { v: report.totals.margin, style: 'money' }],
+      [{ v: 'صافي الربح (هامش - مصاريف)', style: 'labelBold' }, { v: report.totals.netProfit, style: 'moneyTotal' }],
+      [{ v: 'عدد الفواتير', style: 'label' }, { v: report.totals.invoiceCount, style: 'int' }],
+      [{ v: 'متوسط الفاتورة', style: 'label' }, { v: Math.round(report.totals.averageInvoice * 100) / 100, style: 'money' }],
+      [{ v: 'عدد المرتجعات', style: 'label' }, { v: report.totals.returnsCount, style: 'int' }],
+      [{ v: 'إجمالي المرتجعات', style: 'label' }, { v: report.totals.returnsTotal, style: 'money' }],
+      [{ v: 'إجمالي الخصومات', style: 'label' }, { v: report.totals.discountTotal, style: 'money' }],
+      [{ v: 'إجمالي الضريبة', style: 'label' }, { v: report.totals.taxTotal, style: 'money' }],
+      [],
+      [{ v: 'المقارنة بالفترة السابقة المماثلة', style: 'section', span: 4 }],
+      header(['البند', 'الفترة الحالية', 'الفترة السابقة', 'نسبة التغير %']),
+      ...[
+        ['الإيرادات', report.totals.revenue, report.comparison.previous.revenue, pct(report.comparison.revenueChangePercent)],
+        ['المصاريف', report.totals.expenses, report.comparison.previous.expenses, pct(report.comparison.expensesChangePercent)],
+        ['الصافي', report.totals.net, report.comparison.previous.net, pct(report.comparison.netChangePercent)],
+        ['عدد الفواتير', report.totals.invoiceCount, report.comparison.previous.invoiceCount, pct(report.comparison.invoiceChangePercent)]
+      ].map(([label, current, previous, change]) => [
+        { v: label, style: 'label' }, { v: current, style: 'money' },
+        { v: previous, style: 'money' }, { v: change, style: 'percent' }
+      ]),
+      [],
+      [{ v: 'طرق الدفع', style: 'section', span: 4 }],
+      header(['طريقة الدفع', 'عدد الفواتير', 'الإجمالي', 'النسبة %']),
+      ...report.payments.map(payment => [
+        { v: payment.method, style: 'label' }, { v: payment.count, style: 'int' },
+        { v: payment.total, style: 'money' }, { v: pct(payment.share), style: 'percent' }
+      ])
+    ];
+    const dailyRows = [
+      [{ v: `${title} — التفصيل اليومي`, style: 'title', span: 6 }],
+      header(['اليوم', 'الإيرادات', 'المصاريف', 'الصافي', 'عدد الفواتير', 'المرتجعات']),
+      ...report.daily.map(day => [
+        { v: day.dateKey, style: 'center' }, { v: day.revenue, style: 'money' },
+        { v: day.expenses, style: 'money' }, { v: day.net, style: 'money' },
+        { v: day.invoiceCount, style: 'int' }, { v: day.returnsCount, style: 'int' }
+      ]),
+      [{ v: 'الإجمالي', style: 'total' },
+        { v: report.totals.revenue, style: 'moneyTotal' },
+        { v: report.totals.expenses, style: 'moneyTotal' },
+        { v: report.totals.net, style: 'moneyTotal' },
+        { v: report.totals.invoiceCount, style: 'int' },
+        { v: report.totals.returnsCount, style: 'int' }]
+    ];
+    const shiftRows = [
+      [{ v: `${title} — الورديات`, style: 'title', span: 13 }],
+      header(['رقم الوردية', 'الحالة', 'فتحها', 'وقت الفتح', 'وقت الإغلاق', 'عدد الفواتير', 'إجمالي المبيعات', 'مبيعات نقدية', 'مصاريف الوردية', 'رصيد الافتتاح', 'النقد المتوقع', 'النقد الفعلي', 'الفارق']),
+      ...report.shifts.map(shift => [
+        { v: shift.shiftNo ?? '', style: 'center' },
+        { v: shift.status === 'open' ? 'مفتوحة' : 'مغلقة', style: 'center' },
+        { v: shift.openedByName, style: 'text' },
+        { v: shift.openedAt, style: 'datetime' },
+        { v: shift.closedAt || '', style: 'datetime' },
+        { v: shift.invoiceCount, style: 'int' },
+        { v: shift.salesTotal, style: 'money' },
+        { v: shift.cashSales, style: 'money' },
+        { v: shift.shiftExpenses, style: 'money' },
+        { v: shift.openingCash, style: 'money' },
+        { v: shift.expectedCash, style: 'money' },
+        { v: shift.actualCash ?? '', style: 'money' },
+        { v: shift.cashDifference ?? '', style: 'money' }
+      ]),
+      [{ v: 'إجمالي الورديات المغلقة', style: 'total' }, { v: report.shiftTotals.closedCount, style: 'int' },
+        '', '', '', '', '', '', '', '',
+        { v: report.shiftTotals.expectedCash, style: 'moneyTotal' },
+        { v: report.shiftTotals.actualCash, style: 'moneyTotal' },
+        { v: report.shiftTotals.cashDifference, style: 'moneyTotal' }]
+    ];
+    const menuRows = [
+      [{ v: `${title} — تحليل المنيو`, style: 'title', span: 8 }],
+      header(['الصنف', 'الفئة', 'الحالة', 'الكمية المباعة', 'الإيراد', 'نسبة الكمية %', 'نسبة الإيراد %', 'عدد الفواتير']),
+      ...report.items.map(item => [
+        { v: item.name, style: 'label' }, { v: item.category, style: 'text' },
+        { v: statusLabel[item.status] || item.status, style: 'center' },
+        { v: item.qty, style: 'int' },
+        { v: Math.round(item.revenue * 100) / 100, style: 'money' },
+        { v: pct(item.qtyShare), style: 'percent' },
+        { v: pct(item.revenueShare), style: 'percent' },
+        { v: item.invoiceCount, style: 'int' }
+      ])
+    ];
+    const expenseRows = [
+      [{ v: `${title} — المصاريف`, style: 'title', span: 5 }],
+      [{ v: 'المصاريف بالفئة', style: 'section', span: 5 }],
+      header(['الفئة', 'العدد', 'الإجمالي', '', '']),
+      ...report.expensesByCategory.map(entry => [
+        { v: entry.category, style: 'label' }, { v: entry.count, style: 'int' },
+        { v: entry.total, style: 'money' }
+      ]),
+      [],
+      [{ v: 'تفصيل المصاريف', style: 'section', span: 5 }],
+      header(['اليوم', 'الفئة', 'ملاحظة', 'المبلغ', 'سجلها']),
+      ...report.expenses.map(expense => [
+        { v: expense.dateKey, style: 'center' }, { v: expense.category, style: 'text' },
+        { v: expense.note, style: 'text' }, { v: expense.amount, style: 'money' },
+        { v: expense.byUserName, style: 'text' }
+      ])
+    ];
+    return [
+      { name: 'الملخص', rows: summaryRows, colWidths: [34, 20, 20, 18], freezeRows: 2, printTitleRows: 2 },
+      { name: 'التفصيل اليومي', rows: dailyRows, colWidths: [16, 18, 18, 18, 16, 14], freezeRows: 2, printTitleRows: 2 },
+      { name: 'الورديات', rows: shiftRows, freezeRows: 2, printTitleRows: 2, landscape: true },
+      { name: 'تحليل المنيو', rows: menuRows, colWidths: [30, 20, 16, 16, 18, 16, 16, 16], freezeRows: 2, printTitleRows: 2, landscape: true },
+      { name: 'المصاريف', rows: expenseRows, colWidths: [18, 20, 34, 18, 18], freezeRows: 2, printTitleRows: 2 }
+    ];
+  }
+
   // محقّق كلمة مرور جلسة الأوفلاين: PBKDF2-SHA256 بملح عشوائي بدل
   // simpleHash الضعيف في localStorage. يرجع null لو WebCrypto غير متاح
   // (سياق غير آمن) فيسقط المستدعي للهاش القديم مع نفس مدة الانتهاء.
@@ -1361,10 +1787,10 @@
   }
 
   global.MatgarUtils = Object.freeze({
-    escapeHtml, normalizeBarcode, barcodeKey, roundMoney, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl,
+    escapeHtml, normalizeBarcode, barcodeKey, roundMoney, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
     csvCells, mapCsvHeader, parseCSV, parseCSVWithMeta, prepareMenuImport, importNumber,
     csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary, storeOverviewSummary,
-    storePeriodReport, periodReportCsvRows, monthSummaryRange,
+    storePeriodReport, periodReportCsvRows, periodReportXlsxSheets, buildStyledXlsx, monthSummaryRange,
     createPasswordVerifier, verifyPasswordVerifier,
     estimateJsonBytes, cloudBackupDecision, CLOUD_BACKUP_WARN_BYTES, CLOUD_BACKUP_MAX_BYTES,
     weeklyBackupDue, WEEKLY_BACKUP_INTERVAL_MS,

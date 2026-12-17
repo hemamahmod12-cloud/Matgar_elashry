@@ -42,4 +42,4 @@ assert.match(cashier, /<html lang="ar" dir="rtl">/);
 
 // وثيقة نظام التصميم موجودة وكاش الخدمة محدث.
 assert.ok(fs.existsSync('docs/DESIGN.md'));
-assert.match(sw, /matgar-elashry-shell-v30/);
+assert.match(sw, /matgar-elashry-shell-v31/);

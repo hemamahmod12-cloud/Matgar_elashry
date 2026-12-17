@@ -106,7 +106,7 @@
 <body>
 
 <div id="splash">
-  <div class="logo" id="splashLogo">🏪</div>
+  <div class="logo" id="splashLogo"><img src="icon-192.png" alt="شعار مطعم وكافيه العشري" style="width:100%;height:100%;object-fit:contain;border-radius:13px;"></div>
   <div class="splash-brand" id="splashBrand">مطعم وكافيه العشري</div>
   <div class="splash-tag" id="splashTag">نظام إدارة المطعم والكافيه</div>
   <div class="welcome-tools">
@@ -144,7 +144,7 @@
 
 <div id="loginScreen" class="login-screen" style="display:none;">
   <div class="login-hero">
-    <div class="mark" id="loginMark">🏪</div>
+    <div class="mark" id="loginMark"><img src="icon-192.png" alt="شعار مطعم وكافيه العشري"></div>
     <div class="brand" id="loginBrand">مطعم وكافيه العشري</div>
     <div class="tag">نظام إدارة المطعم والكافيه</div>
     <div class="login-notice" id="loginNotice">اهلا بيك في مطعم وكافيه العشري</div>
@@ -159,28 +159,28 @@
       <form id="loginForm" novalidate>
       <div id="loginTitle" class="login-title">تسجيل الدخول</div>
       <div id="loginSubtitle" class="muted" style="text-align:center; margin-bottom:16px;">ادخل بيانات حسابك للمتابعة</div>
-      <div class="field" id="loginNameField" style="display:none;"><label>اسمك</label><input id="l_fullname" placeholder="مثال: أحمد"></div>
+      <div class="field" id="loginNameField" style="display:none;"><label for="l_fullname">اسمك</label><input id="l_fullname" placeholder="مثال: أحمد" autocomplete="name"></div>
       <div class="field">
-        <label>اسم المستخدم</label>
+        <label for="l_username">اسم المستخدم</label>
         <div class="input-icon-wrap">
           <span class="input-icon">👤</span>
-          <input id="l_username" placeholder="username" autocomplete="username" style="padding-right:38px;">
+          <input id="l_username" placeholder="اكتب اسم المستخدم" autocomplete="username" autocapitalize="none" spellcheck="false" aria-describedby="loginError" style="padding-inline-start:42px;">
         </div>
       </div>
       <div class="field">
-        <label>كلمة المرور</label>
+        <label for="l_password">كلمة المرور</label>
         <div class="input-icon-wrap">
           <span class="input-icon">🔒</span>
-          <input id="l_password" type="password" placeholder="••••••" autocomplete="current-password" style="padding-right:38px; padding-left:38px;">
+          <input id="l_password" type="password" placeholder="اكتب كلمة المرور" autocomplete="current-password" aria-describedby="loginError" style="padding-inline-start:42px; padding-inline-end:50px;">
           <button type="button" class="input-toggle" id="togglePwBtn" aria-label="إظهار كلمة المرور">👁</button>
         </div>
       </div>
-      <div id="loginError" class="login-error" style="display:none;"></div>
-      <button type="submit" class="btn btn-primary btn-block" id="loginSubmitBtn">دخول</button>
-      <button type="button" class="btn btn-ghost btn-block" id="forgotPwBtn" style="margin-top:8px;">نسيت كلمة المرور؟</button>
-      <div id="offlineLoginHint" class="muted" style="text-align:center;font-size:11px;margin-top:12px;line-height:1.6;"></div>
+      <div id="loginError" class="login-error" role="alert" aria-live="assertive" style="display:none;"></div>
+      <button type="submit" class="btn btn-primary btn-block login-submit" id="loginSubmitBtn">دخول إلى المنصة</button>
+      <button type="button" class="login-forgot" id="forgotPwBtn">نسيت كلمة المرور؟</button>
+      <div id="offlineLoginHint" class="muted" style="text-align:center;font-size:12px;margin-top:12px;line-height:1.6;"></div>
       </form>
-      <div class="login-theme-label">لون الواجهة</div>
+      <div class="login-theme-label">لون الواجهة: <b id="loginThemeName">أخضر فاتح</b></div>
       <div class="login-theme-choice" role="group" aria-label="اختيار لون الواجهة">
         <button type="button" data-theme-choice="light-mint" aria-label="أخضر فاتح" title="أخضر فاتح"><span class="theme-dot" data-dot="light-mint"></span></button>
         <button type="button" data-theme-choice="light-sky" aria-label="سماوي فاتح" title="سماوي فاتح"><span class="theme-dot" data-dot="light-sky"></span></button>
@@ -197,7 +197,7 @@
 
   <header class="topbar">
     <div class="topbar-brand">
-      <div id="topbarLogo" class="topbar-logo topbar-logo-fallback">🏪</div>
+      <div id="topbarLogo" class="topbar-logo"><img src="icon-192.png" alt="شعار مطعم وكافيه العشري"></div>
       <div>
         <button class="store-name" id="storeNameBtn">مطعم وكافيه العشري</button>
         <div class="date" id="todayDate"></div>
@@ -285,7 +285,7 @@
       <button class="btn btn-primary btn-block" id="addProdBtn" style="margin-bottom:8px;">+ إضافة صنف للمنيو</button>
       <div class="card menu-intro-card">
         <b>منيو المطعم والكافيه</b>
-        <div class="muted" style="font-size:11px;margin-top:4px;line-height:1.6;">نظّم الوجبات والمشروبات والحلويات، وحدد المقاسات والإضافات ومحطة التحضير ومدة تجهيز كل صنف.</div>
+        <div class="muted" style="font-size:12px;margin-top:4px;line-height:1.6;">نظّم الوجبات والمشروبات والحلويات، وحدد المقاسات والإضافات ومحطة التحضير ومدة تجهيز كل صنف.</div>
       </div>
       <div class="row" style="margin-bottom:10px;">
         <label class="btn btn-outline" style="flex:1; text-align:center;">
@@ -295,7 +295,7 @@
         <button class="btn btn-ghost" id="downloadTemplateBtn" style="flex:0 0 auto;">نموذج الملف</button>
       </div>
       <button class="btn btn-primary btn-block" id="exportProductsBtn" style="margin-bottom:10px;">تصدير قائمة المنيو</button>
-      <div class="muted" style="margin:-4px 0 10px;line-height:1.6;">الملف المُنزّل مُجهّز تلقائيًا لـ <b>Excel وGoogle Sheets</b> على الهاتف والكمبيوتر. عند الرفع، استخدم CSV كما هو بدون تغيير الترميز.</div>
+      <div class="muted" style="margin:-4px 0 10px;line-height:1.6;">الملف المُنزّل Excel منسق جاهز للفتح والتعديل ثم إعادة الاستيراد. <b>الباركود هوية الصنف الثابتة</b>: لا تغيّره، وعندها يحدّث الاستيراد الصنف نفسه حتى لو عدّلت اسمه.</div>
       <div class="row between" style="margin-bottom:8px;">
         <div class="h2" style="margin:0;" id="prodMgmtTitle">أصناف المنيو</div>
         <button class="btn btn-ghost btn-sm" id="toggleTrashBtn">🗑️ المحذوفات</button>
@@ -363,7 +363,7 @@
         <div class="chip" data-range="all">الكل</div>
       </div>
       <div class="row" style="margin-bottom:12px;">
-        <button class="btn btn-outline btn-sm" id="exportReportBtn">⬇ تصدير تقرير الفترة (CSV)</button>
+        <button class="btn btn-outline btn-sm" id="exportReportBtn">⬇ تصدير تقرير الفترة (Excel)</button>
       </div>
       <div class="stat-grid" id="statGrid"></div>
       <div class="card" id="shiftSummary" style="margin-bottom:12px;"></div>

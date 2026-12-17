@@ -32,9 +32,10 @@ assert.match(app, /v\.lastMs/);
 assert.doesNotMatch(app, /v\.last \|\| 0/);
 assert.match(app, /لا قياسات بعد في هذه الجلسة/);
 
-// تصدير المنيو يشمل المخفي غير المحذوف، والباركود خلية نصية.
+// تصدير المنيو يشمل المخفي غير المحذوف، والباركود خلية نصية في
+// Excel المنسّق (inlineStr عبر buildStyledXlsx) تحفظ الأصفار البادئة.
 assert.match(app, /state\.products\.filter\(product => product\.deleted !== true\)/);
-assert.match(app, /cell\.t = 's'; cell\.z = '@'/);
+assert.match(app, /buildStyledXlsx/);
 assert.match(app, /cell\.w/);
 
 // تطبيع الباركود: أصفار بادئة، صيغة علمية، أرقام عربية، ومطابقة مسح.

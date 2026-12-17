@@ -1058,27 +1058,22 @@ function debounce(fn, ms){
     function parseCSV(text){ return MatgarUtils.parseCSV(text); }
     function importNumber(value, fallback=0){ return MatgarUtils.importNumber(value, fallback); }
 function downloadCsvTemplate(){
-  const quoteCsv = value => `"${String(value ?? '').replace(/"/g, '""')}"`;
   const headers = ['اسم الصنف','الباركود','الفئة','تكلفة الصنف','سعر البيع','الكمية','حد التنبيه','الوحدة','نوع الصنف في المنيو','الوصف','الأحجام','الإضافات','مدة التحضير','محطة التحضير','ظاهر للبيع'];
-  const sampleProduct = ['كابتشينو','1001','مشروبات','20','45','40','10','كوب','drink','قهوة بالحليب','[{"name":"وسط","price":45},{"name":"كبير","price":60}]','[{"name":"نكهة فانيليا","price":10}]','5','bar','نعم'];
-  const csv = [
-    'sep=;',
-    headers.map(quoteCsv).join(';'),
-    sampleProduct.map(quoteCsv).join(';')
-  ].join('\r\n') + '\r\n';
-  downloadCsvFile(csv, 'نموذج-استيراد-منتجات.csv');
+  const sampleProduct = ['كابتشينو','01001','مشروبات ساخنة',20,45,40,10,'كوب','drink','قهوة بالحليب','[{"name":"وسط","price":45},{"name":"كبير","price":60}]','[{"name":"نكهة فانيليا","price":10}]',5,'bar','نعم'];
+  const note = 'الباركود هو هوية الصنف الثابتة: املأه لكل صنف ولا تغيّره، وعندها يحدّث الاستيراد الصنف نفسه حتى لو عدّلت اسمه.';
+  const bytes = MatgarUtils.buildStyledXlsx([{
+    name: 'المنيو', landscape: true, freezeRows: 3, printTitleRows: 3,
+    rows: [
+      [{ v: 'نموذج استيراد المنيو — مطعم وكافيه العشري', style: 'title', span: headers.length }],
+      [{ v: note, style: 'warn', span: headers.length }],
+      headers.map(v => ({ v, style: 'header' })),
+      sampleProduct.map((v, i) => ({ v, style: i === 1 ? 'center' : (typeof v === 'number' ? 'money' : 'text') }))
+    ]
+  }]);
+  downloadXlsxFile(bytes, 'نموذج-استيراد-منتجات.xlsx');
 }
-function downloadCsvFile(csv, filename){
-  // Excel على بعض هواتف Android يتجاهل UTF-8 BOM ويفتح العربية كرموز Ø§.
-  // UTF-16LE مع BOM هو الترميز الأكثر توافقًا مع Excel وGoogle Sheets.
-  const source = '\uFEFF' + csv;
-  const bytes = new Uint8Array(source.length * 2);
-  for(let i = 0; i < source.length; i++){
-    const code = source.charCodeAt(i);
-    bytes[i * 2] = code & 0xff;
-    bytes[i * 2 + 1] = code >> 8;
-  }
-  const blob = new Blob([bytes], { type:'text/csv;charset=utf-16le' });
+function downloadXlsxFile(bytes, filename){
+  const blob = new Blob([bytes], { type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   const url = URL.createObjectURL(blob), a = document.createElement('a');
   a.href = url; a.download = filename; a.rel = 'noopener';
   document.body.appendChild(a); a.click(); a.remove();
@@ -1103,25 +1098,25 @@ async function exportProductsCsv(){
   // تُصدَّر حتى لا يستعيدها الاستيراد دون قصد.
   const products = state.products.filter(product => product.deleted !== true);
   if(!products.length){ toast('لا توجد منتجات متاحة للحفظ'); return; }
-  try{ await ensureXlsx(); }catch(_e){ toast('تعذر تحميل مكوّن Excel؛ جرّب مرة أخرى'); return; }
   const headers = ['اسم الصنف','الباركود','الفئة','تكلفة الصنف','سعر البيع','الكمية','حد التنبيه','الوحدة','نوع الصنف في المنيو','الوصف','الأحجام','الإضافات','مدة التحضير','محطة التحضير','ظاهر للبيع'];
   const rows = products.map(p => [p.name,MatgarUtils.normalizeBarcode(p.barcode),p.category||'عام',p.buyPrice??0,p.sellPrice??0,p.qty??0,p.minQty??0,p.unit||'قطعة',p.type||'food',p.description||'',JSON.stringify(p.sizes||[]),JSON.stringify(p.modifiers||[]),p.preparationTime||0,p.kitchenStation||'main',p.active === false ? 'لا' : 'نعم']);
-  if(typeof XLSX !== 'undefined'){
-    const sheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
-    // الباركود نص دائمًا في Excel حتى لا تضيع الأصفار البادئة أو يتحول
-    // الطويل منه إلى صيغة علمية عند فتح الملف وإعادة استيراده.
-    rows.forEach((_row, index) => {
-      const cell = sheet[XLSX.utils.encode_cell({ r: index + 1, c: 1 })];
-      if(cell){ cell.t = 's'; cell.z = '@'; }
-    });
-    sheet['!cols'] = [{wch:28},{wch:18},{wch:18},{wch:14},{wch:14},{wch:12},{wch:14},{wch:12}];
-    const book = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(book, sheet, 'المنيو');
-    XLSX.writeFile(book, `منتجات-متجر-العشري-${new Date().toISOString().slice(0,10)}.xlsx`);
-    toast(`تم تنزيل ${products.length} منتج كملف Excel حقيقي`);
-    return;
-  }
-  toast('مكوّن Excel لم يكتمل تحميله، أعد فتح الصفحة وحاول مرة أخرى');
+  // ملف Excel احترافي منسق بهوية المنصة؛ الباركود نص دائمًا حتى لا تضيع
+  // الأصفار البادئة عند الفتح وإعادة الاستيراد، والأرقام أرقام بتنسيق مالي.
+  const bytes = MatgarUtils.buildStyledXlsx([{
+    name: 'المنيو', landscape: true, freezeRows: 3, printTitleRows: 3,
+    colWidths: [28,16,18,14,14,12,12,12,16,30,34,34,14,16,14],
+    rows: [
+      [{ v: `قائمة منيو ${state.settings.storeName || 'مطعم وكافيه العشري'}`, style: 'title', span: headers.length }],
+      [{ v: `تاريخ التصدير ${new Date().toLocaleDateString('ar-EG')} · ${products.length} صنف (يشمل المخفي) · الباركود هوية ثابتة لا تغيّرها عند التعديل`, style: 'subtitle', span: headers.length }],
+      headers.map(v => ({ v, style: 'header' })),
+      ...rows.map(row => row.map((v, i) => ({
+        v,
+        style: i === 1 ? 'center' : (i === 3 || i === 4 ? 'money' : (typeof v === 'number' ? 'int' : 'text'))
+      })))
+    ]
+  }]);
+  downloadXlsxFile(bytes, `منتجات-متجر-العشري-${new Date().toISOString().slice(0,10)}.xlsx`);
+  toast(`تم تنزيل ${products.length} منتج كملف Excel منسق`);
 }
 async function importProductsCsv(e){
   const file = e.target.files[0];
@@ -1131,18 +1126,28 @@ async function importProductsCsv(e){
     const rejected = summary.rejected || [];
     const shownRejected = rejected.slice(0, 100);
     const accepted = summary.accepted || [];
-    const shownAccepted = accepted.slice(0, 100);
+    const addedRows = accepted.filter(row => row.action === 'added');
+    const updatedRows = accepted.filter(row => row.action === 'updated');
+    const warnings = summary.warnings || [];
+    const acceptedCard = row => `<div class="card"><b>الصف ${row.rowNumber} · ${row.previousName ? esc(row.previousName) + ' ← ' : ''}${esc(row.name)}</b><div class="muted">${row.action === 'added' ? 'أُضيف كصنف جديد' : row.restored ? 'استُعيد من سلة المحذوفات وحُدّث' : row.previousName ? 'أُعيدت تسميته وحُدّث (نفس الصنف، بلا تكرار)' : 'حُدّث'}${row.hasBarcode ? '' : ' · بلا باركود'}</div></div>`;
+    const acceptedSection = (heading, rows) => rows.length ? `
+      <div style="margin-bottom:12px;">
+        <div style="font-weight:700; margin-bottom:8px;">${heading} (${rows.length})</div>
+        <div class="stack" style="max-height:240px; overflow:auto;">
+          ${rows.slice(0, 100).map(acceptedCard).join('')}
+          ${rows.length > 100 ? `<div class="muted">و${rows.length - 100} صنف آخر.</div>` : ''}
+        </div>
+      </div>` : '';
     openModal(`
       <div class="modal-title">${esc(title)}</div>
+      ${warnings.map(warning => `<div class="card" style="margin-bottom:12px; border-color:var(--warn);"><b>⚠ تنبيه:</b> ${esc(warning)}</div>`).join('')}
       <div class="card" style="margin-bottom:12px;">
-        <div class="rline"><span>أُضيف</span><b>${summary.added || 0} صنف</b></div>
-        <div class="rline"><span>حُدّث</span><b>${summary.updated || 0} صنف</b></div>
+        <div class="rline"><span>أصناف جديدة أُضيفت</span><b>${summary.added || 0} صنف</b></div>
+        <div class="rline"><span>أصناف موجودة حُدّثت</span><b>${summary.updated || 0} صنف</b></div>
         <div class="rline"><span>رُفض</span><b>${rejected.length} صف</b></div>
       </div>
-      ${accepted.length ? `<div class="stack" style="max-height:240px; overflow:auto; margin-bottom:12px;">
-        ${shownAccepted.map(row => `<div class="card"><b>الصف ${row.rowNumber} · ${esc(row.name)}</b><div class="muted">${row.action === 'added' ? 'أُضيف' : row.restored ? 'استُعيد من سلة المحذوفات وحُدّث' : 'حُدّث'}</div></div>`).join('')}
-        ${accepted.length > shownAccepted.length ? `<div class="muted">و${accepted.length - shownAccepted.length} صفًا مقبولًا آخر.</div>` : ''}
-      </div>` : ''}
+      ${acceptedSection('أصناف جديدة أُضيفت', addedRows)}
+      ${acceptedSection('أصناف موجودة حُدّثت', updatedRows)}
       ${rejected.length ? `<div class="stack" style="max-height:320px; overflow:auto; margin-bottom:12px;">
         ${shownRejected.map(row => `<div class="card"><b>الصف ${row.rowNumber}${row.name ? ' · ' + esc(row.name) : ''}</b><div class="muted">${esc(row.reason)}</div></div>`).join('')}
         ${rejected.length > shownRejected.length ? `<div class="muted">و${rejected.length - shownRejected.length} صفًا مرفوضًا آخر.</div>` : ''}
@@ -1174,21 +1179,27 @@ async function importProductsCsv(e){
         const book = XLSX.read(bytes, { type:'array', cellDates:false });
         const firstSheet = book.Sheets[book.SheetNames[0]];
         const rawRows = XLSX.utils.sheet_to_json(firstSheet, { header:1, defval:'' });
-        const headers = (rawRows.shift() || []).map(h => MatgarUtils.mapCsvHeader(String(h)));
+        // ملفات المنصة المنزّلة تحمل صف عنوان وتنبيه قبل الترويسة؛ نتخطى
+        // حتى أول صف فيه عمود «اسم الصنف» حتى تبقى قابلة لإعادة الاستيراد.
+        let headerRowIndex = rawRows.findIndex(cells =>
+          (cells || []).some(cell => MatgarUtils.mapCsvHeader(String(cell)) === 'name'));
+        if(headerRowIndex < 0) headerRowIndex = 0;
+        const headers = (rawRows[headerRowIndex] || []).map(h => MatgarUtils.mapCsvHeader(String(h)));
+        const dataRows = rawRows.slice(headerRowIndex + 1);
         // خلية باركود رقمية بتنسيق 000000 تحمل قيمتها المعروضة في w؛
         // أخذها يحفظ الأصفار البادئة التي يفقدها الرقم الخام.
         const barcodeColumn = headers.indexOf('barcode');
         if(barcodeColumn >= 0){
-          rawRows.forEach((cells, index) => {
-            const cell = firstSheet[XLSX.utils.encode_cell({ r: index + 1, c: barcodeColumn })];
+          dataRows.forEach((cells, index) => {
+            const cell = firstSheet[XLSX.utils.encode_cell({ r: headerRowIndex + index + 1, c: barcodeColumn })];
             if(cell && cell.t === 'n' && cell.w) cells[barcodeColumn] = cell.w;
           });
         }
         const presentFields = [...new Set(headers.filter(Boolean))];
-        rowEntries = rawRows.map((cells, index) => {
+        rowEntries = dataRows.map((cells, index) => {
           const values = {};
           headers.forEach((key, i) => { if(key) values[key] = cells[i] ?? ''; });
-          return { rowNumber:index + 2, values, presentFields };
+          return { rowNumber: headerRowIndex + index + 2, values, presentFields };
         }).filter(entry => Object.values(entry.values).some(value => String(value ?? '').trim()));
       }catch(_e){
         toast('تعذر قراءة ملف Excel — تأكد أن الملف سليم وبنفس أعمدة النموذج');
@@ -1213,7 +1224,13 @@ async function importProductsCsv(e){
     }
     const rejectedPreview = summary.rejected.slice(0, 8)
       .map(row => `• الصف ${row.rowNumber}: ${row.reason}`).join('\n');
-    if(!confirm(`مراجعة الملف:\n• ${summary.added} منتج جديد\n• ${summary.updated} منتج سيتم تحديثه\n• ${summary.rejected.length} صف مرفوض${rejectedPreview ? '\n' + rejectedPreview : ''}\n\nسيتم تنفيذ العملية دفعة واحدة. متابعة؟`)){
+    const namesPreview = rows => rows.slice(0, 20)
+      .map(row => `  - ${row.previousName ? row.previousName + ' ← ' : ''}${row.name}${row.hasBarcode ? '' : ' (بلا باركود)'}`)
+      .join('\n') + (rows.length > 20 ? `\n  … و${rows.length - 20} صنف آخر` : '');
+    const addedPreview = summary.accepted.filter(row => row.action === 'added');
+    const updatedPreview = summary.accepted.filter(row => row.action === 'updated');
+    const warningPreview = (summary.warnings || []).map(warning => `\n⚠ ${warning}`).join('');
+    if(!confirm(`مراجعة الملف قبل التنفيذ:\n• أصناف جديدة ستُضاف (${summary.added}):${addedPreview.length ? '\n' + namesPreview(addedPreview) : ' لا شيء'}\n• أصناف موجودة ستُحدّث (${summary.updated}):${updatedPreview.length ? '\n' + namesPreview(updatedPreview) : ' لا شيء'}\n• ${summary.rejected.length} صف مرفوض${rejectedPreview ? '\n' + rejectedPreview : ''}${warningPreview}\n\nسيتم تنفيذ العملية دفعة واحدة. متابعة؟`)){
       e.target.value = '';
       return;
     }
@@ -1490,7 +1507,7 @@ function openProductForm(p, overrides){
       <div class="field"><label>مدة التحضير بالدقائق</label><input id="f_prep" type="number" min="0" inputmode="numeric" value="${esc(v.preparationTime)}"></div>
       <div class="field" style="display:flex;align-items:center;gap:8px;padding-top:24px;"><input id="f_active" type="checkbox" ${v.active?'checked':''} style="width:auto;"><label for="f_active">ظاهر للبيع</label></div>
     </div>
-    <div class="muted" style="font-size:11px;margin:-2px 0 10px;line-height:1.5;">الأحجام والإضافات تُحفظ كبيانات Menu متوافقة مع الأصناف القديمة. اتركها فارغة إذا لم يحتج الصنف تخصيصًا.</div>
+    <div class="muted" style="font-size:12px;margin:-2px 0 10px;line-height:1.5;">الأحجام والإضافات تُحفظ كبيانات Menu متوافقة مع الأصناف القديمة. اتركها فارغة إذا لم يحتج الصنف تخصيصًا.</div>
     <datalist id="supplierList">${state.suppliers.map(s=>`<option value="${esc(s)}">`).join('')}</datalist>
     <div id="prodFormError" class="login-error" style="display:none;"></div>
     <button class="btn btn-primary btn-block" id="saveProdBtn" style="margin-bottom:8px;">${editing?'حفظ التعديلات':'إضافة الصنف'}</button>
@@ -1998,9 +2015,9 @@ function renderReports(){
   renderMonthlyBanner();
 }
 
-/* ---------------- تصدير تقرير الفترة (CSV) ----------------
+/* ---------------- تصدير تقرير الفترة (Excel) ----------------
    نفس أرقام الشاشة المعروضة (الفترة المختارة): ملخص ثم الفواتير ثم
-   الأكثر طلبًا ثم المصروفات. ملف UTF-16LE يفتح عربيًا سليمًا في Excel. */
+   الأكثر طلبًا ثم المصروفات، في ملف Excel احترافي منسق بأوراق منفصلة. */
 async function exportReportsCsv(){
   const start = rangeStart();
   // لا تصدير صامت لأرقام ناقصة: أكمل الفترة أولًا أو ألغِ التصدير.
@@ -2020,40 +2037,61 @@ async function exportReportsCsv(){
   const soldMap = {};
   activeSales.forEach(s => (s.items||[]).forEach(i => { soldMap[saleItemName(i)] = (soldMap[saleItemName(i)]||0) + Number(i.qty || 0); }));
   const top = Object.entries(soldMap).sort((a,b)=>b[1]-a[1]).slice(0, 10);
-  const rows = [
-    ['تقرير مطعم وكافيه العشري'],
-    ['الفترة', reportRangeLabel()],
-    ['تاريخ التصدير', new Date().toLocaleDateString('ar-EG')],
-    [],
-    ['الملخص'],
-    ['عدد الفواتير', activeSales.length],
-    ['إجمالي المبيعات', revenue],
-    ['هامش الربح (قبل المصروفات)', profit],
-    ['المصروفات', expensesTotal],
-    ['صافي الربح', profit - expensesTotal],
-    [],
-    ['الفواتير'],
-    ['رقم الفاتورة', 'التاريخ', 'الكاشير', 'طريقة الدفع', 'عدد الأصناف', 'الإجمالي', 'مرتجعة'],
-    ...sales.map(s => [
-      s.invoiceNo ?? '—',
-      fmtDateShort(s.date),
-      s.cashierName || '',
-      s.paymentMethod || 'نقدي',
-      (s.items || []).reduce((n,i)=>n+Number(i.qty||0),0),
-      Number(s.total || 0),
-      s.returned ? 'نعم' : 'لا'
-    ]),
-    [],
-    ['الأكثر طلبًا'],
-    ['الصنف', 'الكمية المباعة'],
-    ...top.map(([name, qty]) => [name, qty]),
-    [],
-    ['المصروفات'],
-    ['التاريخ', 'الفئة', 'ملاحظة', 'المبلغ'],
-    ...periodExpenses.map(e => [fmtDateShort(e.date), e.category || '', e.note || '', Number(e.amount || 0)])
-  ];
-  const csv = 'sep=;\r\n' + MatgarUtils.toCsvRows(rows);
-  downloadCsvFile(csv, `تقرير-العشري-${currentRange}-${new Date().toISOString().slice(0,10)}.csv`);
+  const header = cells => cells.map(v => ({ v, style: 'header' }));
+  const bytes = MatgarUtils.buildStyledXlsx([
+    {
+      name: 'الملخص', colWidths: [34, 22], freezeRows: 2, printTitleRows: 2,
+      rows: [
+        [{ v: `تقرير ${state.settings.storeName || 'مطعم وكافيه العشري'}`, style: 'title', span: 2 }],
+        [{ v: `${reportRangeLabel()} · تاريخ التصدير ${new Date().toLocaleDateString('ar-EG')}`, style: 'subtitle', span: 2 }],
+        [],
+        [{ v: 'الملخص', style: 'section', span: 2 }],
+        header(['البند', 'القيمة']),
+        [{ v: 'عدد الفواتير', style: 'label' }, { v: activeSales.length, style: 'int' }],
+        [{ v: 'إجمالي المبيعات', style: 'labelBold' }, { v: revenue, style: 'moneyTotal' }],
+        [{ v: 'هامش الربح (قبل المصروفات)', style: 'label' }, { v: profit, style: 'money' }],
+        [{ v: 'المصروفات', style: 'label' }, { v: expensesTotal, style: 'money' }],
+        [{ v: 'صافي الربح', style: 'labelBold' }, { v: profit - expensesTotal, style: 'moneyTotal' }],
+        [],
+        [{ v: 'الأكثر طلبًا', style: 'section', span: 2 }],
+        header(['الصنف', 'الكمية المباعة']),
+        ...top.map(([name, qty]) => [{ v: name, style: 'label' }, { v: qty, style: 'int' }])
+      ]
+    },
+    {
+      name: 'الفواتير', landscape: true, freezeRows: 2, printTitleRows: 2,
+      colWidths: [16, 18, 20, 16, 16, 18, 12],
+      rows: [
+        [{ v: `فواتير ${reportRangeLabel()}`, style: 'title', span: 7 }],
+        header(['رقم الفاتورة', 'التاريخ', 'الكاشير', 'طريقة الدفع', 'عدد الأصناف', 'الإجمالي', 'مرتجعة']),
+        ...sales.map(s => [
+          { v: s.invoiceNo ?? '—', style: 'center' },
+          { v: Number(s.date || 0), style: 'datetime' },
+          { v: s.cashierName || '', style: 'text' },
+          { v: s.paymentMethod || 'نقدي', style: 'center' },
+          { v: (s.items || []).reduce((n,i)=>n+Number(i.qty||0),0), style: 'int' },
+          { v: Number(s.total || 0), style: 'money' },
+          { v: s.returned ? 'نعم' : 'لا', style: 'center' }
+        ])
+      ]
+    },
+    {
+      name: 'المصروفات', freezeRows: 2, printTitleRows: 2,
+      colWidths: [18, 20, 36, 18],
+      rows: [
+        [{ v: `مصروفات ${reportRangeLabel()}`, style: 'title', span: 4 }],
+        header(['التاريخ', 'الفئة', 'ملاحظة', 'المبلغ']),
+        ...periodExpenses.map(e => [
+          { v: Number(e.date || 0), style: 'date' },
+          { v: e.category || '', style: 'text' },
+          { v: e.note || '', style: 'text' },
+          { v: Number(e.amount || 0), style: 'money' }
+        ]),
+        [{ v: 'الإجمالي', style: 'total' }, '', '', { v: expensesTotal, style: 'moneyTotal' }]
+      ]
+    }
+  ]);
+  downloadXlsxFile(bytes, `تقرير-العشري-${currentRange}-${new Date().toISOString().slice(0,10)}.xlsx`);
   toast(`تم تنزيل تقرير ${reportRangeLabel()} (${sales.length} فاتورة)`);
 }
 document.getElementById('exportReportBtn')?.addEventListener('click', exportReportsCsv);
@@ -2260,15 +2298,15 @@ async function downloadReportSheet(report, range, label, partial, filenameBase) 
     toast('أُلغي تنزيل الشيت — بيانات الفترة غير مكتملة');
     return false;
   }
-  const rows = MatgarUtils.periodReportCsvRows(report, {
+  const sheets = MatgarUtils.periodReportXlsxSheets(report, {
     title: label,
     storeName: state.settings.storeName || 'مطعم وكافيه العشري',
     periodLabel: range.label,
     generatedLabel: new Date().toLocaleDateString('ar-EG'),
     partial
   });
-  const csv = 'sep=;\r\n' + MatgarUtils.toCsvRows(rows);
-  downloadCsvFile(csv, `${filenameBase}-${range.key}${partial ? '-جزئي' : ''}-${new Date().toISOString().slice(0, 10)}.csv`);
+  downloadXlsxFile(MatgarUtils.buildStyledXlsx(sheets),
+    `${filenameBase}-${range.key}${partial ? '-جزئي' : ''}-${new Date().toISOString().slice(0, 10)}.xlsx`);
   toast(`تم تنزيل ${label}${partial ? ' (بيانات جزئية)' : ''}`);
   return true;
 }
@@ -2571,7 +2609,7 @@ function renderKitchen(){
       ${entries.map(({sale,item}) => { const meta=KITCHEN_STATUS[sale.kitchenStatus||'new']||KITCHEN_STATUS.new; return `<div class="card" style="margin-bottom:8px;padding:10px;border-right:4px solid var(--primary);">
         <div class="row between"><b>طلب #${esc(sale.invoiceNo)}</b><span class="pill ${sale.kitchenStatus==='ready'?'pill-ok':'pill-warn'}">${meta.label}</span></div>
         <div style="font-size:15px;font-weight:900;margin:7px 0;">${esc(saleItemLabel(item))} × ${esc(item.qty)}</div>
-        <div class="muted" style="font-size:11px;">${esc(sale.restaurantOrder?.reference || 'طلب سفري')} · ${esc(sale.restaurantOrder?.note || 'بدون ملاحظات')}</div>
+        <div class="muted" style="font-size:12px;">${esc(sale.restaurantOrder?.reference || 'طلب سفري')} · ${esc(sale.restaurantOrder?.note || 'بدون ملاحظات')}</div>
         ${meta.next ? `<button class="btn btn-primary btn-sm" data-kitchen-next="${esc(sale.id)}" style="margin-top:8px;">${meta.nextLabel}</button>` : ''}
       </div>`; }).join('')}
     </div>`).join('');
@@ -2880,11 +2918,10 @@ function renderLoginScreen(){
   document.getElementById('loginTitle').textContent = setupMode ? 'إعداد المتجر لأول مرة' : 'تسجيل الدخول';
   document.getElementById('loginSubtitle').style.display = 'block';
   document.getElementById('loginSubtitle').textContent = setupMode ? 'أنشئ حساب المدير الأول' : 'ادخل بيانات حسابك للمتابعة';
-  document.getElementById('loginSubmitBtn').textContent = setupMode ? 'إنشاء الحساب والدخول' : 'دخول';
+  document.getElementById('loginSubmitBtn').textContent = setupMode ? 'إنشاء الحساب والدخول' : 'دخول إلى المنصة';
   document.getElementById('loginBrand').textContent = state.settings.storeName || 'مطعم وكافيه العشري';
-  document.getElementById('loginMark').innerHTML = safeLogoSrc()
-    ? `<img src="${safeLogoSrc()}" alt="">`
-    : '🏪';
+  document.getElementById('loginMark').innerHTML =
+    `<img src="${safeLogoSrc() || 'icon-192.png'}" alt="">`;
   const pwInput = document.getElementById('l_password');
   pwInput.type = 'password';
   document.getElementById('togglePwBtn').textContent = '👁';
@@ -2903,6 +2940,7 @@ document.getElementById('togglePwBtn').addEventListener('click', () => {
   const showing = pwInput.type === 'text';
   pwInput.type = showing ? 'password' : 'text';
   btn.textContent = showing ? '👁' : '🙈';
+  btn.setAttribute('aria-label', showing ? 'إظهار كلمة المرور' : 'إخفاء كلمة المرور');
 });
 function showLoginScreen(){
   renderLoginScreen();
@@ -3412,6 +3450,8 @@ function applyTheme(mode = getThemeMode()){
     item.classList.toggle('is-selected', selected);
     item.setAttribute('aria-pressed', selected ? 'true' : 'false');
   });
+  const themeName = document.getElementById('loginThemeName');
+  if(themeName) themeName.textContent = THEME_LABELS[chosen] || chosen;
   return chosen;
 }
 document.addEventListener('click', event => {
@@ -3717,22 +3757,32 @@ function openSettings(){
       <div class="field"><label>واتساب (اختياري)</label><input id="s_whatsapp" type="tel" inputmode="tel" value="${esc(state.settings.contactWhatsapp||'')}" placeholder="مثال: 201000000000"></div>
     </div>
     <div class="field"><label>العنوان (يظهر للزائر)</label><input id="s_address" value="${esc(state.settings.contactAddress||'')}" placeholder="اكتب عنوان المطعم أو الفرع"></div>
-    <div class="muted" style="font-size:11px;margin:-3px 0 10px;line-height:1.6;">تظهر هذه البيانات في شاشة الترحيب فقط. التعديل محفوظ للمدير ولا يمكن تغييره قبل تسجيل الدخول.</div>
+    <div class="muted" style="font-size:12px;margin:-3px 0 10px;line-height:1.6;">تظهر هذه البيانات في شاشة الترحيب فقط. التعديل محفوظ للمدير ولا يمكن تغييره قبل تسجيل الدخول.</div>
     <div class="field-row">
       <div class="field"><label>نسبة الضريبة %</label><input id="s_tax" type="number" inputmode="decimal" value="${state.settings.taxRate||0}"></div>
       <div class="field"><label>رمز العملة</label><input id="s_currency" value="${esc(state.settings.currency||'ج.م')}"></div>
     </div>
-    <div class="field"><label>إشعار يظهر عند فتح المنصة</label><textarea id="s_startupNotice" rows="3" maxlength="500" placeholder="اكتب الإعلان أو التنبيه الذي تريد ظهوره بعد تسجيل الدخول...">${esc(state.settings.startupNotice || state.settings.announcement || state.settings.notification || '')}</textarea><div class="muted" style="font-size:11px;margin-top:4px;">يظهر لكل المستخدمين بعد الدخول في كل مرة تُفتح فيها المنصة. اتركه فارغًا لإخفائه.</div></div>
+    <div class="field"><label>إشعار يظهر عند فتح المنصة</label><textarea id="s_startupNotice" rows="3" maxlength="500" placeholder="اكتب الإعلان أو التنبيه الذي تريد ظهوره بعد تسجيل الدخول...">${esc(state.settings.startupNotice || state.settings.announcement || state.settings.notification || '')}</textarea><div class="muted" style="font-size:12px;margin-top:4px;">يظهر لكل المستخدمين بعد الدخول في كل مرة تُفتح فيها المنصة. اتركه فارغًا لإخفائه.</div></div>
     <div class="field">
-      <label>شعار المتجر (يظهر أعلى الإيصال)</label>
-      ${safeLogoSrc() ? `<div style="margin-bottom:6px;"><img src="${safeLogoSrc()}" style="max-height:50px;"></div>` : ''}
-      <div class="row" style="gap:8px;">
-        <label class="btn btn-ghost btn-sm" style="flex:1; text-align:center;">
-          ${safeLogoSrc() ? 'تغيير الشعار' : 'رفع شعار'}
-          <input type="file" id="logoUpload" accept="image/*" style="display:none;">
-        </label>
-        ${safeLogoSrc() ? '<button class="btn btn-danger btn-sm" id="removeLogoBtn" type="button">حذف الشعار</button>' : ''}
+      <label>شعار المنصة</label>
+      <div class="muted" style="margin-bottom:8px;">يظهر في الترويسة وشاشة تسجيل الدخول وخلفية المنصة والفاتورة. تغييره ينعكس فورًا في المنصة كلها.</div>
+      <div style="margin-bottom:8px;"><img src="${safeLogoSrc() || 'icon-192.png'}" alt="الشعار الحالي" style="max-height:64px;max-width:180px;object-fit:contain;border:1px solid var(--line);border-radius:12px;padding:6px;background:var(--surface);"></div>
+      <div id="logoPreviewBox" hidden>
+        <div class="muted" style="margin-bottom:6px;">معاينة الشعار الجديد — لن يُحفظ إلا عند الضغط على «حفظ الشعار»:</div>
+        <div style="margin-bottom:8px;"><img id="logoPreviewImg" alt="معاينة الشعار الجديد" style="max-height:64px;max-width:180px;object-fit:contain;border:1px dashed var(--accent);border-radius:12px;padding:6px;background:var(--surface);"></div>
+        <div class="row" style="gap:8px;margin-bottom:8px;">
+          <button class="btn btn-primary" id="saveLogoBtn" type="button" style="flex:1;">حفظ الشعار</button>
+          <button class="btn btn-ghost" id="cancelLogoBtn" type="button">إلغاء</button>
+        </div>
       </div>
+      <div class="row" style="gap:8px;">
+        <label class="btn btn-ghost" style="flex:1; text-align:center;">
+          ${safeLogoSrc() ? 'تغيير الشعار' : 'رفع شعار'}
+          <input type="file" id="logoUpload" accept="image/png,image/jpeg,image/webp,image/gif" style="display:none;">
+        </label>
+        ${safeLogoSrc() ? '<button class="btn btn-danger" id="removeLogoBtn" type="button">إزالة واستعادة الافتراضي</button>' : ''}
+      </div>
+      <div class="muted" style="font-size:12px;margin-top:6px;">صورة PNG أو JPG أو WebP حتى 8 ميجا — تُصغَّر تلقائيًا قبل الحفظ.</div>
     </div>
     <button class="btn btn-primary btn-block" id="saveSettingsBtn" style="margin-bottom:16px;">حفظ</button>
     <hr class="line">
@@ -3778,9 +3828,14 @@ function openSettings(){
   if(isAdmin){
     renderUsersList();
     const logoInput = document.getElementById('logoUpload');
+    let pendingLogoDataUrl = '';
     if(logoInput) logoInput.addEventListener('change', e => {
       const file = e.target.files[0];
       if(!file) return;
+      if(!/^image\/(png|jpeg|webp|gif)$/.test(file.type)){
+        toast('نوع الملف غير مدعوم: اختر صورة PNG أو JPG أو WebP');
+        e.target.value = ''; return;
+      }
       if(file.size > 8 * 1024 * 1024){ toast('حجم الصورة كبير جدًا، اختر صورة أصغر من 8 ميجا'); e.target.value = ''; return; }
       toast('جاري معالجة الشعار...');
       const img = new Image();
@@ -3791,40 +3846,81 @@ function openSettings(){
         toast('صيغة الصورة دي مش مدعومة (لو الصورة HEIC من كاميرا الآيفون، حوّلها لـ JPG أو PNG وجرب تاني)');
         e.target.value = '';
       };
-      img.onload = async () => {
+      img.onload = () => {
         try{
-          // تصغير الصورة وضغطها قبل التخزين، عشان مستند الإعدادات في Firestore يفضل صغير وسريع
-          const maxW = 240, maxH = 100;
+          if(img.width < 40 || img.height < 40){
+            toast('الصورة صغيرة جدًا، اختر صورة أوضح (40×40 على الأقل)');
+            e.target.value = ''; return;
+          }
+          // تصغير الصورة وضغطها قبل التخزين، عشان مستند الإعدادات في Firestore يفضل صغير وسريع.
+          // PNG يحافظ على الشفافية للعلامة المائية؛ غيره JPEG بخلفية بيضاء.
+          const maxW = 320, maxH = 160;
           let w = img.width, h = img.height;
           const ratio = Math.min(maxW/w, maxH/h, 1);
-          w = Math.round(w*ratio); h = Math.round(h*ratio);
+          w = Math.max(1, Math.round(w*ratio)); h = Math.max(1, Math.round(h*ratio));
           const canvas = document.createElement('canvas');
           canvas.width = w; canvas.height = h;
-          canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-          state.settings.logoDataUrl = canvas.toDataURL('image/jpeg', 0.82);
-          const saved = await save('settings');
-          if(!saved) throw new Error('settings save failed');
-          logAudit('تحديث شعار المتجر', 'settings', {});
-          openSettings();
-          renderAll();
-          toast('تم رفع الشعار بنجاح ✅');
+          const ctx = canvas.getContext('2d');
+          if(file.type !== 'image/png'){ ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, w, h); }
+          ctx.drawImage(img, 0, 0, w, h);
+          pendingLogoDataUrl = file.type === 'image/png'
+            ? canvas.toDataURL('image/png')
+            : canvas.toDataURL('image/jpeg', 0.85);
+          if(pendingLogoDataUrl.length > 700 * 1024){
+            pendingLogoDataUrl = canvas.toDataURL('image/jpeg', 0.8);
+          }
+          const box = document.getElementById('logoPreviewBox');
+          const preview = document.getElementById('logoPreviewImg');
+          if(box && preview){ preview.src = pendingLogoDataUrl; box.hidden = false; }
+          toast('راجع المعاينة ثم اضغط «حفظ الشعار»');
         }catch(err){
-          console.error('logo upload failed', err);
-          toast(storageMode === 'firebase-fallback'
-            ? 'Firebase رفض حفظ الشعار: تأكد أن حساب المدير مطابق لقواعد Rules ثم أعد المحاولة'
-            : 'تعذر حفظ الشعار، تأكد من الاتصال بالإنترنت وحاول تاني');
-        }
+          console.error('logo preview failed', err);
+          toast('تعذرت معالجة الصورة، جرب صورة تانية');
+        } finally { e.target.value = ''; }
       };
       reader.readAsDataURL(file);
     });
+    document.getElementById('cancelLogoBtn')?.addEventListener('click', () => {
+      pendingLogoDataUrl = '';
+      const box = document.getElementById('logoPreviewBox');
+      if(box) box.hidden = true;
+    });
+    document.getElementById('saveLogoBtn')?.addEventListener('click', async () => {
+      if(!pendingLogoDataUrl) return;
+      const previousLogo = state.settings.logoDataUrl;
+      state.settings.logoDataUrl = pendingLogoDataUrl;
+      const saved = await save('settings');
+      if(!saved){
+        if(previousLogo) state.settings.logoDataUrl = previousLogo;
+        else delete state.settings.logoDataUrl;
+        toast(storageMode === 'firebase-fallback'
+          ? 'Firebase رفض حفظ الشعار: تأكد أن حساب المدير مطابق لقواعد Rules ثم أعد المحاولة'
+          : 'تعذر حفظ الشعار، تأكد من الاتصال بالإنترنت وحاول تاني');
+        return;
+      }
+      pendingLogoDataUrl = '';
+      logAudit('تحديث شعار المتجر', 'settings', {});
+      updateBranding();
+      openSettings();
+      renderAll();
+      toast('تم حفظ الشعار وتطبيقه على المنصة كلها ✅');
+    });
     const removeLogoBtn = document.getElementById('removeLogoBtn');
     if(removeLogoBtn) removeLogoBtn.addEventListener('click', async () => {
-      if(!confirm('حذف شعار المتجر؟')) return;
+      if(!confirm('إزالة الشعار المرفوع واستعادة شعار المنصة الافتراضي؟')) return;
+      const previousLogo = state.settings.logoDataUrl;
       delete state.settings.logoDataUrl;
-      await save('settings');
+      const saved = await save('settings');
+      if(!saved){
+        state.settings.logoDataUrl = previousLogo;
+        toast('تعذر حذف الشعار، تأكد من الاتصال وحاول تاني');
+        return;
+      }
       logAudit('حذف شعار المتجر', 'settings', {});
       updateBranding();
       openSettings();
+      renderAll();
+      toast('تمت إزالة الشعار واستعادة الافتراضي ✅');
     });
     document.getElementById('saveSettingsBtn').addEventListener('click', async () => {
       const before = { ...state.settings };
@@ -3837,7 +3933,7 @@ function openSettings(){
       state.settings.startupNotice = document.getElementById('s_startupNotice')?.value.trim().slice(0, 500) || '';
       await save('settings');
       logAudit('تعديل الإعدادات', 'settings', { before, after: { ...state.settings } });
-      document.querySelector('#storeNameBtn').textContent = '🏪 ' + state.settings.storeName;
+      document.querySelector('#storeNameBtn').textContent = state.settings.storeName;
       document.title = state.settings.storeName;
       renderStartupNotice();
       updateWelcomeContact();
@@ -4201,10 +4297,10 @@ async function openAuditLogViewer(){
     <div class="card">
       <div class="row between">
         <div style="font-weight:700; font-size:13.5px;">${esc(e.action)}</div>
-        <div class="muted" style="font-size:11.5px;">${fmtDateTime(auditTime(e))}</div>
+        <div class="muted" style="font-size:12px;">${fmtDateTime(auditTime(e))}</div>
       </div>
       <div class="muted" style="font-size:12.5px;">بواسطة: ${esc(e.byUserName || e.byUserId || 'غير معروف')}</div>
-      ${Object.keys(details).length ? `<div class="muted" style="font-size:11.5px; margin-top:4px;">${Object.entries(details).map(([k,v])=>`${esc(k)}: ${esc(typeof v==='object'?JSON.stringify(v):v)}`).join(' · ')}</div>` : ''}
+      ${Object.keys(details).length ? `<div class="muted" style="font-size:12px; margin-top:4px;">${Object.entries(details).map(([k,v])=>`${esc(k)}: ${esc(typeof v==='object'?JSON.stringify(v):v)}`).join(' · ')}</div>` : ''}
     </div>`;
   }).join('');
 }
@@ -4218,7 +4314,7 @@ async function openAutoBackupsViewer(){
     <div class="card row between">
       <div>
         <div style="font-weight:700; font-size:13.5px;">${fmtDateTime(b.exportedAt)}</div>
-        <div class="muted" style="font-size:11.5px;">${b.sizeBytes ? (Number(b.sizeBytes)/1024).toFixed(0) + ' كيلوبايت' : ((b.products||[]).length + ' منتج · ' + (b.sales||[]).length + ' فاتورة')}</div>
+        <div class="muted" style="font-size:12px;">${b.sizeBytes ? (Number(b.sizeBytes)/1024).toFixed(0) + ' كيلوبايت' : ((b.products||[]).length + ' منتج · ' + (b.sales||[]).length + ' فاتورة')}</div>
       </div>
       <button class="btn btn-outline btn-sm" data-dlbackup="${b.id}">تنزيل</button>
     </div>
@@ -4338,9 +4434,12 @@ function updateBranding(){
   if(nameBtn) nameBtn.textContent = name;
   const loginBrand = document.getElementById('loginBrand');
   if(loginBrand) loginBrand.textContent = name;
+  // العلامة المائية تتبع الشعار نفسه: المرفوع إن وُجد، وإلا أيقونة المنصة.
+  if(logoDataUrl) document.documentElement.style.setProperty('--watermark-image', `url("${logoDataUrl}")`);
+  else document.documentElement.style.removeProperty('--watermark-image');
   const loginMark = document.getElementById('loginMark');
   if(loginMark){
-    loginMark.innerHTML = logoDataUrl ? `<img src="${logoDataUrl}" alt="شعار ${esc(name)}">` : '🏪';
+    loginMark.innerHTML = `<img src="${logoDataUrl || 'icon-192.png'}" alt="شعار ${esc(name)}">`;
   }
   const logo = document.getElementById('topbarLogo');
   if(logo){
@@ -4348,15 +4447,13 @@ function updateBranding(){
       logo.className = 'topbar-logo';
       logo.innerHTML = `<img src="${logoDataUrl}" alt="شعار ${esc(name)}" style="width:100%;height:100%;object-fit:contain;border-radius:9px;">`;
     }else{
-      logo.className = 'topbar-logo topbar-logo-fallback';
-      logo.textContent = '🏪';
+      logo.className = 'topbar-logo';
+      logo.innerHTML = `<img src="icon-192.png" alt="شعار ${esc(name)}">`;
     }
   }
   const splashLogo = document.getElementById('splashLogo');
   if(splashLogo){
-    splashLogo.innerHTML = logoDataUrl
-      ? `<img src="${logoDataUrl}" alt="شعار ${esc(name)}" style="width:100%;height:100%;object-fit:contain;border-radius:13px;background:var(--surface);padding:7px;">`
-      : '🏪';
+    splashLogo.innerHTML = `<img src="${logoDataUrl || 'icon-192.png'}" alt="شعار ${esc(name)}" style="width:100%;height:100%;object-fit:contain;border-radius:13px;">`;
   }
   document.querySelectorAll('link[rel="icon"], link[rel="apple-touch-icon"]').forEach(link => {
     if(!link.dataset.fallback) link.dataset.fallback = link.getAttribute('href') || '';

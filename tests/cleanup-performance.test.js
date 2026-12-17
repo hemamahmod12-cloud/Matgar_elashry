@@ -44,7 +44,7 @@ assert.match(css, /\.btn-sm\{min-height:44px;/);
 assert.match(css, /\.chip\{flex:0 0 auto;min-height:44px;/);
 assert.match(css, /--faint:#5f6f66;/);
 
-assert.match(sw, /matgar-elashry-shell-v30/);
+assert.match(sw, /matgar-elashry-shell-v31/);
 
 // حساب التقرير بتمريرة واحدة: أرقام معروفة ثابتة (نفس ما قبل التحسين).
 const sandbox = { window: {}, console };
