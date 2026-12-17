@@ -1,13 +1,24 @@
-const CACHE_NAME = 'matgar-elashry-shell-v31';
+const CACHE_NAME = 'matgar-elashry-shell-v36';
+const CACHE_PREFIX = 'matgar-elashry-shell-';
+// نواة لا تعمل المنصة بدونها: فشل تخزين أيٍّ منها يُفشل التثبيت كله
+// فيبقى الـ SW القديم خادمًا بدل نسخة نصف مخزنة تفتح مكسورة أوفلاين.
+const CORE_SHELL = [
+  './index.html',
+  './style.css',
+  './src/app.js',
+  './src/cashier.js',
+  './src/shared-utils.js',
+  './src/collections-repository.js'
+];
 const SAME_ORIGIN_SHELL = [
   './',
-  './index.html',
   './manifest.json',
   './favicon.ico',
   './apple-touch-icon.png',
   './icon-192.png',
   './icon-512.png',
-  './style.css',
+  './icon-maskable-192.png',
+  './icon-maskable-512.png',
   // الخطوط العربية فقط في التخزين المسبق (واجهة عربية أساسًا، والأوزان
   // الأربعة مستخدمة فعلًا). ملفات اللاتينية تُخزَّن عند أول استخدام فعلي
   // لها عبر معالج fetch بالأسفل بدل تحميل 78KB إضافية عند التثبيت.
@@ -15,44 +26,54 @@ const SAME_ORIGIN_SHELL = [
   './assets/fonts/ibm-plex-sans-arabic-500-arabic.woff2',
   './assets/fonts/ibm-plex-sans-arabic-600-arabic.woff2',
   './assets/fonts/ibm-plex-sans-arabic-700-arabic.woff2',
-  './src/app.js',
-  './src/cashier.js',
-  './src/shared-utils.js',
   './src/performance-metrics.js',
   './src/sale-calculator.js',
   './src/store-repository.js',
-  './src/collections-repository.js',
   './src/offline-queue.js',
-  './src/offline-status.js'
+  './src/offline-status.js',
+  './src/thermal-print.js',
+  './src/demo-store.js'
 ];
+// سكربتات Firebase بإصدار ثابت في الرابط: تُخزَّن مسبقًا وتُقدَّم من
+// الكاش أولًا في معالج fetch، وإلا كان تخزينها بلا فائدة أوفلاين.
 const THIRD_PARTY_SHELL = [
   'https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js',
   'https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js',
   'https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js'
 ];
 
+const NAVIGATION_TIMEOUT_MS = 4000;
+
 async function cacheRequest(cache, url, options) {
-  try {
-    const response = await fetch(url, options);
-    if (response.ok || response.type === 'opaque') await cache.put(url, response);
-  } catch (_) {
-    // يبقى التطبيق قابلًا للتثبيت حتى إذا تعذر تحميل مورد خارجي أثناء أول زيارة.
+  const response = await fetch(url, options);
+  if (!response.ok && response.type !== 'opaque') {
+    throw new Error(`precache failed: ${url} (${response.status})`);
   }
+  await cache.put(url, response);
 }
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE_NAME);
-    await Promise.all(SAME_ORIGIN_SHELL.map(url => cacheRequest(cache, url)));
-    await Promise.all(THIRD_PARTY_SHELL.map(url => cacheRequest(cache, url, { mode: 'no-cors' })));
+    // النواة أولًا وبفشل صريح؛ الباقي أفضل جهد حتى لا يمنع خط أو
+    // أيقونة تعذّرا تثبيت منصة تعمل.
+    await Promise.all(CORE_SHELL.map(url => cacheRequest(cache, url)));
+    await Promise.allSettled([
+      ...SAME_ORIGIN_SHELL.map(url => cacheRequest(cache, url)),
+      ...THIRD_PARTY_SHELL.map(url => cacheRequest(cache, url, { mode: 'no-cors' }))
+    ]);
     await self.skipWaiting();
   })());
 });
 
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
+    // كاشات منصتنا القديمة فقط؛ كاشات أي تطبيق آخر على نفس الأصل
+    // ليست ملكنا ولا تُحذف.
     const keys = await caches.keys();
-    await Promise.all(keys.filter(key => key !== CACHE_NAME).map(key => caches.delete(key)));
+    await Promise.all(keys
+      .filter(key => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)
+      .map(key => caches.delete(key)));
     await self.clients.claim();
   })());
 });
@@ -69,19 +90,44 @@ self.addEventListener('fetch', event => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
 
-  // صفحات HTML تُحدّث من الشبكة أولًا حتى لا يظل المستخدم على نسخة قديمة بعد النشر.
+  // صفحات HTML: الشبكة أولًا حتى لا يظل المستخدم على نسخة قديمة بعد
+  // النشر، لكن بمهلة: شبكة بطيئة لا تُعلّق الفتح إن وُجدت نسخة مخزنة،
+  // وتحديث الكاش يكمل في الخلفية.
   if (request.mode === 'navigate') {
     event.respondWith((async () => {
-      try {
-        const response = await fetch(request);
-        if (response.ok) {
-          const cache = await caches.open(CACHE_NAME);
-          await cache.put(request, response.clone());
-        }
+      const cache = await caches.open(CACHE_NAME);
+      const network = fetch(request).then(async response => {
+        if (response.ok) await cache.put(request, response.clone());
         return response;
+      });
+      const cached = await caches.match(request) || await caches.match('./index.html');
+      if (!cached) return network;
+      let timer;
+      const timeout = new Promise(resolve => { timer = setTimeout(() => resolve(cached), NAVIGATION_TIMEOUT_MS); });
+      try {
+        return await Promise.race([network, timeout]);
       } catch (_) {
-        return caches.match(request).then(cached => cached || caches.match('./index.html'));
+        return cached;
+      } finally {
+        clearTimeout(timer);
+        event.waitUntil(network.catch(() => {}));
       }
+    })());
+    return;
+  }
+
+  // سكربتات Firebase الثابتة الإصدار: الكاش أولًا (تُخزَّن مسبقًا)،
+  // والشبكة عند الغياب مع التخزين للمرة التالية.
+  if (url.hostname === 'www.gstatic.com' && url.pathname.startsWith('/firebasejs/')) {
+    event.respondWith((async () => {
+      const cached = await caches.match(request, { ignoreSearch: true });
+      if (cached) return cached;
+      const response = await fetch(request);
+      if (response.ok || response.type === 'opaque') {
+        const cache = await caches.open(CACHE_NAME);
+        cache.put(request, response.clone());
+      }
+      return response;
     })());
     return;
   }

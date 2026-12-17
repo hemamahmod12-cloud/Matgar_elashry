@@ -1,0 +1,257 @@
+/* ===== الطباعة الحرارية 58/80مم =====
+   تنسيق نقي لإيصال العميل وتذكرة المطبخ كصفحة HTML مستقلة تُطبع
+   من المتصفح (@page بعرض الورق). حدود صريحة: حوار طباعة المتصفح
+   يظهر دائمًا ويختار منه المستخدم الطابعة — لا طباعة صامتة مضمونة
+   من صفحة ويب، ولا QR حاليًا حتى لا نضيف مكتبة ثقيلة لميزة اختيارية.
+   كل الأسماء والعناوين تمر بـ esc() هنا قبل أي HTML. */
+(function (global) {
+  'use strict';
+
+  /* ---------- أدوات صغيرة ---------- */
+  function esc(value) {
+    if (value === null || value === undefined) return '';
+    return String(value).replace(/[&<>\"']/g, char => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[char]));
+  }
+  function num(value) {
+    const number = Number(value);
+    return Number.isFinite(number) ? number : 0;
+  }
+  function money(value, currency) {
+    return num(value).toFixed(2) + ' ' + String(currency || 'ج.م');
+  }
+  function dateTimeText(ms) {
+    const date = new Date(num(ms) || Date.now());
+    try {
+      return date.toLocaleString('ar-EG', {
+        year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit'
+      });
+    } catch (_e) {
+      return date.toISOString().slice(0, 16).replace('T', ' ');
+    }
+  }
+  function timeText(ms) {
+    const date = new Date(num(ms) || Date.now());
+    try {
+      return date.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+    } catch (_e) {
+      return date.toISOString().slice(11, 16);
+    }
+  }
+
+  /* ---------- إعدادات الطباعة (المدير يعدّلها من الإعدادات) ---------- */
+  function normalizeSettings(settings) {
+    const s = settings || {};
+    return {
+      // عرض الورق: 58 أو 80مم فقط، وأي قيمة أخرى تعود للافتراضي 80.
+      printPaperWidth: Number(s.printPaperWidth) === 58 ? 58 : 80,
+      printAutoReceipt: s.printAutoReceipt === true,
+      printAutoKitchen: s.printAutoKitchen === true
+    };
+  }
+
+  // عرض منطقة الطباعة الفعلية داخل الورق (الهامش الآمن للطابعة).
+  function printableWidthMm(paperWidth) {
+    return paperWidth === 58 ? 48 : 72;
+  }
+
+  /* ---------- نوع الطلب وبياناته ---------- */
+  const ORDER_TYPE_LABELS = {
+    dine_in: 'داخل المطعم', takeaway: 'سفري',
+    delivery: 'توصيل', pickup: 'استلام من الفرع'
+  };
+  function orderTypeLabel(sale) {
+    const type = sale && sale.restaurantOrder && sale.restaurantOrder.orderType;
+    if (ORDER_TYPE_LABELS[type]) return ORDER_TYPE_LABELS[type];
+    return sale && sale.deliveryStatus ? 'توصيل' : 'سفري';
+  }
+  function isDelivery(sale) {
+    return Boolean(sale && (sale.restaurantOrder?.orderType === 'delivery' || sale.deliveryStatus));
+  }
+
+  /* ---------- أجزاء الدفع (تقسيم أو طريقة واحدة/قديمة) ---------- */
+  const PAYMENT_METHODS = ['نقدي', 'بطاقة', 'محفظة'];
+  function paymentPartsOf(sale) {
+    if (global.MatgarUtils && typeof global.MatgarUtils.paymentPartsOf === 'function') {
+      return global.MatgarUtils.paymentPartsOf(sale);
+    }
+    const total = num(sale && sale.total);
+    const raw = sale && Array.isArray(sale.paymentParts) ? sale.paymentParts : null;
+    if (raw && raw.length) {
+      const parts = raw
+        .filter(part => part && PAYMENT_METHODS.includes(String(part.method || '')))
+        .map(part => ({ method: String(part.method), amount: num(part.amount) }));
+      const sum = parts.reduce((acc, part) => acc + part.amount, 0);
+      if (parts.length && Math.round(sum * 100) === Math.round(total * 100)) return parts;
+    }
+    const method = PAYMENT_METHODS.includes(sale && sale.paymentMethod)
+      ? sale.paymentMethod : 'نقدي';
+    return [{ method, amount: total }];
+  }
+
+  /* ---------- هيكل صفحة الطباعة المشترك ---------- */
+  function printDocument(title, paperWidth, bodyHtml, extraCss) {
+    const width = printableWidthMm(paperWidth);
+    const baseFont = paperWidth === 58 ? 12 : 12.5; // لا خط تحت 12px (قاعدة التصميم)
+    return '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">'
+      + '<title>' + esc(title) + '</title><style>'
+      + '@page{size:' + paperWidth + 'mm auto;margin:0}'
+      + '@media print{body{margin:0}}'
+      + '*{box-sizing:border-box}'
+      + 'body{font-family:Arial,Tahoma,sans-serif;color:#000;margin:0;'
+      + 'font-size:' + baseFont + 'px;font-variant-numeric:tabular-nums;'
+      + '-webkit-print-color-adjust:exact;print-color-adjust:exact}'
+      + '.ticket{width:' + width + 'mm;margin:0 auto;padding:2mm 1mm 4mm}'
+      + '.head{text-align:center;border-bottom:1px dashed #000;padding-bottom:6px;margin-bottom:6px}'
+      + '.print-logo{display:block;max-width:60%;max-height:16mm;object-fit:contain;margin:0 auto 4px}'
+      + '.store{font-size:' + (paperWidth === 58 ? 15 : 18) + 'px;font-weight:700}'
+      + '.meta{font-size:12px;margin-top:2px}'
+      + '.line{display:flex;justify-content:space-between;gap:8px;padding:2px 0}'
+      + '.line .num{direction:ltr;unicode-bidi:embed;white-space:nowrap}'
+      + '.sep{border-top:1px dashed #000;margin:6px 0}'
+      + 'table{width:100%;border-collapse:collapse}'
+      + 'th,td{padding:3px 1px;border-bottom:1px dotted #666;text-align:right;vertical-align:top}'
+      + 'td.n,th.n{text-align:left;direction:ltr;unicode-bidi:embed;white-space:nowrap}'
+      + '.total{font-weight:700;font-size:' + (paperWidth === 58 ? 13.5 : 16) + 'px;'
+      + 'border-top:2px solid #000;margin-top:4px;padding-top:5px}'
+      + '.foot{text-align:center;border-top:1px dashed #000;margin-top:8px;padding-top:6px}'
+      + (extraCss || '')
+      + '</style></head><body><div class="ticket" data-paper-width="' + paperWidth + '">'
+      + bodyHtml
+      + '</div><script>window.onload=function(){window.print();'
+      + 'window.onafterprint=function(){window.close()}}<\/script></body></html>';
+  }
+
+  function line(label, value) {
+    return '<div class="line"><span>' + esc(label) + '</span>'
+      + '<span class="num">' + esc(value) + '</span></div>';
+  }
+
+  /* ---------- إيصال العميل الحراري ---------- */
+  function receiptDocument(sale, options) {
+    const opts = options || {};
+    const cfg = normalizeSettings(opts.settings || { printPaperWidth: opts.paperWidth });
+    const currency = opts.currency || 'ج.م';
+    const items = Array.isArray(sale && sale.items) ? sale.items : [];
+    const rows = items.map(item => {
+      const qty = num(item.qty);
+      const price = num(item.price ?? item.unitPrice);
+      const discount = num(item.discount);
+      const lineTotal = Math.max(0, qty * price - discount);
+      return '<tr><td>' + esc(item.name || item.nameSnapshot || '') + '</td>'
+        + '<td class="n">' + esc(qty) + '</td>'
+        + '<td class="n">' + esc(money(price, currency)) + '</td>'
+        + '<td class="n">' + esc(money(lineTotal, currency)) + '</td></tr>';
+    }).join('');
+
+    // سطور الحساب: لا يظهر سطر صفري، والإجمالي دائمًا.
+    let totals = line('الإجمالي الفرعي', money(sale.subtotal ?? sale.total, currency));
+    if (num(sale.discount) > 0) totals += line('الخصم', '-' + money(sale.discount, currency));
+    if (num(sale.loyaltyDiscount) > 0) {
+      totals += line('خصم استبدال النقاط', '-' + money(sale.loyaltyDiscount, currency));
+    }
+    if (num(sale.tax) > 0) totals += line('الضريبة', money(sale.tax, currency));
+    if (num(sale.deliveryFee) > 0) totals += line('رسوم التوصيل', money(sale.deliveryFee, currency));
+    totals += '<div class="line total"><span>الإجمالي</span>'
+      + '<span class="num">' + esc(money(sale.total, currency)) + '</span></div>';
+
+    // الدفع: الأجزاء عند التقسيم، والمستلم والباقي دائمًا.
+    const parts = paymentPartsOf(sale);
+    let payment = '';
+    if (parts.length > 1) {
+      payment += line('طريقة الدفع', 'تقسيم');
+      parts.forEach(part => { payment += line(part.method, money(part.amount, currency)); });
+      const cashPart = parts.find(part => part.method === 'نقدي');
+      if (cashPart) {
+        payment += line('النقدي المستلم', money(sale.cashReceived ?? sale.received, currency));
+      }
+    } else {
+      payment += line('طريقة الدفع', parts[0] ? parts[0].method : 'نقدي');
+      payment += line('المستلم', money(sale.received, currency));
+    }
+    payment += line('الباقي', money(sale.change, currency));
+
+    // العميل والتوصيل والولاء إن وجدت.
+    let customer = '';
+    if (isDelivery(sale)) customer += line('نوع الطلب', 'توصيل');
+    else if (sale.restaurantOrder?.reference) {
+      customer += line(orderTypeLabel(sale), sale.restaurantOrder.reference);
+    }
+    if (sale.customerName) customer += line('العميل', sale.customerName);
+    if (sale.customerPhone) customer += line('تليفون العميل', sale.customerPhone);
+    if (isDelivery(sale) && sale.customerAddress) customer += line('العنوان', sale.customerAddress);
+    if (num(sale.loyaltyPointsRedeemed) > 0) {
+      customer += line('نقاط مستبدلة', num(sale.loyaltyPointsRedeemed) + ' نقطة');
+    }
+    if (num(sale.loyaltyPointsEarned) > 0) {
+      customer += line('نقاط مكتسبة', num(sale.loyaltyPointsEarned) + ' نقطة');
+    }
+    if (sale.customerId && sale.loyaltyBalanceAfter !== null
+        && sale.loyaltyBalanceAfter !== undefined) {
+      customer += line('رصيد نقاطك', num(sale.loyaltyBalanceAfter) + ' نقطة');
+    }
+    if (sale.returned) customer += line('الحالة', 'فاتورة مرتجعة');
+
+    const logo = opts.logoSrc
+      ? '<img src="' + esc(opts.logoSrc) + '" alt="شعار المتجر" class="print-logo">'
+      : '';
+    const body = '<div class="head">' + logo
+      + '<div class="store">' + esc(opts.storeName || 'مطعم وكافيه العشري') + '</div>'
+      + (opts.demo ? '<div class="meta"><b>وضع تجريبي — إيصال تجريبي</b></div>' : '')
+      + '<div class="meta">فاتورة رقم #' + esc(sale.invoiceNo ?? '—') + '</div>'
+      + '<div class="meta">' + esc(dateTimeText(sale.date)) + '</div>'
+      + '<div class="meta">الكاشير: ' + esc(sale.cashierName || '—') + '</div></div>'
+      + '<table><thead><tr><th>الصنف</th><th class="n">ك</th>'
+      + '<th class="n">سعر</th><th class="n">الإجمالي</th></tr></thead>'
+      + '<tbody>' + rows + '</tbody></table>'
+      + totals
+      + (customer ? '<div class="sep"></div>' + customer : '')
+      + '<div class="sep"></div>' + payment
+      + '<div class="foot">شكرًا لزيارتكم</div>';
+    return printDocument('فاتورة #' + (sale.invoiceNo ?? ''), cfg.printPaperWidth, body);
+  }
+
+  /* ---------- تذكرة المطبخ الحرارية (خط كبير واضح) ---------- */
+  function kitchenDocument(sale, options) {
+    const opts = options || {};
+    const cfg = normalizeSettings(opts.settings || { printPaperWidth: opts.paperWidth });
+    const items = Array.isArray(sale && sale.items) ? sale.items : [];
+    const reference = sale.restaurantOrder?.reference || '';
+    const note = sale.restaurantOrder?.note || '';
+    const bigFont = cfg.printPaperWidth === 58 ? 15 : 18;
+    const rows = items.map(item =>
+      '<div class="kitem"><span class="kqty">' + esc(num(item.qty)) + ' ×</span> '
+      + esc(item.name || item.nameSnapshot || '') + '</div>'
+    ).join('');
+    let customer = '';
+    if (isDelivery(sale)) {
+      if (sale.customerName) customer += line('العميل', sale.customerName);
+      if (sale.customerPhone) customer += line('التليفون', sale.customerPhone);
+      if (sale.customerAddress) customer += line('العنوان', sale.customerAddress);
+    }
+    const body = '<div class="head">'
+      + '<div class="store">تذكرة مطبخ</div>'
+      + (opts.demo ? '<div class="meta"><b>وضع تجريبي</b></div>' : '')
+      + '<div class="korder">طلب #' + esc(sale.invoiceNo ?? '—') + '</div>'
+      + '<div class="meta">الوقت: ' + esc(timeText(sale.kitchenCreatedAt || sale.date)) + '</div>'
+      + '<div class="meta">' + esc(orderTypeLabel(sale))
+      + (reference ? ' · ' + esc(reference) : '') + '</div></div>'
+      + rows
+      + (note ? '<div class="knote">ملاحظة: ' + esc(note) + '</div>' : '')
+      + (customer ? '<div class="sep"></div>' + customer : '');
+    const css = '.korder{font-size:' + (bigFont + 6) + 'px;font-weight:700;margin:2px 0}'
+      + '.kitem{font-size:' + bigFont + 'px;font-weight:700;line-height:1.5;'
+      + 'border-bottom:1px dotted #666;padding:4px 0}'
+      + '.kqty{direction:ltr;unicode-bidi:embed}'
+      + '.knote{font-size:' + (bigFont - 1) + 'px;font-weight:700;'
+      + 'border:2px solid #000;padding:5px;margin-top:8px}';
+    return printDocument('تذكرة مطبخ #' + (sale.invoiceNo ?? ''), cfg.printPaperWidth, body, css);
+  }
+
+  global.MatgarPrint = Object.freeze({
+    normalizeSettings, printableWidthMm, orderTypeLabel,
+    receiptDocument, kitchenDocument
+  });
+}(window));

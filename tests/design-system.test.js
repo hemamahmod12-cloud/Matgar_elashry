@@ -7,6 +7,7 @@ const html = fs.readFileSync('index.html', 'utf8');
 const css = fs.readFileSync('style.css', 'utf8');
 const app = fs.readFileSync('src/app.js', 'utf8');
 const cashier = fs.readFileSync('src/cashier.js', 'utf8');
+const thermal = fs.readFileSync('src/thermal-print.js', 'utf8');
 const sw = fs.readFileSync('sw.js', 'utf8');
 
 // تباين التحذير: #92560f يحقق 4.5:1 على الأبيض وعلى خلفيته الناعمة؛
@@ -36,10 +37,11 @@ assert.match(html, /id="platformLangBtn"[^>]*aria-label="تغيير اللغة"/
 assert.match(app, /لا توجد منتجات بعد\. أضف أول منتج/);
 assert.doesNotMatch(app, /لا يوجد نواقص/);
 
-// الفاتورة المطبوعة: أرقام جدولية واتجاه عربي.
-assert.match(cashier, /font-variant-numeric:tabular-nums/);
-assert.match(cashier, /<html lang="ar" dir="rtl">/);
+// الفاتورة المطبوعة حراريًا: أرقام جدولية واتجاه عربي (التنسيق في thermal-print).
+assert.match(thermal, /font-variant-numeric:tabular-nums/);
+assert.match(thermal, /<html lang="ar" dir="rtl">/);
+assert.doesNotMatch(thermal, /font-size:11px/);
 
 // وثيقة نظام التصميم موجودة وكاش الخدمة محدث.
 assert.ok(fs.existsSync('docs/DESIGN.md'));
-assert.match(sw, /matgar-elashry-shell-v31/);
+assert.match(sw, /matgar-elashry-shell-v36/);

@@ -67,6 +67,43 @@
     return Math.round(num * 100) / 100;
   }
 
+  /* ===== العملاء والتوصيل والولاء =====
+     مفتاح العميل هو رقم تليفونه المطبّع، وهو نفسه معرّف مستنده في
+     Firestore: البحث بالتليفون قراءة مستند واحد، بلا قائمة عملاء
+     مفتوحة للكاشير وبلا قراءات جماعية على حصة Spark. الصيغ المصرية
+     +20/0020/01 تتوحد على الصيغة المحلية 01…، وأي رقم آخر 8–15
+     رقمًا يُقبل كما هو. غير الصالح يرجع نصًا فارغًا. */
+  function normalizeCustomerPhone(value) {
+    let text = String(value || '').trim()
+      .replace(/[٠-٩]/g, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
+      .replace(/[\s\-().]/g, '');
+    if (text.startsWith('+')) text = text.slice(1);
+    else if (text.startsWith('00')) text = text.slice(2);
+    if (!/^\d+$/.test(text)) return '';
+    if (/^20(1\d{9})$/.test(text)) text = '0' + text.slice(2);
+    if (text.length < 8 || text.length > 15) return '';
+    return text;
+  }
+
+  // إعدادات التوصيل والولاء بقيم افتراضية آمنة وحدود صريحة، من مصدر
+  // واحد للواجهة. المدير يعدّلها من الإعدادات؛ معاملة البيع تقرأها من
+  // مستند الإعدادات نفسه وتتحقق منها من جديد (لا تثق بالواجهة).
+  function deliveryLoyaltySettings(settings) {
+    const s = settings || {};
+    const clamp = (value, fallback, min, max) => {
+      const number = Number(value);
+      return Number.isFinite(number) ? Math.min(max, Math.max(min, number)) : fallback;
+    };
+    return {
+      deliveryFee: roundMoney(clamp(s.deliveryFee, 0, 0, 100000)),
+      loyaltyEnabled: s.loyaltyEnabled !== false,
+      loyaltyEarnPerAmount: clamp(s.loyaltyEarnPerAmount, 10, 0, 1000000),
+      loyaltyPointValue: clamp(s.loyaltyPointValue, 1, 0, 100000),
+      loyaltyMaxPercent: clamp(s.loyaltyMaxPercent, 25, 0, 100),
+      loyaltyRedeemRole: s.loyaltyRedeemRole === 'admin' ? 'admin' : 'cashier'
+    };
+  }
+
   function formatMoney(value, currency = 'ج.م') {
     return roundMoney(value).toFixed(2) + ' ' + String(currency);
   }
@@ -118,15 +155,26 @@
       .filter((key) => !(key in current));
   }
 
+  // تحليل خلايا سطر CSV (RFC 4180): علامة التنصيص تفتح خلية مقتبسة
+  // فقط في أول الخلية، و"" داخل المقتبسة علامة حرفية، و"" وحدها خلية
+  // فارغة (الكود القديم كان يحوّلها إلى علامة تنصيص واحدة فيمسح بها
+  // باركودًا/وصفًا عند الاستيراد بدل تركه كما هو).
   function csvCells(line, delimiter) {
     const cells = [];
     let cell = '';
     let quoted = false;
+    let cellStarted = false;
     for (let i = 0; i < line.length; i += 1) {
       const char = line[i];
-      if (char === '"' && line[i + 1] === '"') { cell += '"'; i += 1; continue; }
-      if (char === '"') { quoted = !quoted; continue; }
-      if (char === delimiter && !quoted) { cells.push(cell.trim()); cell = ''; continue; }
+      if (quoted) {
+        if (char === '"' && line[i + 1] === '"') { cell += '"'; i += 1; continue; }
+        if (char === '"') { quoted = false; continue; }
+        cell += char;
+        continue;
+      }
+      if (char === '"' && !cellStarted) { quoted = true; cellStarted = true; cell = ''; continue; }
+      if (char === delimiter) { cells.push(cell.trim()); cell = ''; cellStarted = false; continue; }
+      if (char !== ' ' && char !== '\t') cellStarted = true;
       cell += char;
     }
     cells.push(cell.trim());
@@ -235,7 +283,9 @@
         if (!name || !Number.isFinite(price) || price < 0) {
           throw new Error(`${label} تحتوي عنصرًا بلا اسم أو بسعر غير صحيح`);
         }
-        return { name, price };
+        // معامل وصفة الحجم يبقى في رحلة التصدير والاستيراد؛ إسقاطه كان
+        // يغيّر خصم المكونات بصمت بعد إعادة استيراد المنيو المصدَّر.
+        return { name, price, ...(Number(item?.factor) > 0 ? { factor: Math.min(100, Number(item.factor)) } : {}) };
       });
     }
 
@@ -278,7 +328,10 @@
       }
       if (invalidReason) { reject(entry, invalidReason); continue; }
 
-      if (present.has('barcode')) patch.barcode = barcode;
+      // خلية فارغة تعني «لا تغيير» في كل الحقول النصية/القوائم مثل
+      // الأرقام والفئة: باركود فارغ لا يمسح هوية صنف موجود، ووصف أو
+      // أحجام فارغة لا تمسح المحفوظ. المسح المتعمد من نموذج الصنف.
+      if (present.has('barcode') && !isBlank(values.barcode)) patch.barcode = barcode;
       if (present.has('category') && !isBlank(values.category)) {
         const category = String(values.category).trim();
         if (category.length > 100) { reject(entry, 'اسم الفئة أطول من 100 حرف'); continue; }
@@ -293,14 +346,14 @@
         }
         patch.type = type;
       }
-      if (present.has('description')) {
+      if (present.has('description') && !isBlank(values.description)) {
         const description = String(values.description ?? '').trim();
         if (description.length > 300) { reject(entry, 'الوصف أطول من 300 حرف'); continue; }
         patch.description = description;
       }
       try {
-        if (present.has('sizes')) patch.sizes = parseMenuOptions(values.sizes, 'الأحجام');
-        if (present.has('modifiers')) patch.modifiers = parseMenuOptions(values.modifiers, 'الإضافات');
+        if (present.has('sizes') && !isBlank(values.sizes)) patch.sizes = parseMenuOptions(values.sizes, 'الأحجام');
+        if (present.has('modifiers') && !isBlank(values.modifiers)) patch.modifiers = parseMenuOptions(values.modifiers, 'الإضافات');
       } catch (error) {
         reject(entry, error.message);
         continue;
@@ -435,9 +488,19 @@
     return Number.isFinite(number) ? number : fallback;
   }
 
-  // خلية CSV واحدة مع تهريب علامات التنصيص (RFC 4180).
+  // خلية CSV واحدة مع تهريب علامات التنصيص (RFC 4180) وحماية صيغ
+  // Excel: نص يبدأ بـ = أو + أو - أو @ (اسم صنف/عميل/ملاحظة) يفتحه
+  // Excel صيغة قابلة للتنفيذ، فتسبقه علامة ' تجعله نصًا. الأرقام
+  // السالبة الحقيقية تبقى أرقامًا، وغبار الفاصلة العائمة يُقرَّب.
   function csvCell(value) {
-    return `"${String(value ?? '').replace(/"/g, '""')}"`;
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return `"${Math.round(value * 1000000) / 1000000}"`;
+    }
+    let text = String(value ?? '');
+    if (/^[=+\-@\t\r]/.test(text) && !/^-?\d+(\.\d+)?$/.test(text.trim())) {
+      text = `'${text}`;
+    }
+    return `"${text.replace(/"/g, '""')}"`;
   }
 
   // بناء نص CSV من صفوف (كل صف مصفوفة خلايا) بفاصل ; كما في قوالب المنصة.
@@ -475,22 +538,89 @@
     return null;
   }
 
+  /* ===== أجزاء الدفع (تقسيم دفع) =====
+     الفاتورة الجديدة تحمل paymentParts = [{ method, amount }] مجموعها
+     الإجمالي، وpaymentMethod إما الطريقة الواحدة أو «تقسيم». الفاتورة
+     القديمة بلا أجزاء تُقرأ كجزء واحد بطريقتها وإجماليها، فتعمل كل
+     العروض والتقارير والاسترجاع عليها كما كانت. أجزاء فاسدة (طريقة
+     مجهولة/مكررة/مجموع لا يطابق الإجمالي) لا تُنسب جزئيًا أبدًا:
+     يُرجع للقراءة القديمة كاملة حتى لا تتسرب أرقام ناقصة للتقارير. */
+  const PAYMENT_METHODS = ['نقدي', 'بطاقة', 'محفظة'];
+  function paymentPartsOf(sale) {
+    const total = Number(sale && sale.total) || 0;
+    const raw = sale && Array.isArray(sale.paymentParts) ? sale.paymentParts : null;
+    if (raw && raw.length >= 1 && raw.length <= 3) {
+      const seen = new Set();
+      const parts = [];
+      let valid = true;
+      for (const part of raw) {
+        const method = part && String(part.method || '');
+        const amount = Number(part && part.amount);
+        if (!PAYMENT_METHODS.includes(method) || seen.has(method)
+            || !Number.isFinite(amount) || amount < 0
+            || (raw.length > 1 && amount <= 0)) {
+          valid = false;
+          break;
+        }
+        seen.add(method);
+        parts.push({ method, amount: roundMoney(amount) });
+      }
+      const sum = parts.reduce((acc, part) => acc + part.amount, 0);
+      if (valid && Math.round(sum * 100) === Math.round(total * 100)) {
+        return PAYMENT_METHODS
+          .filter(method => seen.has(method))
+          .map(method => parts.find(part => part.method === method));
+      }
+    }
+    const legacyMethod = PAYMENT_METHODS.includes(sale && sale.paymentMethod)
+      ? sale.paymentMethod
+      : 'نقدي';
+    return [{ method: legacyMethod, amount: roundMoney(total) }];
+  }
+  function paymentAmountOf(sale, method) {
+    const part = paymentPartsOf(sale).find(item => item.method === method);
+    return part ? part.amount : 0;
+  }
+  function paymentCashAmount(sale) {
+    return paymentAmountOf(sale, 'نقدي');
+  }
+  // وصف عربي جاهز للعرض: «نقدي» أو «تقسيم: نقدي 60.00 ج.م + بطاقة 40.00 ج.م».
+  function paymentLabel(sale, formatAmount) {
+    const parts = paymentPartsOf(sale);
+    if (parts.length <= 1) return parts[0] ? parts[0].method : 'نقدي';
+    const format = typeof formatAmount === 'function'
+      ? formatAmount
+      : amount => roundMoney(amount).toFixed(2);
+    return 'تقسيم: ' + parts.map(part => `${part.method} ${format(part.amount)}`).join(' + ');
+  }
+
   // ملخص نقد الوردية: رصيد الافتتاح + مبيعات نقدية غير مرتجعة للوردية
   // − مصروفات الوردية (تاريخها داخل زمن الوردية). النقد المتوقع القديم
   // كان يتجاهل المصروفات فيضخّم الدرج.
   function shiftCashSummary(shift, sales, expenses, nowMs) {
     const openedAt = Number(shift.openedAt || 0);
     const closedAt = Number(shift.closedAt || nowMs || Date.now());
+    // النقد الفعلي في الدرج: جزء النقدي فقط من كل فاتورة (المقسّمة
+    // لا تدخل بكامل إجماليها)، والقديمة الأحادية كما كانت.
     const cashSales = (Array.isArray(sales) ? sales : [])
-      .filter(s => s.shiftId === shift.id && !s.returned && s.paymentMethod === 'نقدي')
-      .reduce((sum, s) => sum + Number(s.total || 0), 0);
+      .filter(s => s.shiftId === shift.id && !s.returned)
+      .reduce((sum, s) => sum + paymentCashAmount(s), 0);
     const shiftExpenses = (Array.isArray(expenses) ? expenses : [])
       .filter(e => e.deleted !== true && Number(e.date || 0) >= openedAt && Number(e.date || 0) <= closedAt)
       .reduce((sum, e) => sum + Number(e.amount || 0), 0);
+    // رسوم التوصيل ونقاط الولاء في الوردية: من فواتيرها غير المرتجعة،
+    // للعرض في ملخص الوردية (النقد نفسه محسوب من أجزاء الدفع أعلاه،
+    // والرسوم داخلة في الإجمالي فلا تُضاف للنقد مرة ثانية).
+    const ownSales = (Array.isArray(sales) ? sales : [])
+      .filter(sale => sale.shiftId === shift.id && !sale.returned);
     return {
       cashSales,
       shiftExpenses,
-      expectedCash: Math.max(0, Number(shift.openingCash || 0) + cashSales - shiftExpenses)
+      expectedCash: Math.max(0, Number(shift.openingCash || 0) + cashSales - shiftExpenses),
+      deliveryFees: roundMoney(ownSales.reduce((sum, sale) => sum + (Number(sale.deliveryFee) || 0), 0)),
+      deliveryCount: ownSales.filter(sale => sale.restaurantOrder?.orderType === 'delivery' || sale.deliveryStatus).length,
+      loyaltyPointsEarned: ownSales.reduce((sum, sale) => sum + (Number(sale.loyaltyPointsEarned) || 0), 0),
+      loyaltyPointsRedeemed: ownSales.reduce((sum, sale) => sum + (Number(sale.loyaltyPointsRedeemed) || 0), 0)
     };
   }
 
@@ -612,7 +742,7 @@
         invoiceNo: sale.invoiceNo,
         date: sale._overviewTime,
         total: Number(sale.total) || 0,
-        paymentMethod: String(sale.paymentMethod || 'نقدي'),
+        paymentMethod: paymentLabel(sale),
         returned: !!sale.returned
       }))
     };
@@ -668,6 +798,7 @@
     function totalsFor(from, to) {
       let revenue = 0, margin = 0, invoiceCount = 0;
       let returnsCount = 0, returnsTotal = 0, discountTotal = 0, taxTotal = 0;
+      let deliveryFees = 0, deliveryCount = 0, loyaltyEarned = 0, loyaltyRedeemed = 0, loyaltyDiscountTotal = 0;
       for (const sale of allSales) {
         if (!inPeriod(sale._reportTime, from, to)) continue;
         if (sale.returned) {
@@ -681,29 +812,48 @@
         let itemsMargin = 0, itemsDiscount = 0;
         for (const item of (Array.isArray(sale.items) ? sale.items : [])) {
           const lineDiscount = Number(item.discount ?? item.lineDiscount) || 0;
-          itemsMargin += ((Number(item.price ?? item.unitPrice) || 0) - (Number(item.buyPrice) || 0))
+          // التكلفة: لقطة قديمة إن وُجدت، وإلا من مجموعة المدير
+          // السرية (وصفة السطر أو buyPrice) — فاتورة الكاشير
+          // الجديدة لا تحمل أي تكلفة أصلًا.
+          itemsMargin += ((Number(item.price ?? item.unitPrice) || 0)
+            - saleItemUnitCost(item, data.productCosts))
             * (Number(item.qty) || 0) - lineDiscount;
           itemsDiscount += lineDiscount;
         }
-        margin += itemsMargin - (Number(sale.discount) || 0);
+        // الهامش: خصم النقاط تكلفة على المحل، ورسوم التوصيل إيراد بلا
+        // تكلفة صنف (أجر التوصيل مصروف منفصل إن وُجد).
+        margin += itemsMargin - (Number(sale.discount) || 0)
+          - (Number(sale.loyaltyDiscount) || 0) + (Number(sale.deliveryFee) || 0);
         discountTotal += (Number(sale.discount) || 0) + itemsDiscount;
+        deliveryFees += Number(sale.deliveryFee) || 0;
+        if (sale.restaurantOrder?.orderType === 'delivery' || sale.deliveryStatus) deliveryCount += 1;
+        loyaltyEarned += Number(sale.loyaltyPointsEarned) || 0;
+        loyaltyRedeemed += Number(sale.loyaltyPointsRedeemed) || 0;
+        loyaltyDiscountTotal += Number(sale.loyaltyDiscount) || 0;
       }
       let expensesTotal = 0;
       for (const expense of allExpenses) {
         if (inPeriod(expense._reportTime, from, to)) expensesTotal += Number(expense.amount) || 0;
       }
+      // تقريب مالي عند المصدر: الشاشة تنسّق فلا يظهر غبار الفاصلة
+      // العائمة (0.30000000000000004)، لكن الشيت يأخذ الرقم الخام.
       return {
-        revenue,
-        expenses: expensesTotal,
-        net: revenue - expensesTotal,
-        margin,
-        netProfit: margin - expensesTotal,
+        revenue: roundMoney(revenue),
+        expenses: roundMoney(expensesTotal),
+        net: roundMoney(revenue - expensesTotal),
+        margin: roundMoney(margin),
+        netProfit: roundMoney(margin - expensesTotal),
         invoiceCount,
-        averageInvoice: invoiceCount ? revenue / invoiceCount : 0,
+        averageInvoice: invoiceCount ? roundMoney(revenue / invoiceCount) : 0,
         returnsCount,
-        returnsTotal,
-        discountTotal,
-        taxTotal
+        returnsTotal: roundMoney(returnsTotal),
+        discountTotal: roundMoney(discountTotal),
+        taxTotal: roundMoney(taxTotal),
+        deliveryFees: roundMoney(deliveryFees),
+        deliveryCount,
+        loyaltyEarned,
+        loyaltyRedeemed,
+        loyaltyDiscountTotal: roundMoney(loyaltyDiscountTotal)
       };
     }
 
@@ -726,13 +876,16 @@
       .filter(expense => inPeriod(expense._reportTime, startMs, endMs))
       .sort((a, b) => b._reportTime - a._reportTime);
 
+    // كل جزء يُنسب لطريقته: فاتورة مقسّمة 60 نقدي + 40 بطاقة تظهر
+    // في الطريقتين بمبلغيها، وعددها يُحسب في كل طريقة لمستها.
     const paymentMap = new Map();
     activeSales.forEach(sale => {
-      const method = String(sale.paymentMethod || 'نقدي');
-      const entry = paymentMap.get(method) || { method, count: 0, total: 0 };
-      entry.count += 1;
-      entry.total += Number(sale.total) || 0;
-      paymentMap.set(method, entry);
+      paymentPartsOf(sale).forEach(part => {
+        const entry = paymentMap.get(part.method) || { method: part.method, count: 0, total: 0 };
+        entry.count += 1;
+        entry.total = roundMoney(entry.total + part.amount);
+        paymentMap.set(part.method, entry);
+      });
     });
     const payments = [...paymentMap.values()]
       .map(entry => ({ ...entry, share: totals.revenue > 0 ? (entry.total / totals.revenue) * 100 : 0 }))
@@ -746,7 +899,9 @@
       entry.total += Number(expense.amount) || 0;
       expenseCategoryMap.set(category, entry);
     });
-    const expensesByCategory = [...expenseCategoryMap.values()].sort((a, b) => b.total - a.total);
+    const expensesByCategory = [...expenseCategoryMap.values()]
+      .map(entry => ({ ...entry, total: roundMoney(entry.total) }))
+      .sort((a, b) => b.total - a.total);
 
     // تفصيل كل يوم تقويمي في الفترة، حتى الأيام الصفرية، حتى يقرأ
     // المدير إيقاع المحل يومًا بيوم لا المجموع فقط. التجميع في تمريرة
@@ -778,9 +933,9 @@
       daily.push({
         dateMs: dayMs,
         dateKey: reportDateKey(dayMs),
-        revenue: bucket.revenue,
-        expenses: bucket.expenses,
-        net: bucket.revenue - bucket.expenses,
+        revenue: roundMoney(bucket.revenue),
+        expenses: roundMoney(bucket.expenses),
+        net: roundMoney(bucket.revenue - bucket.expenses),
         invoiceCount: bucket.invoiceCount,
         returnsCount: bucket.returnsCount
       });
@@ -827,7 +982,7 @@
           closedAt,
           openedByName: String(shift.openedByName || ''),
           invoiceCount: ownSales.length,
-          salesTotal: ownSales.reduce((sum, sale) => sum + (Number(sale.total) || 0), 0),
+          salesTotal: roundMoney(ownSales.reduce((sum, sale) => sum + (Number(sale.total) || 0), 0)),
           cashSales: cash.cashSales,
           shiftExpenses: cash.shiftExpenses,
           openingCash: Number(shift.openingCash) || 0,
@@ -841,9 +996,9 @@
       count: shifts.length,
       closedCount: closedShifts.length,
       openCount: shifts.length - closedShifts.length,
-      expectedCash: closedShifts.reduce((sum, shift) => sum + shift.expectedCash, 0),
-      actualCash: closedShifts.reduce((sum, shift) => sum + (shift.actualCash || 0), 0),
-      cashDifference: closedShifts.reduce((sum, shift) => sum + (shift.cashDifference || 0), 0)
+      expectedCash: roundMoney(closedShifts.reduce((sum, shift) => sum + shift.expectedCash, 0)),
+      actualCash: roundMoney(closedShifts.reduce((sum, shift) => sum + (shift.actualCash || 0), 0)),
+      cashDifference: roundMoney(closedShifts.reduce((sum, shift) => sum + (shift.cashDifference || 0), 0))
     };
 
     // تحليل المنيو: كل صنف حالي (ظاهر أو مخفي) يبدأ من صفر حتى تظهر
@@ -911,6 +1066,7 @@
     const items = [...itemMap.values()]
       .map(item => ({
         ...item,
+        revenue: roundMoney(item.revenue),
         qtyShare: totalItemQty > 0 ? (item.qty / totalItemQty) * 100 : 0,
         revenueShare: totalItemRevenue > 0 ? (item.revenue / totalItemRevenue) * 100 : 0
       }))
@@ -944,8 +1100,79 @@
       slowItems,
       zeroSalesCount: items.filter(item => item.qty <= 0).length,
       totalItemQty,
-      totalItemRevenue
+      totalItemRevenue: roundMoney(totalItemRevenue)
     };
+  }
+
+  // بصمة رخيصة لمدخلات التقرير: تمريرة جمع واحدة بدل إعادة الحساب
+  // الكامل خمس مرات في كل رسم (تقرير دوري + 3 ملخصات شهرية + بانر).
+  // تلتقط البيع/الاسترجاع/تعديل الإجمالي والمصروف والوردية وإغلاقها
+  // وإعادة تسمية الصنف وإخفاءه وتغيّر التكلفة السرية.
+  function periodReportFingerprint(input) {
+    const data = input || {};
+    const sales = Array.isArray(data.sales) ? data.sales : [];
+    const expenses = Array.isArray(data.expenses) ? data.expenses : [];
+    const shifts = Array.isArray(data.shifts) ? data.shifts : [];
+    const products = Array.isArray(data.products) ? data.products : [];
+    const deleted = Array.isArray(data.deletedProducts) ? data.deletedProducts : [];
+    let salesSum = 0, returned = 0, itemsQty = 0;
+    for (const sale of sales) {
+      if (!sale) continue;
+      salesSum += Number(sale.total) || 0;
+      if (sale.returned) returned += 1;
+      for (const item of (Array.isArray(sale.items) ? sale.items : [])) {
+        itemsQty += Number(item && item.qty) || 0;
+      }
+    }
+    let expensesSum = 0;
+    for (const expense of expenses) {
+      if (expense && expense.deleted !== true) expensesSum += Number(expense.amount) || 0;
+    }
+    let shiftsSum = 0, openShifts = 0;
+    for (const shift of shifts) {
+      if (!shift || shift.deleted === true) continue;
+      shiftsSum += (Number(shift.closingCash) || 0) + (Number(shift.openingCash) || 0);
+      if (shift.status === 'open') openShifts += 1;
+    }
+    let nameHash = 0;
+    for (const product of [...products, ...deleted]) {
+      if (!product) continue;
+      const text = `${product.id}|${product.name || ''}|${product.category || ''}|${product.active === false ? 0 : 1}|${product.deleted === true ? 1 : 0}`;
+      for (let i = 0; i < text.length; i += 1) {
+        nameHash = ((nameHash * 31) + text.charCodeAt(i)) | 0;
+      }
+    }
+    let costsSum = 0, costsCount = 0;
+    const costs = costMapOf(data.productCosts);
+    for (const key of Object.keys(costs)) {
+      costsCount += 1;
+      const entry = costs[key];
+      const value = entry && typeof entry === 'object' ? Number(entry.buyPrice) : Number(entry);
+      if (Number.isFinite(value) && value > 0) costsSum += value;
+    }
+    return [
+      sales.length, Math.round(salesSum * 100), returned, itemsQty,
+      expenses.length, Math.round(expensesSum * 100),
+      shifts.length, Math.round(shiftsSum * 100), openShifts,
+      products.length, deleted.length, nameHash,
+      costsCount, Math.round(costsSum * 100)
+    ].join(':');
+  }
+
+  // تقرير مخزّن مؤقتًا في Map يملكها المستدعي: نفس المدخلات والفترة
+  // ترجع نفس الكائن بلا إعادة حساب، وأي تغيّر في البصمة يعيد الحساب.
+  // الخريطة محدودة الحجم حتى لا تنمو مع تبديل الفترات.
+  function storePeriodReportCached(cache, input) {
+    const data = input || {};
+    const rangeKey = [data.startMs, data.endMs, data.previousStartMs, data.previousEndMs].join(':');
+    const key = `${rangeKey}|${periodReportFingerprint(data)}`;
+    if (cache && cache.has(key)) return cache.get(key);
+    const report = storePeriodReport(data);
+    if (cache) {
+      if (cache.size >= 12) cache.clear();
+      cache.set(key, report);
+    }
+    return report;
   }
 
   // صفوف شيت التقرير من نفس كائن الحساب الذي تعرضه الشاشة — مصدر واحد
@@ -961,7 +1188,11 @@
       ['من', reportDateKey(report.startMs)],
       ['إلى', reportDateKey(report.endMs - 1)],
       ['تاريخ إنشاء التقرير', info.generatedLabel || ''],
-      ['حالة البيانات', info.partial ? 'بيانات جزئية — لم تُجلب كل فواتير الفترة' : 'بيانات مكتملة'],
+      ['حالة البيانات', info.partial
+        ? 'بيانات جزئية — لم تُجلب كل فواتير الفترة'
+        : info.comparisonPartial
+          ? 'بيانات الفترة مكتملة — لكن المقارنة بالفترة السابقة جزئية (لم تُجلب كل فواتيرها)'
+          : 'بيانات مكتملة'],
       [],
       ['الملخص'],
       ['البند', 'القيمة'],
@@ -976,6 +1207,11 @@
       ['إجمالي المرتجعات', report.totals.returnsTotal],
       ['إجمالي الخصومات', report.totals.discountTotal],
       ['إجمالي الضريبة', report.totals.taxTotal],
+      ['رسوم التوصيل', report.totals.deliveryFees || 0],
+      ['طلبات التوصيل', report.totals.deliveryCount || 0],
+      ['نقاط ولاء مكتسبة', report.totals.loyaltyEarned || 0],
+      ['نقاط ولاء مستبدلة', report.totals.loyaltyRedeemed || 0],
+      ['خصم استبدال النقاط', report.totals.loyaltyDiscountTotal || 0],
       [],
       ['المقارنة بالفترة السابقة المماثلة'],
       ['البند', 'الفترة الحالية', 'الفترة السابقة', 'نسبة التغير %'],
@@ -1189,7 +1425,13 @@
       return `<c r="${ref}" s="${styleId}"><v>${serial}</v></c>`;
     }
     if (typeof value === 'number' && Number.isFinite(value)) {
-      return `<c r="${ref}" s="${styleId}"><v>${value}</v></c>`;
+      // لا غبار فاصلة عائمة في الشيت: مال لمنزلتين، نسبة لمنزلة،
+      // عدد صحيح لعدد صحيح، وغيرها لست منازل كحد أقصى.
+      const clean = (styleName === 'money' || styleName === 'moneyTotal') ? roundMoney(value)
+        : styleName === 'percent' ? Math.round(value * 10) / 10
+        : styleName === 'int' ? Math.round(value)
+        : Math.round(value * 1000000) / 1000000;
+      return `<c r="${ref}" s="${styleId}"><v>${clean}</v></c>`;
     }
     return `<c r="${ref}" s="${styleId}" t="inlineStr"><is><t xml:space="preserve">${xlsxEscape(value)}</t></is></c>`;
   }
@@ -1311,7 +1553,12 @@
       [{ v: 'من', style: 'labelBold' }, { v: report.startMs, style: 'date' }, { v: 'إلى', style: 'labelBold' }, { v: report.endMs - 1, style: 'date' }],
       [{ v: 'تاريخ إنشاء التقرير', style: 'labelBold' }, { v: info.generatedLabel || '', style: 'text', span: 3 }],
       [{ v: 'حالة البيانات', style: 'labelBold' },
-        { v: info.partial ? 'بيانات جزئية — لم تُجلب كل فواتير الفترة' : 'بيانات مكتملة', style: info.partial ? 'warn' : 'text', span: 3 }],
+        { v: info.partial
+            ? 'بيانات جزئية — لم تُجلب كل فواتير الفترة'
+            : info.comparisonPartial
+              ? 'بيانات الفترة مكتملة — لكن المقارنة بالفترة السابقة جزئية (لم تُجلب كل فواتيرها)'
+              : 'بيانات مكتملة',
+          style: (info.partial || info.comparisonPartial) ? 'warn' : 'text', span: 3 }],
       [],
       [{ v: 'الملخص', style: 'section', span: 4 }],
       header(['البند', 'القيمة', '', '']),
@@ -1326,6 +1573,11 @@
       [{ v: 'إجمالي المرتجعات', style: 'label' }, { v: report.totals.returnsTotal, style: 'money' }],
       [{ v: 'إجمالي الخصومات', style: 'label' }, { v: report.totals.discountTotal, style: 'money' }],
       [{ v: 'إجمالي الضريبة', style: 'label' }, { v: report.totals.taxTotal, style: 'money' }],
+      [{ v: 'رسوم التوصيل', style: 'label' }, { v: report.totals.deliveryFees || 0, style: 'money' }],
+      [{ v: 'طلبات التوصيل', style: 'label' }, { v: report.totals.deliveryCount || 0, style: 'int' }],
+      [{ v: 'نقاط ولاء مكتسبة', style: 'label' }, { v: report.totals.loyaltyEarned || 0, style: 'int' }],
+      [{ v: 'نقاط ولاء مستبدلة', style: 'label' }, { v: report.totals.loyaltyRedeemed || 0, style: 'int' }],
+      [{ v: 'خصم استبدال النقاط', style: 'label' }, { v: report.totals.loyaltyDiscountTotal || 0, style: 'money' }],
       [],
       [{ v: 'المقارنة بالفترة السابقة المماثلة', style: 'section', span: 4 }],
       header(['البند', 'الفترة الحالية', 'الفترة السابقة', 'نسبة التغير %']),
@@ -1776,6 +2028,354 @@
     };
   }
 
+  /* ===== ملخص واتساب يومي لصاحب المحل =====
+     بلا أي API مدفوع وبلا إرسال تلقائي صامت: الزر يفتح wa.me برسالة
+     جاهزة، والمدير يضغط إرسال بنفسه داخل واتساب. الأرقام من البيانات
+     المحمّلة أصلًا في state — صفر قراءات Firestore إضافية. */
+  // تطبيع رقم واتساب إلى صيغة دولية بالأرقام فقط كما يطلب wa.me:
+  // يقبل +20… أو 0020… أو المحلي المصري 01… (11 رقمًا) فيحوّله،
+  // ويرفض ما عداه (طول 8–15 رقمًا ولا يبدأ بصفر بعد التطبيع).
+  function normalizeWhatsappNumber(value) {
+    let text = String(value || '').trim()
+      .replace(/[٠-٩]/g, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
+      .replace(/[\s\-().]/g, '');
+    if (text.startsWith('+')) text = text.slice(1);
+    else if (text.startsWith('00')) text = text.slice(2);
+    if (!/^\d+$/.test(text)) return '';
+    if (/^01\d{9}$/.test(text)) text = '20' + text.slice(1);
+    if (text.length < 8 || text.length > 15 || text.startsWith('0')) return '';
+    return text;
+  }
+  function dailyWhatsappSummary(input) {
+    const data = input || {};
+    const nowMs = Number(data.nowMs) || Date.now();
+    const day = new Date(nowMs);
+    day.setHours(0, 0, 0, 0);
+    const startMs = day.getTime();
+    const tomorrow = new Date(day);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const endMs = tomorrow.getTime();
+    const inToday = time => time >= startMs && time < endMs;
+    const currency = String(data.currency || 'ج.م');
+    const moneyText = amount => formatMoney(amount, currency);
+
+    const todaySales = (Array.isArray(data.sales) ? data.sales : [])
+      .filter(sale => sale && !sale.returned
+        && inToday(overviewTimestamp(sale.date || sale.createdAt)));
+    const salesTotal = roundMoney(todaySales.reduce((sum, sale) => sum + (Number(sale.total) || 0), 0));
+    const invoiceCount = todaySales.length;
+    const average = invoiceCount ? roundMoney(salesTotal / invoiceCount) : 0;
+    const expensesTotal = roundMoney((Array.isArray(data.expenses) ? data.expenses : [])
+      .filter(expense => expense && expense.deleted !== true
+        && inToday(overviewTimestamp(expense.date)))
+      .reduce((sum, expense) => sum + (Number(expense.amount) || 0), 0));
+    const net = roundMoney(salesTotal - expensesTotal);
+
+    const soldMap = new Map();
+    todaySales.forEach(sale => {
+      (Array.isArray(sale.items) ? sale.items : []).forEach(item => {
+        const name = String((item && (item.name || item.nameSnapshot)) || '').trim();
+        if (!name) return;
+        soldMap.set(name, (soldMap.get(name) || 0) + (Number(item.qty) || 0));
+      });
+    });
+    const topItem = [...soldMap.entries()]
+      .map(([name, qty]) => ({ name, qty }))
+      .sort((a, b) => b.qty - a.qty || a.name.localeCompare(b.name, 'ar'))[0] || null;
+
+    const lowStock = (Array.isArray(data.products) ? data.products : [])
+      .filter(product => product && product.deleted !== true && product.active !== false
+        && (Number(product.qty) || 0) <= (Number(product.minQty) || 0))
+      .map(product => ({
+        name: String(product.name || ''),
+        qty: Number(product.qty) || 0,
+        unit: String(product.unit || '')
+      }))
+      .sort((a, b) => (a.qty <= 0 ? 0 : 1) - (b.qty <= 0 ? 0 : 1)
+        || a.name.localeCompare(b.name, 'ar'));
+
+    const shifts = (Array.isArray(data.shifts) ? data.shifts : [])
+      .filter(shift => shift && shift.deleted !== true)
+      .sort((a, b) => overviewTimestamp(b.openedAt) - overviewTimestamp(a.openedAt));
+    const openShift = shifts.find(shift => shift.status === 'open') || null;
+    const lastShift = shifts[0] || null;
+
+    const dateLabel = new Date(nowMs).toLocaleDateString('ar-EG', {
+      weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'
+    });
+    const lines = [
+      `ملخص اليوم — ${String(data.storeName || 'مطعم وكافيه العشري')}`,
+      dateLabel,
+      `المبيعات: ${moneyText(salesTotal)}`,
+      `عدد الفواتير: ${invoiceCount}`,
+      `متوسط الفاتورة: ${moneyText(average)}`,
+      `مصاريف اليوم: ${moneyText(expensesTotal)}`,
+      `الصافي (مبيعات - مصاريف): ${moneyText(net)}`,
+      topItem
+        ? `أفضل صنف: ${topItem.name} (${topItem.qty})`
+        : 'أفضل صنف: لا مبيعات بعد اليوم',
+      lowStock.length
+        ? `تنبيهات مخزون منخفض (${lowStock.length}): ${lowStock.slice(0, 5)
+            .map(product => product.qty <= 0 ? `${product.name} (نافد)` : `${product.name} (${product.qty}${product.unit ? ' ' + product.unit : ''})`)
+            .join('، ')}${lowStock.length > 5 ? `، و${lowStock.length - 5} صنف آخر` : ''}`
+        : 'تنبيهات المخزون: لا توجد أصناف منخفضة',
+      openShift
+        ? `الوردية: مفتوحة (#${openShift.shiftNo ?? '—'})`
+        : `الوردية: مغلقة${lastShift ? ` (آخر وردية #${lastShift.shiftNo ?? '—'})` : ''}`
+    ];
+    return {
+      salesTotal, invoiceCount, average, expensesTotal, net,
+      topItem, lowStock, openShift, message: lines.join('\n')
+    };
+  }
+  // رابط wa.me جاهز أو سبب واضح بالعربية إن لم يُضبط الرقم/كان غير صالح.
+  function whatsappDailyLink(input) {
+    const data = input || {};
+    const digits = normalizeWhatsappNumber(data.ownerWhatsapp);
+    if (!digits) {
+      return {
+        ok: false,
+        href: '',
+        message: '',
+        reason: String(data.ownerWhatsapp || '').trim()
+          ? 'رقم واتساب صاحب المحل غير صالح — راجعه من الإعدادات (مثال: 201000000000 أو 01000000000)'
+          : 'لم يُضبط رقم واتساب صاحب المحل بعد — أضفه من الإعدادات ثم حاول مرة أخرى'
+      };
+    }
+    const summary = dailyWhatsappSummary(data);
+    return {
+      ok: true,
+      digits,
+      summary,
+      message: summary.message,
+      href: `https://wa.me/${digits}?text=${encodeURIComponent(summary.message)}`
+    };
+  }
+
+  /* ===== الوصفات والتكلفة السرية وأوامر الشراء والجرد =====
+     الوصفة (مكونات وكميات لكل وحدة مباعة) على مستند الصنف نفسه لأن
+     معاملة البيع بيد الكاشير تحتاجها للخصم، أما التكلفة ففي مجموعة
+     productCosts للمدير فقط: buyPrice لكل صنف/خامة، وتكلفة الوصفة
+     تُحسب منها عند العرض/التقرير. فاتورة الكاشير الجديدة بلا أي
+     تكلفة؛ الفواتير القديمة تحمل buyPrice لقطةً تاريخية وتُقرأ كما
+     هي في الهامش. كل ما هنا نقي قابل للاختبار بلا DOM ولا Firestore. */
+  const PURCHASE_STATUSES = ['draft', 'sent', 'partial', 'received'];
+  const PURCHASE_STATUS_LABELS = {
+    draft: 'مسودة', sent: 'مُرسل', partial: 'مستلم جزئيًا', received: 'مستلم'
+  };
+  function roundQty(value) {
+    return Math.round((Number(value) || 0) * 1000000) / 1000000;
+  }
+  // تطبيع وصفة: دمج تكرار نفس المكون، إسقاط غير الصالح والصنف نفسه،
+  // وسقف 50 مكونًا. كمية المكون لكل وحدة مباعة واحدة (قد تكون كسرية:
+  // 0.2 كيلو بن مثلًا) بوحدة قياس المكون نفسه.
+  function normalizeRecipe(recipe, selfId) {
+    const byId = new Map();
+    (Array.isArray(recipe) ? recipe : []).forEach(entry => {
+      const productId = String((entry && entry.productId) || '').trim();
+      const qty = Number(entry && entry.qty);
+      if (!productId || productId === String(selfId || '')) return;
+      if (!Number.isFinite(qty) || qty <= 0 || qty > 1000000) return;
+      byId.set(productId, roundQty((byId.get(productId) || 0) + qty));
+    });
+    return [...byId.entries()].slice(0, 50)
+      .map(([productId, qty]) => ({ productId, qty }));
+  }
+  function hasRecipe(product) {
+    return !!(product && Array.isArray(product.recipe) && product.recipe.length);
+  }
+  // خصومات مكونات مجمّعة عبر أسطر البيع وأحجامها: كل سطر
+  // { qty, recipe, factor } ومعامل الحجم يضاعف الوصفة (كبير = 1.5×).
+  function recipeDeductions(lines) {
+    const totals = new Map();
+    (Array.isArray(lines) ? lines : []).forEach(line => {
+      const soldQty = Number(line && line.qty) || 0;
+      const factor = Number(line && line.factor) > 0 ? Number(line.factor) : 1;
+      normalizeRecipe(line && line.recipe).forEach(ingredient => {
+        const need = roundQty(ingredient.qty * factor * soldQty);
+        if (need > 0) {
+          totals.set(ingredient.productId,
+            roundQty((totals.get(ingredient.productId) || 0) + need));
+        }
+      });
+    });
+    return [...totals.entries()].map(([productId, qty]) => ({ productId, qty }));
+  }
+  // تكلفة وحدة من خريطة التكاليف السرية: { id: { buyPrice } } أو
+  // { id: رقم } أو مصفوفة مستندات productCosts.
+  function costMapOf(productCosts) {
+    if (Array.isArray(productCosts)) {
+      const map = {};
+      productCosts.forEach(entry => {
+        if (entry && entry.id !== undefined) map[String(entry.id)] = entry;
+      });
+      return map;
+    }
+    return productCosts && typeof productCosts === 'object' ? productCosts : {};
+  }
+  function costValueOf(productCosts, productId) {
+    const entry = costMapOf(productCosts)[String(productId || '')];
+    const value = entry && typeof entry === 'object' ? Number(entry.buyPrice) : Number(entry);
+    return Number.isFinite(value) && value > 0 ? roundMoney(value) : 0;
+  }
+  // تكلفة وصفة وحدة واحدة من تكاليف مكوناتها الحالية (للمدير فقط).
+  function recipeUnitCost(recipe, productCosts) {
+    return roundMoney(normalizeRecipe(recipe).reduce(
+      (sum, ingredient) => sum + ingredient.qty * costValueOf(productCosts, ingredient.productId), 0));
+  }
+  // تكلفة وحدة صنف: وصفته إن وُجدت، وإلا buyPrice السرية، وإلا
+  // buyPrice قديمة على المستند قبل الترحيل (عرض مدير فقط).
+  function productUnitCost(product, productCosts) {
+    if (!product) return 0;
+    if (hasRecipe(product)) return recipeUnitCost(product.recipe, productCosts);
+    const secret = costValueOf(productCosts, product.id);
+    return secret || roundMoney(Math.max(0, Number(product.buyPrice) || 0));
+  }
+  // تكلفة وحدة سطر فاتورة للهامش: لقطة buyPrice القديمة أولًا (رقم
+  // تاريخي دقيق)، ثم وصفة السطر المجمدة بتكاليف اليوم، ثم تكلفة
+  // الصنف السرية الحالية. بلا تكلفة معروفة ترجع صفرًا ويُعلَّم ذلك
+  // في التقارير بدل اختراع رقم.
+  function saleItemUnitCost(item, productCosts) {
+    if (!item) return 0;
+    if (item.buyPrice !== undefined && item.buyPrice !== null && item.buyPrice !== '') {
+      return roundMoney(Math.max(0, Number(item.buyPrice) || 0));
+    }
+    if (Array.isArray(item.recipe) && item.recipe.length) {
+      return recipeUnitCost(item.recipe, productCosts);
+    }
+    return costValueOf(productCosts, item.productId);
+  }
+  // المتاح للبيع فعليًا: صنف بوصفة يتحدد بأضيق مكوناته، وغيره بكمية
+  // مخزونه. productsById خريطة أو مصفوفة أصناف.
+  function availableServings(product, products) {
+    if (!product) return 0;
+    if (!hasRecipe(product)) return Math.max(0, Number(product.qty) || 0);
+    const byId = Array.isArray(products)
+      ? new Map(products.map(item => [String(item && item.id), item]))
+      : products;
+    let servings = Infinity;
+    normalizeRecipe(product.recipe, product.id).forEach(ingredient => {
+      const stock = byId && typeof byId.get === 'function'
+        ? byId.get(ingredient.productId)
+        : (byId || {})[ingredient.productId];
+      const qty = stock && stock.deleted !== true ? Math.max(0, Number(stock.qty) || 0) : 0;
+      servings = Math.min(servings, Math.floor(qty / ingredient.qty));
+    });
+    return Number.isFinite(servings) ? Math.max(0, servings) : 0;
+  }
+  // إجماليات أمر شراء من سطوره: المطلوب والمستلم والمتبقي وقيمتها.
+  function purchaseOrderTotals(order) {
+    const lines = Array.isArray(order && order.items) ? order.items : [];
+    const totals = lines.reduce((sum, line) => {
+      const qty = Math.max(0, Number(line && line.qty) || 0);
+      const receivedQty = Math.min(qty, Math.max(0, Number(line && line.receivedQty) || 0));
+      const unitCost = Math.max(0, Number(line && line.unitCost) || 0);
+      sum.orderedQty += qty;
+      sum.receivedQty += receivedQty;
+      sum.remainingQty += qty - receivedQty;
+      sum.totalCost = roundMoney(sum.totalCost + qty * unitCost);
+      sum.receivedCost = roundMoney(sum.receivedCost + receivedQty * unitCost);
+      return sum;
+    }, { orderedQty: 0, receivedQty: 0, remainingQty: 0, totalCost: 0, receivedCost: 0 });
+    totals.status = !lines.length || totals.receivedQty <= 0
+      ? (order && order.status === 'sent' ? 'sent' : 'draft')
+      : (totals.remainingQty > 0 ? 'partial' : 'received');
+    return totals;
+  }
+  // تطبيق استلام على أمر شراء (نقي): receipts = { productId: كمية }.
+  // يرفض الاستلام فوق المتبقي أو لصنف خارج الأمر، ويرجع السطور
+  // المحدّثة وحالة الأمر وما استُلم الآن فعلًا لكتابة حركاته.
+  function applyPurchaseReceipt(order, receipts) {
+    const lines = (Array.isArray(order && order.items) ? order.items : [])
+      .map(line => ({ ...line }));
+    const receivedNow = [];
+    Object.entries(receipts || {}).forEach(([productId, rawQty]) => {
+      const qty = roundQty(rawQty);
+      if (!(qty > 0)) return;
+      const line = lines.find(item => String(item.productId) === String(productId));
+      if (!line) throw new Error('صنف الاستلام غير موجود في أمر الشراء');
+      const remaining = roundQty((Number(line.qty) || 0) - (Number(line.receivedQty) || 0));
+      if (qty > remaining) {
+        throw new Error(`كمية الاستلام أكبر من المتبقي في الأمر للصنف: ${line.name || productId}`);
+      }
+      line.receivedQty = roundQty((Number(line.receivedQty) || 0) + qty);
+      receivedNow.push({
+        productId: String(productId), name: String(line.name || ''),
+        qty, unitCost: Math.max(0, Number(line.unitCost) || 0)
+      });
+    });
+    if (!receivedNow.length) throw new Error('اكتب كمية مستلمة واحدة على الأقل');
+    const updated = { ...(order || {}), items: lines };
+    updated.status = purchaseOrderTotals(updated).status;
+    return { order: updated, receivedNow, status: updated.status };
+  }
+  // سطور جرد من العدّ الفعلي: الفرق = فعلي − نظام، وقيمته بتكلفة
+  // المدير السرية. counted = { productId: كمية فعلية }؛ صنف بلا عدّ
+  // لا يدخل الجلسة أصلًا (جرد جزئي مقصود).
+  function stockCountLines(products, counted, productCosts) {
+    const counts = counted || {};
+    return (Array.isArray(products) ? products : [])
+      .filter(product => product && product.deleted !== true
+        && counts[String(product.id)] !== undefined
+        && counts[String(product.id)] !== null
+        && String(counts[String(product.id)]).trim() !== '')
+      .map(product => {
+        const systemQty = roundQty(product.qty);
+        const countedQty = Math.max(0, roundQty(counts[String(product.id)]));
+        const diff = roundQty(countedQty - systemQty);
+        const unitCost = productUnitCost(product, productCosts);
+        return {
+          productId: String(product.id), name: String(product.name || ''),
+          unit: String(product.unit || ''), systemQty, countedQty, diff,
+          unitCost, diffValue: roundMoney(diff * unitCost)
+        };
+      });
+  }
+  function stockCountTotals(lines) {
+    const list = Array.isArray(lines) ? lines : [];
+    return {
+      countedItems: list.length,
+      diffItems: list.filter(line => Number(line.diff) !== 0).length,
+      shortageValue: roundMoney(list.filter(line => line.diff < 0)
+        .reduce((sum, line) => sum + Math.abs(line.diffValue || 0), 0)),
+      surplusValue: roundMoney(list.filter(line => line.diff > 0)
+        .reduce((sum, line) => sum + (line.diffValue || 0), 0)),
+      netDiffValue: roundMoney(list.reduce((sum, line) => sum + (line.diffValue || 0), 0))
+    };
+  }
+  // شيت تقرير فروق الجرد بنفس مولّد الشيتات الاحترافي الحالي.
+  function stockCountXlsxSheets(count, meta) {
+    const info = meta || {};
+    const lines = Array.isArray(count && count.lines) ? count.lines : [];
+    const totals = stockCountTotals(lines);
+    const header = cells => cells.map(v => ({ v, style: 'header' }));
+    const rows = [
+      [{ v: `تقرير جرد — ${info.storeName || 'مطعم وكافيه العشري'}`, style: 'title', span: 7 }],
+      [{ v: `${info.dateLabel || ''} · الحالة: ${count && count.status === 'confirmed' ? 'مؤكد ومسوّى' : 'مسودة لم تُسوَّ بعد'} · أصناف معدودة ${totals.countedItems} · بفروق ${totals.diffItems}`, style: 'subtitle', span: 7 }],
+      header(['الصنف', 'الوحدة', 'كمية النظام', 'العدّ الفعلي', 'الفرق', 'تكلفة الوحدة', 'قيمة الفرق']),
+      ...lines.map(line => [
+        { v: line.name, style: 'label' },
+        { v: line.unit || '', style: 'center' },
+        { v: line.systemQty, style: 'int' },
+        { v: line.countedQty, style: 'int' },
+        { v: line.diff, style: 'int' },
+        { v: line.unitCost, style: 'money' },
+        { v: line.diffValue, style: 'money' }
+      ]),
+      [{ v: 'الإجمالي', style: 'total' }, '', '', '',
+        { v: roundQty(lines.reduce((sum, line) => sum + (Number(line.diff) || 0), 0)), style: 'int' },
+        '', { v: totals.netDiffValue, style: 'moneyTotal' }],
+      [],
+      [{ v: 'قيمة العجز', style: 'label' }, { v: totals.shortageValue, style: 'money' }],
+      [{ v: 'قيمة الزيادة', style: 'label' }, { v: totals.surplusValue, style: 'money' }],
+      [{ v: 'صافي قيمة الفروق', style: 'labelBold' }, { v: totals.netDiffValue, style: 'moneyTotal' }]
+    ];
+    return [{
+      name: 'فروق الجرد', rows, landscape: true,
+      colWidths: [30, 14, 16, 16, 14, 18, 18], freezeRows: 3, printTitleRows: 3
+    }];
+  }
+
   // النسخة الاحتياطية الأسبوعية التلقائية: تُستحق بعد 7 أيام كاملة منذ
   // آخر نسخة ناجحة. بلا آخر نسخة تُستحق فورًا. منطق نقي قابل للاختبار.
   const WEEKLY_BACKUP_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -1790,7 +2390,15 @@
     escapeHtml, normalizeBarcode, barcodeKey, roundMoney, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
     csvCells, mapCsvHeader, parseCSV, parseCSVWithMeta, prepareMenuImport, importNumber,
     csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary, storeOverviewSummary,
-    storePeriodReport, periodReportCsvRows, periodReportXlsxSheets, buildStyledXlsx, monthSummaryRange,
+    PAYMENT_METHODS, paymentPartsOf, paymentAmountOf, paymentCashAmount, paymentLabel,
+    normalizeWhatsappNumber, dailyWhatsappSummary, whatsappDailyLink,
+    normalizeCustomerPhone, deliveryLoyaltySettings,
+    normalizeRecipe, hasRecipe, recipeDeductions, costMapOf, costValueOf,
+    recipeUnitCost, productUnitCost, saleItemUnitCost, availableServings,
+    PURCHASE_STATUSES, PURCHASE_STATUS_LABELS, purchaseOrderTotals,
+    applyPurchaseReceipt, stockCountLines, stockCountTotals, stockCountXlsxSheets,
+    storePeriodReport, storePeriodReportCached, periodReportFingerprint,
+    periodReportCsvRows, periodReportXlsxSheets, buildStyledXlsx, monthSummaryRange,
     createPasswordVerifier, verifyPasswordVerifier,
     estimateJsonBytes, cloudBackupDecision, CLOUD_BACKUP_WARN_BYTES, CLOUD_BACKUP_MAX_BYTES,
     weeklyBackupDue, WEEKLY_BACKUP_INTERVAL_MS,

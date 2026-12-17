@@ -70,18 +70,21 @@
     if (!bar || !text || !count) return;
 
     const online = global.navigator.onLine;
+    const demo = global.__MATGAR_DEMO_MODE__ === true;
     bar.classList.toggle('is-online', online);
     bar.classList.toggle('is-offline', !online);
-    text.textContent = connectionText(online);
+    text.textContent = demo ? 'وضع تجريبي — بلا اتصال ببيانات المحل' : connectionText(online);
     const total = await pendingCount();
     count.textContent = String(total);
     count.setAttribute('aria-label', `${total} فواتير معلقة`);
-    if (salesCount && global.MatgarOfflineQueue) {
+    if (salesCount && !demo && global.MatgarOfflineQueue) {
       const queued = await global.MatgarOfflineQueue.count().catch(() => 0);
       salesCount.hidden = queued === 0;
       salesCount.textContent = `مبيعات تحتاج مزامنة: ${queued}`;
     }
-    if (sync) {
+    if (sync && demo) {
+      sync.textContent = 'البيع التجريبي في الذاكرة فقط';
+    } else if (sync) {
       sync.textContent = `آخر فحص: ${new Date().toLocaleTimeString('ar-EG', {
         hour: '2-digit', minute: '2-digit'
       })}`;

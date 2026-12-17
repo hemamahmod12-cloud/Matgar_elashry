@@ -60,7 +60,7 @@ const cashier = read('src/cashier.js');
 const index = read('index.html');
 assert.match(css, /body::before\{[^}]*pointer-events:none/);
 assert.match(css, /--watermark-image,url\("icon-512\.png"\)/);
-assert.match(css, /opacity:\.05/);
+assert.match(css, /background-size:min\(32vmin,280px\);opacity:\.028/); // علامة صغيرة خفيفة لا تأخذ الشاشة
 assert.match(app, /setProperty\('--watermark-image'/);
 assert.match(app, /removeProperty\('--watermark-image'\)/);
 assert.match(app, /logoPreviewBox/); // معاينة قبل الحفظ

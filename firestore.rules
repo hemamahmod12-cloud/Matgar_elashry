@@ -61,17 +61,45 @@ service cloud.firestore {
     function money(value) {
       return value is number && value >= 0 && value <= 100000000;
     }
+    // التكلفة ليست على مستند المنتج: buyPrice في productCosts للمدير
+    // فقط. وجودها هنا انتقالي فقط حتى يرحّلها المدير ويحذفها فعليًا،
+    // فلا ينكسر بيع الكاشير (تحديث كمية) أثناء نافذة الترحيل؛ العميل
+    // الجديد لا يكتبها أبدًا. الوصفة (مكونات وكميات بلا تكلفة) على
+    // المنتج لأن معاملة بيع الكاشير تخصم بها المكونات.
     function validProduct(data) {
-      return data.keys().hasAll(['name', 'qty', 'buyPrice', 'sellPrice', 'deleted'])
+      return data.keys().hasAll(['name', 'qty', 'sellPrice', 'deleted'])
         && data.name is string && data.name.size() > 0 && data.name.size() <= 200
         && data.qty is number && data.qty >= 0 && data.qty <= 1000000
-        && money(data.buyPrice) && money(data.sellPrice)
+        && (!('buyPrice' in data) || money(data.buyPrice))
+        && money(data.sellPrice)
         && data.deleted is bool
         && (!('active' in data) || data.active is bool)
         && (!('category' in data) || data.category is string)
         && (!('barcode' in data) || data.barcode is string)
         && (!('sizes' in data) || data.sizes is list)
-        && (!('modifiers' in data) || data.modifiers is list);
+        && (!('modifiers' in data) || data.modifiers is list)
+        && (!('recipe' in data) || (data.recipe is list && data.recipe.size() <= 50));
+    }
+    function validProductCost(data) {
+      return data.keys().hasAll(['buyPrice'])
+        && money(data.buyPrice)
+        && (!('recipeCost' in data) || money(data.recipeCost))
+        && (!('updatedBy' in data) || data.updatedBy is string);
+    }
+    function validPurchaseOrder(data) {
+      return data.keys().hasAll(['supplierName', 'items', 'status', 'totalCost', 'deleted'])
+        && data.supplierName is string && data.supplierName.size() > 0
+        && data.supplierName.size() <= 200
+        && data.items is list && data.items.size() > 0 && data.items.size() <= 200
+        && data.status in ['draft', 'sent', 'partial', 'received']
+        && money(data.totalCost)
+        && data.deleted is bool;
+    }
+    function validStockCount(data) {
+      return data.keys().hasAll(['status', 'lines', 'deleted'])
+        && data.status in ['draft', 'confirmed']
+        && data.lines is list && data.lines.size() > 0 && data.lines.size() <= 500
+        && data.deleted is bool;
     }
     function productQtyChangeHasMove(storeId, productId) {
       return request.resource.data.qty != resource.data.qty
@@ -87,6 +115,66 @@ service cloud.firestore {
             && request.resource.data.qty == resource.data.qty - getAfter(docRef(storeId, 'stockMoves', request.resource.data.lastStockMoveId)).data.qty)
         );
     }
+    // أجزاء الدفع (تقسيم دفع): القواعد لا تستطيع التكرار على قائمة،
+    // فتُفحص العناصر الثلاثة صراحة — طرق معروفة غير مكررة، مبالغ
+    // موجبة عند التقسيم، والمجموع يساوي الإجمالي (بهامش قرش للفواصل
+    // العشرية؛ الحسم بالقرش في معاملة البيع). paymentMethod يجب أن
+    // تطابق الأجزاء: الطريقة الواحدة أو «تقسيم».
+    function validPaymentPart(part) {
+      return part is map
+        && part.keys().hasOnly(['method', 'amount'])
+        && part.method in ['نقدي', 'بطاقة', 'محفظة']
+        && money(part.amount);
+    }
+    function paymentPartsSum(data) {
+      return data.paymentParts[0].amount
+        + (data.paymentParts.size() > 1 ? data.paymentParts[1].amount : 0)
+        + (data.paymentParts.size() > 2 ? data.paymentParts[2].amount : 0);
+    }
+    function paymentCashAmount(data) {
+      return (data.paymentParts[0].method == 'نقدي' ? data.paymentParts[0].amount : 0)
+        + (data.paymentParts.size() > 1 && data.paymentParts[1].method == 'نقدي'
+            ? data.paymentParts[1].amount : 0)
+        + (data.paymentParts.size() > 2 && data.paymentParts[2].method == 'نقدي'
+            ? data.paymentParts[2].amount : 0);
+    }
+    function paymentWalletAmount(data) {
+      return (data.paymentParts[0].method == 'محفظة' ? data.paymentParts[0].amount : 0)
+        + (data.paymentParts.size() > 1 && data.paymentParts[1].method == 'محفظة'
+            ? data.paymentParts[1].amount : 0)
+        + (data.paymentParts.size() > 2 && data.paymentParts[2].method == 'محفظة'
+            ? data.paymentParts[2].amount : 0);
+    }
+    function validPaymentParts(data) {
+      return data.paymentParts is list
+        && data.paymentParts.size() >= 1 && data.paymentParts.size() <= 3
+        && validPaymentPart(data.paymentParts[0])
+        && (data.paymentParts.size() < 2
+            || (validPaymentPart(data.paymentParts[1])
+                && data.paymentParts[1].method != data.paymentParts[0].method))
+        && (data.paymentParts.size() < 3
+            || (validPaymentPart(data.paymentParts[2])
+                && data.paymentParts[2].method != data.paymentParts[0].method
+                && data.paymentParts[2].method != data.paymentParts[1].method))
+        && (data.paymentParts.size() == 1
+            || (data.paymentParts[0].amount > 0 && data.paymentParts[1].amount > 0
+                && (data.paymentParts.size() < 3 || data.paymentParts[2].amount > 0)))
+        && math.abs(paymentPartsSum(data) - data.total) <= 0.011
+        && ((data.paymentParts.size() == 1
+              && data.paymentMethod == data.paymentParts[0].method)
+            || (data.paymentParts.size() > 1 && data.paymentMethod == 'تقسيم'));
+    }
+    // نقد الفاتورة كما يجب أن يدخل الدرج، بأجزاء أو بالطريقة القديمة.
+    function saleCashAmount(data) {
+      return 'paymentParts' in data
+        ? paymentCashAmount(data)
+        : (data.paymentMethod == 'نقدي' ? data.total : 0);
+    }
+    function saleWalletAmount(data) {
+      return 'paymentParts' in data
+        ? paymentWalletAmount(data)
+        : (data.paymentMethod == 'محفظة' ? data.total : 0);
+    }
     function validSale(data, storeId) {
       return data.keys().hasAll(['invoiceNo', 'cashierId', 'items', 'subtotal', 'discount', 'tax', 'total', 'paymentMethod', 'received', 'change', 'returned', 'createdAt'])
         && data.invoiceNo is int && data.invoiceNo >= 1000
@@ -96,10 +184,62 @@ service cloud.firestore {
         && money(data.received) && money(data.change)
         && data.discount <= data.subtotal
         && data.total >= data.subtotal - data.discount
-        && data.paymentMethod in ['نقدي', 'بطاقة', 'محفظة']
-        && (data.paymentMethod != 'نقدي' || data.received >= data.total)
-        && (data.paymentMethod == 'نقدي' || data.received == data.total)
+        && data.paymentMethod in ['نقدي', 'بطاقة', 'محفظة', 'تقسيم']
+        // بأجزاء: بنية ومجموع صارمان، والباقي من النقدي المسلَّم فقط،
+        // والمستلم = الإجمالي + الباقي. بلا أجزاء (عميل قديم أثناء
+        // التحديث): قواعد الطريقة الواحدة التاريخية كما كانت.
+        && (('paymentParts' in data
+              && validPaymentParts(data)
+              && money(data.cashReceived)
+              && data.cashReceived >= paymentCashAmount(data)
+              && (paymentCashAmount(data) > 0 || data.cashReceived == 0 || data.total == 0)
+              && math.abs(data.change - (data.cashReceived - paymentCashAmount(data))) <= 0.011
+              && math.abs(data.received - (data.total + data.change)) <= 0.011)
+            || (!('paymentParts' in data)
+              && data.paymentMethod in ['نقدي', 'بطاقة', 'محفظة']
+              && (data.paymentMethod != 'نقدي' || data.received >= data.total)
+              && (data.paymentMethod == 'نقدي' || data.received == data.total)
+              && math.abs(data.change
+                  - (data.paymentMethod == 'نقدي' ? data.received - data.total : 0)) <= 0.011))
         && data.returned == false
+        // التوصيل والولاء والعميل: حقول اختيارية لعميل قديم أثناء
+        // التحديث، وإن وُجدت فأنواعها وحدودها صارمة ومعادلة
+        // الإجمالي تربطها: الفرعي − الخصم − خصم النقاط + الضريبة
+        // + رسوم التوصيل = الإجمالي، فلا رسوم ولا خصم نقاط مخفي.
+        && (!('deliveryFee' in data) || money(data.deliveryFee))
+        && (!('loyaltyDiscount' in data)
+            || (money(data.loyaltyDiscount) && data.loyaltyDiscount <= data.subtotal))
+        && (!('loyaltyPointsEarned' in data)
+            || (data.loyaltyPointsEarned is int && data.loyaltyPointsEarned >= 0))
+        && (!('loyaltyPointsRedeemed' in data)
+            || (data.loyaltyPointsRedeemed is int && data.loyaltyPointsRedeemed >= 0))
+        && (!('loyaltyBalanceAfter' in data) || data.loyaltyBalanceAfter == null
+            || (data.loyaltyBalanceAfter is int && data.loyaltyBalanceAfter >= 0))
+        && (!('deliveryStatus' in data) || data.deliveryStatus == null
+            || data.deliveryStatus in ['new', 'on_way', 'delivered'])
+        && (!('customerId' in data) || data.customerId == null
+            || (data.customerId is string && data.customerId.size() >= 8
+                && data.customerId.size() <= 15))
+        && (!('customerName' in data)
+            || (data.customerName is string && data.customerName.size() <= 100))
+        && (!('customerPhone' in data)
+            || (data.customerPhone is string && data.customerPhone.size() <= 15))
+        && (!('customerAddress' in data)
+            || (data.customerAddress is string && data.customerAddress.size() <= 300))
+        && (!('deliveryFee' in data) || !('loyaltyDiscount' in data)
+            || math.abs(data.total - (data.subtotal - data.discount
+                - data.loyaltyDiscount + data.tax + data.deliveryFee)) <= 0.011)
+        && (!('restaurantOrder' in data) || !(data.restaurantOrder is map)
+            || !('orderType' in data.restaurantOrder)
+            || data.restaurantOrder.orderType != 'delivery'
+            || (data.deliveryStatus == 'new'
+                && data.customerId is string
+                && data.customerName is string && data.customerName.size() > 0
+                && data.customerAddress is string && data.customerAddress.size() > 0))
+        && (!('restaurantOrder' in data) || !(data.restaurantOrder is map)
+            || !('orderType' in data.restaurantOrder)
+            || data.restaurantOrder.orderType == 'delivery'
+            || !('deliveryFee' in data) || data.deliveryFee == 0)
         && (!('shiftId' in data) || data.shiftId == null || data.shiftId is string)
         && (!('kitchenStatus' in data) || data.kitchenStatus in ['new', 'preparing', 'ready', 'served'])
         && 'saleRequestId' in data && data.saleRequestId is string
@@ -122,7 +262,121 @@ service cloud.firestore {
     function validRequest(data) {
       return data.cashierId == request.auth.uid
         && data.status == 'pending'
-        && data.items is list && data.items.size() > 0 && data.items.size() <= 200;
+        && data.items is list && data.items.size() > 0 && data.items.size() <= 200
+        // طلب بأجزاء دفع: نفس فحص البنية والمجموع من لحظة الإنشاء،
+        // فلا يدخل طلب مزوَّر الأجزاء أصلًا. طلب قديم بلا أجزاء يمر
+        // وتتحقق منه معاملة البيع بطريقته الواحدة.
+        && (!('paymentParts' in data)
+            || (money(data.total) && validPaymentParts(data)
+                && (!('cashReceived' in data) || money(data.cashReceived))))
+        // عميل/توصيل/استبدال في الطلب: بنية صارمة من لحظة الإنشاء،
+        // والتوصيل بلا اسم وتليفون وعنوان لا يدخل أصلًا. الحسم
+        // الحسابي (رصيد النقاط والسقف والرسوم) في معاملة البيع.
+        && (!('deliveryFee' in data) || money(data.deliveryFee))
+        && (!('loyaltyRedeemPoints' in data)
+            || (data.loyaltyRedeemPoints is int && data.loyaltyRedeemPoints >= 0))
+        && (!('customer' in data) || (data.customer is map
+            && data.customer.keys().hasOnly(['name', 'phone', 'address'])
+            && data.customer.name is string && data.customer.name.size() <= 100
+            && data.customer.phone is string && data.customer.phone.size() <= 15
+            && data.customer.address is string && data.customer.address.size() <= 300))
+        && (!('restaurantOrder' in data) || !(data.restaurantOrder is map)
+            || !('orderType' in data.restaurantOrder)
+            || data.restaurantOrder.orderType != 'delivery'
+            || ('customer' in data
+                && data.customer.name.size() > 0
+                && data.customer.phone.size() >= 8
+                && data.customer.address.size() > 0));
+    }
+    // مجاميع الوردية لا تُكتب حرة: فرق كل مجموع يجب أن يساوي نصيب
+    // الفاتورة المرتبطة (بيعًا موجبًا أو استرجاعًا سالبًا)، فلا يستطيع
+    // كاشير تضخيم نقد الدرج أو إخفاءه بتعديل الوردية وحدها.
+    function shiftTotalsMatchSale(storeId, shiftId) {
+      let sale = getAfter(docRef(storeId, 'sales', request.resource.data.lastSaleId)).data;
+      let sign = sale.returned == true ? -1 : 1;
+      let cash = saleCashAmount(sale);
+      return sale.cashierId == request.auth.uid
+        && sale.shiftId == shiftId
+        && math.abs((request.resource.data.totalSales - ('totalSales' in resource.data ? resource.data.totalSales : 0))
+            - sign * sale.total) <= 0.011
+        && math.abs((request.resource.data.cashSales - ('cashSales' in resource.data ? resource.data.cashSales : 0))
+            - sign * cash) <= 0.011
+        && math.abs((request.resource.data.cardSales - ('cardSales' in resource.data ? resource.data.cardSales : 0))
+            - sign * (sale.total - cash)) <= 0.011
+        && (!('walletSales' in request.resource.data)
+            || math.abs((request.resource.data.walletSales
+                  - ('walletSales' in resource.data ? resource.data.walletSales : 0))
+                - sign * saleWalletAmount(sale)) <= 0.011)
+        && request.resource.data.salesCount - ('salesCount' in resource.data ? resource.data.salesCount : 0) == sign
+        && (!('deliveryFees' in request.resource.data)
+            || math.abs((request.resource.data.deliveryFees
+                  - ('deliveryFees' in resource.data ? resource.data.deliveryFees : 0))
+                - sign * ('deliveryFee' in sale ? sale.deliveryFee : 0)) <= 0.011)
+        && (!('loyaltyPointsEarned' in request.resource.data)
+            || request.resource.data.loyaltyPointsEarned
+                - ('loyaltyPointsEarned' in resource.data ? resource.data.loyaltyPointsEarned : 0)
+              == sign * ('loyaltyPointsEarned' in sale ? sale.loyaltyPointsEarned : 0))
+        && (!('loyaltyPointsRedeemed' in request.resource.data)
+            || request.resource.data.loyaltyPointsRedeemed
+                - ('loyaltyPointsRedeemed' in resource.data ? resource.data.loyaltyPointsRedeemed : 0)
+              == sign * ('loyaltyPointsRedeemed' in sale ? sale.loyaltyPointsRedeemed : 0));
+    }
+
+    // عميل: المعرّف هو التليفون المطبّع. النقاط وعدد الطلبات
+    // وإجمالي المشتريات لا تتغير بيد الكاشير إلا داخل معاملة بيع أو
+    // استرجاع مرتبطة بفاتورة تحمل نفس العميل والرصيد الناتج — فلا
+    // تزوير نقاط ولا رسوم من خارج فاتورة. المدير يدير الملف
+    // والاستعادة والحذف والتصدير (قائمة) وحده.
+    function validCustomer(data, customerId) {
+      return data.keys().hasAll(['name', 'phone', 'address', 'points',
+              'ordersCount', 'totalSpent', 'lastSaleId', 'createdAt',
+              'createdBy', 'updatedAt', 'updatedBy'])
+        && data.name is string && data.name.size() <= 100
+        && data.phone == customerId
+        && data.address is string && data.address.size() <= 300
+        && data.points is int && data.points >= 0 && data.points <= 1000000000
+        && data.ordersCount is int && data.ordersCount >= 0
+        && money(data.totalSpent)
+        && data.lastSaleId is string
+        && data.createdBy is string && data.updatedBy is string
+        && (!('lastOrderAt' in data) || data.lastOrderAt == null
+            || data.lastOrderAt is timestamp);
+    }
+    function customerSaleAfter(storeId) {
+      return getAfter(docRef(storeId, 'sales', request.resource.data.lastSaleId)).data;
+    }
+    function customerCreatedBySale(storeId, customerId) {
+      return request.resource.data.lastSaleId.size() > 0
+        && existsAfter(docRef(storeId, 'sales', request.resource.data.lastSaleId))
+        && customerSaleAfter(storeId).customerId == customerId
+        && customerSaleAfter(storeId).cashierId == request.auth.uid
+        && customerSaleAfter(storeId).returned == false
+        && request.resource.data.points == customerSaleAfter(storeId).loyaltyBalanceAfter
+        && request.resource.data.ordersCount == 1
+        && math.abs(request.resource.data.totalSpent
+            - customerSaleAfter(storeId).total) <= 0.011;
+    }
+    function customerUpdatedBySale(storeId, customerId) {
+      return request.resource.data.lastSaleId.size() > 0
+        && existsAfter(docRef(storeId, 'sales', request.resource.data.lastSaleId))
+        && customerSaleAfter(storeId).customerId == customerId
+        && customerSaleAfter(storeId).cashierId == request.auth.uid
+        && (
+          (customerSaleAfter(storeId).returned == false
+            && request.resource.data.points == customerSaleAfter(storeId).loyaltyBalanceAfter
+            && request.resource.data.ordersCount == resource.data.ordersCount + 1
+            && math.abs(request.resource.data.totalSpent
+                - (resource.data.totalSpent + customerSaleAfter(storeId).total)) <= 0.011)
+          || (customerSaleAfter(storeId).returned == true
+            && request.resource.data.points
+                == customerSaleAfter(storeId).loyaltyBalanceAfterReturn
+            && request.resource.data.ordersCount
+                == (resource.data.ordersCount > 0 ? resource.data.ordersCount - 1 : 0)
+            && math.abs(request.resource.data.totalSpent
+                - (resource.data.totalSpent >= customerSaleAfter(storeId).total
+                    ? resource.data.totalSpent - customerSaleAfter(storeId).total
+                    : 0)) <= 0.011)
+        );
     }
 
     match /stores/{storeId} {
@@ -190,6 +444,31 @@ service cloud.firestore {
         allow delete: if isAdmin(storeId);
       }
 
+      // التكلفة السرية: المدير فقط قراءة وكتابة وحذفًا — الكاشير لا
+      // يقرأها خارج الواجهة إطلاقًا، ولا توجد في أي مستند يصله.
+      match /productCosts/{productId} {
+        allow read: if isAdmin(storeId);
+        allow create, update: if isAdmin(storeId)
+          && validProductCost(request.resource.data);
+        allow delete: if isAdmin(storeId);
+      }
+
+      // أوامر الشراء (فيها تكلفة الاستلام) وجلسات الجرد (فيها قيمة
+      // الفروق): للمدير فقط إنشاءً واستلامًا وتسوية وقراءة.
+      match /purchaseOrders/{orderId} {
+        allow read: if isAdmin(storeId);
+        allow create, update: if isAdmin(storeId)
+          && validPurchaseOrder(request.resource.data);
+        allow delete: if isAdmin(storeId);
+      }
+
+      match /stockCounts/{countId} {
+        allow read: if isAdmin(storeId);
+        allow create, update: if isAdmin(storeId)
+          && validStockCount(request.resource.data);
+        allow delete: if isAdmin(storeId);
+      }
+
       match /suppliers/{supplierId} {
         allow read: if isAdmin(storeId);
         allow create, update: if isAdmin(storeId)
@@ -225,8 +504,18 @@ service cloud.firestore {
               || (resource.data.kitchenStatus == 'ready' && request.resource.data.kitchenStatus == 'served')
               || (!('kitchenStatus' in resource.data) && request.resource.data.kitchenStatus == 'preparing')
             ))
+          // توصيل: صاحب الفاتورة أو المدير، انتقال للأمام فقط.
+          || (changedOnly(['deliveryStatus', 'deliveryUpdatedAt'])
+            && (isAdmin(storeId) || resource.data.cashierId == request.auth.uid)
+            && (
+              (resource.data.deliveryStatus == 'new'
+                && request.resource.data.deliveryStatus == 'on_way')
+              || (resource.data.deliveryStatus == 'on_way'
+                && request.resource.data.deliveryStatus == 'delivered')
+            ))
           // استرجاع: ضمن معاملة طلب استرجاع مكتمل لصاحب الفاتورة/المدير.
-          || (changedOnly(['returned', 'returnedAt', 'returnedBy', 'returnRequestId'])
+          || (changedOnly(['returned', 'returnedAt', 'returnedBy', 'returnRequestId',
+                'loyaltyBalanceAfterReturn', 'loyaltyReversalShortfall'])
             && resource.data.returned == false
             && request.resource.data.returned == true
             && request.resource.data.returnedBy == request.auth.uid
@@ -251,8 +540,12 @@ service cloud.firestore {
           && request.resource.data.byUserId == request.auth.uid
           && existsAfter(docRef(storeId, 'products', request.resource.data.productId))
           && getAfter(docRef(storeId, 'products', request.resource.data.productId)).data.lastStockMoveId == moveId
-          && (request.resource.data.source != 'manual' || isAdmin(storeId))
-          && (request.resource.data.source == 'manual'
+          && request.resource.data.source in ['sale', 'return', 'manual', 'purchase', 'stocktake']
+          // حركات المدير اليدوية/الشراء/الجرد بلا فاتورة؛ حركات
+          // البيع/الاسترجاع مرتبطة بفاتورة موجودة بعد المعاملة.
+          && (!(request.resource.data.source in ['manual', 'purchase', 'stocktake'])
+            || isAdmin(storeId))
+          && (request.resource.data.source in ['manual', 'purchase', 'stocktake']
             || (request.resource.data.saleId is string
               && request.resource.data.saleId.size() > 0
               && existsAfter(docRef(storeId, 'sales', request.resource.data.saleId))));
@@ -269,11 +562,16 @@ service cloud.firestore {
           && resource.data.cashierId == request.auth.uid
           && resource.data.status == 'pending'
           && request.resource.data.status == 'completed'
-          && changedOnly(['status', 'saleId', 'invoiceNo', 'completedAt'])
+          && changedOnly(['status', 'saleId', 'invoiceNo', 'completedAt',
+              'customerId', 'deliveryFee', 'loyaltyPointsEarned',
+              'loyaltyPointsRedeemed', 'loyaltyDiscount', 'loyaltyBalanceAfter'])
           && request.resource.data.saleId == requestId
           && existsAfter(docRef(storeId, 'sales', requestId))
           && getAfter(docRef(storeId, 'sales', requestId)).data.invoiceNo == request.resource.data.invoiceNo
-          && getAfter(docRef(storeId, 'sales', requestId)).data.cashierId == request.auth.uid;
+          && getAfter(docRef(storeId, 'sales', requestId)).data.cashierId == request.auth.uid
+          && (!('loyaltyBalanceAfter' in request.resource.data)
+              || request.resource.data.loyaltyBalanceAfter
+                  == getAfter(docRef(storeId, 'sales', requestId)).data.loyaltyBalanceAfter);
         allow delete: if isAdmin(storeId);
       }
 
@@ -339,12 +637,12 @@ service cloud.firestore {
               (resource.data.status == 'open' && request.resource.data.status == 'closed'
                 && changedOnly(['status', 'closedAt', 'closingCash', 'expectedCash', 'cashDifference', 'updatedAt'])
                 && getAfter(docRef(storeId, 'users', request.auth.uid)).data.activeShiftId == null)
-              // تحديث مجاميع بيع/استرجاعه فقط ويرتبط بفاتورته.
+              // تحديث مجاميع بيع/استرجاعه فقط، وفروقها مطابقة لنصيب
+              // فاتورته (النقدي للدرج، وغير النقدي للبطاقة/المحفظة).
               || (resource.data.status == 'open' && request.resource.data.status == 'open'
-                && changedOnly(['totalSales', 'cashSales', 'cardSales', 'salesCount', 'lastSaleId', 'updatedAt'])
+                && changedOnly(['totalSales', 'cashSales', 'cardSales', 'walletSales', 'salesCount', 'lastSaleId', 'updatedAt', 'deliveryFees', 'loyaltyPointsEarned', 'loyaltyPointsRedeemed'])
                 && existsAfter(docRef(storeId, 'sales', request.resource.data.lastSaleId))
-                && getAfter(docRef(storeId, 'sales', request.resource.data.lastSaleId)).data.cashierId == request.auth.uid
-                && getAfter(docRef(storeId, 'sales', request.resource.data.lastSaleId)).data.shiftId == shiftId)
+                && shiftTotalsMatchSale(storeId, shiftId))
             ))
         );
         allow delete: if isAdmin(storeId);
@@ -375,6 +673,47 @@ service cloud.firestore {
             && request.resource.data.deleted is bool);
         allow delete: if isAdmin(storeId)
           || (isStaff(storeId) && resource.data.createdById == request.auth.uid);
+      }
+
+      match /customers/{customerId} {
+        // بحث بالتليفون = قراءة مستند واحد للموظف؛ القائمة والتصدير
+        // والحذف للمدير فقط، فلا قراءة جماعية مفتوحة للكاشير.
+        allow get: if isStaff(storeId);
+        allow list: if isAdmin(storeId);
+        allow create: if validCustomer(request.resource.data, customerId)
+          && (
+            // المدير: إضافة واستعادة نسخة (المنشئ الأصلي قد يختلف).
+            isAdmin(storeId)
+            || (isStaff(storeId)
+              && request.resource.data.createdBy == request.auth.uid
+              && request.resource.data.updatedBy == request.auth.uid
+              && request.resource.data.points == 0
+              && request.resource.data.ordersCount == 0
+              && request.resource.data.totalSpent == 0
+              && request.resource.data.lastSaleId == '')
+            || (isStaff(storeId)
+              && request.resource.data.createdBy == request.auth.uid
+              && request.resource.data.updatedBy == request.auth.uid
+              && customerCreatedBySale(storeId, customerId))
+          );
+        allow update: if validCustomer(request.resource.data, customerId)
+          && request.resource.data.phone == resource.data.phone
+          && (
+            // المدير: تعديل واستعادة (المنشئ الأصلي قد يختلف).
+            isAdmin(storeId)
+            // تعديل ملف فقط: الاسم والعنوان، النقاط لا تُمس.
+            || (isStaff(storeId)
+              && changedOnly(['name', 'phone', 'address', 'updatedAt', 'updatedBy'])
+              && request.resource.data.updatedBy == request.auth.uid)
+            // تحديث نقاط/طلبات داخل معاملة بيع أو استرجاع مرتبطة.
+            || (isStaff(storeId)
+              && changedOnly(['name', 'phone', 'address', 'points',
+                  'ordersCount', 'totalSpent', 'lastOrderAt', 'lastSaleId',
+                  'updatedAt', 'updatedBy'])
+              && request.resource.data.updatedBy == request.auth.uid
+              && customerUpdatedBySale(storeId, customerId))
+          );
+        allow delete: if isAdmin(storeId);
       }
 
       match /auditLog/{entryId} {

@@ -143,6 +143,7 @@
 </script>
 
 <div id="loginScreen" class="login-screen" style="display:none;">
+ <div class="login-shell">
   <div class="login-hero">
     <div class="mark" id="loginMark"><img src="icon-192.png" alt="شعار مطعم وكافيه العشري"></div>
     <div class="brand" id="loginBrand">مطعم وكافيه العشري</div>
@@ -158,7 +159,7 @@
     <div class="login-card">
       <form id="loginForm" novalidate>
       <div id="loginTitle" class="login-title">تسجيل الدخول</div>
-      <div id="loginSubtitle" class="muted" style="text-align:center; margin-bottom:16px;">ادخل بيانات حسابك للمتابعة</div>
+      <div id="loginSubtitle" class="muted" style="text-align:center; margin-bottom:12px;">ادخل بيانات حسابك للمتابعة</div>
       <div class="field" id="loginNameField" style="display:none;"><label for="l_fullname">اسمك</label><input id="l_fullname" placeholder="مثال: أحمد" autocomplete="name"></div>
       <div class="field">
         <label for="l_username">اسم المستخدم</label>
@@ -177,6 +178,8 @@
       </div>
       <div id="loginError" class="login-error" role="alert" aria-live="assertive" style="display:none;"></div>
       <button type="submit" class="btn btn-primary btn-block login-submit" id="loginSubmitBtn">دخول إلى المنصة</button>
+      <button type="button" class="btn btn-outline btn-block demo-enter-btn" id="demoEnterBtn">🧪 دخول المتجر التجريبي</button>
+      <div class="muted demo-enter-note">جرّب المنصة ببيانات تجريبية واقعية — بلا حساب وبلا لمس بيانات المحل الحقيقية.</div>
       <button type="button" class="login-forgot" id="forgotPwBtn">نسيت كلمة المرور؟</button>
       <div id="offlineLoginHint" class="muted" style="text-align:center;font-size:12px;margin-top:12px;line-height:1.6;"></div>
       </form>
@@ -191,9 +194,15 @@
       </div>
     </div>
   </div>
+ </div>
 </div>
 
 <div id="app" style="display:none;">
+
+  <div id="demoBadge" class="demo-badge" role="status" hidden>
+    <span>🧪 وضع تجريبي — البيانات للعرض فقط ولا تلمس محلّك الحقيقي</span>
+    <button type="button" class="btn btn-danger btn-sm" id="demoExitBtn">الخروج من المتجر التجريبي</button>
+  </div>
 
   <header class="topbar">
     <div class="topbar-brand">
@@ -254,6 +263,18 @@
           <div class="field" style="flex:1;margin:0;"><label>رقم الطاولة / العميل</label><input id="orderReference" placeholder="مثال: طاولة 4 أو اسم العميل"></div>
         </div>
         <div class="field" style="margin:8px 0 0;"><label>ملاحظات الطلب</label><input id="orderNote" placeholder="بدون بصل، إضافات، ملاحظات للمطبخ..."></div>
+        <!-- العميل والتوصيل: البحث بالتليفون يملأ البيانات والنقاط، والتوصيل يحتاج الاسم والتليفون والعنوان -->
+        <div class="row" style="gap:8px;align-items:end;margin-top:8px;">
+          <div class="field" style="flex:1;margin:0;"><label>تليفون العميل</label><input id="customerPhone" type="tel" inputmode="tel" placeholder="مثال: 01000000000"></div>
+          <button class="btn btn-outline btn-sm" id="customerSearchBtn" type="button" style="flex:0 0 auto;min-height:46px;">بحث</button>
+          <button class="btn btn-ghost btn-sm" id="customerSaveBtn" type="button" style="flex:0 0 auto;min-height:46px;">حفظ العميل</button>
+        </div>
+        <div class="row" style="gap:8px;align-items:end;margin-top:8px;">
+          <div class="field" style="flex:1;margin:0;"><label>اسم العميل</label><input id="customerName" placeholder="اسم العميل"></div>
+          <div class="field" id="deliveryFeeField" style="flex:0 0 130px;margin:0;display:none;"><label>رسوم التوصيل</label><input id="deliveryFee" type="number" inputmode="decimal" min="0" placeholder="0.00"></div>
+        </div>
+        <div class="field" style="margin:8px 0 0;"><label>عنوان العميل (للتوصيل)</label><input id="customerAddress" placeholder="الشارع، رقم العمارة، علامة مميزة..."></div>
+        <div class="muted" id="customerInfo" style="margin-top:6px;font-size:12.5px;">ابحث بالتليفون لعرض نقاط العميل، أو اكتب بياناته وسيُحفظ مع أول طلب.</div>
       </div>
       <div id="parkedSection"></div>
       <div id="posList" class="product-grid pos-product-grid"></div>
@@ -273,6 +294,17 @@
         <div class="h2">آخر حركات المخزون</div>
         <div id="movesList"></div>
       </div>
+      <!-- أوامر الشراء والجرد: للمدير فقط، وفيها تكلفة لا تصل للكاشير -->
+      <div class="row between" style="margin:16px 0 10px;">
+        <div class="h2" style="margin:0;">أوامر الشراء</div>
+        <button class="btn btn-primary btn-sm" id="openPurchaseOrderBtn">+ أمر شراء</button>
+      </div>
+      <div class="card"><div id="purchaseOrdersList"></div></div>
+      <div class="row between" style="margin:16px 0 10px;">
+        <div class="h2" style="margin:0;">الجرد الدوري</div>
+        <button class="btn btn-primary btn-sm" id="openStockCountBtn">+ جلسة جرد</button>
+      </div>
+      <div class="card"><div id="stockCountsList"></div></div>
     </section>
 
     <!-- ===== PRODUCTS VIEW ===== -->
@@ -308,6 +340,23 @@
       <div class="page-head"><div><h1>شاشة المطبخ KDS</h1><p>تابع الطلبات حسب محطة التحضير من جديد حتى التسليم</p></div><div class="page-mark">👨‍🍳</div></div>
       <div class="row" style="gap:8px;margin-bottom:12px;flex-wrap:wrap;"><span class="pill pill-warn">جديد</span><span class="pill pill-warn">قيد التحضير</span><span class="pill pill-ok">جاهز</span><span class="pill">تم التسليم</span></div>
       <div id="kitchenBoard" class="dashboard-grid"></div>
+      <div class="page-head" style="margin-top:22px;"><div><h1>طلبات التوصيل</h1><p>جديد ← في الطريق ← تم التسليم، ببيانات العميل ورسوم التوصيل</p></div><div class="page-mark">🛵</div></div>
+      <div id="deliveryBoard" class="dashboard-grid"></div>
+    </section>
+
+    <!-- ===== CUSTOMERS VIEW (admin) ===== -->
+    <section class="view" id="view-customers">
+      <div class="page-head"><div><h1>العملاء ونقاط الولاء</h1><p>ابحث بالتليفون أو الاسم، وراجع طلبات كل عميل ونقاطه</p></div><div class="page-mark">👥</div></div>
+      <div class="search-wrap" style="display:flex;gap:8px;align-items:center;">
+        <div style="position:relative;flex:1;">
+          <input id="customersSearch" placeholder="ابحث بالتليفون أو الاسم">
+          <span class="sic">🔍</span>
+        </div>
+        <button class="btn btn-primary" id="addCustomerBtn" type="button" style="flex:0 0 auto;">+ عميل</button>
+        <button class="btn btn-outline" id="exportCustomersBtn" type="button" style="flex:0 0 auto;">تصدير</button>
+      </div>
+      <div class="muted" id="customersMeta" style="margin-bottom:10px;">تُحمَّل قائمة العملاء عند فتح الشاشة فقط، بسقف حماية لحصة Firebase.</div>
+      <div id="customersList"></div>
     </section>
 
     <section class="view" id="view-tables">
@@ -362,8 +411,11 @@
         <div class="chip" data-range="month">آخر 30 يوم</div>
         <div class="chip" data-range="all">الكل</div>
       </div>
-      <div class="row" style="margin-bottom:12px;">
+      <div class="row" style="margin-bottom:12px;gap:8px;flex-wrap:wrap;align-items:center;">
         <button class="btn btn-outline btn-sm" id="exportReportBtn">⬇ تصدير تقرير الفترة (Excel)</button>
+        <button class="btn btn-primary btn-sm" id="whatsappDailyBtn" type="button">إرسال ملخص اليوم واتساب</button>
+        <button class="btn btn-outline btn-sm" id="openCustomersBtn" type="button">👥 العملاء ونقاط الولاء</button>
+        <span class="muted" style="font-size:12px;">يفتح واتساب برسالة جاهزة وأنت تضغط إرسال — لا إرسال تلقائيًا.</span>
       </div>
       <div class="stat-grid" id="statGrid"></div>
       <div class="card" id="shiftSummary" style="margin-bottom:12px;"></div>
@@ -426,6 +478,8 @@
 <script defer src="src/collections-repository.js"></script>
 <script defer src="src/offline-queue.js"></script>
 <script defer src="src/offline-status.js"></script>
+<script defer src="src/thermal-print.js"></script>
+<script defer src="src/demo-store.js"></script>
 <!-- AUTH_ALIASES_START --><script>window.__MATGAR_AUTH_ALIASES__={};</script><!-- AUTH_ALIASES_END -->
 <script type="module" src="src/app.js"></script>
 </body>
