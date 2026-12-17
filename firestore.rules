@@ -1,335 +1,401 @@
 rules_version = '2';
 
-// القواعد النهائية للنموذج الجديد stores/{storeId} — فُعّلت مع ترحيل البيانات v2
-// (2026-12-14) والنقل الكامل للتطبيق إلى النموذج الجديد (COLLECTIONS_BACKEND_ENABLED=true).
-// النموذج القديم storeData وسجل auditLog والنسخ backups على مستوى الجذر مرفوضة
-// تمامًا هنا؛ نسخة من القواعد القديمة محفوظة في firestore.rules.legacy للرجوع عند الحاجة.
-// الخادم (Cloud Functions عبر Admin SDK) يتجاوز هذه القواعد؛ هي تحمي الكتابة من المتصفح فقط.
+// مطعم وكافيه العشري — قواعد Firestore (Spark، بلا دوال سحابية).
+// المبدأ: الكاشير لا يكتب فاتورة/كمية/حركة/وردية مباشرة؛ البيع والاسترجاع
+// معاملة واحدة تربط الطلب والفاتورة والعدّاد والمخزون والحركة والوردية
+// والتدقيق، والقواعد تتحقق من الصورة بعد المعاملة بـ getAfter/existsAfter.
+// حدود Spark الصريحة: لا يمكن حساب مجموع أصناف فاتورة داخل القواعد، ولا
+// منع مدير شرعي من إساءة صلاحياته؛ لذلك تُحسب الأسعار/الضريبة/الخصم في
+// معاملة العميل من مستندات المنتج والإعدادات، وتمنع القواعد المسارات
+// المباشرة والتلاعب بفاتورة/وردية الغير والقراءات المالية للكاشير.
 service cloud.firestore {
   match /databases/{database}/documents {
-
     function signedIn() {
       return request.auth != null;
     }
-
-    function userRef(storeId, uid) {
-      return /databases/$(database)/documents/stores/$(storeId)/users/$(uid);
+    function docRef(storeId, collectionName, docId) {
+      return /databases/$(database)/documents/stores/$(storeId)/$(collectionName)/$(docId);
     }
-
-    function userExists(storeId) {
-      return signedIn() && exists(userRef(storeId, request.auth.uid));
+    function staffDoc(storeId) {
+      return get(docRef(storeId, 'users', request.auth.uid));
     }
-
-    function me(storeId) {
-      return get(userRef(storeId, request.auth.uid)).data;
-    }
-
-    function hasRole(storeId, role) {
-      return userExists(storeId)
-        && me(storeId).role == role
-        && me(storeId).active == true;
-    }
-
-    function isAdmin(storeId) {
-      return hasRole(storeId, 'admin');
-    }
-
-    function isCashier(storeId) {
-      return hasRole(storeId, 'cashier');
-    }
-
     function isStaff(storeId) {
-      return isAdmin(storeId) || isCashier(storeId);
+      return signedIn()
+        && exists(docRef(storeId, 'users', request.auth.uid))
+        && staffDoc(storeId).data.active == true
+        && staffDoc(storeId).data.deleted != true
+        && staffDoc(storeId).data.role in ['admin', 'cashier'];
     }
-
-    function validMoney(value) {
-      return value is number && value >= 0;
+    function isAdmin(storeId) {
+      return isStaff(storeId) && staffDoc(storeId).data.role == 'admin';
     }
-
-    function validText(value, maxLength) {
-      return value is string
-        && value.size() > 0
-        && value.size() <= maxLength;
+    function bootstrapReady(storeId) {
+      return signedIn()
+        && !exists(docRef(storeId, 'settings', 'main'))
+        && !exists(docRef(storeId, 'settings', 'bootstrap'))
+        && existsAfter(docRef(storeId, 'settings', 'bootstrap'))
+        && getAfter(docRef(storeId, 'settings', 'bootstrap')).data.initialized == true
+        && getAfter(docRef(storeId, 'settings', 'bootstrap')).data.adminUid == request.auth.uid;
     }
-
+    function isBootstrapAdmin(storeId, userId) {
+      return bootstrapReady(storeId) && userId == request.auth.uid;
+    }
+    function noPasswordFields(data) {
+      return !('password' in data) && !('passwordHash' in data);
+    }
+    function validUser(data, userId) {
+      return data.keys().hasAll(['name', 'username', 'role', 'active'])
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 100
+        && data.username is string && data.username.size() > 0 && data.username.size() <= 100
+        && data.role in ['admin', 'cashier']
+        && data.active is bool
+        && (!('authEmail' in data) || data.authEmail is string)
+        && (!('activeShiftId' in data) || data.activeShiftId == null || data.activeShiftId is string);
+    }
+    function changedOnly(fields) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields);
+    }
+    function createdOnly(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+    function money(value) {
+      return value is number && value >= 0 && value <= 100000000;
+    }
     function validProduct(data) {
-      return validText(data.name, 200)
-        && validMoney(data.buyPrice)
-        && validMoney(data.sellPrice)
-        && data.qty is number
-        && data.qty >= 0
-        && data.minQty is number
-        && data.minQty >= 0
+      return data.keys().hasAll(['name', 'qty', 'buyPrice', 'sellPrice', 'deleted'])
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 200
+        && data.qty is number && data.qty >= 0 && data.qty <= 1000000
+        && money(data.buyPrice) && money(data.sellPrice)
+        && data.deleted is bool
+        && (!('active' in data) || data.active is bool)
+        && (!('category' in data) || data.category is string)
+        && (!('barcode' in data) || data.barcode is string)
+        && (!('sizes' in data) || data.sizes is list)
+        && (!('modifiers' in data) || data.modifiers is list);
+    }
+    function productQtyChangeHasMove(storeId, productId) {
+      return request.resource.data.qty != resource.data.qty
+        && 'lastStockMoveId' in request.resource.data
+        && request.resource.data.lastStockMoveId is string
+        && existsAfter(docRef(storeId, 'stockMoves', request.resource.data.lastStockMoveId))
+        && getAfter(docRef(storeId, 'stockMoves', request.resource.data.lastStockMoveId)).data.productId == productId
+        && getAfter(docRef(storeId, 'stockMoves', request.resource.data.lastStockMoveId)).data.byUserId == request.auth.uid
+        && (
+          (getAfter(docRef(storeId, 'stockMoves', request.resource.data.lastStockMoveId)).data.type == 'in'
+            && request.resource.data.qty == resource.data.qty + getAfter(docRef(storeId, 'stockMoves', request.resource.data.lastStockMoveId)).data.qty)
+          || (getAfter(docRef(storeId, 'stockMoves', request.resource.data.lastStockMoveId)).data.type == 'out'
+            && request.resource.data.qty == resource.data.qty - getAfter(docRef(storeId, 'stockMoves', request.resource.data.lastStockMoveId)).data.qty)
+        );
+    }
+    function validSale(data, storeId) {
+      return data.keys().hasAll(['invoiceNo', 'cashierId', 'items', 'subtotal', 'discount', 'tax', 'total', 'paymentMethod', 'received', 'change', 'returned', 'createdAt'])
+        && data.invoiceNo is int && data.invoiceNo >= 1000
+        && data.cashierId == request.auth.uid
+        && data.items is list && data.items.size() > 0 && data.items.size() <= 200
+        && money(data.subtotal) && money(data.discount) && money(data.tax) && money(data.total)
+        && money(data.received) && money(data.change)
+        && data.discount <= data.subtotal
+        && data.total >= data.subtotal - data.discount
+        && data.paymentMethod in ['نقدي', 'بطاقة', 'محفظة']
+        && (data.paymentMethod != 'نقدي' || data.received >= data.total)
+        && (data.paymentMethod == 'نقدي' || data.received == data.total)
+        && data.returned == false
+        && (!('shiftId' in data) || data.shiftId == null || data.shiftId is string)
+        && (!('kitchenStatus' in data) || data.kitchenStatus in ['new', 'preparing', 'ready', 'served'])
+        && 'saleRequestId' in data && data.saleRequestId is string
+        && existsAfter(docRef(storeId, 'saleRequests', data.saleRequestId))
+        && getAfter(docRef(storeId, 'saleRequests', data.saleRequestId)).data.status == 'completed'
+        && getAfter(docRef(storeId, 'saleRequests', data.saleRequestId)).data.cashierId == request.auth.uid
+        && getAfter(docRef(storeId, 'saleRequests', data.saleRequestId)).data.invoiceNo == data.invoiceNo
+        && getAfter(docRef(storeId, 'invoiceCounters', 'main')).data.nextInvoiceNo == data.invoiceNo + 1
+        && getAfter(docRef(storeId, 'invoiceCounters', 'main')).data.lastCashierId == request.auth.uid;
+    }
+    function validShift(data) {
+      return data.keys().hasAll(['shiftNo', 'status', 'openedAt', 'openedById', 'openingCash', 'deleted'])
+        && data.shiftNo is int && data.shiftNo >= 1
+        && data.status in ['open', 'closed']
+        && data.openedAt is number
+        && data.openedById is string
+        && money(data.openingCash)
         && data.deleted is bool;
     }
-
-    function validUser(data) {
-      return validText(data.name, 150)
-        && validText(data.username, 100)
-        && data.role in ['admin', 'cashier']
-        && data.active is bool;
-    }
-
-    function validSaleRequest(data) {
+    function validRequest(data) {
       return data.cashierId == request.auth.uid
         && data.status == 'pending'
-        && data.items is list
-        && data.items.size() > 0
-        && data.paymentMethod in ['نقدي', 'بطاقة', 'محفظة']
-        && validMoney(data.subtotal)
-        && validMoney(data.discount)
-        && validMoney(data.tax)
-        && validMoney(data.total)
-        && data.discount <= data.subtotal
-        // مقارنة بسماحية قرش واحد — جمع الكسور العشرية قد يختلف بآخر
-        // خانة ثنائية بين المتصفح والقواعد رغم أن القيمتين صحيحة.
-        && data.total - (data.subtotal - data.discount + data.tax) <= 0.01
-        && (data.subtotal - data.discount + data.tax) - data.total <= 0.01;
-    }
-
-    // فاتورة صحيحة من المتصفح — معاملة البيع (الخطة المجانية بدون دوال).
-    function validSale(data) {
-      return data.cashierId == request.auth.uid
-        && data.items is list
-        && data.items.size() > 0
-        && data.paymentMethod in ['نقدي', 'بطاقة', 'محفظة']
-        && validMoney(data.subtotal)
-        && validMoney(data.discount)
-        && validMoney(data.tax)
-        && validMoney(data.total)
-        && validMoney(data.received)
-        && data.discount <= data.subtotal
-        && data.total - (data.subtotal - data.discount + data.tax) <= 0.01
-        && (data.subtotal - data.discount + data.tax) - data.total <= 0.01
-        && (data.paymentMethod != 'نقدي' || data.received >= data.total)
-        && data.returned == false
-        && data.createdAt == request.time;
-    }
-
-    // حركة مخزون صحيحة من المتصفح — معاملة البيع/الاسترجاع، أو حركة يدوية.
-    // الحركات اليدوية (توريد/هالك/تسوية/رصيد افتتاحي) بلا فاتورة: source
-    // تساوي 'manual' وsaleId فارغ. حركات البيع/الاسترجاع لازم لها saleId.
-    function validStockMove(data) {
-      return data.type in ['in', 'out']
-        && data.source in ['sale', 'return', 'manual']
-        && data.productId is string
-        && data.productId.size() > 0
-        && data.qty is number
-        && data.qty > 0
-        && data.saleId is string
-        && (data.source == 'manual' || data.saleId.size() > 0)
-        && data.byUserId == request.auth.uid
-        && data.createdAt == request.time;
-    }
-
-    function validAuditEntry() {
-      return request.resource.data.byUserId == request.auth.uid
-        && request.resource.data.action is string
-        && request.resource.data.action.size() > 0
-        && request.resource.data.targetType is string
-        && request.resource.data.createdAt == request.time;
+        && data.items is list && data.items.size() > 0 && data.items.size() <= 200;
     }
 
     match /stores/{storeId} {
-      allow read, write: if false;
+      allow read: if isStaff(storeId);
+      allow write: if false;
 
-      match /users/{uid} {
-        allow read: if isAdmin(storeId)
-          || (signedIn() && request.auth.uid == uid);
-        // لا هاشات كلمات مرور جديدة في مستندات المستخدمين: الإنشاء بلا
-        // حقل password أصلًا، والتحديث إما يمسحه (تنظيف المدير) أو يبقي
-        // الهاش القديم كما هو دون تغيير حتى يرحَّل صاحبه إلى Auth —
-        // إضافته أو تغيير قيمته مرفوضة.
-        allow create: if isAdmin(storeId)
-          && validUser(request.resource.data)
-          && !('password' in request.resource.data)
-          && !('passwordHash' in request.resource.data);
-        allow update: if isAdmin(storeId)
-          && validUser(request.resource.data)
+      match /users/{userId} {
+        allow get: if isAdmin(storeId) || (isStaff(storeId) && userId == request.auth.uid);
+        allow list: if isAdmin(storeId);
+        allow create: if (isAdmin(storeId) || isBootstrapAdmin(storeId, userId))
+          && validUser(request.resource.data, userId)
+          && noPasswordFields(request.resource.data)
+          && (isAdmin(storeId) || request.resource.data.role == 'admin');
+        // المدير يدير السجلات؛ الموظف يحدّث مؤشر ورديته فقط، ولا يغيّر
+        // دوره/تفعيله/اسمه بنفسه. حذف/إيقاف المدير لنفسه ممنوع حمايةً
+        // من قفل المتجر، وحذف آخر مدير يبقى حدًا موثقًا على Spark.
+        allow update: if validUser(request.resource.data, userId)
           && (!('password' in request.resource.data)
-            || (('password' in resource.data)
-              && request.resource.data.password == resource.data.password))
+            || (('password' in resource.data) && request.resource.data.password == resource.data.password))
           && (!('passwordHash' in request.resource.data)
-            || (('passwordHash' in resource.data)
-              && request.resource.data.passwordHash == resource.data.passwordHash));
-        // الحذف للمدير فقط — الخطة المجانية (Spark) بدون دوال سحابية،
-        // فيُحذف سجل الموظف من المتصفح (حساب Auth يبقى ويُحذف من Console).
-        allow delete: if isAdmin(storeId);
+            || (('passwordHash' in resource.data) && request.resource.data.passwordHash == resource.data.passwordHash))
+          && (
+            (isAdmin(storeId) && !(userId == request.auth.uid
+              && (request.resource.data.role != 'admin' || request.resource.data.active != true)))
+            || (isStaff(storeId) && userId == request.auth.uid
+              && changedOnly(['activeShiftId', 'name', 'username', 'authEmail']))
+          );
+        allow delete: if isAdmin(storeId) && userId != request.auth.uid;
+      }
+
+      match /settings/{docId} {
+        allow get: if isStaff(storeId) || (docId == 'bootstrap' && signedIn());
+        allow list: if isAdmin(storeId);
+        allow create: if (isAdmin(storeId) && docId == 'main')
+          || (docId == 'bootstrap' && bootstrapReady(storeId)
+            && request.resource.data.initialized == true
+            && request.resource.data.adminUid == request.auth.uid)
+          || (docId == 'main' && bootstrapReady(storeId));
+        allow update: if isAdmin(storeId) && docId == 'main';
+        allow delete: if false;
       }
 
       match /products/{productId} {
         allow read: if isStaff(storeId);
-        allow create: if isAdmin(storeId)
-          && validProduct(request.resource.data);
-        // تحديث الكمية فقط للموظف — معاملة البيع تنقص المخزون (الخطة المجانية
-        // بدون دوال سحابية). أي تغيير آخر في المنتج للمدير فقط.
-        allow update: if isAdmin(storeId) && validProduct(request.resource.data)
-          || (isStaff(storeId)
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['qty', 'updatedAt', 'updatedBy'])
-            && request.resource.data.qty is number
-            && request.resource.data.qty >= 0
-            && request.resource.data.updatedBy == request.auth.uid);
+        allow create: if isAdmin(storeId) && validProduct(request.resource.data);
+        // تغيير الكمية لا يمر وحده أبدًا: يجب أن توجد بعد المعاملة حركة
+        // بنفس المنتج والمقدار والفاعل. بقية حقول المنتج للمدير فقط.
+        allow update: if validProduct(request.resource.data)
+          && (
+            isAdmin(storeId)
+            || (isStaff(storeId)
+              && changedOnly(['qty', 'updatedAt', 'updatedBy', 'lastStockMoveId', 'lastSaleId'])
+              && request.resource.data.updatedBy == request.auth.uid
+              && productQtyChangeHasMove(storeId, productId))
+          );
         allow delete: if isAdmin(storeId);
       }
 
       match /categories/{categoryId} {
         allow read: if isStaff(storeId);
         allow create, update: if isAdmin(storeId)
-          && validText(request.resource.data.name, 100)
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
           && request.resource.data.deleted is bool;
         allow delete: if isAdmin(storeId);
       }
 
       match /suppliers/{supplierId} {
-        allow read: if isStaff(storeId);
+        allow read: if isAdmin(storeId);
         allow create, update: if isAdmin(storeId)
-          && validText(request.resource.data.name, 200)
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
           && request.resource.data.deleted is bool;
         allow delete: if isAdmin(storeId);
       }
 
-      match /saleRequests/{requestId} {
-        allow create: if isStaff(storeId)
-          && validSaleRequest(request.resource.data);
-        // قراءة مستند غير موجود مسموحة للكاشير حتى يفحص وجود طلبه قبل
-        // إنشائه (مزامنة أوفلاين معادة) — بدونها يرفض Firestore فحص
-        // الوجود نفسه لأن resource فارغ، فلا يعرف العميل أن الطلب جديد.
-        allow read: if isAdmin(storeId)
-          || (isCashier(storeId)
-            && (resource == null || resource.data.cashierId == request.auth.uid));
-        // إكمال الطلب فقط — معاملة البيع تحوّل طلبه هو من pending إلى
-        // completed مع رقم الفاتورة (الخطة المجانية بدون دوال سحابية).
-        allow update: if isStaff(storeId)
-          && resource.data.cashierId == request.auth.uid
-          && resource.data.status == 'pending'
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'saleId', 'invoiceNo', 'completedAt'])
-          && request.resource.data.status == 'completed';
-        allow delete: if isAdmin(storeId);
-      }
-
       match /sales/{saleId} {
-        allow read: if isAdmin(storeId)
-          || (isCashier(storeId)
-            && resource.data.cashierId == request.auth.uid);
-        // الإنشاء للموظف بفاتورة صحيحة — معاملة البيع من المتصفح (الخطة
-        // المجانية بدون دوال سحابية). الحذف للمدير فقط.
-        allow create: if isStaff(storeId) && validSale(request.resource.data);
-        allow delete: if isAdmin(storeId);
-        allow update: if isStaff(storeId)
-          && ((request.resource.data.diff(resource.data).affectedKeys()
-              .hasOnly(['kitchenStatus', 'kitchenUpdatedAt', 'kitchenCreatedAt'])
-              && request.resource.data.kitchenStatus in ['new', 'preparing', 'ready', 'served'])
-            || (request.resource.data.diff(resource.data).affectedKeys()
-              .hasOnly(['returned', 'returnedAt', 'returnedBy'])
-              && request.resource.data.returned == true
-              && resource.data.returned != true
-              && request.resource.data.returnedBy == request.auth.uid));
-      }
-
-      match /returnRequests/{returnId} {
-        allow read: if isAdmin(storeId)
-          || (isCashier(storeId)
-            && resource.data.cashierId == request.auth.uid);
-        allow create: if isStaff(storeId)
-          && request.resource.data.cashierId == request.auth.uid
-          && request.resource.data.saleId is string
-          && request.resource.data.saleId.size() > 0
-          && request.resource.data.items is list
-          && request.resource.data.items.size() > 0
-          && request.resource.data.status == 'pending';
-        // إكمال الطلب فقط — معاملة الاسترجاع من المتصفح.
-        allow update: if isStaff(storeId)
-          && resource.data.cashierId == request.auth.uid
-          && resource.data.status == 'pending'
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'completedAt'])
-          && request.resource.data.status == 'completed';
+        allow get: if isAdmin(storeId)
+          || (isStaff(storeId) && resource.data.cashierId == request.auth.uid);
+        allow list: if isAdmin(storeId)
+          || (isStaff(storeId) && resource.data.cashierId == request.auth.uid);
+        // إنشاء مباشر بلا طلب مكتمل وعدّاد مطابق ممنوع. المدير في
+        // الاستعادة فقط يستطيع إعادة فواتير تاريخية بلا طلب بيع.
+        allow create: if (isStaff(storeId) && validSale(request.resource.data, storeId)
+            && request.resource.data.saleRequestId == saleId)
+          || (isAdmin(storeId)
+            && request.resource.data.invoiceNo is int
+            && request.resource.data.invoiceNo >= 1
+            && request.resource.data.items is list
+            && money(request.resource.data.total)
+            && request.resource.data.cashierId is string);
+        allow update: if isStaff(storeId) && (
+          // مطبخ: صاحب الفاتورة أو المدير، انتقال للأمام فقط.
+          (changedOnly(['kitchenStatus', 'kitchenUpdatedAt', 'kitchenCreatedAt'])
+            && (isAdmin(storeId) || resource.data.cashierId == request.auth.uid)
+            && request.resource.data.kitchenStatus in ['preparing', 'ready', 'served']
+            && (
+              (resource.data.kitchenStatus == 'new' && request.resource.data.kitchenStatus == 'preparing')
+              || (resource.data.kitchenStatus == 'preparing' && request.resource.data.kitchenStatus == 'ready')
+              || (resource.data.kitchenStatus == 'ready' && request.resource.data.kitchenStatus == 'served')
+              || (!('kitchenStatus' in resource.data) && request.resource.data.kitchenStatus == 'preparing')
+            ))
+          // استرجاع: ضمن معاملة طلب استرجاع مكتمل لصاحب الفاتورة/المدير.
+          || (changedOnly(['returned', 'returnedAt', 'returnedBy', 'returnRequestId'])
+            && resource.data.returned == false
+            && request.resource.data.returned == true
+            && request.resource.data.returnedBy == request.auth.uid
+            && (isAdmin(storeId) || resource.data.cashierId == request.auth.uid)
+            && 'returnRequestId' in request.resource.data
+            && existsAfter(docRef(storeId, 'returnRequests', request.resource.data.returnRequestId))
+            && getAfter(docRef(storeId, 'returnRequests', request.resource.data.returnRequestId)).data.status == 'completed'
+            && getAfter(docRef(storeId, 'returnRequests', request.resource.data.returnRequestId)).data.saleId == saleId
+            && getAfter(docRef(storeId, 'returnRequests', request.resource.data.returnRequestId)).data.cashierId == request.auth.uid)
+          || isAdmin(storeId)
+        );
         allow delete: if isAdmin(storeId);
       }
 
       match /stockMoves/{moveId} {
-        allow read: if isStaff(storeId);
-        // الإنشاء للموظف بحركة صحيحة — معاملة البيع/الاسترجاع من المتصفح.
-        allow create: if isStaff(storeId) && validStockMove(request.resource.data);
+        allow read: if isAdmin(storeId);
+        allow create: if isStaff(storeId)
+          && request.resource.data.keys().hasAll(['productId', 'productName', 'type', 'qty', 'reason', 'saleId', 'source', 'byUserId', 'createdAt'])
+          && request.resource.data.productId is string
+          && request.resource.data.type in ['in', 'out']
+          && request.resource.data.qty is number && request.resource.data.qty > 0
+          && request.resource.data.byUserId == request.auth.uid
+          && existsAfter(docRef(storeId, 'products', request.resource.data.productId))
+          && getAfter(docRef(storeId, 'products', request.resource.data.productId)).data.lastStockMoveId == moveId
+          && (request.resource.data.source != 'manual' || isAdmin(storeId))
+          && (request.resource.data.source == 'manual'
+            || (request.resource.data.saleId is string
+              && request.resource.data.saleId.size() > 0
+              && existsAfter(docRef(storeId, 'sales', request.resource.data.saleId))));
         allow update: if false;
+        allow delete: if isAdmin(storeId);
+      }
+
+      match /saleRequests/{requestId} {
+        allow get: if isAdmin(storeId)
+          || (isStaff(storeId) && resource.data.cashierId == request.auth.uid);
+        allow list: if isAdmin(storeId);
+        allow create: if isStaff(storeId) && validRequest(request.resource.data);
+        allow update: if isStaff(storeId)
+          && resource.data.cashierId == request.auth.uid
+          && resource.data.status == 'pending'
+          && request.resource.data.status == 'completed'
+          && changedOnly(['status', 'saleId', 'invoiceNo', 'completedAt'])
+          && request.resource.data.saleId == requestId
+          && existsAfter(docRef(storeId, 'sales', requestId))
+          && getAfter(docRef(storeId, 'sales', requestId)).data.invoiceNo == request.resource.data.invoiceNo
+          && getAfter(docRef(storeId, 'sales', requestId)).data.cashierId == request.auth.uid;
+        allow delete: if isAdmin(storeId);
+      }
+
+      match /returnRequests/{requestId} {
+        allow get: if isAdmin(storeId)
+          || (isStaff(storeId) && resource.data.cashierId == request.auth.uid);
+        allow list: if isAdmin(storeId);
+        allow create: if isStaff(storeId)
+          && request.resource.data.cashierId == request.auth.uid
+          && request.resource.data.status == 'pending'
+          && request.resource.data.saleId is string
+          && request.resource.data.items is list;
+        allow update: if isStaff(storeId)
+          && resource.data.cashierId == request.auth.uid
+          && resource.data.status == 'pending'
+          && request.resource.data.status == 'completed'
+          && changedOnly(['status', 'completedAt'])
+          && existsAfter(docRef(storeId, 'sales', resource.data.saleId))
+          && getAfter(docRef(storeId, 'sales', resource.data.saleId)).data.returned == true
+          && getAfter(docRef(storeId, 'sales', resource.data.saleId)).data.returnRequestId == requestId;
         allow delete: if isAdmin(storeId);
       }
 
       match /invoiceCounters/{counterId} {
-        allow read: if isStaff(storeId);
-        // الإنشاء: للمدير (المسح) أو أول فاتورة (1000 ← 1001).
+        allow get: if isStaff(storeId);
+        allow list: if isAdmin(storeId);
         allow create: if isAdmin(storeId)
-          || (isStaff(storeId) && request.resource.data.nextInvoiceNo == 1001);
-        // التحديث: للمدير (المسح) أو زيادة بمقدار 1 بالظبط وقت البيع.
+          || (bootstrapReady(storeId) && counterId in ['main', 'shift'])
+          || (isStaff(storeId) && counterId == 'shift'
+            && request.resource.data.lastCashierId == request.auth.uid
+            && existsAfter(docRef(storeId, 'shifts', request.resource.data.lastShiftId)));
+        // العدّاد يتقدم خطوة واحدة فقط ويرتبط بفاتورة/وردية بعد المعاملة؛
+        // المدير يستطيع ضبطه في الاستعادة/المسح بشرط عدم الرجوع في main
+        // إلا عند مسح بيانات التجربة الموثق في الكود.
         allow update: if isAdmin(storeId)
-          || (isStaff(storeId)
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nextInvoiceNo', 'updatedAt'])
-            && request.resource.data.nextInvoiceNo == resource.data.nextInvoiceNo + 1);
-        allow delete: if false;
+          || (isStaff(storeId) && counterId == 'main'
+            && request.resource.data.nextInvoiceNo == resource.data.nextInvoiceNo + 1
+            && request.resource.data.lastCashierId == request.auth.uid
+            && existsAfter(docRef(storeId, 'sales', request.resource.data.lastSaleId)))
+          || (isStaff(storeId) && counterId == 'shift'
+            && request.resource.data.nextShiftNo == resource.data.nextShiftNo + 1
+            && request.resource.data.lastCashierId == request.auth.uid
+            && existsAfter(docRef(storeId, 'shifts', request.resource.data.lastShiftId)));
+        allow delete: if isAdmin(storeId);
       }
 
-      match /settings/{settingId} {
-        allow read: if isStaff(storeId);
-        allow create, update: if isAdmin(storeId);
-        allow delete: if false;
+      match /shifts/{shiftId} {
+        allow get: if isAdmin(storeId)
+          || (isStaff(storeId) && resource.data.openedById == request.auth.uid);
+        allow list: if isAdmin(storeId)
+          || (isStaff(storeId) && resource.data.openedById == request.auth.uid);
+        allow create: if isStaff(storeId) && validShift(request.resource.data)
+          && request.resource.data.openedById == request.auth.uid
+          && request.resource.data.status == 'open'
+          && getAfter(docRef(storeId, 'users', request.auth.uid)).data.activeShiftId == shiftId;
+        allow update: if validShift(request.resource.data) && (
+          isAdmin(storeId)
+          || (isStaff(storeId)
+            && resource.data.openedById == request.auth.uid
+            && request.resource.data.openedById == resource.data.openedById
+            && (
+              // إغلاق ورديته فقط مع إخلاء مؤشره.
+              (resource.data.status == 'open' && request.resource.data.status == 'closed'
+                && changedOnly(['status', 'closedAt', 'closingCash', 'expectedCash', 'cashDifference', 'updatedAt'])
+                && getAfter(docRef(storeId, 'users', request.auth.uid)).data.activeShiftId == null)
+              // تحديث مجاميع بيع/استرجاعه فقط ويرتبط بفاتورته.
+              || (resource.data.status == 'open' && request.resource.data.status == 'open'
+                && changedOnly(['totalSales', 'cashSales', 'cardSales', 'salesCount', 'lastSaleId', 'updatedAt'])
+                && existsAfter(docRef(storeId, 'sales', request.resource.data.lastSaleId))
+                && getAfter(docRef(storeId, 'sales', request.resource.data.lastSaleId)).data.cashierId == request.auth.uid
+                && getAfter(docRef(storeId, 'sales', request.resource.data.lastSaleId)).data.shiftId == shiftId)
+            ))
+        );
+        allow delete: if isAdmin(storeId);
+      }
+
+      match /expenses/{expenseId} {
+        allow read: if isAdmin(storeId);
+        allow create, update: if isAdmin(storeId)
+          && request.resource.data.amount is number
+          && request.resource.data.amount >= 0
+          && request.resource.data.deleted is bool;
+        allow delete: if isAdmin(storeId);
+      }
+
+      match /parkedOrders/{orderId} {
+        allow get: if isAdmin(storeId)
+          || (isStaff(storeId) && resource.data.createdById == request.auth.uid);
+        allow list: if isAdmin(storeId)
+          || (isStaff(storeId) && resource.data.createdById == request.auth.uid);
+        allow create: if isStaff(storeId)
+          && request.resource.data.createdById == request.auth.uid
+          && request.resource.data.deleted is bool
+          && request.resource.data.items is list;
+        allow update: if isAdmin(storeId)
+          || (isStaff(storeId)
+            && resource.data.createdById == request.auth.uid
+            && request.resource.data.createdById == resource.data.createdById
+            && request.resource.data.deleted is bool);
+        allow delete: if isAdmin(storeId)
+          || (isStaff(storeId) && resource.data.createdById == request.auth.uid);
       }
 
       match /auditLog/{entryId} {
         allow read: if isAdmin(storeId);
-        allow create: if isStaff(storeId)
-          && validAuditEntry();
-        allow update: if false;
-        allow delete: if isAdmin(storeId);
+        allow create: if request.resource.data.byUserId == request.auth.uid
+          && request.resource.data.action is string
+          && request.resource.data.action.size() > 0
+          && request.resource.data.action.size() <= 100
+          && (isAdmin(storeId)
+            || (isStaff(storeId)
+              && request.resource.data.action in ['بيع فاتورة', 'استرجاع فاتورة', 'تسجيل دخول', 'تسجيل خروج', 'تسجيل خروج تلقائي (عدم نشاط)']));
+        allow update, delete: if isAdmin(storeId);
       }
 
       match /backups/{backupId} {
-        allow read: if isAdmin(storeId);
-        allow create: if isAdmin(storeId);
-        // الحذف للمدير فقط — تقليم النسخ القديمة (pruneOldBackups) يحتاجه.
-        allow delete: if isAdmin(storeId);
-        allow update: if false;
-      }
-
-      // الطلبات المعلّقة: الكاشير يعلّق فاتورة والمدير يلغيها؛ حذف ناعم عبر deleted.
-      match /parkedOrders/{orderId} {
-        allow read: if isStaff(storeId);
-        allow create, update: if isStaff(storeId)
-          && request.resource.data.deleted is bool
-          && request.resource.data.items is list;
-        allow delete: if isAdmin(storeId);
-      }
-
-      // المصروفات: إدخال المدير فقط (كما في القواعد القديمة).
-      match /expenses/{expenseId} {
-        allow read: if isStaff(storeId);
-        allow create, update: if isAdmin(storeId)
-          && request.resource.data.deleted is bool
-          && request.resource.data.amount is number
-          && request.resource.data.amount >= 0;
-        allow delete: if isAdmin(storeId);
-      }
-
-      // الورديات: يفتحها أي موظف باسمه. التحديث لأي موظف — ملخص الوردية
-      // (المبيعات والعدّادات) يتحدث من شاشة البيع عند كل فاتورة، والحقيقة
-      // المالية في الفواتير نفسها (خدمة موثوقة)، فلا خطر من تحديث الملخص.
-      match /shifts/{shiftId} {
-        allow read: if isStaff(storeId);
-        // الإنشاء لأي موظف حتى يعمل استيراد نسخة احتياطية قديمة.
-        allow create, update: if isStaff(storeId);
-        allow delete: if isAdmin(storeId);
-      }
-
-      // سجلات الترحيل يكتبها الخادم فقط (Admin SDK يتجاوز القواعد).
-      match /_migrations/{migrationId} {
-        allow read, write: if false;
+        allow read, create, update, delete: if isAdmin(storeId);
       }
 
       match /{document=**} {
         allow read, write: if false;
       }
-    }
-
-    match /{document=**} {
-      allow read, write: if false;
     }
   }
 }

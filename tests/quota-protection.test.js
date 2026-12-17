@@ -73,7 +73,7 @@ assert.match(app, /MatgarUtils\.barcodeKey\(p\.barcode\)/);
 
 // التدقيق ليس مكررًا: كتابة واحدة في معاملة المستودع، وكتابة العميل
 // مقيدة بغياب باك إند المجموعات، فلا تُحذف أي منهما.
-assert.equal((repository.match(/collection\('auditLog'\)\.doc\(\)/g) || []).length, 2);
+assert.equal((repository.match(/collection\('auditLog'\)\.doc\(`\$\{saleRef\.id\}_(sale|return)`\)/g) || []).length, 2);
 assert.match(cashier, /if\(!COLLECTIONS_BACKEND_ENABLED\) logAudit\('بيع فاتورة'/);
 
 console.log('quota-protection: ok');

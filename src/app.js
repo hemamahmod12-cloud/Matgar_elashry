@@ -309,19 +309,22 @@ function clearOfflineDirty(key){
   try{ localStorage.setItem(OFFLINE_DIRTY_KEY, JSON.stringify(readOfflineDirty().filter(item => item !== key))); }catch(_e){}
 }
 function loginEmailCandidates(username, knownUser){
+  const normalized = normalizeUsername(username);
   const suppliedEmail = String(username || '').includes('@') ? String(username).trim().toLowerCase() : '';
-  const generatedAlias = authAliases[normalizeUsername(username)] || '';
-  const legacyAliases = normalizeUsername(username) === 'manager1'
-    ? ['manager@matgar-elashry.app', 'admin@matgar-elashry.app', 'admin1@matgar-elashry.app', 'admin2@matgar-elashry.app']
-    : [];
-  return [...new Set([
-    suppliedEmail,
-    generatedAlias,
-    knownUser && knownUser.authEmail,
-    cachedAuthEmail(username),
-    usernameToEmail(username),
-    ...legacyAliases
-  ].filter(Boolean).map(email => String(email).trim().toLowerCase()))];
+  const trusted = suppliedEmail
+    || (knownUser && knownUser.authEmail)
+    || cachedAuthEmail(username)
+    || authAliases[normalized]
+    || '';
+  const derived = usernameToEmail(username);
+  const candidates = [trusted || derived];
+  // manager1 أُعيدت تسميته من admin2 وبريده الداخلي ما زال admin2@...
+  // على جهاز نظيف لا توجد ذاكرة بريد، فنحتفظ بهذا المرشح الواحد الموثق
+  // فقط بدل تجربة أربعة بريدات بنفس كلمة المرور.
+  if(normalized === 'manager1' && !candidates.includes('admin2@matgar-elashry.app')){
+    candidates.push('admin2@matgar-elashry.app');
+  }
+  return [...new Set(candidates.filter(Boolean).map(email => String(email).trim().toLowerCase()))];
 }
 // اسم المستخدم هو معرّف الدخول في الواجهة، لذلك توحّد المقارنة بين
 // شاشة الإضافة وشاشة الدخول وبيانات Firestore القديمة.
@@ -711,6 +714,18 @@ function startRealtimeSync(){
     // المحلية تُضاف فورًا، وحركات الأجهزة الأخرى تصل عند فتح شاشة
     // المخزون (تحديث نافذ عند الطلب) أو إعادة الدخول.
     const onSubscriptionError = label => error => recordHealthError(`الاشتراك اللحظي (${label})`, error);
+    // إيقاف/حذف الحساب يسري على الجلسة القائمة فورًا، لا عند الدخول التالي.
+    realtimeUnsubs.push(MatgarCollections.subscribeUser(currentUser.id, record => {
+      if(!currentUser) return;
+      if(!record || !isActiveUser(record)){
+        toast('تم إيقاف أو حذف هذا الحساب — سيتم تسجيل الخروج');
+        logout();
+        return;
+      }
+      const roleChanged = record.role !== currentUser.role;
+      Object.assign(currentUser, record);
+      if(roleChanged){ applyRolePermissions(); scheduleRender(); }
+    }, onSubscriptionError('حسابي')));
     realtimeUnsubs.push(MatgarCollections.subscribeProducts((items, deletedItems) => { state.products = items; state.deletedProducts = deletedItems || []; markCloudSyncSuccess(); invalidateProductIndex(); rerender(); }, onSubscriptionError('المنتجات')));
     if(currentUser.role === 'cashier'){
       realtimeUnsubs.push(MatgarCollections.subscribeOwnSales(currentUser.id, items => {
@@ -1576,11 +1591,16 @@ function openProductForm(p, overrides){
       Object.assign(p, data);
       logAudit('تعديل منتج', 'products', { name: p.name, id: p.id });
     } else {
-      data.qty = Math.max(0, parseInt(document.getElementById('f_qty').value) || 0);
+      data.openingQty = Math.max(0, parseInt(document.getElementById('f_qty').value) || 0);
+      // في السحابة حركة الرصيد الافتتاحي هي التي ترفع الكمية؛ حفظها
+      // أولًا ثم الحركة كان سيضاعفها. محليًا لا معاملة فتبقى كما هي.
+      data.qty = (db && storageMode === 'firebase') ? 0 : data.openingQty;
       data.id = uid();
       state.products.push(data);
       logAudit('إضافة منتج', 'products', { name: data.name, id: data.id });
     }
+    const openingQty = data.openingQty || 0;
+    delete data.openingQty;
     const productsSaved = await save('products');
     if(!productsSaved){
       if(editing && originalProduct) Object.assign(p, originalProduct);
@@ -1594,20 +1614,21 @@ function openProductForm(p, overrides){
       saveBtn.textContent = editing ? 'حفظ التعديلات' : 'إضافة الصنف';
       return;
     }
-    if(!editing && data.qty > 0){
+    if(!editing && openingQty > 0){
       // الرصيد الافتتاحي حركة مخزون يدوية صحيحة عبر المستودع — بعد نجاح
       // حفظ المنتج، حتى لا تبقى حركة لمنتج لم يُحفظ. في الوضع المحلي
       // (بلا سحابة) تُحفظ الحركة محليًا كما كانت.
       if(db && storageMode === 'firebase'){
         try{
-          const savedMove = await MatgarCollections.createStockMove({ productId: data.id, productName: data.name, type: 'in', qty: data.qty, reason: 'رصيد افتتاحي' });
+          const savedMove = await MatgarCollections.createStockMove({ productId: data.id, productName: data.name, type: 'in', qty: openingQty, reason: 'رصيد افتتاحي' });
+          data.qty = savedMove.newQty;
           state.moves.unshift(savedMove);
         }catch(moveErr){
           console.error('تعذر حفظ حركة الرصيد الافتتاحي:', moveErr);
           toast('تمت إضافة المنتج، لكن حركة الرصيد الافتتاحي لم تُحفظ');
         }
       } else {
-        state.moves.unshift({ id: uid(), date: Date.now(), productId: data.id, productName: data.name, type: 'in', qty: data.qty, reason: 'رصيد افتتاحي' });
+        state.moves.unshift({ id: uid(), date: Date.now(), productId: data.id, productName: data.name, type: 'in', qty: openingQty, reason: 'رصيد افتتاحي' });
         await save('moves');
       }
     }
@@ -1803,9 +1824,15 @@ document.getElementById('openMoveBtn').addEventListener('click', () => {
             if(moveQty === 0) throw new Error('no-change');
             newQty = val; moveType = val > liveQty ? 'in' : 'out';
           }
-          tx.update(prodRef, { qty: newQty, updatedAt: firebase.firestore.FieldValue.serverTimestamp(), updatedBy: currentUser.id });
           const moveRef = movesCol.doc();
           savedMoveId = moveRef.id;
+          tx.update(prodRef, {
+            qty: newQty,
+            updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+            updatedBy: currentUser.id,
+            lastStockMoveId: savedMoveId,
+            lastSaleId: ''
+          });
           tx.set(moveRef, {
             productId, productName: p.name, type: moveType, qty: moveQty,
             reason: reason || (type === 'adjust' ? 'تسوية جرد' : ''),
@@ -1959,7 +1986,7 @@ function renderReports(){
   wrapHist.innerHTML = recentSales.length ? recentSales.map(s => `
     <div class="row between" style="padding:7px 0; border-bottom:1px solid var(--line-soft); font-size:13px;" data-sale="${s.id}">
       <div>
-        <div style="font-weight:700;">فاتورة #${s.invoiceNo ?? '—'} ${s.returned?'<span class="pill pill-bad">مرتجعة</span>':''}</div>
+        <div style="font-weight:700;">فاتورة #${esc(s.invoiceNo ?? '—')} ${s.returned?'<span class="pill pill-bad">مرتجعة</span>':''}</div>
         <div class="muted">${fmtDateShort(s.date)} · ${esc(s.cashierName||'')}</div>
       </div>
       <div class="num" style="font-weight:700;">${money(s.total)}</div>
@@ -2400,17 +2427,17 @@ function openSaleDetail(saleId){
   const s = state.sales.find(x => x.id === saleId);
   if(!s) return;
   openModal(`
-    <div class="modal-title">فاتورة #${s.invoiceNo ?? '—'} ${s.returned?'<span class="pill pill-bad">مرتجعة</span>':''}</div>
+    <div class="modal-title">فاتورة #${esc(s.invoiceNo ?? '—')} ${s.returned?'<span class="pill pill-bad">مرتجعة</span>':''}</div>
     <div class="receipt card" style="margin-bottom:12px;">
       <div class="muted" style="margin-bottom:4px;">${fmtDateShort(s.date)} · الكاشير: ${esc(s.cashierName||'—')}</div>
       <hr class="line">
-      ${s.items.map(i => `<div class="rline"><span>${esc(saleItemLabel(i))} × ${i.qty}</span><span class="num">${money(Math.max(0, saleItemPrice(i)*i.qty - Number(i.discount ?? i.lineDiscount ?? 0)))}</span></div>`).join('')}
+      ${s.items.map(i => `<div class="rline"><span>${esc(saleItemLabel(i))} × ${esc(i.qty)}</span><span class="num">${money(Math.max(0, saleItemPrice(i)*i.qty - Number(i.discount ?? i.lineDiscount ?? 0)))}</span></div>`).join('')}
       <hr class="line">
       <div class="rline"><span>الإجمالي الفرعي</span><span class="num">${money(s.subtotal ?? s.total)}</span></div>
       ${s.discount ? `<div class="rline"><span>الخصم</span><span class="num">-${money(s.discount)}</span></div>` : ''}
       ${s.tax ? `<div class="rline"><span>الضريبة</span><span class="num">${money(s.tax)}</span></div>` : ''}
       <div class="rline tot"><span>الإجمالي</span><span class="num">${money(s.total)}</span></div>
-      <div class="rline"><span>طريقة الدفع</span><span class="num">${s.paymentMethod||'نقدي'}</span></div>
+      <div class="rline"><span>طريقة الدفع</span><span class="num">${esc(s.paymentMethod||'نقدي')}</span></div>
     </div>
     <div class="row" style="gap:8px; margin-bottom:10px;"><button class="btn btn-outline" id="reprintSaleBtn" style="flex:1;">🖨️ إعادة طباعة</button>${s.returned ? '' : '<button class="btn btn-danger" id="returnSaleBtn" style="flex:1;">استرجاع الفاتورة</button>'}</div>
     ${s.returned ? '<div class="muted">تم استرجاع هذه الفاتورة بالفعل.</div>' : ''}
@@ -2430,7 +2457,7 @@ function openSaleDetail(saleId){
             cashierId: currentUser.id,
             saleId: s.id,
             items: s.items.map(item => ({ productId: item.productId, qty: item.qty }))
-          });
+          }, `return_${s.id}`);
           await MatgarCollections.processReturnRequest(requestId);
           // تحديث محلي فوري بدل إعادة تحميل المتجر كله بعد كل استرجاع:
           // الفاتورة مرتجعة، الكميات رجعت، وحركات الدخول ظاهرة في
@@ -2543,26 +2570,44 @@ function renderKitchen(){
       <div class="row between" style="margin-bottom:10px;"><div class="h2" style="margin:0;">${esc(kitchenStationLabel(station))}</div><span class="pill pill-warn">${entries.length} صنف</span></div>
       ${entries.map(({sale,item}) => { const meta=KITCHEN_STATUS[sale.kitchenStatus||'new']||KITCHEN_STATUS.new; return `<div class="card" style="margin-bottom:8px;padding:10px;border-right:4px solid var(--primary);">
         <div class="row between"><b>طلب #${esc(sale.invoiceNo)}</b><span class="pill ${sale.kitchenStatus==='ready'?'pill-ok':'pill-warn'}">${meta.label}</span></div>
-        <div style="font-size:15px;font-weight:900;margin:7px 0;">${esc(saleItemLabel(item))} × ${item.qty}</div>
+        <div style="font-size:15px;font-weight:900;margin:7px 0;">${esc(saleItemLabel(item))} × ${esc(item.qty)}</div>
         <div class="muted" style="font-size:11px;">${esc(sale.restaurantOrder?.reference || 'طلب سفري')} · ${esc(sale.restaurantOrder?.note || 'بدون ملاحظات')}</div>
         ${meta.next ? `<button class="btn btn-primary btn-sm" data-kitchen-next="${esc(sale.id)}" style="margin-top:8px;">${meta.nextLabel}</button>` : ''}
       </div>`; }).join('')}
     </div>`).join('');
 }
+const kitchenAdvancing = new Set();
 async function advanceKitchenOrder(saleId){
+  if(kitchenAdvancing.has(String(saleId))) return;
   const sale = (state.sales||[]).find(s => String(s.id) === String(saleId));
   if(!sale) return;
   const current = KITCHEN_STATUS[sale.kitchenStatus || 'new'] || KITCHEN_STATUS.new;
   if(!current.next) return;
+  kitchenAdvancing.add(String(saleId));
+  const previousStatus = sale.kitchenStatus;
+  const previousUpdatedAt = sale.kitchenUpdatedAt;
   sale.kitchenStatus = current.next;
   sale.kitchenUpdatedAt = Date.now();
   // النموذج الجديد: تحديث حقول المطبخ فقط (القواعد تمنع أي تعديل آخر على الفاتورة).
   if(COLLECTIONS_BACKEND_ENABLED && typeof MatgarCollections !== 'undefined' && MatgarCollections.updateSaleKitchenStatus){
     try{ await MatgarCollections.updateSaleKitchenStatus(sale.id, { kitchenStatus: sale.kitchenStatus, kitchenUpdatedAt: sale.kitchenUpdatedAt }); }
-    catch(e){ toast('تعذر تحديث حالة المطبخ — ' + (e.message || '')); return; }
-  } else {
-    await save('sales');
+    catch(e){
+      sale.kitchenStatus = previousStatus;
+      sale.kitchenUpdatedAt = previousUpdatedAt;
+      kitchenAdvancing.delete(String(saleId));
+      renderKitchen(); renderTables();
+      toast('تعذر تحديث حالة المطبخ — ' + (e.message || ''));
+      return;
+    }
+  } else if(!await save('sales')){
+    sale.kitchenStatus = previousStatus;
+    sale.kitchenUpdatedAt = previousUpdatedAt;
+    kitchenAdvancing.delete(String(saleId));
+    renderKitchen(); renderTables();
+    toast('تعذر تحديث حالة المطبخ');
+    return;
   }
+  kitchenAdvancing.delete(String(saleId));
   renderKitchen(); renderTables();
   toast(`تم تحديث الطلب إلى: ${KITCHEN_STATUS[sale.kitchenStatus].label}`);
 }
@@ -2888,6 +2933,8 @@ function showApp(){
   // سياق الدخول نفسه حتى لا يحجب المتصفح التنزيل. الفشل يُعلَن ببانر
   // ثابت ولا يُسجَّل نجاحًا. لا بيانات تُرفع للسحابة هنا.
   maybeAutoWeeklyBackup().catch(e => { console.error('weekly auto backup failed', e); recordHealthError('النسخة الاحتياطية التلقائية', e); });
+  // مزامنة الطابور عند فتح التطبيق/الدخول، لا انتظار حدث online فقط.
+  window.dispatchEvent(new Event('matgar:sync-offline-queue'));
 }
 function logout(reason){
   const auditPromise = currentUser
@@ -2944,13 +2991,11 @@ document.getElementById('loginForm').addEventListener('submit', async (event) =>
   const errEl = document.getElementById('loginError');
   errEl.style.display = 'none';
   if(!username || !password){ errEl.textContent = 'من فضلك أدخل اسم المستخدم وكلمة المرور'; errEl.style.display = 'block'; return; }
-  if(hasUsers){
-    const remaining = lockoutRemainingMs(username);
-    if(remaining > 0){
-      errEl.textContent = `محاولات كتير فاشلة. جرب تاني بعد ${Math.ceil(remaining/60000)} دقيقة`;
-      errEl.style.display = 'block';
-      return;
-    }
+  const remaining = lockoutRemainingMs(username);
+  if(remaining > 0){
+    errEl.textContent = `محاولات كتير فاشلة. جرب تاني بعد ${Math.ceil(remaining/60000)} دقيقة`;
+    errEl.style.display = 'block';
+    return;
   }
   // اسم المستخدم واجهة فقط؛ إن كان لدينا بريد Auth محفوظ للمستخدم فنستخدمه
   // بدل اشتقاق بريد جديد من الاسم. هذا يسمح بتغيير الاسم دون updateEmail.
@@ -3022,16 +3067,18 @@ document.getElementById('loginForm').addEventListener('submit', async (event) =>
         try{ if(auth) await auth.signOut(); }catch(_e){}
         throw Object.assign(new Error('user-inactive'), { code:'auth/user-inactive' });
       }
-      if(existing){
-        existing.name = fullname;
-        existing.id = admin.id;
-        existing.active = true;
+      if(existing && existing.id === admin.id){
         currentUser = existing;
+      } else if(COLLECTIONS_BACKEND_ENABLED){
+        // دفعة ذرية: سجل المدير + علامة الإعداد + الإعدادات + العدّادات.
+        // القواعد ترفضها إن كان المتجر مهيأ أصلًا، ولا نجاح قبل التحقق.
+        currentUser = await MatgarCollections.bootstrapFirstAdmin(admin);
+        state.users = [currentUser];
       } else {
         state.users.push(admin);
         currentUser = admin;
+        if(!await save('users')) throw Object.assign(new Error('users-save-failed'), { code:'store/users-save-failed' });
       }
-      await save('users');
       await loadAll(); // إعادة تحميل كل بيانات المتجر دلوقتي وإحنا مسجلين دخول فعليًا
       currentUser = state.users.find(u => u.id === admin.id) || currentUser;
       if(!isActiveUser(currentUser)){
@@ -3077,9 +3124,20 @@ document.getElementById('loginForm').addEventListener('submit', async (event) =>
       }
       if(!legacyUser) throw signInErr;
       cred = await auth.createUserWithEmailAndPassword(email, password);
-      legacyUser.id = cred.user.uid;
-      delete legacyUser.password;
-      await save('users');
+      const oldLegacyId = legacyUser.id;
+      const migratedRecord = { ...legacyUser, id: cred.user.uid, authEmail: email, active: true };
+      delete migratedRecord.password;
+      delete migratedRecord.passwordHash;
+      if(COLLECTIONS_BACKEND_ENABLED){
+        // إنشاء الجديد وحذف القديم ذريًا؛ فشل الدفعة يبقي القديم كما هو.
+        const savedRecord = await MatgarCollections.relinkUserRecord(oldLegacyId, migratedRecord);
+        Object.assign(legacyUser, savedRecord);
+      } else {
+        legacyUser.id = cred.user.uid;
+        legacyUser.authEmail = email;
+        delete legacyUser.password;
+        if(!await save('users')) throw Object.assign(new Error('users-save-failed'), { code:'store/users-save-failed' });
+      }
       migratedLegacy = true;
     }
     if(cred?.user?.email) rememberAuthEmail(username, cred.user.email);
@@ -3135,9 +3193,9 @@ document.getElementById('loginForm').addEventListener('submit', async (event) =>
     // حساب Auth موجود لكن سجل المتجر مفقود؛ ننشئ سجلًا قابلًا للدخول بدل
     // عرض رسالتين متناقضتين. يبدأ كاشيرًا ويمكن للمدير تعديل الصلاحية.
     if(!user){
-      user = { id: cred.user.uid, name: username, username, role: 'cashier', active: true };
-      state.users.push(user);
-      await save('users');
+      try{ await auth.signOut(); }catch(_e){}
+      clearOfflineSession(username);
+      throw Object.assign(new Error('user-record-missing'), { code:'auth/user-record-missing' });
     }
     clearAttempts(username);
     currentUser = user;
@@ -3254,9 +3312,21 @@ function openShiftManager(){
       <button class="btn btn-primary btn-block" id="openShiftBtn">فتح الوردية</button>`);
     document.getElementById('openShiftBtn').addEventListener('click', async () => {
       const openingCash = Math.max(0, Number(document.getElementById('shiftOpeningCash').value) || 0);
-      const shift = { id:uid(), shiftNo: (state.shifts||[]).length + 1, status:'open', openedAt:Date.now(), openedById:currentUser?.id||'', openedByName:currentUser?.name||'', openingCash, openingNote:document.getElementById('shiftOpeningNote').value.trim(), totalSales:0, cashSales:0, cardSales:0, salesCount:0 };
-      state.shifts = [shift, ...(state.shifts||[])];
-      await save('shifts'); closeModal(); updateShiftBadge(); toast(`تم فتح الوردية #${shift.shiftNo}`);
+      const draft = { id:uid(), shiftNo: (state.shifts||[]).length + 1, status:'open', openedAt:Date.now(), openedById:currentUser?.id||'', openedByName:currentUser?.name||'', openingCash, openingNote:document.getElementById('shiftOpeningNote').value.trim(), totalSales:0, cashSales:0, cardSales:0, salesCount:0 };
+      try{
+        const shift = COLLECTIONS_BACKEND_ENABLED
+          ? await MatgarCollections.openShift(draft)
+          : draft;
+        if(!COLLECTIONS_BACKEND_ENABLED){
+          state.shifts = [shift, ...(state.shifts||[])];
+          if(!await save('shifts')) throw new Error('تعذر حفظ الوردية');
+        } else {
+          state.shifts = [shift, ...(state.shifts||[]).filter(item => item.id !== shift.id)];
+        }
+        closeModal(); updateShiftBadge(); toast(`تم فتح الوردية #${shift.shiftNo}`);
+      }catch(e){
+        toast('تعذر فتح الوردية — ' + (e.message || 'تحقق من الاتصال'));
+      }
     });
     return;
   }
@@ -3271,8 +3341,22 @@ function openShiftManager(){
     <button class="btn btn-danger btn-block" id="closeShiftBtn">إغلاق الوردية وطباعة ملخصها</button>`);
   document.getElementById('closeShiftBtn').addEventListener('click', async () => {
     const closingCash = Math.max(0, Number(document.getElementById('shiftClosingCash').value) || 0);
-    shift.status = 'closed'; shift.closedAt = Date.now(); shift.closingCash = closingCash; shift.expectedCash = expectedCash; shift.cashDifference = closingCash - expectedCash;
-    await save('shifts'); closeModal(); updateShiftBadge(); printShift(shift, sales); toast('تم إغلاق الوردية وحفظ ملخصها');
+    try{
+      let closedShift;
+      if(COLLECTIONS_BACKEND_ENABLED){
+        closedShift = await MatgarCollections.closeShift(shift.id, {
+          closedAt: Date.now(), closingCash, expectedCash
+        });
+        Object.assign(shift, closedShift);
+      } else {
+        shift.status = 'closed'; shift.closedAt = Date.now(); shift.closingCash = closingCash; shift.expectedCash = expectedCash; shift.cashDifference = closingCash - expectedCash;
+        if(!await save('shifts')) throw new Error('تعذر حفظ إغلاق الوردية');
+        closedShift = shift;
+      }
+      closeModal(); updateShiftBadge(); printShift(closedShift, sales); toast('تم إغلاق الوردية وحفظ ملخصها');
+    }catch(e){
+      toast('تعذر إغلاق الوردية — ' + (e.message || 'تحقق من الاتصال'));
+    }
   });
 }
 function printShift(shift, sales){
@@ -3280,7 +3364,7 @@ function printShift(shift, sales){
   if(!popup){ toast('اسمح بالنوافذ المنبثقة لطباعة ملخص الوردية'); return; }
   const total = sales.reduce((n,s)=>n+Number(s.total||0),0);
   const shiftCash = MatgarUtils.shiftCashSummary(shift, sales, state.expenses);
-  popup.document.write(`<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>ملخص الوردية #${shift.shiftNo}</title><style>body{font-family:Arial;margin:18px;color:#111}.line{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:8px 0}h2{text-align:center}</style><h2>${esc(state.settings.storeName||'مطعم وكافيه العشري')}</h2><h3>ملخص الوردية #${shift.shiftNo}</h3><div class="line"><span>الكاشير</span><b>${esc(shift.openedByName)}</b></div><div class="line"><span>عدد الفواتير</span><b>${sales.length}</b></div><div class="line"><span>إجمالي المبيعات</span><b>${money(total)}</b></div><div class="line"><span>مصروفات الوردية</span><b>-${money(shiftCash.shiftExpenses)}</b></div><div class="line"><span>النقد المتوقع</span><b>${money(shiftCash.expectedCash)}</b></div><div class="line"><span>النقد الفعلي</span><b>${money(shift.closingCash)}</b></div><div class="line"><span>الفارق</span><b>${money(shift.cashDifference)}</b></div><script>onload=()=>{print();onafterprint=()=>close()}<\/script>`); popup.document.close();
+  popup.document.write(`<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>ملخص الوردية #${esc(shift.shiftNo)}</title><style>body{font-family:Arial;margin:18px;color:#111}.line{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:8px 0}h2{text-align:center}</style><h2>${esc(state.settings.storeName||'مطعم وكافيه العشري')}</h2><h3>ملخص الوردية #${esc(shift.shiftNo)}</h3><div class="line"><span>الكاشير</span><b>${esc(shift.openedByName)}</b></div><div class="line"><span>عدد الفواتير</span><b>${sales.length}</b></div><div class="line"><span>إجمالي المبيعات</span><b>${money(total)}</b></div><div class="line"><span>مصروفات الوردية</span><b>-${money(shiftCash.shiftExpenses)}</b></div><div class="line"><span>النقد المتوقع</span><b>${money(shiftCash.expectedCash)}</b></div><div class="line"><span>النقد الفعلي</span><b>${money(shift.closingCash)}</b></div><div class="line"><span>الفارق</span><b>${money(shift.cashDifference)}</b></div><script>onload=()=>{print();onafterprint=()=>close()}<\/script>`); popup.document.close();
 }
 document.getElementById('shiftBadge').addEventListener('click', openShiftManager);
 
@@ -3988,22 +4072,14 @@ async function resetUserPassword(u){
       await secondaryAuth.signOut();
       const oldId = u.id;
       const oldAuthEmail = u.authEmail || '';
-      // احذف السجل القديم أولًا ثم اربط السجل بالحساب الجديد؛ save('users')
-      // يكتب السجل الجديد. وإن فشل الحفظ نسترجع الربط القديم حتى لا يبقى
-      // المستخدم بلا سجل (حساب Auth القديم ما زال موجودًا بباسورده القديم).
-      let relinked = false;
-      try{
-        await MatgarCollections.adminDeleteUserAccount(oldId);
-        u.id = cred.user.uid;
-        u.authEmail = email;
-        relinked = await save('users');
-      }catch(_e){ relinked = false; }
-      if(!relinked){
-        u.id = oldId;
-        u.authEmail = oldAuthEmail;
-        await save('users').catch(()=>{});
-        throw Object.assign(new Error('users-save-failed'), { code:'store/users-save-failed' });
-      }
+      const replacement = { ...u, id: cred.user.uid, authEmail: email };
+      delete replacement.password;
+      delete replacement.passwordHash;
+      // دفعة ذرية واحدة: إنشاء السجل الجديد وحذف القديم معًا، ثم تحقق
+      // بقراءة الجديد. لا حذف قبل الحفظ ولا استرجاع تفاضلي قد لا يكتب.
+      const savedRecord = await MatgarCollections.relinkUserRecord(oldId, replacement);
+      Object.assign(u, savedRecord);
+      if(u.authEmail) rememberAuthEmail(u.username, u.authEmail);
       clearOfflineSession(u.username);
       logAudit('إعادة تعيين كلمة مرور', 'users', { username: u.username });
       if(isSelf){
@@ -4020,7 +4096,7 @@ async function resetUserPassword(u){
         'auth/email-already-in-use': 'البريد ده مستخدم في حساب آخر — استخدم بريدًا مختلفًا أو اترك الحقل فارغًا',
         'auth/invalid-email': 'البريد غير صالح',
         'auth/operation-not-allowed': 'إنشاء الحسابات غير مفعّل في Firebase. فعّل Email/Password من Authentication ← Sign-in method',
-        'store/users-save-failed': 'تم إنشاء حساب الدخول الجديد لكن تعذر حفظ ربطه في Firestore — لا تكرر العملية، الحساب القديم ما زال يعمل، وراجع القواعد ثم أعد المحاولة'
+        'store/users-save-failed': 'تعذر ربط حساب الدخول الجديد — السجل القديم لم يُحذف، راجع الاتصال والقواعد ثم أعد المحاولة'
       };
       errEl.textContent = messages[e.code] || ('تعذر إعادة التعيين — ' + (e.code || e.message || ''));
       errEl.style.display = 'block';
@@ -4068,16 +4144,25 @@ function openUserForm(){
         await secondaryAuth.signOut();
       }
       const existing = findStoreUser(username);
-      if(existing){
+      if(existing && existing.id !== newId && COLLECTIONS_BACKEND_ENABLED){
+        const replacement = { ...existing, id: newId, name, role, authEmail: email, active: true };
+        delete replacement.password;
+        delete replacement.passwordHash;
+        Object.assign(existing, await MatgarCollections.relinkUserRecord(existing.id, replacement));
+      } else if(existing){
         existing.name = name;
         existing.role = role;
         existing.id = newId;
         existing.authEmail = email;
         existing.active = true;
+        if(!await save('users')) throw new Error('تعذر حفظ سجل المستخدم');
       } else {
         state.users.push({ id: newId, name, username, role, authEmail: email, active: true });
+        if(!await save('users')){
+          state.users = state.users.filter(user => user.id !== newId);
+          throw new Error('تعذر حفظ سجل المستخدم');
+        }
       }
-      await save('users');
       logAudit('إضافة مستخدم', 'users', { name, username, role });
       openSettings();
     }catch(e){
@@ -4178,45 +4263,59 @@ async function exportBackup(){
 function importBackup(e){
   const file = e.target.files[0];
   if(!file) return;
+  if(file.size > 25 * 1024 * 1024){
+    toast('ملف النسخة أكبر من 25 ميجا — لا يمكن استعادته بأمان من المتصفح');
+    e.target.value = '';
+    return;
+  }
   const reader = new FileReader();
   reader.onload = async () => {
     try{
       const data = JSON.parse(reader.result);
       const requiredKeys = ['products','sales','moves'];
-      if(!data || typeof data !== 'object' || !requiredKeys.every(key => Array.isArray(data[key]))) throw new Error('invalid-backup-schema');
-      if(!confirm('سيتم استبدال كل البيانات الحالية بالنسخة المستوردة. متأكد؟')) return;
-      // تطبيع المستورد حتى يجتاز تحقق القواعد (نسخ قديمة قد تفتقد الحقول).
-      const restoredProducts = (data.products || []).map(p => ({ ...p, deleted: p.deleted === true, minQty: Number(p.minQty ?? 0), qty: Number(p.qty ?? 0), buyPrice: Number(p.buyPrice ?? 0), sellPrice: Number(p.sellPrice ?? 0) }));
-      // الحفظ بالمصفوفة الكاملة أولًا حتى تصل عناصر السلة لقاعدة
-      // البيانات، ثم نفصلها عن المنيو الظاهرة بعد الحفظ.
-      state.products = restoredProducts;
-      state.deletedProducts = restoredProducts.filter(p => p.deleted === true);
-      // النموذج الجديد: سجل المبيعات وحركات المخزون بيد الخادم فقط ولا يُستبدل
-      // من نسخة احتياطية — الاستيراد يستعيد المنتجات والإعدادات والباقي فقط.
-      if(!COLLECTIONS_BACKEND_ENABLED){
-        state.sales = data.sales || [];
-        state.moves = data.moves || [];
+      if(!data || typeof data !== 'object' || Array.isArray(data)
+        || !requiredKeys.every(key => Array.isArray(data[key]))){
+        throw new Error('invalid-backup-schema');
       }
-      state.categories = Array.isArray(data.categories) && data.categories.length ? data.categories : ['وجبات','مشروبات ساخنة','مشروبات باردة','حلويات','إضافات'];
-      state.settings = Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', contactAddress:'', welcomeLanguage:'ar' }, data.settings || {});
+      if(currentUser?.role !== 'admin'){
+        toast('استعادة النسخة الاحتياطية للمدير فقط');
+        return;
+      }
+      if(!confirm('سيتم استبدال المنتجات والمبيعات والحركات والمصروفات والورديات والطلبات المعلقة بالنسخة المستوردة، مع التحقق من الأعداد بعدها. حسابات المستخدمين لن تُستبدل وعدّاد الفواتير لن يرجع للخلف. متأكد؟')) return;
+      toast('جاري استعادة النسخة والتحقق منها...');
+      if(COLLECTIONS_BACKEND_ENABLED){
+        const result = await MatgarCollections.restoreBackup(data, currentUser);
+        await loadAll();
+        invalidateProductIndex();
+        closeModal();
+        renderAll();
+        toast(`تمت الاستعادة والتحقق: ${result.counts.sales} فاتورة و${result.counts.stockMoves} حركة مخزون. حسابات المستخدمين لم تُستبدل.`);
+        return;
+      }
+      // الوضع المحلي القديم: لا إعلان نجاح إلا بعد نجاح كل الحفظات.
+      state.products = data.products;
+      state.deletedProducts = data.products.filter(item => item.deleted === true);
+      state.sales = data.sales;
+      state.moves = data.moves;
+      state.categories = Array.isArray(data.categories) ? data.categories : state.categories;
+      state.settings = { ...state.settings, ...(data.settings || {}) };
       state.suppliers = Array.isArray(data.suppliers) ? data.suppliers : [];
-      state.parked = Array.isArray(data.parked) ? data.parked.map(o => ({ ...o, deleted: o.deleted === true, items: Array.isArray(o.items) ? o.items : [] })) : [];
-      state.expenses = Array.isArray(data.expenses) ? data.expenses.map(e => ({ ...e, deleted: e.deleted === true, amount: Number(e.amount ?? 0) })) : [];
+      state.parked = Array.isArray(data.parked) ? data.parked : [];
+      state.expenses = Array.isArray(data.expenses) ? data.expenses : [];
       state.shifts = Array.isArray(data.shifts) ? data.shifts : [];
-      // المستخدمون في النسخة لا يحملون كلمات مرور؛ تُستعاد بياناتهم الوصفية فقط.
-      if(Array.isArray(data.users) && data.users.length) state.users = data.users.map(backupUser).filter(u => u.id && u.username && u.role);
-      const saveKeys = COLLECTIONS_BACKEND_ENABLED
-        ? ['products','categories','settings','suppliers','parked','expenses','shifts','users']
-        : ['products','sales','moves','categories','settings','suppliers','parked','expenses','shifts','users'];
-      await Promise.all(saveKeys.map(save));
-      state.products = restoredProducts.filter(p => p.deleted !== true);
+      const results = await Promise.all(['products','sales','moves','categories','settings','suppliers','parked','expenses','shifts'].map(save));
+      if(results.some(result => result !== true)) throw new Error('restore-save-failed');
+      state.products = data.products.filter(item => item.deleted !== true);
       invalidateProductIndex();
       closeModal();
-      document.querySelector('#storeNameBtn').textContent = '🏪 ' + state.settings.storeName;
       renderAll();
-      toast(COLLECTIONS_BACKEND_ENABLED ? 'تم استيراد النسخة الاحتياطية — سجل المبيعات والحركات لم يتغير (بيد الخادم)' : 'تم استيراد النسخة الاحتياطية بنجاح');
+      toast('تم استيراد النسخة الاحتياطية والتحقق من الحفظ');
     }catch(err){
-      toast('الملف غير صالح، تأكد إنه نسخة احتياطية صحيحة');
+      console.error('restore backup failed', err);
+      recordHealthError('استعادة نسخة احتياطية', err);
+      toast('تعذرت الاستعادة: ' + (err.message || 'الملف غير صالح') + ' — لم يُعلن نجاح، راجع البيانات قبل أي محاولة جديدة');
+    }finally{
+      e.target.value = '';
     }
   };
   reader.readAsText(file);
@@ -4412,6 +4511,11 @@ async function tryRestoreAuthSession(){
       setTimeout(() => { try{ unsub(); }catch(_e){} resolve(auth.currentUser || null); }, 2500);
     });
     if(!user) return false;
+    const lastSignIn = Date.parse(user.metadata?.lastSignInTime || '');
+    if(!Number.isFinite(lastSignIn) || Date.now() - lastSignIn > OFFLINE_SESSION_TTL_MS){
+      try{ await auth.signOut(); }catch(_e){}
+      return false;
+    }
     const snap = await MatgarCollections.collection('users').doc(String(user.uid)).get();
     if(!snap.exists){
       try{ await auth.signOut(); }catch(_e){}

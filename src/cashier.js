@@ -34,7 +34,8 @@ function addConfiguredLine(p, options){
   const suffix = [size?.name, modifiers.map(m => m.name).join(' + ')].filter(Boolean).join(' · ');
   const lineKey = `${p.id}::${size?.name || ''}::${modifiers.map(m => m.name).join('|')}`;
   const line = cart.find(c => cartLineKey(c) === lineKey);
-  const already = line ? line.qty : 0;
+  const already = cart.filter(c => String(c.productId) === String(p.id))
+    .reduce((sum, c) => sum + Number(c.qty || 0), 0);
   if(already + 1 > p.qty){ toast('الكمية المتاحة في المخزون: ' + p.qty); return; }
   if(line) line.qty += 1;
   else cart.push({ productId:p.id, lineKey, name: suffix ? `${p.name} · ${suffix}` : p.name, baseName:p.name, price, buyPrice:p.buyPrice, qty:1, discount:0, size:size?.name || '', modifiers:modifiers.map(m => ({name:m.name, price:Number(m.price||0)})) });
@@ -69,13 +70,16 @@ function changeCartQty(lineKey, delta){
   const p = findProduct(line.productId);
   const next = line.qty + delta;
   if(next <= 0){ cart = cart.filter(c => cartLineKey(c) !== String(lineKey)); scheduleCartRender(); return; }
-  if(p && next > p.qty){ toast('الكمية المتاحة في المخزون: ' + p.qty); return; }
+  const otherQty = cart.filter(c => c !== line && String(c.productId) === String(line.productId))
+    .reduce((sum, c) => sum + Number(c.qty || 0), 0);
+  if(p && otherQty + next > p.qty){ toast('الكمية المتاحة في المخزون: ' + p.qty); return; }
   line.qty = next;
   scheduleCartRender();
 }
 function setLineDiscount(lineKey, value){
   const line = cart.find(c => cartLineKey(c) === String(lineKey));
   if(!line) return;
+  if(currentUser?.role !== 'admin' && Number(value) > 0){ toast('الخصم يحتاج صلاحية المدير'); line.discount = 0; return; }
   const maxD = line.price * line.qty;
   line.discount = Math.max(0, Math.min(parseFloat(value) || 0, maxD));
 }
@@ -282,12 +286,16 @@ document.getElementById('parkedSection').addEventListener('click', async e => {
     if(shortages.length){
       toast('تنبيه: الكمية المتاحة قلّت لبعض الأصناف من ساعة ما اتعلّقت الفاتورة — راجع السلة قبل الدفع');
     }
+    const previousCart = cart;
     cart = order.items.map(i => ({...i}));
     restoreRestaurantOrder(order.restaurantOrder);
-    // حذف ناعم: وضع deleted بدل حذف العنصر من المصفوفة، لأن الحفظ يكتب
-    // العناصر الموجودة فقط ولا يحذف المستندات الغائبة من قاعدة البيانات.
     order.deleted = true;
-    await save('parked');
+    if(!await save('parked')){
+      order.deleted = false;
+      cart = previousCart;
+      toast('تعذر استرجاع الفاتورة المعلّقة — لم تُمس السلة الحالية');
+      return;
+    }
     window.dispatchEvent(new CustomEvent('parked-invoices-changed'));
     renderParkedSection(); renderCart();
   }
@@ -295,7 +303,11 @@ document.getElementById('parkedSection').addEventListener('click', async e => {
     if(!confirm('حذف هذه الفاتورة المعلّقة نهائيًا؟')) return;
     const order = state.parked.find(o => o.id === drop.getAttribute('data-dropparked'));
     if(order) order.deleted = true;
-    await save('parked');
+    if(order && !await save('parked')){
+      order.deleted = false;
+      toast('تعذر حذف الفاتورة المعلّقة');
+      return;
+    }
     window.dispatchEvent(new CustomEvent('parked-invoices-changed'));
     renderParkedSection();
   }
@@ -304,8 +316,13 @@ document.getElementById('holdBtn').addEventListener('click', async () => {
   if(cart.length === 0) return;
   const name = prompt('اسم أو ملاحظة للفاتورة المعلّقة (مثال: طاولة 3 أو اسم العميل):', '');
   if(name === null) return;
-  state.parked.push({ id: uid(), date: Date.now(), name: name.trim() || 'طلب معلّق', items: cart.map(c => ({...c})), restaurantOrder: readRestaurantOrder(), deleted: false });
-  await save('parked');
+  const parkedOrder = { id: uid(), date: Date.now(), name: name.trim() || 'طلب معلّق', items: cart.map(c => ({...c})), restaurantOrder: readRestaurantOrder(), deleted: false, createdById: currentUser?.id || '', createdByName: currentUser?.name || '' };
+  state.parked.push(parkedOrder);
+  if(!await save('parked')){
+    state.parked = state.parked.filter(item => item.id !== parkedOrder.id);
+    toast('تعذر تعليق الفاتورة — السلة كما هي');
+    return;
+  }
   window.dispatchEvent(new CustomEvent('parked-invoices-changed'));
   cart = [];
   renderCart(); renderParkedSection();
@@ -534,7 +551,34 @@ function reopenPayModalIfCartNotEmpty(){
   document.getElementById('payBtn').click();
 }
 
-async function confirmSaleViaCollections(payment, shiftId){
+let pendingOnlineSaleOperation = null;
+function onlineSaleOperationId(payment, shiftId){
+  const fingerprint = JSON.stringify({
+    userId: currentUser?.id || '',
+    shiftId: shiftId || null,
+    items: cart.map(line => [line.productId, line.qty, line.price, line.size || '', (line.modifiers || []).map(m => m.name), line.discount || 0]),
+    discount: payment.discount,
+    total: payment.total,
+    paymentMethod: payment.paymentMethod,
+    received: payment.received,
+    restaurantOrder
+  });
+  if(!pendingOnlineSaleOperation || pendingOnlineSaleOperation.fingerprint !== fingerprint){
+    pendingOnlineSaleOperation = { fingerprint, id: createClientOperationId() };
+  }
+  return pendingOnlineSaleOperation.id;
+}
+async function confirmSaleViaCollections(payment, shiftId, payload){
+  const operationId = activeOfflineOperationId || onlineSaleOperationId(payment, shiftId);
+  const offlineSnapshot = payload ? {
+    soldAtMs: Number(payload.soldAtMs || payload.createdAt || Date.now()),
+    taxRate: Number(payload.taxRate ?? state.settings.taxRate ?? 0),
+    items: cart.map(line => ({
+      productId: line.productId,
+      qty: line.qty,
+      unitPrice: Number(line.price || 0)
+    }))
+  } : null;
   const requestId = await MatgarCollections.createSaleRequest({
     cashierId: currentUser.id,
     cashierName: currentUser.name,
@@ -556,9 +600,12 @@ async function confirmSaleViaCollections(payment, shiftId){
     received: payment.received,
     walletBalance: payment.walletBalance,
     restaurantOrder: restaurantOrder,
-    clientOperationId: activeOfflineOperationId || null
-  }, activeOfflineOperationId || undefined);
-  return MatgarCollections.processSaleRequest(requestId);
+    offlineSnapshot,
+    clientOperationId: operationId
+  }, operationId);
+  const result = await MatgarCollections.processSaleRequest(requestId);
+  if(!activeOfflineOperationId) pendingOnlineSaleOperation = null;
+  return result;
 }
 
 async function confirmSale(options = {}){
@@ -568,7 +615,15 @@ async function confirmSale(options = {}){
   const orderMeta = fromOfflineQueue ? Object.assign({orderType:'dine_in', reference:'', note:''}, options.payload?.restaurantOrder || {}) : readRestaurantOrder();
   restaurantOrder = orderMeta;
   if(cart.length === 0 || saleInProgress) return null;
+  if(currentUser?.role !== 'admin' && !saleShiftId){
+    toast('افتح وردية أولًا قبل البيع');
+    return null;
+  }
+  const earlyConfirmBtn = document.getElementById('confirmSaleBtn');
+  setSaleInProgress(true);
+  if(earlyConfirmBtn){ earlyConfirmBtn.disabled = true; earlyConfirmBtn.textContent = 'جاري الحفظ...'; }
   if(!fromOfflineQueue && !navigator.onLine){
+    try{
     if(!window.MatgarOfflineQueue){ toast('التخزين المحلي غير متاح؛ لم يتم حفظ البيع'); return null; }
     const paymentMethod = document.getElementById('paymentMethod').value;
     const received = parseFloat(document.getElementById('cashReceived').value) || 0;
@@ -583,6 +638,10 @@ async function confirmSale(options = {}){
       walletBalance
     });
     MatgarSales.validatePayment(payment);
+    if(currentUser?.role !== 'admin' && (payment.discount > 0 || cartLines.some(line => Number(line.discount || 0) > 0))){
+      toast('الخصم يحتاج صلاحية المدير');
+      return null;
+    }
     const clientOperationId = createClientOperationId();
     await window.MatgarOfflineQueue.enqueue({
       clientOperationId,
@@ -598,7 +657,9 @@ async function confirmSale(options = {}){
       walletBalance: payment.walletBalance,
       change: payment.change,
       restaurantOrder: orderMeta,
-      shiftId: saleShiftId
+      shiftId: saleShiftId,
+      soldAtMs: Date.now(),
+      taxRate: Number(state.settings.taxRate || 0)
     });
     cart = [];
     closeModal();
@@ -607,11 +668,20 @@ async function confirmSale(options = {}){
     toast('تم حفظ البيع محليًا وسيتم ترحيله تلقائيًا عند عودة الاتصال');
     window.MatgarOfflineQueue.requestBackgroundSync();
     return { queued: true, clientOperationId };
+    }catch(e){
+      toast('تعذر حفظ البيع محليًا — ' + (e.message || 'حاول مرة أخرى'));
+      return null;
+    }finally{
+      setSaleInProgress(false);
+      if(earlyConfirmBtn){ earlyConfirmBtn.disabled = false; earlyConfirmBtn.textContent = 'تأكيد البيع وطباعة الفاتورة'; }
+    }
   }
-  if(!requireCloudForSensitiveWrite()) return null;
-  setSaleInProgress(true);
-  const confirmBtn = document.getElementById('confirmSaleBtn');
-  if(confirmBtn){ confirmBtn.disabled = true; confirmBtn.textContent = 'جاري الحفظ...'; }
+  const confirmBtn = earlyConfirmBtn;
+  if(!requireCloudForSensitiveWrite()){
+    setSaleInProgress(false);
+    if(confirmBtn){ confirmBtn.disabled = false; confirmBtn.textContent = 'تأكيد البيع وطباعة الفاتورة'; }
+    return null;
+  }
   try{
     const paymentMethodEl = document.getElementById('paymentMethod');
     const cashReceivedEl = document.getElementById('cashReceived');
@@ -626,27 +696,44 @@ async function confirmSale(options = {}){
       ? (Number(options.payload?.walletBalance) || 0)
       : (parseFloat(document.getElementById('walletBalance')?.value) || 0);
     const cartLines = cart.map(c => ({...c}));
-    const payment = MatgarSales.calculateSale({
+    const calculatedPayment = MatgarSales.calculateSale({
       lines: cartLines,
       discount: fromOfflineQueue
         ? (Number(options.payload?.discount) || 0)
         : (discountInputEl?.value || 0),
-      taxRate: state.settings.taxRate || 0,
+      taxRate: fromOfflineQueue
+        ? Number(options.payload?.taxRate ?? state.settings.taxRate ?? 0)
+        : (state.settings.taxRate || 0),
       paymentMethod,
       received,
       walletBalance
     });
+    // فاتورة أوفلاين مدفوعة: أرقام لحظة البيع هي الحقيقة، لا إعادة حساب
+    // بأسعار/ضريبة يوم المزامنة.
+    const payment = fromOfflineQueue ? {
+      ...calculatedPayment,
+      subtotal: Number(options.payload?.subtotal ?? calculatedPayment.subtotal),
+      discount: Number(options.payload?.discount ?? calculatedPayment.discount),
+      tax: Number(options.payload?.tax ?? calculatedPayment.tax),
+      total: Number(options.payload?.total ?? calculatedPayment.total),
+      received,
+      change: Number(options.payload?.change ?? calculatedPayment.change),
+      walletBalance
+    } : calculatedPayment;
     MatgarSales.validatePayment(payment);
+    if(currentUser?.role !== 'admin' && (payment.discount > 0 || cartLines.some(line => Number(line.discount || 0) > 0))){
+      throw new Error('الخصم يحتاج صلاحية المدير');
+    }
     const { subtotal, discount, tax, total, change } = payment;
     let sale;
     let saleAlreadyPresent = false;
 
     if(COLLECTIONS_BACKEND_ENABLED){
-      const result = await confirmSaleViaCollections(payment, saleShiftId);
+      const result = await confirmSaleViaCollections(payment, saleShiftId, fromOfflineQueue ? options.payload : null);
       sale = {
         id: result.saleId,
         invoiceNo: result.invoiceNo,
-        date: Date.now(),
+        date: fromOfflineQueue ? Number(options.payload?.soldAtMs || Date.now()) : Date.now(),
         items: cartLines.map(c => ({ productId:c.productId, name:c.name, qty:c.qty, price:c.price, buyPrice:c.buyPrice||0, discount:c.discount||0 })),
         subtotal, discount, tax, total, paymentMethod, received, walletBalance: payment.walletBalance, change, shiftId: saleShiftId,
         cashierName: currentUser ? currentUser.name : '', restaurantOrder: orderMeta, returned:false
@@ -779,7 +866,8 @@ async function confirmSale(options = {}){
         shift.totalSales = Number(shift.totalSales||0) + Number(sale.total||0);
         if(sale.paymentMethod === 'نقدي') shift.cashSales = Number(shift.cashSales||0) + Number(sale.total||0);
         else shift.cardSales = Number(shift.cardSales||0) + Number(sale.total||0);
-        await save('shifts'); updateShiftBadge();
+        if(!COLLECTIONS_BACKEND_ENABLED) await save('shifts');
+        updateShiftBadge();
       }
     }
     // معاملة البيع في النموذج الجديد تسجّل قيد المراجعة بنفسها؛ هذا
@@ -846,9 +934,15 @@ async function syncOfflineSales(manual = false){
   setOfflineSyncInProgress(true);
   let synced = 0;
   try{
+    let skippedOtherUser = 0;
     for(const operation of pending){
       if(!navigator.onLine) break;
       const payload = operation.payload || {};
+      if(String(payload.cashierId || '') !== String(currentUser.id)){
+        // لا تُنسب فاتورة غيرك إليك على جهاز مشترك؛ تبقى لصاحبها.
+        skippedOtherUser += 1;
+        continue;
+      }
       const originalCart = cart;
       const originalFields = ['paymentMethod','cashReceived','walletBalance','discountInput'].reduce((all, id) => {
         const el = document.getElementById(id);
@@ -902,7 +996,11 @@ async function syncOfflineSales(manual = false){
     dispatchOfflineQueueChanged();
   }
   if(synced){ markCloudSyncSuccess(); }
-  if(manual) toast(synced ? `تمت مزامنة ${synced} فاتورة بنجاح` : 'لم تتم مزامنة أي فاتورة؛ راجع مركز المزامنة');
+  if(manual) toast(synced
+    ? `تمت مزامنة ${synced} فاتورة بنجاح${skippedOtherUser ? ` — و${skippedOtherUser} فاتورة لمستخدم آخر بقيت لصاحبها` : ''}`
+    : skippedOtherUser
+      ? 'الفواتير المعلقة تخص مستخدمًا آخر — يجب أن يدخل صاحبها لمزامنتها'
+      : 'لم تتم مزامنة أي فاتورة؛ راجع مركز المزامنة');
 }
 
 async function retryOfflineQueue(){
@@ -939,6 +1037,7 @@ async function openOfflineSalesViewer(){
   });
 }
 
+window.addEventListener('matgar:sync-offline-queue', () => { syncOfflineSales(false); });
 window.addEventListener('online', async () => {
   await syncDirtyLocalData();
   await syncOfflineSales(false);
@@ -953,10 +1052,10 @@ if(navigator.serviceWorker){
 function printSale(sale){
   const logoSrc = safeLogoSrc();
   const logo = logoSrc ? `<img src="${logoSrc}" alt="شعار المتجر" class="print-logo">` : '';
-  const rows = (sale.items||[]).map(i => `<tr><td>${esc(saleItemLabel(i))}</td><td>${i.qty}</td><td>${money(saleItemPrice(i))}</td><td>${money(saleLineTotal(i))}</td></tr>`).join('');
+  const rows = (sale.items||[]).map(i => `<tr><td>${esc(saleItemLabel(i))}</td><td>${esc(i.qty)}</td><td>${money(saleItemPrice(i))}</td><td>${money(saleLineTotal(i))}</td></tr>`).join('');
   const popup = window.open('', '_blank', 'width=420,height=720');
   if(!popup){ toast('اسمح بالنوافذ المنبثقة لإعادة طباعة الفاتورة'); return; }
-  popup.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>فاتورة #${sale.invoiceNo}</title>
+  popup.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>فاتورة #${esc(sale.invoiceNo)}</title>
     <style>@page{size:80mm auto;margin:5mm}*{box-sizing:border-box}body{font-family:Arial,Tahoma,sans-serif;color:#111;margin:0;font-size:12px;font-variant-numeric:tabular-nums}.receipt{width:100%;max-width:360px;margin:auto}.head{text-align:center;border-bottom:1px dashed #999;padding-bottom:10px;margin-bottom:10px}.print-logo{display:block;max-width:180px;max-height:70px;object-fit:contain;margin:0 auto 7px}.store{font-size:18px;font-weight:700}.meta{color:#444;font-size:12px;margin-top:4px}table{width:100%;border-collapse:collapse;margin:8px 0}th,td{padding:5px 2px;border-bottom:1px solid #ddd;text-align:right}th{font-size:12px;color:#444}td:nth-child(n+2),th:nth-child(n+2){text-align:left}.total{border-top:1px dashed #777;margin-top:8px;padding-top:8px;font-weight:700;font-size:15px}.line{display:flex;justify-content:space-between;padding:3px 0}.foot{text-align:center;border-top:1px dashed #999;margin-top:12px;padding-top:9px;font-size:12px;color:#444}</style></head><body><div class="receipt"><div class="head">${logo}<div class="store">${esc(state.settings.storeName||'مطعم وكافيه العشري')}</div><div class="meta">فاتورة رقم #${esc(sale.invoiceNo)} · ${fmtDateShort(sale.date)}</div><div class="meta">الكاشير: ${esc(sale.cashierName||'—')}</div></div><table><thead><tr><th>الصنف</th><th>ك</th><th>سعر</th><th>الإجمالي</th></tr></thead><tbody>${rows}</tbody></table><div class="line"><span>الإجمالي الفرعي</span><span>${money(sale.subtotal ?? sale.total)}</span></div>${sale.discount ? `<div class="line"><span>الخصم</span><span>-${money(sale.discount)}</span></div>` : ''}${sale.tax ? `<div class="line"><span>الضريبة</span><span>${money(sale.tax)}</span></div>` : ''}<div class="line total"><span>الإجمالي</span><span>${money(sale.total)}</span></div><div class="line"><span>طريقة الدفع</span><span>${esc(sale.paymentMethod||'نقدي')}</span></div><div class="line"><span>المستلم</span><span>${money(sale.received)}</span></div><div class="line"><span>الباقي</span><span>${money(sale.change)}</span></div><div class="foot">شكرًا لزيارتكم</div></div><script>window.onload=()=>{window.print();window.onafterprint=()=>window.close()}<\/script>
 </body></html>`);
   popup.document.close();
@@ -968,10 +1067,10 @@ function showReceipt(sale){
     <div class="receipt card">
       ${safeLogoSrc() ? `<div style="text-align:center; margin-bottom:6px;"><img src="${safeLogoSrc()}" style="max-height:56px; max-width:100%;"></div>` : ''}
       <div class="row between"><b>${esc(state.settings.storeName)}</b><span class="muted">${fmtDateShort(sale.date)}</span></div>
-      <div class="muted" style="margin-bottom:2px;">فاتورة رقم #${sale.invoiceNo} · الكاشير: ${esc(sale.cashierName || '—')}</div>
+      <div class="muted" style="margin-bottom:2px;">فاتورة رقم #${esc(sale.invoiceNo)} · الكاشير: ${esc(sale.cashierName || '—')}</div>
       <hr class="line">
       ${sale.items.map(i => `
-        <div class="rline"><span>${esc(saleItemLabel(i))} × ${i.qty}</span><span class="num">${money(saleLineTotal(i))}</span></div>
+        <div class="rline"><span>${esc(saleItemLabel(i))} × ${esc(i.qty)}</span><span class="num">${money(saleLineTotal(i))}</span></div>
       `).join('')}
       <hr class="line">
       <div class="rline"><span>الإجمالي الفرعي</span><span class="num">${money(sale.subtotal)}</span></div>

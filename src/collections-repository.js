@@ -444,17 +444,44 @@
       ? collection('users').doc(String(currentUser.id)).get()
         .then(snap => (snap.exists ? [{ id: snap.id, ...snap.data() }] : []))
       : readCollection('users');
+    const windowStart = historyWindowStart();
+    // قراءات الدخول مسقوفة وبحسب الدور: الكاشير لا يقرأ المصروفات ولا
+    // الموردين أصلًا، ووردياته وطلباته المعلقة هو فقط؛ المدير يقرأ
+    // مصروفات النافذة وأحدث الورديات والطلبات المعلقة. التاريخ الأقدم
+    // يصل عند الطلب للتقارير/النسخة الكاملة، فلا تنمو قراءة الدخول
+    // بلا حد مع عمر المحل.
+    const parkedPromise = isCashier
+      ? collection('parkedOrders').where('createdById', '==', String(currentUser.id)).limit(200).get()
+          .then(docsFromSnapshot)
+      : collection('parkedOrders').limit(200).get().then(docsFromSnapshot);
+    const expensesPromise = isCashier
+      ? Promise.resolve([])
+      : collection('expenses').where('date', '>=', windowStart).orderBy('date', 'desc').limit(3000).get()
+          .then(docsFromSnapshot)
+          .catch(err => {
+            // مصروفات قديمة بلا date أو فهرس غير جاهز: لا نكسر الدخول،
+            // لكن لا نقرأ التاريخ كله أيضًا.
+            if (!isIndexError(err)) throw err;
+            return collection('expenses').limit(3000).get().then(docsFromSnapshot);
+          });
+    const shiftsPromise = isCashier
+      ? collection('shifts').where('openedById', '==', String(currentUser.id))
+          .orderBy('openedAt', 'desc').limit(100).get().then(docsFromSnapshot)
+          .catch(err => {
+            if (!isIndexError(err)) throw err;
+            return readFiltered('shifts', 'openedById', '==', String(currentUser.id));
+          })
+      : collection('shifts').orderBy('openedAt', 'desc').limit(300).get().then(docsFromSnapshot);
     const [products, categories, settings, users, suppliers, parkedOrders, expenses, shifts] = await Promise.all([
       readCollection('products'),
       readCollection('categories'),
       collection('settings').doc('main').get(),
       usersPromise,
-      readCollection('suppliers'),
-      readCollection('parkedOrders'),
-      readCollection('expenses'),
-      readCollection('shifts')
+      isCashier ? Promise.resolve([]) : readCollection('suppliers'),
+      parkedPromise,
+      expensesPromise,
+      shiftsPromise
     ]);
-    const windowStart = historyWindowStart();
     // حركات المخزون لشاشة المكونات (مدير فقط)؛ الكاشير لا يحتاجها في
     // البيع/المتابعة/المطبخ، فلا يدفع كل جهاز كاشير 6000 قراءة عند الدخول.
     const emptyMoves = {
@@ -575,18 +602,50 @@
     const uid = currentUid();
     if (!uid) throw new Error('يجب تسجيل الدخول أولًا');
     const id = createId();
-    await collection('stockMoves').doc(id).set({
-      productId: String(productId || ''),
-      productName: String(productName || ''),
-      type,
-      qty: Number(qty) || 0,
-      reason: String(reason || ''),
-      saleId: '',
-      source: 'manual',
-      byUserId: uid,
-      createdAt: serverTimestamp()
+    const moveQty = Math.abs(Number(qty) || 0);
+    if (!productId || !['in', 'out'].includes(type) || !(moveQty > 0)) {
+      throw new Error('بيانات حركة المخزون غير صالحة');
+    }
+    // الحركة اليدوية وتغيير الكمية في معاملة واحدة، ويربطهما
+    // lastStockMoveId حتى تستطيع القواعد التحقق أن تغيير الكمية له
+    // حركة مقابلة بنفس المقدار — لا كمية تتغير وحدها ولا حركة وهمية.
+    const result = await db().runTransaction(async tx => {
+      const userRef = collection('users').doc(uid);
+      const productRef = collection('products').doc(String(productId));
+      const userSnap = await tx.get(userRef);
+      const productSnap = await tx.get(productRef);
+      if (!userSnap.exists || userSnap.data().role !== 'admin' || userSnap.data().active !== true) {
+        throw new Error('حركة المخزون اليدوية للمدير فقط');
+      }
+      if (!productSnap.exists || productSnap.data().deleted === true) {
+        throw new Error('المنتج غير موجود');
+      }
+      const product = productSnap.data();
+      const liveQty = numberOrZero(product.qty);
+      const newQty = type === 'in' ? liveQty + moveQty : liveQty - moveQty;
+      if (newQty < 0) throw new Error('المخزون غير كافٍ');
+      const now = serverTimestamp();
+      tx.update(productRef, {
+        qty: newQty,
+        updatedAt: now,
+        updatedBy: uid,
+        lastStockMoveId: id,
+        lastSaleId: ''
+      });
+      tx.set(collection('stockMoves').doc(id), {
+        productId: String(productId),
+        productName: String(product.name || productName || ''),
+        type,
+        qty: moveQty,
+        reason: String(reason || '').slice(0, 300),
+        saleId: '',
+        source: 'manual',
+        byUserId: uid,
+        createdAt: now
+      });
+      return { productName: String(product.name || productName || ''), newQty };
     });
-    return { id, date: Date.now(), productId: String(productId || ''), productName: String(productName || ''), type, qty: Number(qty) || 0, reason: String(reason || '') };
+    return { id, date: Date.now(), productId: String(productId), productName: result.productName, type, qty: moveQty, reason: String(reason || ''), newQty: result.newQty };
   }
 
   // حفظ مجموعة مستندات محددة فقط (لا إعادة كتابة المجموعة كاملة) —
@@ -783,6 +842,350 @@
     return { cleanedIds, removedDuplicateIds };
   }
 
+  function subscribeUser(uid, onChange, onError) {
+    return collection('users').doc(String(uid)).onSnapshot(snap => {
+      onChange(snap.exists ? { id: snap.id, ...snap.data() } : null);
+    }, onError);
+  }
+
+  // ربط سجل مستخدم بحساب Auth جديد في دفعة ذرية واحدة: إنشاء السجل
+  // الجديد وحذف القديم ينجحان معًا أو يفشلان معًا. الترتيب القديم
+  // (حذف ثم حفظ تفاضلي) كان قد يفقد السجل نهائيًا عند فشل الحفظ لأن
+  // لقطة lastWritten ترى البصمة مطابقة فلا تكتب الاسترجاع.
+  async function relinkUserRecord(oldId, newUser) {
+    const clean = { ...newUser };
+    delete clean.password;
+    delete clean.passwordHash;
+    const newId = String(clean.id || '');
+    if (!newId) throw new Error('معرّف المستخدم الجديد غير موجود');
+    const batch = db().batch();
+    batch.set(collection('users').doc(newId), clean, { merge: false });
+    if (oldId && String(oldId) !== newId) {
+      batch.delete(collection('users').doc(String(oldId)));
+    }
+    await batch.commit();
+    const verify = await collection('users').doc(newId).get();
+    if (!verify.exists) throw new Error('تعذر التحقق من حفظ سجل المستخدم');
+    const snapshot = lastWritten.get('users') || new Map();
+    if (oldId) snapshot.delete(String(oldId));
+    snapshot.set(newId, fingerprint(entryFor('users', clean, 0).data));
+    lastWritten.set('users', snapshot);
+    return { id: newId, ...verify.data() };
+  }
+
+  // إعداد أول مدير: سجل المستخدم وعلامة الإعداد في دفعة واحدة تتحقق
+  // منها القواعد بـ getAfter. بلا العلامة كان إنشاء أول سجل مستحيلًا
+  // لأن القواعد تشترط مديرًا قائمًا، وبها لا يمكن تكرار الإعداد.
+  async function bootstrapFirstAdmin(user) {
+    const clean = { ...user, role: 'admin', active: true };
+    delete clean.password;
+    delete clean.passwordHash;
+    const uid = String(clean.id || '');
+    if (!uid || uid !== currentUid()) throw new Error('حساب الإعداد لا يطابق جلسة الدخول');
+    const batch = db().batch();
+    batch.set(collection('users').doc(uid), clean, { merge: false });
+    batch.set(collection('settings').doc('bootstrap'), {
+      initialized: true,
+      adminUid: uid,
+      createdAt: serverTimestamp()
+    }, { merge: false });
+    batch.set(collection('settings').doc('main'), {
+      storeName: 'مطعم وكافيه العشري',
+      taxRate: 0,
+      currency: 'ج.م',
+      invoiceCounter: 1000
+    }, { merge: true });
+    batch.set(collection('invoiceCounters').doc('main'), {
+      nextInvoiceNo: 1000,
+      lastSaleId: '',
+      lastCashierId: uid,
+      updatedAt: serverTimestamp()
+    }, { merge: false });
+    batch.set(collection('invoiceCounters').doc('shift'), {
+      nextShiftNo: 1,
+      lastShiftId: '',
+      lastCashierId: uid,
+      updatedAt: serverTimestamp()
+    }, { merge: false });
+    await batch.commit();
+    const verify = await collection('users').doc(uid).get();
+    if (!verify.exists) throw new Error('تعذر التحقق من إنشاء حساب المدير');
+    seedSnapshot('users', [{ id: uid, ...verify.data() }]);
+    return { id: uid, ...verify.data() };
+  }
+
+  function deterministicDocId(value) {
+    return String(value || '').replace(/\//g, '_').slice(0, 500);
+  }
+
+  // فتح/إغلاق وردية بمعاملة ومؤشر على سجل المستخدم: جهازان لا يفتحان
+  // ورديتين لنفس الكاشير، ورقم الوردية من عدّاد ذري لا من طول القائمة.
+  async function openShift(shift) {
+    const uid = currentUid();
+    if (!uid) throw new Error('يجب تسجيل الدخول أولًا');
+    const shiftId = String(shift.id || createId());
+    return db().runTransaction(async tx => {
+      const userRef = collection('users').doc(uid);
+      const counterRef = collection('invoiceCounters').doc('shift');
+      const userSnap = await tx.get(userRef);
+      const counterSnap = await tx.get(counterRef);
+      if (!userSnap.exists || userSnap.data().active !== true) throw new Error('الحساب غير مفعّل');
+      const activeShiftId = String(userSnap.data().activeShiftId || '');
+      if (activeShiftId) {
+        const activeSnap = await tx.get(collection('shifts').doc(activeShiftId));
+        if (activeSnap.exists && activeSnap.data().status === 'open') {
+          throw new Error('توجد وردية مفتوحة بالفعل لهذا المستخدم');
+        }
+      }
+      const shiftNo = counterSnap.exists
+        ? Math.max(1, Math.floor(numberOrZero(counterSnap.data().nextShiftNo) || 1))
+        : Math.max(1, Math.floor(numberOrZero(shift.shiftNo) || 1));
+      const now = serverTimestamp();
+      const record = {
+        ...shift,
+        id: shiftId,
+        shiftNo,
+        status: 'open',
+        openedAt: Number(shift.openedAt) || Date.now(),
+        openedById: uid,
+        openedByName: String(shift.openedByName || userSnap.data().name || ''),
+        openingCash: Math.max(0, numberOrZero(shift.openingCash)),
+        openingNote: String(shift.openingNote || '').slice(0, 300),
+        totalSales: 0,
+        cashSales: 0,
+        cardSales: 0,
+        salesCount: 0,
+        deleted: false,
+        createdAt: now,
+        updatedAt: now
+      };
+      tx.set(collection('shifts').doc(shiftId), record, { merge: false });
+      tx.set(counterRef, {
+        nextShiftNo: shiftNo + 1,
+        lastShiftId: shiftId,
+        lastCashierId: uid,
+        updatedAt: now
+      }, { merge: true });
+      tx.update(userRef, { activeShiftId: shiftId });
+      const snapshot = lastWritten.get('shifts') || new Map();
+      snapshot.set(shiftId, fingerprint(entryFor('shifts', record, 0).data));
+      lastWritten.set('shifts', snapshot);
+      return record;
+    });
+  }
+
+  async function closeShift(shiftId, patch) {
+    const uid = currentUid();
+    if (!uid) throw new Error('يجب تسجيل الدخول أولًا');
+    return db().runTransaction(async tx => {
+      const userRef = collection('users').doc(uid);
+      const shiftRef = collection('shifts').doc(String(shiftId));
+      const userSnap = await tx.get(userRef);
+      const shiftSnap = await tx.get(shiftRef);
+      if (!userSnap.exists || userSnap.data().active !== true) throw new Error('الحساب غير مفعّل');
+      if (!shiftSnap.exists) throw new Error('الوردية غير موجودة');
+      const shift = shiftSnap.data();
+      const isAdmin = userSnap.data().role === 'admin';
+      if (!isAdmin && String(shift.openedById || '') !== uid) throw new Error('لا يمكنك إغلاق وردية مستخدم آخر');
+      if (shift.status !== 'open') throw new Error('الوردية مغلقة بالفعل');
+      const closingCash = Math.max(0, numberOrZero(patch && patch.closingCash));
+      const expectedCash = numberOrZero(patch && patch.expectedCash);
+      const updated = {
+        status: 'closed',
+        closedAt: Number(patch && patch.closedAt) || Date.now(),
+        closingCash,
+        expectedCash,
+        cashDifference: roundCents(closingCash - expectedCash),
+        updatedAt: serverTimestamp()
+      };
+      tx.update(shiftRef, updated);
+      if (String(userSnap.data().activeShiftId || '') === String(shiftId)) {
+        tx.update(userRef, { activeShiftId: null });
+      }
+      const closed = { id: String(shiftId), ...shift, ...updated };
+      const snapshot = lastWritten.get('shifts') || new Map();
+      snapshot.set(String(shiftId), fingerprint(entryFor('shifts', closed, 0).data));
+      lastWritten.set('shifts', snapshot);
+      return closed;
+    });
+  }
+
+  function reviveBackupValue(value) {
+    if (Array.isArray(value)) return value.map(reviveBackupValue);
+    if (value && typeof value === 'object') {
+      const seconds = value.seconds ?? value._seconds;
+      const nanos = value.nanoseconds ?? value._nanoseconds ?? 0;
+      if (typeof seconds === 'number' && Object.keys(value).length <= 2) {
+        return global.firebase.firestore.Timestamp.fromMillis(seconds * 1000 + Math.floor(nanos / 1e6));
+      }
+      return Object.fromEntries(Object.entries(value)
+        .filter(([, item]) => item !== undefined)
+        .map(([key, item]) => [key, reviveBackupValue(item)]));
+    }
+    return value;
+  }
+
+  // استعادة كاملة ومتحققة (مدير فقط): تُفحص النسخة كلها قبل أي كتابة،
+  // ثم تُكتب كل المجموعات بما فيها المبيعات والحركات، وتُحذف المستندات
+  // الزائدة عن النسخة، ويُتحقق من الأعداد بعدها. حسابات المستخدمين لا
+  // تُستبدل أبدًا (قد تقفل المدير خارج النظام وAuth لا يُستعاد من ملف)،
+  // وعدّاد الفواتير لا يرجع للخلف. أي فشل يرمي خطأ ولا يُعلن نجاحًا.
+  async function restoreBackup(data, currentUser) {
+    const uid = currentUid();
+    if (!uid || !currentUser || currentUser.role !== 'admin') {
+      throw new Error('استعادة النسخة الاحتياطية للمدير فقط');
+    }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('ملف النسخة غير صالح');
+    if (data.schemaVersion !== undefined && ![1, 2].includes(Number(data.schemaVersion))) {
+      throw new Error('إصدار النسخة الاحتياطية غير مدعوم');
+    }
+    const arrays = ['products', 'sales', 'moves', 'categories', 'suppliers', 'parked', 'expenses', 'shifts'];
+    for (const key of arrays) {
+      if (data[key] !== undefined && !Array.isArray(data[key])) throw new Error(`حقل ${key} في النسخة غير صالح`);
+      if ((data[key] || []).length > 30000) throw new Error(`حقل ${key} أكبر من حد الاستعادة الآمن`);
+    }
+    if (!Array.isArray(data.products) || !Array.isArray(data.sales) || !Array.isArray(data.moves)) {
+      throw new Error('النسخة ناقصة: المنتجات والمبيعات والحركات مطلوبة');
+    }
+    const prepare = (items, label, validate) => {
+      const seen = new Set();
+      return (items || []).map((raw, index) => {
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`${label}: عنصر غير صالح في الصف ${index + 1}`);
+        const item = reviveBackupValue(raw);
+        const id = deterministicDocId(item.id || `${label}-${index + 1}`);
+        if (!id || seen.has(id)) throw new Error(`${label}: معرّف مكرر أو فارغ (${id || index + 1})`);
+        seen.add(id);
+        const { id: _ignored, ...doc } = item;
+        if (validate) validate(doc, id);
+        return { id, data: doc };
+      });
+    };
+    const prepared = {
+      products: prepare(data.products, 'products', doc => {
+        if (!String(doc.name || '').trim()) throw new Error('منتج بلا اسم في النسخة');
+        doc.deleted = doc.deleted === true;
+        doc.qty = Math.max(0, numberOrZero(doc.qty));
+        doc.minQty = Math.max(0, numberOrZero(doc.minQty));
+        doc.buyPrice = Math.max(0, numberOrZero(doc.buyPrice));
+        doc.sellPrice = Math.max(0, numberOrZero(doc.sellPrice));
+      }),
+      sales: prepare(data.sales, 'sales', doc => {
+        if (!Number.isInteger(Number(doc.invoiceNo)) || Number(doc.invoiceNo) < 1) throw new Error('فاتورة برقم غير صالح في النسخة');
+        doc.invoiceNo = Number(doc.invoiceNo);
+        if (!Array.isArray(doc.items)) throw new Error('فاتورة بلا أصناف في النسخة');
+        doc.cashierId = String(doc.cashierId || uid);
+        doc.returned = doc.returned === true;
+        doc.total = numberOrZero(doc.total);
+        doc.subtotal = numberOrZero(doc.subtotal ?? doc.total);
+        doc.discount = Math.max(0, numberOrZero(doc.discount));
+        doc.tax = Math.max(0, numberOrZero(doc.tax));
+        doc.received = Math.max(0, numberOrZero(doc.received));
+        if (!['نقدي', 'بطاقة', 'محفظة'].includes(doc.paymentMethod)) doc.paymentMethod = 'نقدي';
+        if (!doc.createdAt) doc.createdAt = timestampFromMillis(Number(doc.date) || Date.now());
+        if (!Number(doc.date)) doc.date = timestampMillis(doc.createdAt) || Date.now();
+      }),
+      stockMoves: prepare(data.moves, 'moves', doc => {
+        if (!String(doc.productId || '')) throw new Error('حركة مخزون بلا منتج في النسخة');
+        if (!['in', 'out'].includes(doc.type)) throw new Error('حركة مخزون بنوع غير صالح في النسخة');
+        if (!(numberOrZero(doc.qty) > 0)) throw new Error('حركة مخزون بكمية غير صالحة في النسخة');
+        doc.qty = numberOrZero(doc.qty);
+        doc.source = ['sale', 'return', 'manual'].includes(doc.source) ? doc.source : 'manual';
+        doc.saleId = String(doc.saleId || '');
+        doc.byUserId = String(doc.byUserId || uid);
+        if (!doc.createdAt) doc.createdAt = timestampFromMillis(Number(doc.date) || Date.now());
+      }),
+      categories: (data.categories || []).map((name, index) => ({
+        id: normalizeCategoryId(name, index),
+        data: { name: String(name || ''), deleted: false }
+      })).filter(item => item.data.name),
+      suppliers: prepare((data.suppliers || []).map(item => typeof item === 'string' ? { name: item } : item), 'suppliers', doc => {
+        if (!String(doc.name || '').trim()) throw new Error('مورد بلا اسم في النسخة');
+        doc.deleted = doc.deleted === true;
+      }),
+      parkedOrders: prepare(data.parked, 'parked', doc => {
+        doc.deleted = doc.deleted === true;
+        doc.items = Array.isArray(doc.items) ? doc.items : [];
+        doc.createdById = String(doc.createdById || uid);
+        doc.name = String(doc.name || 'طلب معلّق').slice(0, 200);
+      }),
+      expenses: prepare(data.expenses, 'expenses', doc => {
+        doc.deleted = doc.deleted === true;
+        doc.amount = Math.max(0, numberOrZero(doc.amount));
+        doc.date = Number(doc.date) || timestampMillis(doc.createdAt) || Date.now();
+      }),
+      shifts: prepare(data.shifts, 'shifts', doc => {
+        doc.deleted = doc.deleted === true;
+        doc.status = doc.status === 'open' ? 'open' : 'closed';
+        doc.openedById = String(doc.openedById || uid);
+        doc.openedAt = Number(doc.openedAt) || Date.now();
+      })
+    };
+    // أسماء فئات مكررة بعد التطبيع تُدمج بدل رفض النسخة كلها.
+    prepared.categories = [...new Map(prepared.categories.map(item => [item.id, item])).values()];
+
+    const targetNames = Object.keys(prepared);
+    const existingIds = {};
+    for (const name of targetNames) {
+      const snap = await collection(name).get();
+      existingIds[name] = new Set(snap.docs.map(doc => doc.id));
+    }
+    const counterRef = collection('invoiceCounters').doc('main');
+    const counterSnap = await counterRef.get();
+    const currentNext = counterSnap.exists ? numberOrZero(counterSnap.data().nextInvoiceNo) : 1000;
+    const maxInvoice = prepared.sales.reduce((max, item) => Math.max(max, item.data.invoiceNo), 999);
+    const backupCounter = numberOrZero(data.settings && data.settings.invoiceCounter);
+    const nextInvoiceNo = Math.max(1000, currentNext, backupCounter, maxInvoice + 1);
+
+    const writeOps = [];
+    targetNames.forEach(name => prepared[name].forEach(item => {
+      writeOps.push({ type: 'set', ref: collection(name).doc(item.id), data: item.data });
+    }));
+    const deleteOps = [];
+    targetNames.forEach(name => {
+      const keep = new Set(prepared[name].map(item => item.id));
+      existingIds[name].forEach(id => {
+        if (!keep.has(id)) deleteOps.push({ type: 'delete', ref: collection(name).doc(id) });
+      });
+    });
+    const commitOps = async ops => {
+      for (let start = 0; start < ops.length; start += 400) {
+        const batch = db().batch();
+        ops.slice(start, start + 400).forEach(op => {
+          if (op.type === 'delete') batch.delete(op.ref);
+          else batch.set(op.ref, op.data, { merge: false });
+        });
+        await batch.commit();
+      }
+    };
+    await commitOps(writeOps);
+    await commitOps(deleteOps);
+    const settings = { ...(data.settings || {}) };
+    delete settings.invoiceCounter;
+    settings.taxRate = Math.min(100, Math.max(0, numberOrZero(settings.taxRate)));
+    const settingsBatch = db().batch();
+    settingsBatch.set(collection('settings').doc('main'), reviveBackupValue(settings), { merge: true });
+    settingsBatch.set(counterRef, { nextInvoiceNo, updatedAt: serverTimestamp() }, { merge: true });
+    await settingsBatch.commit();
+
+    const counts = {};
+    for (const name of targetNames) {
+      const snap = await collection(name).get();
+      counts[name] = snap.size;
+      if (snap.size !== prepared[name].length) {
+        throw new Error(`فشل التحقق بعد الاستعادة في ${name}: المتوقع ${prepared[name].length} والموجود ${snap.size}`);
+      }
+    }
+    ['products', 'sales', 'moves', 'categories', 'suppliers', 'parked', 'expenses', 'shifts']
+      .forEach(name => {
+        const source = name === 'moves' ? prepared.stockMoves
+          : name === 'parked' ? prepared.parkedOrders
+          : prepared[name];
+        seedSnapshot(name, source.map(item => ({ id: item.id, ...item.data })));
+      });
+    return { counts, nextInvoiceNo, usersRestored: false };
+  }
+
+
   async function createSaleRequest(payload, providedRequestId) {
     const requestId = providedRequestId || createId();
     const ref = collection('saleRequests').doc(requestId);
@@ -846,10 +1249,14 @@
     }
     const requestedModifiers = Array.isArray(requested.modifiers) ? requested.modifiers : [];
     const validatedModifiers = [];
+    const seenModifiers = new Set();
     let extra = 0;
     for (const mod of requestedModifiers) {
       const match = modifiers.find(m => String(m.name || '').trim() === String(mod.name || '').trim());
       if (!match) throw new Error('إضافة غير متاحة لهذا الصنف: ' + String(mod.name || ''));
+      const key = String(match.name || '').trim().toLowerCase();
+      if (seenModifiers.has(key)) throw new Error('إضافة مكررة في نفس السطر: ' + String(match.name || ''));
+      seenModifiers.add(key);
       extra += numberOrZero(match.price);
       validatedModifiers.push({ name: String(match.name), price: numberOrZero(match.price) });
     }
@@ -882,6 +1289,33 @@
 
         const counterRef = collection('invoiceCounters').doc('main');
         const counterSnap = await tx.get(counterRef);
+        const userRef = collection('users').doc(uid);
+        const userSnap = await tx.get(userRef);
+        if (!userSnap.exists || userSnap.data().active !== true) throw new Error('الحساب غير مفعّل');
+        const actor = userSnap.data();
+        const settingsSnap = await tx.get(collection('settings').doc('main'));
+        const settings = settingsSnap.exists ? settingsSnap.data() : {};
+        let shiftSnap = null;
+        let shiftRef = null;
+        if (saleRequest.shiftId) {
+          shiftRef = collection('shifts').doc(String(saleRequest.shiftId));
+          shiftSnap = await tx.get(shiftRef);
+          if (!shiftSnap.exists || shiftSnap.data().status !== 'open') {
+            throw new Error('الوردية المحددة ليست مفتوحة');
+          }
+          if (String(shiftSnap.data().openedById || '') !== uid && actor.role !== 'admin') {
+            throw new Error('لا يمكن البيع على وردية مستخدم آخر');
+          }
+        } else if (actor.role !== 'admin') {
+          throw new Error('افتح وردية أولًا قبل البيع');
+        }
+        const offlineSnapshot = saleRequest.offlineSnapshot && typeof saleRequest.offlineSnapshot === 'object'
+          ? saleRequest.offlineSnapshot : null;
+        const snapshotLines = new Map();
+        if (offlineSnapshot && Array.isArray(offlineSnapshot.items)) {
+          offlineSnapshot.items.forEach((line, index) => snapshotLines.set(index, line));
+        }
+        let requestLineIndex = -1;
         // تجميع كميات نفس المنتج عبر السطور (حجمان مختلفان مثلًا) قبل
         // فحص المخزون والخصم — فحص كل سطر وحده كان يمرّر بيعًا يتجاوز
         // المتاح، وخصم كل سطر من نفس اللقطة كان يفسد الكمية النهائية.
@@ -894,7 +1328,7 @@
           if (!requestedByProduct.has(productId)) requestedByProduct.set(productId, { totalQty: 0, lines: [] });
           const group = requestedByProduct.get(productId);
           group.totalQty += qty;
-          group.lines.push({ requested, qty });
+          group.lines.push({ requested, qty, index: saleRequest.items.indexOf(requested) });
         }
         const items = [];
         const stockDeductions = [];
@@ -904,21 +1338,39 @@
           const productSnap = await tx.get(productRef);
           if (!productSnap.exists) throw new Error('أحد المنتجات غير موجود');
           const product = productSnap.data();
-          if (product.deleted === true || numberOrZero(product.qty) < group.totalQty) {
+          if (product.deleted === true) throw new Error('أحد المنتجات محذوف');
+          if (product.active === false) throw new Error('المنتج غير متاح للبيع: ' + String(product.name || ''));
+          if (numberOrZero(product.qty) < group.totalQty) {
             throw new Error('المخزون غير كافٍ للمنتج: ' + String(product.name || ''));
           }
           stockDeductions.push({ ref: productRef, product, totalQty: group.totalQty });
-          for (const { requested, qty } of group.lines) {
+          for (const { requested, qty, index } of group.lines) {
             const priced = priceSaleLine(product, requested);
-            const unitPrice = priced.unitPrice;
+            let unitPrice = priced.unitPrice;
+            if (offlineSnapshot) {
+              const frozen = snapshotLines.get(index);
+              if (!frozen || String(frozen.productId || '') !== productId || Number(frozen.qty) !== qty) {
+                throw new Error('لقطة البيع دون اتصال غير متطابقة مع الطلب');
+              }
+              // الفاتورة مدفوعة أصلًا: تُحفظ أسعار لحظة البيع حتى لو
+              // تغيّر المنيو قبل المزامنة، ولا تُقتل بإعادة التسعير.
+              unitPrice = roundCents(Math.max(0, numberOrZero(frozen.unitPrice)));
+            }
             const lineDiscount = roundCents(Math.max(0, Math.min(numberOrZero(requested.lineDiscount), unitPrice * qty)));
             subtotal = roundCents(subtotal + (unitPrice * qty) - lineDiscount);
             items.push({ ref: productRef, product, qty, unitPrice, lineDiscount, size: priced.size, modifiers: priced.modifiers });
           }
         }
 
+        const lineDiscountTotal = roundCents(items.reduce((sum, item) => sum + item.lineDiscount, 0));
         const discount = roundCents(Math.max(0, Math.min(numberOrZero(saleRequest.discount), subtotal)));
-        const tax = roundCents(Math.max(0, numberOrZero(saleRequest.tax)));
+        if (actor.role !== 'admin' && lineDiscountTotal + discount > 0) {
+          throw new Error('الخصم يحتاج صلاحية المدير');
+        }
+        const taxRate = offlineSnapshot
+          ? Math.min(100, Math.max(0, numberOrZero(offlineSnapshot.taxRate)))
+          : Math.min(100, Math.max(0, numberOrZero(settings.taxRate)));
+        const tax = roundCents((subtotal - discount) * taxRate / 100);
         const total = roundCents(subtotal - discount + tax);
         if (Math.abs(numberOrZero(saleRequest.total) - total) > MONEY_EPSILON) {
           throw new Error('إجمالي الطلب لا يطابق الأسعار الحالية');
@@ -926,13 +1378,21 @@
         if (!['نقدي', 'بطاقة', 'محفظة'].includes(saleRequest.paymentMethod)) {
           throw new Error('طريقة الدفع غير صالحة');
         }
-        if (saleRequest.paymentMethod === 'نقدي' && numberOrZero(saleRequest.received) < total) {
+        const received = roundCents(saleRequest.received);
+        if (!(received >= 0)) throw new Error('المبلغ المستلم غير صالح');
+        if (saleRequest.paymentMethod === 'نقدي' && received < total) {
           throw new Error('المبلغ المستلم أقل من الإجمالي');
         }
+        if (saleRequest.paymentMethod !== 'نقدي' && Math.abs(received - total) > MONEY_EPSILON) {
+          throw new Error('مبلغ البطاقة/المحفظة يجب أن يساوي الإجمالي');
+        }
 
-        const invoiceNo = counterSnap.exists ? numberOrZero(counterSnap.data().nextInvoiceNo) || 1000 : 1000;
+        const invoiceNo = counterSnap.exists ? Math.max(1000, Math.floor(numberOrZero(counterSnap.data().nextInvoiceNo) || 1000)) : 1000;
         const now = serverTimestamp();
-        const saleRef = collection('sales').doc();
+        const saleRef = collection('sales').doc(String(requestId));
+        const soldAtMs = offlineSnapshot
+          ? Math.min(Date.now(), Math.max(0, Number(offlineSnapshot.soldAtMs) || Date.now()))
+          : Date.now();
         // بيانات الطاولة/الطلب تصل في طلب البيع لكنها لم تكن تُكتب في
         // مستند الفاتورة، فتختفي الطاولة المشغولة وملاحظات المطبخ بعد
         // إعادة التحميل. تُكتب هنا منقّاة، مع حالة مطبخ ابتدائية.
@@ -946,7 +1406,10 @@
         const sale = {
           invoiceNo,
           cashierId: uid,
-          cashierName: String(saleRequest.cashierName || ''),
+          cashierName: String(actor.name || saleRequest.cashierName || ''),
+          saleRequestId: String(requestId),
+          date: soldAtMs,
+          soldAt: timestampFromMillis(soldAtMs),
           shiftId: saleRequest.shiftId ? String(saleRequest.shiftId) : null,
           items: items.map(item => ({
             productId: item.ref.id,
@@ -963,26 +1426,40 @@
           tax,
           total,
           paymentMethod: saleRequest.paymentMethod,
-          received: roundCents(saleRequest.received),
-          change: saleRequest.paymentMethod === 'نقدي' ? roundCents(numberOrZero(saleRequest.received) - total) : 0,
+          received,
+          change: saleRequest.paymentMethod === 'نقدي' ? roundCents(received - total) : 0,
           restaurantOrder,
-          kitchenStatus: 'new',
-          kitchenCreatedAt: now,
+          kitchenStatus: offlineSnapshot ? 'served' : 'new',
+          kitchenCreatedAt: timestampFromMillis(soldAtMs),
           returned: false,
           createdAt: now
         };
 
         tx.set(saleRef, sale);
-        tx.set(counterRef, { nextInvoiceNo: invoiceNo + 1, updatedAt: now }, { merge: true });
+        tx.set(counterRef, { nextInvoiceNo: invoiceNo + 1, lastSaleId: saleRef.id, lastCashierId: uid, updatedAt: now }, { merge: true });
+        if (shiftRef && shiftSnap) {
+          const shift = shiftSnap.data();
+          tx.update(shiftRef, {
+            totalSales: roundCents(numberOrZero(shift.totalSales) + total),
+            cashSales: roundCents(numberOrZero(shift.cashSales) + (saleRequest.paymentMethod === 'نقدي' ? total : 0)),
+            cardSales: roundCents(numberOrZero(shift.cardSales) + (saleRequest.paymentMethod === 'نقدي' ? 0 : total)),
+            salesCount: Math.max(0, Math.floor(numberOrZero(shift.salesCount))) + 1,
+            lastSaleId: saleRef.id,
+            updatedAt: now
+          });
+        }
         // خصم واحد وحركة مخزون واحدة لكل منتج بالكمية المجمّعة، فتتطابق
         // الكمية النهائية مع مجموع الحركات دائمًا.
         stockDeductions.forEach(deduction => {
+          const moveId = `${saleRef.id}_${deduction.ref.id}`;
           tx.update(deduction.ref, {
             qty: numberOrZero(deduction.product.qty) - deduction.totalQty,
             updatedAt: now,
-            updatedBy: uid
+            updatedBy: uid,
+            lastStockMoveId: moveId,
+            lastSaleId: saleRef.id
           });
-          tx.set(collection('stockMoves').doc(), {
+          tx.set(collection('stockMoves').doc(moveId), {
             type: 'out',
             productId: deduction.ref.id,
             productName: String(deduction.product.name || ''),
@@ -995,14 +1472,14 @@
           });
         });
         tx.update(requestRef, { status: 'completed', saleId: saleRef.id, invoiceNo, completedAt: now });
-        tx.set(collection('auditLog').doc(), {
+        tx.set(collection('auditLog').doc(`${saleRef.id}_sale`), {
           action: 'بيع فاتورة',
           targetType: 'sales',
           targetId: saleRef.id,
           invoiceNo,
           total,
           byUserId: uid,
-          byUserName: String(saleRequest.cashierName || ''),
+          byUserName: String(actor.name || saleRequest.cashierName || ''),
           details: { invoiceNo, total, shiftId: sale.shiftId },
           createdAt: now
         });
@@ -1015,9 +1492,17 @@
     }
   }
 
-  async function createReturnRequest(payload) {
-    const requestId = createId();
-    await collection('returnRequests').doc(requestId).set({
+  async function createReturnRequest(payload, providedRequestId) {
+    const requestId = providedRequestId || createId();
+    const ref = collection('returnRequests').doc(requestId);
+    if (providedRequestId) {
+      const existing = await ref.get();
+      if (existing.exists) {
+        if (existing.data().cashierId !== currentUid()) throw new Error('طلب الاسترجاع لا يخص المستخدم الحالي');
+        return requestId;
+      }
+    }
+    await ref.set({
       ...payload,
       status: 'pending',
       createdAt: global.firebase.firestore.FieldValue.serverTimestamp()
@@ -1047,6 +1532,18 @@
         if (!saleSnap.exists) throw new Error('الفاتورة الأصلية غير موجودة');
         const sale = saleSnap.data();
         if (sale.returned === true) throw new Error('الفاتورة مرتجعة بالفعل');
+        const userSnap = await tx.get(collection('users').doc(uid));
+        if (!userSnap.exists || userSnap.data().active !== true) throw new Error('الحساب غير مفعّل');
+        const actor = userSnap.data();
+        if (actor.role !== 'admin' && String(sale.cashierId || '') !== uid) {
+          throw new Error('لا يمكن استرجاع فاتورة مستخدم آخر');
+        }
+        let shiftRef = null;
+        let shiftSnap = null;
+        if (sale.shiftId) {
+          shiftRef = collection('shifts').doc(String(sale.shiftId));
+          shiftSnap = await tx.get(shiftRef);
+        }
 
         const requestedItems = Array.isArray(returnRequest.items) && returnRequest.items.length
           ? returnRequest.items
@@ -1070,6 +1567,11 @@
             throw new Error('كمية الاسترجاع تتجاوز الكمية المباعة');
           }
         }
+        const isFullReturn = requestedQuantities.size === soldQuantities.size
+          && [...soldQuantities].every(([productId, qty]) => requestedQuantities.get(productId) === qty);
+        if (!isFullReturn) {
+          throw new Error('الاسترجاع الجزئي غير مدعوم حاليًا — استرجع الفاتورة كاملة');
+        }
 
         const now = serverTimestamp();
         // كل القراءات قبل أي كتابة (شرط معاملات Firestore)، والكمية
@@ -1083,8 +1585,15 @@
           restocks.push({ ref: productRef, product: productSnap.data(), qty });
         }
         restocks.forEach(restock => {
-          tx.update(restock.ref, { qty: numberOrZero(restock.product.qty) + restock.qty, updatedAt: now, updatedBy: uid });
-          tx.set(collection('stockMoves').doc(), {
+          const moveId = `${saleRef.id}_return_${restock.ref.id}`;
+          tx.update(restock.ref, {
+            qty: numberOrZero(restock.product.qty) + restock.qty,
+            updatedAt: now,
+            updatedBy: uid,
+            lastStockMoveId: moveId,
+            lastSaleId: saleRef.id
+          });
+          tx.set(collection('stockMoves').doc(moveId), {
             type: 'in',
             productId: restock.ref.id,
             productName: String(restock.product.name || ''),
@@ -1097,9 +1606,20 @@
           });
         });
 
-        tx.update(saleRef, { returned: true, returnedAt: now, returnedBy: uid });
+        tx.update(saleRef, { returned: true, returnedAt: now, returnedBy: uid, returnRequestId: String(requestId) });
+        if (shiftRef && shiftSnap && shiftSnap.exists && shiftSnap.data().status === 'open') {
+          const shift = shiftSnap.data();
+          tx.update(shiftRef, {
+            totalSales: roundCents(numberOrZero(shift.totalSales) - numberOrZero(sale.total)),
+            cashSales: roundCents(numberOrZero(shift.cashSales) - (sale.paymentMethod === 'نقدي' ? numberOrZero(sale.total) : 0)),
+            cardSales: roundCents(numberOrZero(shift.cardSales) - (sale.paymentMethod === 'نقدي' ? 0 : numberOrZero(sale.total))),
+            salesCount: Math.max(0, Math.floor(numberOrZero(shift.salesCount)) - 1),
+            lastSaleId: saleRef.id,
+            updatedAt: now
+          });
+        }
         tx.update(requestRef, { status: 'completed', completedAt: now });
-        tx.set(collection('auditLog').doc(), {
+        tx.set(collection('auditLog').doc(`${saleRef.id}_return`), {
           action: 'استرجاع فاتورة',
           targetType: 'sales',
           targetId: saleRef.id,
@@ -1161,7 +1681,7 @@
           await batch.commit();
         }
       }
-      await collection('invoiceCounters').doc('main').set({ nextInvoiceNo: 1000 }, { merge: true });
+      await collection('invoiceCounters').doc('main').set({ nextInvoiceNo: 1000, lastSaleId: '', lastCashierId: currentUid() }, { merge: true });
       await collection('settings').doc('main').set({ invoiceCounter: 1000 }, { merge: true });
       try {
         const auth = global.firebase && global.firebase.auth ? global.firebase.auth() : null;
@@ -1202,6 +1722,12 @@
     SALES_HISTORY_LIMIT,
     MOVES_HISTORY_LIMIT,
     LARGE_HISTORY_FETCH_THRESHOLD,
+    subscribeUser,
+    relinkUserRecord,
+    bootstrapFirstAdmin,
+    openShift,
+    closeShift,
+    restoreBackup,
     createSaleRequest,
     processSaleRequest,
     createReturnRequest,
