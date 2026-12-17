@@ -476,7 +476,7 @@ test('علامة مائية صغيرة خفيفة وبطاقة دخول متوس
   const css = read('style.css');
   const index = read('index.html');
   // حجم محدود وشفافية أخف بكثير من السابق (68vmin/560px عند 5٪).
-  assert.match(css, /background-size:min\(32vmin,280px\);opacity:\.028/);
+  assert.match(css, /background-size:cover;opacity:\.02/);
   assert.doesNotMatch(css, /68vmin/);
   // التوسيط بهامش تلقائي على الغلاف، بلا التصاق بالأعلى على الفون.
   assert.match(css, /\.login-shell\{width:min\(440px,100%\);margin:auto;/);
@@ -497,6 +497,6 @@ test('علامة مائية صغيرة خفيفة وبطاقة دخول متوس
     assert.ok(margin >= 0, `هامش سالب عند ${viewport}`);
   });
   const design = read('docs/DESIGN.md');
-  assert.match(design, /32vmin/);
+  assert.match(design, /كامل الشاشة/);
   assert.match(design, /login-shell/);
 });

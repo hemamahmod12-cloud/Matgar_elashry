@@ -60,7 +60,7 @@ assert.match(html, /loginForm'\)\.addEventListener\('submit'/);
 assert.match(html, /id="loginSubmitBtn"/);
 assert.match(html, /id="l_username"[^>]+autocomplete="username"/);
 assert.match(html, /id="l_password"[^>]+autocomplete="current-password"/);
-assert.match(sw, /matgar-elashry-shell-v36/);
+assert.match(sw, /matgar-elashry-shell-v37/);
 assert.match(html, /id="periodReportCard"/);
 assert.match(html, /id="monthlySummariesCard"/);
 assert.match(html, /function renderPeriodReport\(\)/);

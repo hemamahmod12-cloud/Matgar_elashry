@@ -20,9 +20,12 @@ service cloud.firestore {
       return get(docRef(storeId, 'users', request.auth.uid));
     }
     function isStaff(storeId) {
+      // سجل قديم بلا حقل active يُعامل كنشط (الإيقاف صريح فقط بـ false)،
+      // مطابقًا لعميل الدخول؛ اشتراط active == true حرفيًا قفل المدير
+      // الشرعي خارج متجره بعد تشديد القواعد.
       return signedIn()
         && exists(docRef(storeId, 'users', request.auth.uid))
-        && staffDoc(storeId).data.active == true
+        && (!('active' in staffDoc(storeId).data) || staffDoc(storeId).data.active == true)
         && staffDoc(storeId).data.deleted != true
         && staffDoc(storeId).data.role in ['admin', 'cashier'];
     }
@@ -384,7 +387,9 @@ service cloud.firestore {
       allow write: if false;
 
       match /users/{userId} {
-        allow get: if isAdmin(storeId) || (isStaff(storeId) && userId == request.auth.uid);
+        // صاحب السجل يقرأ سجله دائمًا ليتعرف العميل على حالته (موقوف/محذوف)
+        // برسالة صحيحة؛ بقية البيانات ما زالت خلف isStaff/isAdmin.
+        allow get: if isAdmin(storeId) || (signedIn() && userId == request.auth.uid);
         allow list: if isAdmin(storeId);
         allow create: if (isAdmin(storeId) || isBootstrapAdmin(storeId, userId))
           && validUser(request.resource.data, userId)

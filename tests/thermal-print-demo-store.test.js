@@ -315,10 +315,10 @@ test('شارة وضع تجريبي ثابتة وزرا دخول (دخول/إعد
   assert.ok(!exit.includes('signOut'), 'لا خروج Auth حقيقي');
 });
 
-test('تحميل الملفين الجديدين وكاش SW v36 يشملهما', () => {
+test('تحميل الملفين الجديدين وكاش SW v37 يشملهما', () => {
   assert.ok(index.includes('src/thermal-print.js'));
   assert.ok(index.includes('src/demo-store.js'));
-  assert.ok(sw.includes('matgar-elashry-shell-v36'));
+  assert.ok(sw.includes('matgar-elashry-shell-v37'));
   assert.ok(sw.includes('./src/thermal-print.js'));
   assert.ok(sw.includes('./src/demo-store.js'));
 });

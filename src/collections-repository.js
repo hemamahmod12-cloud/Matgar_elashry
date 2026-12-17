@@ -1477,7 +1477,10 @@
     const cleanedIds = [];
     const removedDuplicateIds = [];
     list.forEach(user => {
-      if (!hasLegacyPassword(user) || !user.id) return;
+      if (!user.id) return;
+      // تطبيع active المفقود أيضًا بلا هاش قديم: سجل شرعي بلا الحقل
+      // كان يُقفل خارج المنصة، فيُكتب صراحة عند أول دخول مدير.
+      if (!hasLegacyPassword(user) && !(hasAuthAccount(user) && user.active === undefined)) return;
       if (!hasAuthAccount(user) && authUsernames.has(norm(user.username))) {
         ops.push({ type: 'delete', ref: collection('users').doc(String(user.id)) });
         removedDuplicateIds.push(String(user.id));

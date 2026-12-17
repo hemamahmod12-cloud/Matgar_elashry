@@ -4163,19 +4163,35 @@ document.getElementById('loginForm').addEventListener('submit', async (event) =>
   try{
     if(!auth) throw new Error('no-auth');
     let cred;
-    let authErr = null;
+    let recordData = null;
     let migratedLegacy = false; // حساب قديم اترحّل للتو في هذه المحاولة نفسها
     try{
-      for(const candidateEmail of emailCandidates){
-        try{
-          cred = await auth.signInWithEmailAndPassword(candidateEmail, password);
-          break;
-        }catch(candidateErr){
-          authErr = candidateErr;
+      // كل بريد مرشح يُتحقق من سجل متجره قبل قبوله: حساب بلا سجل لا
+      // يحجب المرشح التالي الشرعي (manager1@ بلا سجل قبل admin2@ صاحب
+      // السجل)، ولا يُحفظ البريد في ذاكرة الجهاز إلا بعد نجاح التحقق
+      // حتى لا تتسمم الذاكرة ببريد حساب مرفوض.
+      const attempt = await MatgarUtils.attemptLoginCandidates(emailCandidates, username, {
+        signIn: candidateEmail => auth.signInWithEmailAndPassword(candidateEmail, password),
+        fetchRecord: async candidateCred => {
+          const snap = await MatgarCollections.collection('users').doc(candidateCred.user.uid).get();
+          return snap.exists ? snap.data() : null;
+        },
+        signOut: () => auth.signOut(),
+        onReject: rejectedEmail => {
+          if(cachedAuthEmail(username) === rejectedEmail){
+            try{ localStorage.removeItem(authEmailCacheKey(username)); }catch(_e){}
+          }
         }
-      }
-      if(!cred && authErr) throw authErr;
+      });
+      cred = attempt.cred;
+      recordData = attempt.recordData;
     }catch(signInErr){
+      // رفض سجل صريح (محذوف/موقوف/اسم متغير/تعذر تحقق) ليس فشل
+      // مصادقة، فلا يفتح باب الترحيل القديم.
+      if(['auth/user-record-missing','auth/user-inactive','auth/username-changed','auth/record-check-failed'].includes(signInErr.code)){
+        clearOfflineSession(username);
+        throw signInErr;
+      }
       const legacyUser = findStoreUser(username);
       if(legacyUser && legacyUser.password !== simpleHash(password)) throw signInErr;
       if(legacyUser && !isActiveUser(legacyUser)){
@@ -4199,50 +4215,12 @@ document.getElementById('loginForm').addEventListener('submit', async (event) =>
         if(!await save('users')) throw Object.assign(new Error('users-save-failed'), { code:'store/users-save-failed' });
       }
       migratedLegacy = true;
+      recordData = { ...legacyUser };
     }
     if(cred?.user?.email) rememberAuthEmail(username, cred.user.email);
-    // لا loadAll مبكر هنا: كان يقرأ المتجر كله قبل تعيين currentUser
-    // (فيرفضه للكاشير أصلًا) ثم يُعاد كاملًا بعد تعيينه — قراءتان لكل
-    // دخول. التحققات التالية تكفيها قراءة مستند المستخدم المباشرة،
-    // والتحميل الوحيد يحدث بعد تعيين currentUser بالأسفل.
+    // لا loadAll مبكر هنا: قراءة مستند المستخدم المباشرة أعلاه تكفي
+    // للتحقق، والتحميل الوحيد يحدث بعد تعيين currentUser بالأسفل.
     const userByAuthId = state.users.find(u => u.id === cred.user.uid);
-    // تحقق مباشر من وجود سجل المتجر لهذا الحساب: قراءة مستند واحد مسموحة
-    // لصاحبه نفسه بموجب القواعد، فغياب المستند يعني أن الحساب محذوف من
-    // المتجر — ولا نكمل ولو كانت نسخة محلية قديمة ما زالت تحمله، ولو كان
-    // المسار الاحتياطي سيُنشئ سجلًا مؤقتًا. الاستثناء الوحيد: حساب قديم
-    // اترحّل للتو في هذه المحاولة نفسها. وإن تعذّر التحقق نفسه (شبكة)
-    // نكمل بالمسار المعتاد بدل حجب دخول شرعي.
-    let recordData = null;
-    if(!migratedLegacy){
-      let recordExists = true;
-      try{
-        const snap = await MatgarCollections.collection('users').doc(cred.user.uid).get();
-        recordExists = snap.exists;
-        recordData = snap.exists ? snap.data() : null;
-      }catch(_e){ /* تعذر التحقق — نكمل */ }
-      if(!recordExists){
-        try{ await auth.signOut(); }catch(_e){}
-        clearOfflineSession(username);
-        throw Object.assign(new Error('user-record-missing'), { code:'auth/user-record-missing' });
-      }
-      if(recordData && recordData.deleted === true){
-        try{ await auth.signOut(); }catch(_e){}
-        clearOfflineSession(username);
-        throw Object.assign(new Error('user-record-missing'), { code:'auth/user-record-missing' });
-      }
-      if(recordData && recordData.active === false){
-        try{ await auth.signOut(); }catch(_e){}
-        clearOfflineSession(username);
-        throw Object.assign(new Error('user-inactive'), { code:'auth/user-inactive' });
-      }
-      // اسم المستخدم تغيّر: السجل المباشر يحمل الاسم الجديد، والدخول
-      // بالقديم مرفوض برسالة واضحة (كان يُكتشف من قائمة محمّلة مبكرًا).
-      const recordUsername = recordData?.username || userByAuthId?.username;
-      if(recordUsername && normalizeUsername(recordUsername) !== username){
-        try{ await auth.signOut(); }catch(_e){}
-        throw Object.assign(new Error('username-changed'), { code:'auth/username-changed' });
-      }
-    }
     let user = userByAuthId || findStoreUser(username)
       || (recordData ? { ...recordData, id: cred.user.uid, active: recordData.active !== false } : null);
     if(user && !isActiveUser(user)){
@@ -4273,7 +4251,7 @@ document.getElementById('loginForm').addEventListener('submit', async (event) =>
   }catch(e){
     // الإيقاف/الحذف/تغيير الاسم ليست محاولات كلمة مرور فاشلة، فلا
     // تُحتسب ضمن قفل المحاولات.
-    if(!['auth/user-inactive','auth/user-record-missing','auth/username-changed'].includes(e.code)){
+    if(!['auth/user-inactive','auth/user-record-missing','auth/username-changed','auth/record-check-failed'].includes(e.code)){
       recordFailedAttempt(username);
     }
     errEl.textContent = e.code === 'auth/username-changed'
@@ -4282,6 +4260,8 @@ document.getElementById('loginForm').addEventListener('submit', async (event) =>
       ? 'هذا الحساب محذوف من سجل المتجر. تواصل مع المدير.'
       : e.code === 'auth/user-inactive'
       ? 'هذا الحساب موقوف حاليًا. تواصل مع المدير.'
+      : e.code === 'auth/record-check-failed'
+      ? 'تعذر التحقق من سجل المتجر — تحقق من الاتصال وحاول مرة أخرى.'
       : 'اسم المستخدم أو كلمة المرور غير صحيحة';
     errEl.style.display = 'block';
   }

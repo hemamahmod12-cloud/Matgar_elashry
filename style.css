@@ -140,12 +140,12 @@ html[data-theme="graphite"]{
 html,body{margin:0;padding:0;min-height:100%}
 html{background:var(--bg)}
 body{background:var(--bg);color:var(--ink);font-family:"IBM Plex Sans Arabic","Segoe UI",Tahoma,sans-serif;font-size:15.5px;line-height:1.65}
-/* علامة مائية خفيفة جدًا: شعار صغير محدود الحجم (لا يأخذ الشاشة)
-   بشفافية منخفضة خلف المحتوى، فلا ينافس بطاقة الدخول ولا النص.
-   البطاقات معتمة فوقه، ولا يعيق اللمس، وبلا طلبات إضافية. */
-body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;background-image:var(--watermark-image,url("icon-512.png"));background-repeat:no-repeat;background-position:center;background-size:min(32vmin,280px);opacity:.028}
-html[data-theme="emerald"] body::before,html[data-theme="navy"] body::before,html[data-theme="graphite"] body::before{opacity:.025}
-@media (prefers-color-scheme:dark){html[data-theme="light-mint"] body::before,html[data-theme="light-sky"] body::before,html[data-theme="light-lavender"] body::before{opacity:.035}}
+/* علامة مائية بكامل الشاشة بطلب صاحب المنصة: الشعار يغطي الخلفية
+   كلها بشفافية خفيفة جدًا خلف المحتوى، والبطاقات معتمة فوقه فلا
+   يعيق القراءة ولا اللمس، وبلا طلبات إضافية. */
+body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;background-image:var(--watermark-image,url("icon-512.png"));background-repeat:no-repeat;background-position:center;background-size:cover;opacity:.02}
+html[data-theme="emerald"] body::before,html[data-theme="navy"] body::before,html[data-theme="graphite"] body::before{opacity:.018}
+@media (prefers-color-scheme:dark){html[data-theme="light-mint"] body::before,html[data-theme="light-sky"] body::before,html[data-theme="light-lavender"] body::before{opacity:.025}}
 #app,.login-screen{position:relative;z-index:1}
 @media print{body::before{display:none}}
 button,input,select,textarea{font:inherit}

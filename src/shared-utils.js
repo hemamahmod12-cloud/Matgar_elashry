@@ -2386,6 +2386,58 @@
     return now - last >= WEEKLY_BACKUP_INTERVAL_MS;
   }
 
+
+  // قرار سجل المتجر عند الدخول: غياب active يعني نشط (سجل قديم)،
+  // والإيقاف/الحذف صريحان فقط. يُستخدم لكل بريد مرشح على حدة.
+  function loginRecordDecision(recordData, username) {
+    if (!recordData) return 'missing';
+    if (recordData.deleted === true) return 'deleted';
+    if (recordData.active === false) return 'inactive';
+    const recordUsername = String(recordData.username || '').trim().toLowerCase();
+    const wanted = String(username || '').trim().toLowerCase();
+    if (recordUsername && wanted && recordUsername !== wanted) return 'username-changed';
+    return 'ok';
+  }
+  // تجربة البريدات المرشحة بالترتيب مع التحقق من سجل المتجر لكل حساب
+  // نجحت مصادقته: حساب بلا سجل (أو بسجل موقوف/محذوف/اسم مختلف) لا
+  // يحجب المرشح التالي الشرعي — كان أول نجاح مصادقة يوقف التجربة
+  // فيُقفل manager1 إن وُجد حساب manager1@ بلا سجل بنفس كلمة المرور
+  // قبل الوصول إلى admin2@ صاحب السجل. لا يُقبل أي حساب بلا سجل.
+  async function attemptLoginCandidates(candidates, username, hooks) {
+    const { signIn, fetchRecord, signOut, onReject } = hooks || {};
+    let authErr = null;
+    let rejection = null;
+    let checkFailed = false;
+    for (const email of candidates || []) {
+      let cred;
+      try { cred = await signIn(email); }
+      catch (e) { authErr = e; continue; }
+      let recordData;
+      try { recordData = await fetchRecord(cred); }
+      catch (e) {
+        checkFailed = true;
+        try { await signOut(); } catch (_e) {}
+        if (onReject) onReject(email, 'check-failed');
+        continue;
+      }
+      const decision = loginRecordDecision(recordData, username);
+      if (decision === 'ok') return { cred, recordData, email };
+      rejection = decision;
+      try { await signOut(); } catch (_e) {}
+      if (onReject) onReject(email, decision);
+    }
+    if (rejection) {
+      const code = rejection === 'inactive' ? 'auth/user-inactive'
+        : rejection === 'username-changed' ? 'auth/username-changed'
+        : 'auth/user-record-missing';
+      throw Object.assign(new Error(rejection), { code });
+    }
+    if (checkFailed) {
+      throw Object.assign(new Error('record-check-failed'), { code: 'auth/record-check-failed' });
+    }
+    throw authErr || Object.assign(new Error('no-candidates'), { code: 'auth/no-candidates' });
+  }
+
   global.MatgarUtils = Object.freeze({
     escapeHtml, normalizeBarcode, barcodeKey, roundMoney, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
     csvCells, mapCsvHeader, parseCSV, parseCSVWithMeta, prepareMenuImport, importNumber,
@@ -2403,6 +2455,7 @@
     estimateJsonBytes, cloudBackupDecision, CLOUD_BACKUP_WARN_BYTES, CLOUD_BACKUP_MAX_BYTES,
     weeklyBackupDue, WEEKLY_BACKUP_INTERVAL_MS,
     sanitizeHealthMessage, addHealthError, healthErrorSummary, healthAgeLabel,
-    systemHealthChecks, HEALTH_ERROR_LOG_MAX
+    systemHealthChecks, HEALTH_ERROR_LOG_MAX,
+    loginRecordDecision, attemptLoginCandidates
   });
 }(window));
