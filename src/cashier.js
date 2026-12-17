@@ -326,7 +326,7 @@ const modalBody = document.getElementById('modalBody');
 let modalCloseOverride = null; // لو محتاجين "الإلغاء" يرجّع لمكان معيّن بدل ما يقفل كل حاجة (مستخدمة في ماسح الباركود)
 function openModal(html){
   modalCloseOverride = null;
-  modalBody.innerHTML = '<button class="modal-close" data-close>✕</button>' + html;
+  modalBody.innerHTML = '<button class="modal-close" data-close aria-label="إغلاق">✕</button>' + html;
   modalBack.classList.add('open');
   if(typeof applyPlatformLanguage === 'function') applyPlatformLanguage();
 }
@@ -422,13 +422,13 @@ function renderCartSection(){
         <div class="cart-line">
           <div class="cname">${esc(c.name)}</div>
           <div class="stepper">
-            <button data-dec="${esc(cartLineKey(c))}">−</button>
+            <button data-dec="${esc(cartLineKey(c))}" aria-label="إنقاص الكمية">−</button>
             <span class="qty num">${c.qty}</span>
-            <button data-inc="${esc(cartLineKey(c))}">+</button>
+            <button data-inc="${esc(cartLineKey(c))}" aria-label="زيادة الكمية">+</button>
           </div>
           <input type="number" inputmode="decimal" class="line-discount" data-line-discount="${esc(cartLineKey(c))}" value="${c.discount||0}" title="خصم الصنف" style="width:56px; font-size:12px;">
           <div class="cline-total num">${money(lineTotal(c))}</div>
-          <button class="rm" data-rm="${esc(cartLineKey(c))}">✕</button>
+          <button class="rm" data-rm="${esc(cartLineKey(c))}" aria-label="حذف من السلة">✕</button>
         </div>
       `).join('')}
     </div>
@@ -524,13 +524,19 @@ document.getElementById('holdBtn').addEventListener('click', async () => {
   if(cart.length === 0) return;
   const name = prompt('اسم أو ملاحظة للفاتورة المعلّقة (مثال: طاولة 3 أو اسم العميل):', '');
   if(name === null) return;
+  // قفل ضد الضغط المزدوج حتى لا تتكرر الفاتورة المعلّقة.
+  const holdBtn = document.getElementById('holdBtn');
+  if(holdBtn.disabled) return;
+  holdBtn.disabled = true;
   const parkedOrder = { id: uid(), date: Date.now(), name: name.trim() || 'طلب معلّق', items: cart.map(c => ({...c})), restaurantOrder: { ...readRestaurantOrder(), loyaltyRedeemPoints: pendingRedeemPoints }, deleted: false, createdById: currentUser?.id || '', createdByName: currentUser?.name || '' };
   state.parked.push(parkedOrder);
   if(!await save('parked')){
     state.parked = state.parked.filter(item => item.id !== parkedOrder.id);
+    holdBtn.disabled = false;
     toast('تعذر تعليق الفاتورة — السلة كما هي');
     return;
   }
+  holdBtn.disabled = false;
   window.dispatchEvent(new CustomEvent('parked-invoices-changed'));
   cart = [];
   renderCart(); renderParkedSection();
@@ -787,12 +793,12 @@ function renderPayModal(){
         <div class="cart-line">
           <div class="cname">${esc(c.name)}</div>
           <div class="stepper">
-            <button data-dec="${esc(cartLineKey(c))}">−</button>
+            <button data-dec="${esc(cartLineKey(c))}" aria-label="إنقاص الكمية">−</button>
             <span class="qty num">${c.qty}</span>
-            <button data-inc="${esc(cartLineKey(c))}">+</button>
+            <button data-inc="${esc(cartLineKey(c))}" aria-label="زيادة الكمية">+</button>
           </div>
           <div class="cline-total num">${money(lineTotal(c))}</div>
-          <button class="rm" data-rm="${esc(cartLineKey(c))}">✕</button>
+          <button class="rm" data-rm="${esc(cartLineKey(c))}" aria-label="حذف من السلة">✕</button>
         </div>
       `).join('')}
     </div>

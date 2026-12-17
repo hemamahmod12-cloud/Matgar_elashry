@@ -601,16 +601,15 @@ function mergeHistoryItems(existing, incoming){
   });
   return [...byId.values()].sort((a,b) => Number(b.date || 0) - Number(a.date || 0));
 }
-// تحذير حصة قبل أي جلب تاريخي ضخم: التقدير بعدّ التجميع في المستودع،
-// ولا يُجلب شيء فوق الحد إلا بتأكيد صريح. إن تعذر التقدير نحذّر عمومًا
-// بدل ادعاء رقم.
+// قرار صاحب المنصة: لا رسالة تحذير في المسار الطبيعي. النسخة الاحتياطية
+// والتقارير تتم مباشرة عندما تكون البيانات صغيرة، وحتى عندما يتعذر
+// التقدير (فشل العدّ لا يعني أن البيانات ضخمة). لا يظهر أي تنبيه إلا عند
+// تقدير حقيقي مثبت بالأرقام فوق الحد، وبصياغة هادئة واضحة.
 async function confirmLargeHistoryFetch(estimate, actionLabel){
-  const threshold = MatgarCollections.LARGE_HISTORY_FETCH_THRESHOLD || 3000;
-  if(estimate && Number.isFinite(estimate.documents) && estimate.documents <= threshold) return true;
-  const estimateText = estimate && Number.isFinite(estimate.documents)
-    ? `حوالي ${estimate.documents.toLocaleString('ar-EG')} مستند (${estimate.estimatedReads.toLocaleString('ar-EG')} قراءة تقريبًا من حصة Firebase اليومية)`
-    : 'عددًا كبيرًا غير معروف من المستندات قد يستهلك جزءًا كبيرًا من حصة Firebase اليومية';
-  return confirm(`${actionLabel} يحتاج جلب ${estimateText}.\n\nالمتابعة الآن؟`);
+  const threshold = MatgarCollections.LARGE_HISTORY_FETCH_THRESHOLD || 5000;
+  if(!estimate || !Number.isFinite(estimate.documents)) return true;
+  if(estimate.documents <= threshold) return true;
+  return confirm(`${actionLabel}: سيتم جلب حوالي ${estimate.documents.toLocaleString('ar-EG')} مستند (${estimate.estimatedReads.toLocaleString('ar-EG')} قراءة تقريبًا من حصة Firebase اليومية).\n\nالمتابعة الآن؟`);
 }
 
 // جلب مبيعات فترة تقرير عند الطلب فقط إن قصّها السقف العددي عند الدخول.
@@ -3036,7 +3035,7 @@ function renderExpensesList(){
       </div>
       <div class="row" style="gap:8px; align-items:center;">
         <div class="num" style="font-weight:700; color:var(--danger);">-${money(e.amount)}</div>
-        <button class="rm" data-delexpense="${e.id}">✕</button>
+        <button class="rm" data-delexpense="${e.id}" aria-label="حذف المصروف">✕</button>
       </div>
     </div>
   `).join('') : '<div class="empty">لا توجد مصروفات مسجّلة في هذه الفترة.</div>';
@@ -3069,12 +3068,17 @@ document.getElementById('addExpenseBtn').addEventListener('click', () => {
     if(!amount || amount <= 0){ toast('أدخل مبلغ صحيح أكبر من صفر'); return; }
     const category = document.getElementById('ex_category').value;
     const note = document.getElementById('ex_note').value.trim();
+    // قفل ضد الضغط المزدوج حتى لا يتكرر المصروف.
+    const saveExpenseBtn = document.getElementById('saveExpenseBtn');
+    if(saveExpenseBtn.disabled) return;
+    saveExpenseBtn.disabled = true;
     const exp = { id: uid(), date: Date.now(), amount, category, note, byUserName: currentUser ? currentUser.name : '', deleted: false };
     state.expenses = [exp, ...(state.expenses||[])];
     const expensesSaved = await save('expenses');
     if(!expensesSaved){
       // لم يُحفَظ — أزل التفاؤلية من القائمة وأبقِ النافذة مفتوحة مع خطأ واضح.
       state.expenses = state.expenses.filter(e => e.id !== exp.id);
+      saveExpenseBtn.disabled = false;
       toast('تعذّر حفظ المصروف — تحقق من الاتصال وحاول مرة أخرى');
       return;
     }
@@ -3303,7 +3307,7 @@ function renderTables(){
   dineIn.forEach(s => { const key=String(s.restaurantOrder.reference).trim(); if(key && !latest.has(key)) latest.set(key,s); });
   const names = [...latest.keys()].sort((a,b)=>a.localeCompare(b,'ar',{numeric:true}));
   const tableNames = names.length ? names : Array.from({length:12},(_,i)=>`طاولة ${i+1}`);
-  wrap.innerHTML = tableNames.map(name => { const sale=latest.get(name); const busy=!!sale && sale.kitchenStatus !== 'served'; return `<article class="admin-product-card ${busy?'is-low':''}">
+  wrap.innerHTML = tableNames.map(name => { const sale=latest.get(name); const busy=!!sale && sale.kitchenStatus !== 'served'; return `<article class="admin-product-card table-card ${busy?'is-low':''}">
     <div class="admin-product-top"><span class="product-avatar">🪑</span><div class="admin-product-heading"><h3>${esc(name)}</h3><span>${busy ? `طلب #${esc(sale.invoiceNo)} · ${esc(KITCHEN_STATUS[sale.kitchenStatus||'new']?.label||'جديد')}` : 'متاحة'}</span></div></div>
     <div class="admin-product-status"><span class="pill ${busy?'pill-warn':'pill-ok'}">${busy?'مشغولة':'متاحة'}</span></div>
   </article>`; }).join('');
@@ -3876,12 +3880,12 @@ document.getElementById('togglePwBtn').addEventListener('click', () => {
   btn.textContent = showing ? '👁' : '🙈';
   btn.setAttribute('aria-label', showing ? 'إظهار كلمة المرور' : 'إخفاء كلمة المرور');
 });
-/* ===== المتجر التجريبي: دخول وخروج وشارة ثابتة =====
-   الدخول يحفظ لقطة الحالة الحقيقية (مراجع الكائنات نفسها بلا نسخ:
-   التجريبي يستبدل state كاملة ولا يلمس كائناتها) ويوقف الاشتراكات
-   اللحظية. الخروج يرمي بيانات التجريبي ويسترجع اللقطة كما هي،
-   ثم يعود لشاشة الدخول إن لم يكن هناك مستخدم حقيقي، أو لجلسته
-   الحقيقية كما كانت إن دخل التجريبي من الإعدادات. */
+/* ===== المتجر التجريبي: للمدير فقط =====
+   لا دخول من شاشة الدخول العامة ولا من حساب كاشير؛ المدير الحقيقي
+   وحده يدخله من الإعدادات. الدخول يحفظ لقطة الحالة الحقيقية
+   (مراجع الكائنات نفسها بلا نسخ: التجريبي يستبدل state كاملة ولا
+   يلمس كائناتها) ويوقف الاشتراكات اللحظية. الخروج يرمي بيانات
+   التجريبي ويسترجع لقطة المدير الحقيقي وجلسته كما كانت. */
 function updateDemoBadge(){
   const badge = document.getElementById('demoBadge');
   if(badge) badge.hidden = !demoMode;
@@ -3889,6 +3893,11 @@ function updateDemoBadge(){
 }
 function enterDemoStore(){
   if(demoMode) return;
+  // حارس صلاحية داخل الدالة نفسها، لا إخفاء زر فقط: مدير حقيقي فقط.
+  if(!currentUser || currentUser.role !== 'admin'){
+    toast('المتجر التجريبي للمدير فقط');
+    return;
+  }
   if(!window.MatgarDemo){ toast('المتجر التجريبي غير متاح الآن — أعد فتح الصفحة'); return; }
   stopRealtimeSync();
   demoSnapshot = {
@@ -3959,7 +3968,6 @@ function exitDemoStore(){
     toast('خرجت من المتجر التجريبي — لم يُحفظ أي تغيير');
   }
 }
-document.getElementById('demoEnterBtn')?.addEventListener('click', enterDemoStore);
 document.getElementById('demoExitBtn')?.addEventListener('click', exitDemoStore);
 function showLoginScreen(){
   renderLoginScreen();
@@ -4351,6 +4359,9 @@ function openShiftManager(){
       <div class="field"><label>ملاحظة (اختياري)</label><input id="shiftOpeningNote" placeholder="وردية الصباح"></div>
       <button class="btn btn-primary btn-block" id="openShiftBtn">فتح الوردية</button>`);
     document.getElementById('openShiftBtn').addEventListener('click', async () => {
+      const openShiftBtn = document.getElementById('openShiftBtn');
+      if(openShiftBtn.disabled) return;
+      openShiftBtn.disabled = true;
       const openingCash = Math.max(0, Number(document.getElementById('shiftOpeningCash').value) || 0);
       const draft = { id:uid(), shiftNo: (state.shifts||[]).length + 1, status:'open', openedAt:Date.now(), openedById:currentUser?.id||'', openedByName:currentUser?.name||'', openingCash, openingNote:document.getElementById('shiftOpeningNote').value.trim(), totalSales:0, cashSales:0, cardSales:0, walletSales:0, salesCount:0 };
       try{
@@ -4365,6 +4376,7 @@ function openShiftManager(){
         }
         closeModal(); updateShiftBadge(); toast(`تم فتح الوردية #${shift.shiftNo}`);
       }catch(e){
+        openShiftBtn.disabled = false;
         toast('تعذر فتح الوردية — ' + (e.message || 'تحقق من الاتصال'));
       }
     });
@@ -4383,6 +4395,9 @@ function openShiftManager(){
     <div class="field"><label>النقد الفعلي عند الإغلاق</label><input id="shiftClosingCash" type="number" inputmode="decimal" value="${expectedCash}"></div>
     <button class="btn btn-danger btn-block" id="closeShiftBtn">إغلاق الوردية وطباعة ملخصها</button>`);
   document.getElementById('closeShiftBtn').addEventListener('click', async () => {
+    const closeShiftBtn = document.getElementById('closeShiftBtn');
+    if(closeShiftBtn.disabled) return;
+    closeShiftBtn.disabled = true;
     const closingCash = Math.max(0, Number(document.getElementById('shiftClosingCash').value) || 0);
     try{
       let closedShift;
@@ -4398,6 +4413,7 @@ function openShiftManager(){
       }
       closeModal(); updateShiftBadge(); printShift(closedShift, sales); toast('تم إغلاق الوردية وحفظ ملخصها');
     }catch(e){
+      closeShiftBtn.disabled = false;
       toast('تعذر إغلاق الوردية — ' + (e.message || 'تحقق من الاتصال'));
     }
   });
@@ -4501,8 +4517,8 @@ function buildBackupPayload(history){
 // فقط، بدل نسخ حالة النافذة المحلية وادعاء أنها كاملة.
 async function buildFullBackupPayload(){
   if(!COLLECTIONS_BACKEND_ENABLED || !db || !currentUser) return buildBackupPayload();
-  // النسخة الكاملة تقرأ التاريخ كله؛ عند حجم كبير قد تتجاوز وحدها حصة
-  // اليوم، فلا تُجلب إلا بعد تقدير وتحذير وتأكيد صريح.
+  // النسخة الكاملة تقرأ التاريخ كله وتتم مباشرة دون تحذير؛ لا تنبيه إلا
+  // عند تقدير حقيقي ضخم مثبت بالأرقام (قرار صاحب المنصة).
   const estimate = await MatgarCollections.estimateHistoryFetch(currentUser, {
     startMs: 0, fullHistory: true
   });
@@ -4773,13 +4789,13 @@ function openSettings(){
       <button class="btn btn-primary btn-block" id="syncOfflineDirectBtn" style="margin-bottom:8px;">مزامنة الآن</button>
       <button class="btn btn-outline btn-block" id="offlineSalesBtn">فتح مركز المزامنة</button>
     </div>
-    <div class="card" style="margin-bottom:14px;">
-      <div class="row between" style="margin-bottom:6px;"><b>المتجر التجريبي</b><span class="pill ${demoMode ? 'pill-warn' : ''}">${demoMode ? 'وضع تجريبي الآن' : 'للعرض والتدريب'}</span></div>
-      <div class="muted" style="margin-bottom:8px;">بيانات تجريبية واقعية (منيو ومبيعات ووردية ومطبخ وعملاء وتقارير) في الذاكرة فقط — لا قراءة ولا كتابة لبيانات محلّك الحقيقية، والخروج يمسح كل أثر.</div>
+    ${isAdmin ? `<div class="card" style="margin-bottom:14px;">
+      <div class="row between" style="margin-bottom:6px;"><b>المتجر التجريبي</b><span class="pill ${demoMode ? 'pill-warn' : ''}">${demoMode ? 'وضع تجريبي الآن' : 'للعرض والتدريب — للمدير فقط'}</span></div>
+      <div class="muted" style="margin-bottom:8px;">بيانات تجريبية واقعية (منيو ومبيعات ووردية ومطبخ وعملاء وتقارير) في الذاكرة فقط — لا قراءة ولا كتابة لبيانات محلّك الحقيقية، والخروج يرجعك لحساب المدير الحقيقي ويمسح كل أثر.</div>
       ${demoMode
         ? '<button class="btn btn-danger btn-block" id="demoExitSettingsBtn" type="button">الخروج من المتجر التجريبي</button>'
         : '<button class="btn btn-outline btn-block" id="demoEnterSettingsBtn" type="button">دخول المتجر التجريبي</button>'}
-    </div>
+    </div>` : ''}
     ${installCardHtml()}
     <button class="btn btn-ghost btn-block" id="systemHealthBtn" style="margin-bottom:14px;">لوحة صحة النظام <span class="health-entry-badge" id="systemHealthBadge" hidden></span></button>
     <div class="card" style="margin-bottom:14px;">
@@ -4874,8 +4890,10 @@ function openSettings(){
     <button class="btn btn-outline btn-block" id="auditLogBtn" style="margin-bottom:16px;">📋 عرض سجل المراجعة</button>
     ` : ''}
     <hr class="line">
-    <div class="muted" style="margin:12px 0 8px;">حذف كل البيانات (المنيو، المبيعات، الحركات) نهائيًا:</div>
-    <button class="btn btn-danger btn-block" id="resetAllBtn">مسح كل البيانات</button>
+    ${COLLECTIONS_BACKEND_ENABLED
+      ? '<div class="muted" style="margin:12px 0 8px;">مسح كل البيانات دفعة واحدة غير متاح في النموذج الحالي حمايةً للفواتير والمخزون عند الخادم — احذف الأصناف من شاشة المنيو، والفواتير تبقى محفوظة في السجل.</div>'
+      : `<div class="muted" style="margin:12px 0 8px;">حذف كل البيانات (المنيو، المبيعات، الحركات) نهائيًا:</div>
+    <button class="btn btn-danger btn-block" id="resetAllBtn">مسح كل البيانات</button>`}
     ` : ''}
   `);
   document.getElementById('logoutBtn').addEventListener('click', () => { closeModal(); logout(); });
@@ -5058,7 +5076,7 @@ function openSettings(){
     if(backupsBtn) backupsBtn.addEventListener('click', openAutoBackupsViewer);
     const createCloudBackupBtn = document.getElementById('createCloudBackupBtn');
     if(createCloudBackupBtn) createCloudBackupBtn.addEventListener('click', createCloudBackup);
-    document.getElementById('resetAllBtn').addEventListener('click', async () => {
+    document.getElementById('resetAllBtn')?.addEventListener('click', async () => {
       if(!confirm('سيتم حذف كل البيانات نهائيًا، هل أنت متأكد؟')) return;
       if(prompt('اكتب كلمة "تأكيد" بالظبط عشان تكمل المسح:') !== 'تأكيد'){ toast('اتلغت العملية'); return; }
       // النموذج الجديد: المسح الجماعي من المتصفح ممنوع بالقواعد (الفواتير والمخزون
@@ -5331,6 +5349,10 @@ function openUserForm(){
     const role = document.getElementById('u_role').value;
     if(!name || !username || password.length < 6){ toast('املأ البيانات، وكلمة المرور 6 أحرف على الأقل'); return; }
     if(findStoreUser(username)){ toast('اسم المستخدم مستخدم بالفعل'); return; }
+    // قفل ضد الضغط المزدوج أثناء إنشاء الحساب.
+    const saveUserBtn = document.getElementById('saveUserBtn');
+    if(saveUserBtn.disabled) return;
+    saveUserBtn.disabled = true;
     try{
       let newId = uid();
       // email معرّفة خارج الـif لأنها تُستخدم بعده في سجل المتجر — تعريفها
@@ -5371,6 +5393,7 @@ function openUserForm(){
       logAudit('إضافة مستخدم', 'users', { name, username, role });
       openSettings();
     }catch(e){
+      saveUserBtn.disabled = false;
       toast('تعذر إنشاء المستخدم — ' + (e.code === 'auth/email-already-in-use' ? 'اسم المستخدم مستخدم بالفعل' : (e.message || '')));
     }
   });

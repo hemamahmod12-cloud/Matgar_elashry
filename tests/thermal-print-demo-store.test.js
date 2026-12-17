@@ -285,27 +285,36 @@ test('بيع تجريبي داخل الذاكرة: بلا مستودع ولا ط
 
 /* ---------- دخول وخروج وشارة ---------- */
 
-test('شارة وضع تجريبي ثابتة وزرا دخول (دخول/إعدادات) وخروج نظيف بلا أثر', () => {
-  assert.ok(index.includes('id="demoEnterBtn"'));
-  assert.ok(index.includes('دخول المتجر التجريبي'));
+test('المتجر التجريبي للمدير فقط: لا دخول من شاشة الدخول، ودخول الإعدادات محروس بالصلاحية', () => {
+  // شاشة الدخول العامة بلا أي طريق للتجريبي.
+  assert.ok(!index.includes('id="demoEnterBtn"'), 'لا زر تجريبي في شاشة الدخول');
+  assert.ok(!index.includes('دخول المتجر التجريبي'), 'لا نص دخول تجريبي في شاشة الدخول');
+  assert.ok(!app.includes("getElementById('demoEnterBtn')"), 'لا مستمع لزر دخول عام');
   assert.ok(index.includes('id="demoBadge"'));
   assert.ok(index.includes('وضع تجريبي'));
   assert.ok(index.includes('id="demoExitBtn"'));
   assert.match(style, /\.demo-badge\{position:sticky/);
   assert.ok(app.includes('id="demoEnterSettingsBtn"'));
   assert.ok(app.includes('id="demoExitSettingsBtn"'));
+  // بطاقة الإعدادات للمدير فقط: الكاشير لا يراها أصلًا.
+  assert.ok(app.includes("${isAdmin ? `<div class=\"card\" style=\"margin-bottom:14px;\">\n      <div class=\"row between\" style=\"margin-bottom:6px;\"><b>المتجر التجريبي</b>"),
+    'بطاقة التجريبي داخل شرط isAdmin');
   assert.ok(app.includes('function updateDemoBadge()'));
   assert.ok(app.includes('badge.hidden = !demoMode'));
   // الدخول: لقطة ثم استبدال حالة، وإيقاف اشتراكات حقيقية.
   const enter = app.slice(app.indexOf('function enterDemoStore()'),
     app.indexOf('function exitDemoStore()'));
+  // حارس الصلاحية داخل الدالة: كاشير أو زائر بلا حساب يُرفض قبل أي لقطة.
+  assert.ok(enter.includes("currentUser.role !== 'admin'"), 'الدخول لمدير حقيقي فقط');
+  assert.ok(enter.indexOf("currentUser.role !== 'admin'") < enter.indexOf('demoSnapshot = {'),
+    'الرفض قبل حفظ اللقطة أو تبديل الحالة');
   assert.ok(enter.includes('stopRealtimeSync()'));
   assert.ok(enter.includes('demoSnapshot = {'));
   assert.ok(enter.includes('Object.assign(state, demo.state)'));
   assert.ok(enter.includes("storageMode = 'demo'"));
   // الخروج: رمي التجريبي واسترجاع اللقطة والعودة للدخول أو الجلسة.
   const exit = app.slice(app.indexOf('function exitDemoStore()'),
-    app.indexOf("document.getElementById('demoEnterBtn')"));
+    app.indexOf('function showLoginScreen()'));
   assert.ok(exit.includes('demoCustomers = []'));
   assert.ok(exit.includes('Object.assign(state, snapshot.state)'));
   assert.ok(exit.includes('currentUser = snapshot.currentUser'));
@@ -315,10 +324,10 @@ test('شارة وضع تجريبي ثابتة وزرا دخول (دخول/إعد
   assert.ok(!exit.includes('signOut'), 'لا خروج Auth حقيقي');
 });
 
-test('تحميل الملفين الجديدين وكاش SW v37 يشملهما', () => {
+test('تحميل الملفين الجديدين وكاش SW v38 يشملهما', () => {
   assert.ok(index.includes('src/thermal-print.js'));
   assert.ok(index.includes('src/demo-store.js'));
-  assert.ok(sw.includes('matgar-elashry-shell-v37'));
+  assert.ok(sw.includes('matgar-elashry-shell-v39'));
   assert.ok(sw.includes('./src/thermal-print.js'));
   assert.ok(sw.includes('./src/demo-store.js'));
 });

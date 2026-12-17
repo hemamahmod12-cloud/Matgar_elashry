@@ -148,7 +148,7 @@ test('كاش التقارير: نفس المدخلات نفس الكائن وأ�
   assert.equal(U.storePeriodReportCached(cache, costChanged).totals.margin, 30);
 });
 
-test('PWA: أيقونات maskable معتمة وSW v37 بنواة صريحة الفشل', () => {
+test('PWA: أيقونات maskable معتمة وSW v38 بنواة صريحة الفشل', () => {
   const manifest = JSON.parse(read('manifest.json'));
   const maskable = manifest.icons.filter(i => i.purpose === 'maskable');
   assert.equal(maskable.length, 2);
@@ -159,7 +159,7 @@ test('PWA: أيقونات maskable معتمة وSW v37 بنواة صريحة ا�
   }
   assert.ok(manifest.display_override.includes('standalone'));
   const sw = read('sw.js');
-  assert.match(sw, /matgar-elashry-shell-v37/);
+  assert.match(sw, /matgar-elashry-shell-v39/);
   assert.match(sw, /CORE_SHELL/);
   assert.match(sw, /allSettled/);
   assert.match(sw, /startsWith\(CACHE_PREFIX\)/, 'حذف كاشات المنصة فقط');
