@@ -179,9 +179,12 @@ service cloud.firestore {
       match /saleRequests/{requestId} {
         allow create: if isStaff(storeId)
           && validSaleRequest(request.resource.data);
+        // قراءة مستند غير موجود مسموحة للكاشير حتى يفحص وجود طلبه قبل
+        // إنشائه (مزامنة أوفلاين معادة) — بدونها يرفض Firestore فحص
+        // الوجود نفسه لأن resource فارغ، فلا يعرف العميل أن الطلب جديد.
         allow read: if isAdmin(storeId)
           || (isCashier(storeId)
-            && resource.data.cashierId == request.auth.uid);
+            && (resource == null || resource.data.cashierId == request.auth.uid));
         // إكمال الطلب فقط — معاملة البيع تحوّل طلبه هو من pending إلى
         // completed مع رقم الفاتورة (الخطة المجانية بدون دوال سحابية).
         allow update: if isStaff(storeId)

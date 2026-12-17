@@ -382,6 +382,7 @@ async function loadAll(){
       state.suppliers = next.suppliers || [];
       state.parked = next.parked || [];
       state.expenses = next.expenses || [];
+      state.shifts = next.shifts || [];
       storageOK = true;
       storageMode = 'firebase';
       invalidateProductIndex();
@@ -2425,8 +2426,10 @@ function openUserForm(){
     if(findStoreUser(username)){ toast('اسم المستخدم مستخدم بالفعل'); return; }
     try{
       let newId = uid();
+      // email معرّفة خارج الـif لأنها تُستخدم بعده في سجل المتجر — تعريفها
+      // داخله كان يرمي ReferenceError بعد إنشاء حساب Auth فيبقى بلا سجل.
+      const email = usernameToEmail(username);
       if(secondaryAuth){
-        const email = usernameToEmail(username);
         let cred;
         try{
           cred = await secondaryAuth.createUserWithEmailAndPassword(email, password);

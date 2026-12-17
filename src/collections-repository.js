@@ -55,6 +55,64 @@
     return date ? { ...item, date } : item;
   }
 
+  // آخر نسخة معروفة من كل مجموعة كما هي في Firestore (id ← بصمة البيانات).
+  // الحفظ يكتب المستندات المتغيرة فقط بدل إعادة كتابة المجموعة كاملة عند
+  // كل تعديل — حصص الخطة المجانية 20 ألف كتابة يوميًا، وتعديل سعر صنف
+  // واحد لا يجب أن يكلّف كتابة المنيو كله. تُبذَر اللقطة من readState
+  // والاشتراكات اللحظية، وتُحدَّث بعد كل حفظ ناجح.
+  const lastWritten = new Map();
+
+  // بصمة ثابتة للبيانات بصرف النظر عن ترتيب المفاتيح.
+  function fingerprint(value) {
+    if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
+    if (value instanceof Date) return JSON.stringify(value.getTime());
+    if (typeof value.toMillis === 'function') return `ts:${value.toMillis()}`;
+    if (Array.isArray(value)) return `[${value.map(fingerprint).join(',')}]`;
+    const keys = Object.keys(value).filter(key => value[key] !== undefined).sort();
+    return `{${keys.map(key => `${JSON.stringify(key)}:${fingerprint(value[key])}`).join(',')}}`;
+  }
+
+  // اسم المجموعة في Firestore مقابل اسمها في حالة التطبيق.
+  function collectionNameFor(name) {
+    return name === 'moves' ? 'stockMoves' : name === 'parked' ? 'parkedOrders' : name;
+  }
+  function stateNameFor(collectionName) {
+    return collectionName === 'stockMoves' ? 'moves' : collectionName === 'parkedOrders' ? 'parked' : collectionName;
+  }
+
+  // تحويل عنصر من حالة التطبيق إلى مستند Firestore (نفس التحويل القديم).
+  function entryFor(name, item, index) {
+    const id = name === 'categories'
+      ? normalizeCategoryId(item, index)
+      : documentId(item && item.id, `${name}-${index + 1}`);
+    const data = name === 'categories'
+      ? { name: String(item || ''), deleted: false }
+      : (name === 'suppliers' && typeof item === 'string' ? { name: item, deleted: false } : { ...item });
+    // شبكة أمان: المنتجات والمصروفات والطلبات المعلقة والموردون تشترط
+    // قواعدهم deleted is bool عند الإنشاء — أكمل الحقل إن غاب من أي مسار.
+    if ((name === 'products' || name === 'expenses' || name === 'parked' || name === 'suppliers') && data.deleted === undefined) data.deleted = false;
+    return { id, data };
+  }
+
+  function seedSnapshot(name, items) {
+    const snapshot = new Map();
+    (Array.isArray(items) ? items : []).forEach((item, index) => {
+      const entry = entryFor(name, item, index);
+      snapshot.set(entry.id, fingerprint(entry.data));
+    });
+    lastWritten.set(name, snapshot);
+  }
+
+  // كتابة دفعات batch (واجهة Web SDK) بدل bulkWriter غير الموجودة فيها —
+  // كانت تخص Admin SDK فقط، فكان كل حفظ يرمي TypeError ويفشل بصمت.
+  async function commitSets(ops) {
+    for (let start = 0; start < ops.length; start += 400) {
+      const batch = db().batch();
+      ops.slice(start, start + 400).forEach(op => batch.set(op.ref, op.data, { merge: true }));
+      await batch.commit();
+    }
+  }
+
   async function readCollection(name) {
     const snapshot = await collection(name).get();
     return snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
@@ -78,7 +136,7 @@
     const salesPromise = isCashier
       ? readFiltered('sales', 'cashierId', '==', String(currentUser.id))
       : readCollection('sales');
-    const [products, sales, stockMoves, categories, settings, users, suppliers, parkedOrders, expenses] = await Promise.all([
+    const [products, sales, stockMoves, categories, settings, users, suppliers, parkedOrders, expenses, shifts] = await Promise.all([
       readCollection('products'),
       salesPromise,
       readCollection('stockMoves'),
@@ -87,9 +145,10 @@
       usersPromise,
       readCollection('suppliers'),
       readCollection('parkedOrders'),
-      readCollection('expenses')
+      readCollection('expenses'),
+      readCollection('shifts')
     ]);
-    return {
+    const result = {
       products: products.filter(item => item.deleted !== true),
       sales: sales.map(withDate).sort((a, b) => Number(b.date || 0) - Number(a.date || 0)),
       moves: stockMoves.map(withDate).sort((a, b) => Number(b.date || 0) - Number(a.date || 0)),
@@ -101,8 +160,16 @@
       users: users.filter(item => item.deleted !== true).map(item => ({ ...item, active: item.active !== false })),
       suppliers: suppliers.filter(item => item.deleted !== true).map(item => typeof item === 'string' ? { name: item } : item),
       parked: parkedOrders.filter(item => item.deleted !== true),
-      expenses: expenses.filter(item => item.deleted !== true)
+      expenses: expenses.filter(item => item.deleted !== true),
+      // الورديات تُقرأ مثل باقي المجموعات — بدونها تختفي الوردية المفتوحة
+      // عند تحديث الصفحة ولا تُغلق، وتفقد المبيعات ارتباطها بها.
+      shifts: shifts.filter(item => item.deleted !== true)
+        .sort((a, b) => Number(b.openedAt || 0) - Number(a.openedAt || 0))
     };
+    // بذر لقطات الحفظ التفاضلي بما هو موجود فعلًا في Firestore الآن.
+    ['products', 'sales', 'moves', 'categories', 'users', 'suppliers', 'parked', 'expenses', 'shifts']
+      .forEach(name => seedSnapshot(name, result[name]));
+    return result;
   }
 
   function normalizeCategoryId(value, index) {
@@ -113,26 +180,39 @@
       .replace(/^-+|-+$/g, '') || `category-${index + 1}`;
   }
 
+  // المجموعات التي يُترجم غياب عنصر منها إلى حذف ناعم (deleted: true) —
+  // حذف مصروف أو صنف من المصفوفة يجب أن يصل لقاعدة البيانات وإلا عاد بعد
+  // إعادة التحميل. المستخدمون مستثنون: حذفهم يتم فعليًا عبر
+  // adminDeleteUserAccount، وكتابة deleted هنا كانت ستعيد إنشاء سجلهم.
+  const SOFT_DELETE_ON_REMOVE = new Set(['products', 'expenses', 'parked', 'categories', 'suppliers', 'shifts']);
+
   async function writeState(name, value) {
     if (name === 'settings') {
       await collection('settings').doc('main').set(value || {}, { merge: true });
       return true;
     }
-    const entries = Array.isArray(value) ? value : [];
-    const writer = db().bulkWriter();
-    entries.forEach((item, index) => {
-      const id = name === 'categories'
-        ? normalizeCategoryId(item, index)
-        : documentId(item && item.id, `${name}-${index + 1}`);
-      const data = name === 'categories'
-        ? { name: String(item || ''), deleted: false }
-        : (name === 'suppliers' && typeof item === 'string' ? { name: item, deleted: false } : { ...item });
-      // شبكة أمان: المنتجات والمصروفات والطلبات المعلقة تشترط قواعدها
-      // deleted is bool عند الإنشاء — أكمل الحقل إن غاب من أي مسار كتابة.
-      if ((name === 'products' || name === 'expenses' || name === 'parked') && data.deleted === undefined) data.deleted = false;
-      writer.set(collection(name === 'moves' ? 'stockMoves' : name === 'parked' ? 'parkedOrders' : name).doc(id), data, { merge: true });
+    const entries = (Array.isArray(value) ? value : []).map((item, index) => entryFor(name, item, index));
+    const previous = lastWritten.get(name) || new Map();
+    const next = new Map();
+    const ops = [];
+    entries.forEach(entry => {
+      const print = fingerprint(entry.data);
+      next.set(entry.id, print);
+      if (previous.get(entry.id) !== print) {
+        ops.push({ ref: collection(collectionNameFor(name)).doc(entry.id), data: entry.data });
+      }
     });
-    await writer.close();
+    if (SOFT_DELETE_ON_REMOVE.has(name)) {
+      previous.forEach((_print, id) => {
+        if (!next.has(id)) {
+          ops.push({ ref: collection(collectionNameFor(name)).doc(id), data: { deleted: true } });
+        }
+      });
+    }
+    await commitSets(ops);
+    // اللقطة تُحدَّث بعد نجاح الكتابة فقط — لو فشلت، تبقى القديمة فيُعاد
+    // إرسال نفس التغييرات في الحفظ التالي بدل ضياعها.
+    lastWritten.set(name, next);
     return true;
   }
 
@@ -160,25 +240,26 @@
   // حفظ مجموعة مستندات محددة فقط (لا إعادة كتابة المجموعة كاملة) —
   // للاستيراد الجماعي: المنتجات والفئات المستوردة فقط.
   async function bulkSave(name, items) {
-    const entries = Array.isArray(items) ? items : [];
+    const entries = (Array.isArray(items) ? items : []).map((item, index) => entryFor(name, item, index));
     if (!entries.length) return true;
-    const writer = db().bulkWriter();
-    entries.forEach((item, index) => {
-      const id = name === 'categories'
-        ? normalizeCategoryId(item, index)
-        : documentId(item && item.id, `${name}-${index + 1}`);
-      const data = name === 'categories'
-        ? { name: String(item || ''), deleted: false }
-        : { ...item };
-      writer.set(collection(name).doc(id), data, { merge: true });
-    });
-    await writer.close();
+    await commitSets(entries.map(entry => ({
+      ref: collection(collectionNameFor(name)).doc(entry.id),
+      data: entry.data
+    })));
+    // تحديث لقطة الحفظ التفاضلي حتى لا يعيد save() التالي كتابة المستورد.
+    const snapshot = lastWritten.get(name) || new Map();
+    entries.forEach(entry => snapshot.set(entry.id, fingerprint(entry.data)));
+    lastWritten.set(name, snapshot);
     return true;
   }
 
   function subscribeCollection(name, onChange, onError) {
     return collection(name).onSnapshot(snapshot => {
-      onChange(snapshot.docs.map(item => withDate({ id: item.id, ...item.data() })));
+      const items = snapshot.docs.map(item => withDate({ id: item.id, ...item.data() }));
+      // اللقطة تتبع ما في Firestore فعلًا — تغيير جهاز آخر لا يُعاد كتابته
+      // عند أول حفظ محلي، ولا تُمسح كمية نقصت ببيع على جهاز ثانٍ.
+      seedSnapshot(stateNameFor(name), items.filter(item => item.deleted !== true));
+      onChange(items);
     }, onError);
   }
 
@@ -207,7 +288,22 @@
 
   async function createSaleRequest(payload, providedRequestId) {
     const requestId = providedRequestId || createId();
-    await collection('saleRequests').doc(requestId).set({
+    const ref = collection('saleRequests').doc(requestId);
+    if (providedRequestId) {
+      // إعادة محاولة مزامنة أوفلاين: الطلب قد يكون أُنشئ (أو اكتمل) في
+      // محاولة سابقة انقطعت قبل حذف العملية من الطابور. إعادة set على
+      // المستند الموجود ترفضها القواعد (التحديث المسموح pending ←
+      // completed فقط) فتضيع فاتورة مدفوعة — نفحص الوجود أولًا ونعيد
+      // استخدام الطلب كما هو، وprocessSaleRequest يكمله أو يرجع فاتورته.
+      const existing = await ref.get();
+      if (existing.exists) {
+        if (existing.data().cashierId !== currentUid()) {
+          throw new Error('طلب البيع لا يخص المستخدم الحالي');
+        }
+        return requestId;
+      }
+    }
+    await ref.set({
       ...payload,
       status: 'pending',
       createdAt: global.firebase.firestore.FieldValue.serverTimestamp()
@@ -289,25 +385,39 @@
 
         const counterRef = collection('invoiceCounters').doc('main');
         const counterSnap = await tx.get(counterRef);
-        const items = [];
-        let subtotal = 0;
+        // تجميع كميات نفس المنتج عبر السطور (حجمان مختلفان مثلًا) قبل
+        // فحص المخزون والخصم — فحص كل سطر وحده كان يمرّر بيعًا يتجاوز
+        // المتاح، وخصم كل سطر من نفس اللقطة كان يفسد الكمية النهائية.
+        const requestedByProduct = new Map();
         for (const requested of saleRequest.items) {
           const productId = String(requested.productId || '');
           if (!productId) throw new Error('معرف المنتج مطلوب');
+          const qty = Number(requested.qty);
+          if (!Number.isInteger(qty) || qty <= 0) throw new Error('كمية المنتج غير صالحة');
+          if (!requestedByProduct.has(productId)) requestedByProduct.set(productId, { totalQty: 0, lines: [] });
+          const group = requestedByProduct.get(productId);
+          group.totalQty += qty;
+          group.lines.push({ requested, qty });
+        }
+        const items = [];
+        const stockDeductions = [];
+        let subtotal = 0;
+        for (const [productId, group] of requestedByProduct) {
           const productRef = collection('products').doc(productId);
           const productSnap = await tx.get(productRef);
           if (!productSnap.exists) throw new Error('أحد المنتجات غير موجود');
           const product = productSnap.data();
-          const qty = Number(requested.qty);
-          if (!Number.isInteger(qty) || qty <= 0) throw new Error('كمية المنتج غير صالحة');
-          if (product.deleted === true || numberOrZero(product.qty) < qty) {
+          if (product.deleted === true || numberOrZero(product.qty) < group.totalQty) {
             throw new Error('المخزون غير كافٍ للمنتج: ' + String(product.name || ''));
           }
-          const priced = priceSaleLine(product, requested);
-          const unitPrice = priced.unitPrice;
-          const lineDiscount = roundCents(Math.max(0, Math.min(numberOrZero(requested.lineDiscount), unitPrice * qty)));
-          subtotal = roundCents(subtotal + (unitPrice * qty) - lineDiscount);
-          items.push({ ref: productRef, product, qty, unitPrice, lineDiscount, size: priced.size, modifiers: priced.modifiers });
+          stockDeductions.push({ ref: productRef, product, totalQty: group.totalQty });
+          for (const { requested, qty } of group.lines) {
+            const priced = priceSaleLine(product, requested);
+            const unitPrice = priced.unitPrice;
+            const lineDiscount = roundCents(Math.max(0, Math.min(numberOrZero(requested.lineDiscount), unitPrice * qty)));
+            subtotal = roundCents(subtotal + (unitPrice * qty) - lineDiscount);
+            items.push({ ref: productRef, product, qty, unitPrice, lineDiscount, size: priced.size, modifiers: priced.modifiers });
+          }
         }
 
         const discount = roundCents(Math.max(0, Math.min(numberOrZero(saleRequest.discount), subtotal)));
@@ -326,6 +436,16 @@
         const invoiceNo = counterSnap.exists ? numberOrZero(counterSnap.data().nextInvoiceNo) || 1000 : 1000;
         const now = serverTimestamp();
         const saleRef = collection('sales').doc();
+        // بيانات الطاولة/الطلب تصل في طلب البيع لكنها لم تكن تُكتب في
+        // مستند الفاتورة، فتختفي الطاولة المشغولة وملاحظات المطبخ بعد
+        // إعادة التحميل. تُكتب هنا منقّاة، مع حالة مطبخ ابتدائية.
+        const rawOrder = saleRequest.restaurantOrder && typeof saleRequest.restaurantOrder === 'object'
+          ? saleRequest.restaurantOrder : {};
+        const restaurantOrder = {
+          orderType: ['dine_in', 'takeaway', 'delivery', 'pickup'].includes(rawOrder.orderType) ? rawOrder.orderType : 'dine_in',
+          reference: String(rawOrder.reference || '').trim().slice(0, 100),
+          note: String(rawOrder.note || '').trim().slice(0, 300)
+        };
         const sale = {
           invoiceNo,
           cashierId: uid,
@@ -348,23 +468,28 @@
           paymentMethod: saleRequest.paymentMethod,
           received: roundCents(saleRequest.received),
           change: saleRequest.paymentMethod === 'نقدي' ? roundCents(numberOrZero(saleRequest.received) - total) : 0,
+          restaurantOrder,
+          kitchenStatus: 'new',
+          kitchenCreatedAt: now,
           returned: false,
           createdAt: now
         };
 
         tx.set(saleRef, sale);
         tx.set(counterRef, { nextInvoiceNo: invoiceNo + 1, updatedAt: now }, { merge: true });
-        items.forEach(item => {
-          tx.update(item.ref, {
-            qty: numberOrZero(item.product.qty) - item.qty,
+        // خصم واحد وحركة مخزون واحدة لكل منتج بالكمية المجمّعة، فتتطابق
+        // الكمية النهائية مع مجموع الحركات دائمًا.
+        stockDeductions.forEach(deduction => {
+          tx.update(deduction.ref, {
+            qty: numberOrZero(deduction.product.qty) - deduction.totalQty,
             updatedAt: now,
             updatedBy: uid
           });
           tx.set(collection('stockMoves').doc(), {
             type: 'out',
-            productId: item.ref.id,
-            productName: String(item.product.name || ''),
-            qty: item.qty,
+            productId: deduction.ref.id,
+            productName: String(deduction.product.name || ''),
+            qty: deduction.totalQty,
             saleId: saleRef.id,
             source: 'sale',
             reason: 'بيع فاتورة #' + invoiceNo,
@@ -448,25 +573,30 @@
         }
 
         const now = serverTimestamp();
-        for (const item of requestedItems) {
-          const productRef = collection('products').doc(String(item.productId || ''));
+        // كل القراءات قبل أي كتابة (شرط معاملات Firestore)، والكمية
+        // المجمّعة لكل منتج تُرجع مرة واحدة بحركة دخول واحدة — كتابة كل
+        // سطر من نفس اللقطة كانت تفسد الكمية عند تكرار المنتج.
+        const restocks = [];
+        for (const [productId, qty] of requestedQuantities) {
+          const productRef = collection('products').doc(productId);
           const productSnap = await tx.get(productRef);
           if (!productSnap.exists) throw new Error('منتج الاسترجاع غير موجود');
-          const product = productSnap.data();
-          const qty = Number(item.qty);
-          tx.update(productRef, { qty: numberOrZero(product.qty) + qty, updatedAt: now, updatedBy: uid });
+          restocks.push({ ref: productRef, product: productSnap.data(), qty });
+        }
+        restocks.forEach(restock => {
+          tx.update(restock.ref, { qty: numberOrZero(restock.product.qty) + restock.qty, updatedAt: now, updatedBy: uid });
           tx.set(collection('stockMoves').doc(), {
             type: 'in',
-            productId: productRef.id,
-            productName: String(product.name || ''),
-            qty,
+            productId: restock.ref.id,
+            productName: String(restock.product.name || ''),
+            qty: restock.qty,
             saleId: saleRef.id,
             source: 'return',
             reason: 'استرجاع فاتورة #' + sale.invoiceNo,
             byUserId: uid,
             createdAt: now
           });
-        }
+        });
 
         tx.update(saleRef, { returned: true, returnedAt: now, returnedBy: uid });
         tx.update(requestRef, { status: 'completed', completedAt: now });

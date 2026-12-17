@@ -633,7 +633,9 @@ async function confirmSale(options = {}){
         subtotal, discount, tax, total, paymentMethod, received, walletBalance: payment.walletBalance, change, shiftId: saleShiftId,
         cashierName: currentUser ? currentUser.name : '', restaurantOrder: orderMeta, returned:false
       };
-      state.sales = [sale, ...state.sales];
+      // مزامنة أوفلاين معادة لفاتورة اكتملت أصلًا: الفاتورة موجودة في
+      // القائمة من التحميل، فلا نكررها محليًا.
+      if(!state.sales.some(s => s.id === sale.id)) state.sales = [sale, ...state.sales];
     } else if(db){
       // معاملة ذرية (transaction): بتقرأ أحدث نسخة من المخزون والفواتير في
       // نفس لحظة الحفظ، مش النسخة القديمة المخزّنة عندك في المتصفح.
