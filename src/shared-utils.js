@@ -625,33 +625,48 @@
       .map(expense => ({ ...expense, _reportTime: overviewTimestamp(expense.date) }));
     const inPeriod = (time, from, to) => time >= from && time < to;
 
+    // تمريرة واحدة على المبيعات والمصاريف بدل مرشحات وتجميعات متكررة:
+    // عند 3000 فاتورة محمّلة كان الحساب يمر على القائمة نحو عشر مرات.
+    // ترتيب الجمع نفسه كما كان، فالأرقام مطابقة تمامًا.
     function totalsFor(from, to) {
-      const periodSales = allSales.filter(sale => inPeriod(sale._reportTime, from, to));
-      const active = periodSales.filter(sale => !sale.returned);
-      const returned = periodSales.filter(sale => sale.returned);
-      const revenue = active.reduce((sum, sale) => sum + (Number(sale.total) || 0), 0);
-      const margin = active.reduce((sum, sale) => {
-        const itemsMargin = (Array.isArray(sale.items) ? sale.items : []).reduce((lineSum, item) =>
-          lineSum + ((Number(item.price ?? item.unitPrice) || 0) - (Number(item.buyPrice) || 0)) * (Number(item.qty) || 0)
-            - (Number(item.discount ?? item.lineDiscount) || 0), 0);
-        return sum + itemsMargin - (Number(sale.discount) || 0);
-      }, 0);
-      const periodExpenses = allExpenses.filter(expense => inPeriod(expense._reportTime, from, to));
-      const expensesTotal = periodExpenses.reduce((sum, expense) => sum + (Number(expense.amount) || 0), 0);
+      let revenue = 0, margin = 0, invoiceCount = 0;
+      let returnsCount = 0, returnsTotal = 0, discountTotal = 0, taxTotal = 0;
+      for (const sale of allSales) {
+        if (!inPeriod(sale._reportTime, from, to)) continue;
+        if (sale.returned) {
+          returnsCount += 1;
+          returnsTotal += Number(sale.total) || 0;
+          continue;
+        }
+        invoiceCount += 1;
+        revenue += Number(sale.total) || 0;
+        taxTotal += Number(sale.tax) || 0;
+        let itemsMargin = 0, itemsDiscount = 0;
+        for (const item of (Array.isArray(sale.items) ? sale.items : [])) {
+          const lineDiscount = Number(item.discount ?? item.lineDiscount) || 0;
+          itemsMargin += ((Number(item.price ?? item.unitPrice) || 0) - (Number(item.buyPrice) || 0))
+            * (Number(item.qty) || 0) - lineDiscount;
+          itemsDiscount += lineDiscount;
+        }
+        margin += itemsMargin - (Number(sale.discount) || 0);
+        discountTotal += (Number(sale.discount) || 0) + itemsDiscount;
+      }
+      let expensesTotal = 0;
+      for (const expense of allExpenses) {
+        if (inPeriod(expense._reportTime, from, to)) expensesTotal += Number(expense.amount) || 0;
+      }
       return {
         revenue,
         expenses: expensesTotal,
         net: revenue - expensesTotal,
         margin,
         netProfit: margin - expensesTotal,
-        invoiceCount: active.length,
-        averageInvoice: active.length ? revenue / active.length : 0,
-        returnsCount: returned.length,
-        returnsTotal: returned.reduce((sum, sale) => sum + (Number(sale.total) || 0), 0),
-        discountTotal: active.reduce((sum, sale) => sum + (Number(sale.discount) || 0)
-          + (Array.isArray(sale.items) ? sale.items : []).reduce((lineSum, item) =>
-            lineSum + (Number(item.discount ?? item.lineDiscount) || 0), 0), 0),
-        taxTotal: active.reduce((sum, sale) => sum + (Number(sale.tax) || 0), 0)
+        invoiceCount,
+        averageInvoice: invoiceCount ? revenue / invoiceCount : 0,
+        returnsCount,
+        returnsTotal,
+        discountTotal,
+        taxTotal
       };
     }
 
@@ -697,31 +712,53 @@
     const expensesByCategory = [...expenseCategoryMap.values()].sort((a, b) => b.total - a.total);
 
     // تفصيل كل يوم تقويمي في الفترة، حتى الأيام الصفرية، حتى يقرأ
-    // المدير إيقاع المحل يومًا بيوم لا المجموع فقط.
+    // المدير إيقاع المحل يومًا بيوم لا المجموع فقط. التجميع في تمريرة
+    // واحدة بمفتاح بداية اليوم بدل ترشيح كل المبيعات لكل يوم
+    // (60 يومًا × 3000 فاتورة كانت 180 ألف مقارنة).
+    const dailyBuckets = new Map();
+    const bucketFor = time => {
+      const key = reportDayStart(time);
+      let bucket = dailyBuckets.get(key);
+      if (!bucket) {
+        bucket = { revenue: 0, expenses: 0, invoiceCount: 0, returnsCount: 0 };
+        dailyBuckets.set(key, bucket);
+      }
+      return bucket;
+    };
+    for (const sale of periodSales) {
+      const bucket = bucketFor(sale._reportTime);
+      if (sale.returned) bucket.returnsCount += 1;
+      else { bucket.revenue += Number(sale.total) || 0; bucket.invoiceCount += 1; }
+    }
+    for (const expense of periodExpenses) {
+      bucketFor(expense._reportTime).expenses += Number(expense.amount) || 0;
+    }
     const daily = [];
     for (let dayMs = reportDayStart(startMs); dayMs < endMs;) {
       const next = new Date(dayMs);
       next.setDate(next.getDate() + 1);
-      const nextMs = next.getTime();
-      const daySales = activeSales.filter(sale => inPeriod(sale._reportTime, dayMs, nextMs));
-      const dayReturned = periodSales.filter(sale => sale.returned && inPeriod(sale._reportTime, dayMs, nextMs));
-      const dayExpenses = periodExpenses.filter(expense => inPeriod(expense._reportTime, dayMs, nextMs));
-      const revenue = daySales.reduce((sum, sale) => sum + (Number(sale.total) || 0), 0);
-      const expenses = dayExpenses.reduce((sum, expense) => sum + (Number(expense.amount) || 0), 0);
+      const bucket = dailyBuckets.get(dayMs) || { revenue: 0, expenses: 0, invoiceCount: 0, returnsCount: 0 };
       daily.push({
         dateMs: dayMs,
         dateKey: reportDateKey(dayMs),
-        revenue,
-        expenses,
-        net: revenue - expenses,
-        invoiceCount: daySales.length,
-        returnsCount: dayReturned.length
+        revenue: bucket.revenue,
+        expenses: bucket.expenses,
+        net: bucket.revenue - bucket.expenses,
+        invoiceCount: bucket.invoiceCount,
+        returnsCount: bucket.returnsCount
       });
-      dayMs = nextMs;
+      dayMs = next.getTime();
     }
 
     // الورديات المتداخلة مع الفترة (فتحت قبلها وأُغلقت فيها تُحسب).
     // أرقام نقد الوردية من كل مبيعاتها المحمّلة لا من الفترة فقط.
+    // تجميع المبيعات بالوردية مرة واحدة بدل ترشيح الكل لكل وردية.
+    const salesByShift = new Map();
+    for (const sale of allSales) {
+      if (sale.returned || sale.shiftId === undefined || sale.shiftId === null) continue;
+      const own = salesByShift.get(sale.shiftId);
+      if (own) own.push(sale); else salesByShift.set(sale.shiftId, [sale]);
+    }
     const shifts = (Array.isArray(data.shifts) ? data.shifts : [])
       .filter(shift => shift && shift.deleted !== true)
       .map(shift => {
@@ -732,7 +769,7 @@
       .filter(({ openedAt, closedAt }) => openedAt < endMs && (closedAt === null || closedAt >= startMs))
       .sort((a, b) => a.openedAt - b.openedAt)
       .map(({ shift, openedAt, closedAt }) => {
-        const ownSales = allSales.filter(sale => sale.shiftId === shift.id && !sale.returned);
+        const ownSales = salesByShift.get(shift.id) || [];
         const cash = shiftCashSummary(shift, ownSales, allExpenses, endMs);
         const expectedCash = closedAt !== null && Number.isFinite(Number(shift.expectedCash)) && shift.expectedCash !== undefined && shift.expectedCash !== null
           ? Number(shift.expectedCash)

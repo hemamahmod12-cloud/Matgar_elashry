@@ -1287,7 +1287,7 @@ function renderProdMgmt(){
   document.getElementById('prodMgmtTitle').textContent = showingTrash ? 'المحذوفات' : 'المنيو';
   document.getElementById('toggleTrashBtn').textContent = showingTrash ? '↩ رجوع للمنتجات' : '🗑️ المحذوفات';
   document.getElementById('addProdBtn').style.display = showingTrash ? 'none' : 'block';
-  if(list.length === 0){ wrap.innerHTML = `<div class="empty">${showingTrash ? 'لا توجد منتجات محذوفة.' : 'لا توجد منتجات بعد.'}</div>`; moreWrap.innerHTML=''; return; }
+  if(list.length === 0){ wrap.innerHTML = `<div class="empty">${showingTrash ? 'لا توجد منتجات محذوفة.' : 'لا توجد منتجات بعد. أضف أول منتج من زر «إضافة منتج» أو استورد قائمة منيو جاهزة.'}</div>`; moreWrap.innerHTML=''; return; }
   const shown = list.slice(0, prodRenderLimit);
   wrap.innerHTML = shown.map(p => {
     const dExp = daysToExpiry(p.expiryDate);
@@ -1952,7 +1952,7 @@ function renderReports(){
     <div class="row between" style="padding:5px 0; border-bottom:1px solid var(--line-soft); font-size:13.5px;">
       <span>${esc(p.name)}</span><span class="num">${p.qty} ${stockPill(p)}</span>
     </div>
-  `).join('') : '<div class="empty">لا يوجد نواقص حاليًا 👍</div>';
+  `).join('') : '<div class="empty">لا توجد نواقص حاليًا.</div>';
 
   const wrapHist = document.getElementById('salesHistory');
   const recentSales = sales.slice(0, salesHistoryLimit);
@@ -4223,9 +4223,18 @@ function importBackup(e){
 }
 
 /* ================= INIT ================= */
+let lastBrandingKey = null;
 function updateBranding(){
   const name = state.settings.storeName || 'مطعم وكافيه العشري';
   const logoDataUrl = safeLogoSrc();
+  // تُستدعى مع كل renderAll (كل لقطة لحظية وكل بيع) وكانت تعيد كتابة
+  // الاسم والشعار والأيقونة في DOM كل مرة رغم ثباتها. لا كتابة إلا عند
+  // تغيّر فعلي في الاسم أو الشعار أو بيانات الاتصال أو لغة الترحيب.
+  const s = state.settings || {};
+  const brandingKey = [name, logoDataUrl || '', s.contactPhone || '', s.contactWhatsapp || '',
+    s.contactAddress || '', getWelcomeLanguage()].join('|');
+  if(brandingKey === lastBrandingKey) return;
+  lastBrandingKey = brandingKey;
   const nameBtn = document.getElementById('storeNameBtn');
   if(nameBtn) nameBtn.textContent = name;
   const loginBrand = document.getElementById('loginBrand');

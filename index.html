@@ -204,7 +204,7 @@
       </div>
     </div>
     <div class="page-context" aria-live="polite"><strong id="pageTitle">نقطة البيع</strong><span id="pageSubtitle">إنشاء الفواتير وإتمام البيع بسرعة</span></div>
-    <div class="row" style="gap:7px;flex:0 0 auto;"><button class="shift-badge" id="shiftBadge" type="button">وردية غير مفتوحة</button><button class="btn btn-ghost btn-sm" id="platformLangBtn" type="button" title="تغيير اللغة">EN</button><button class="gear" id="settingsBtn">⚙</button></div>
+    <div class="row" style="gap:7px;flex:0 0 auto;"><button class="shift-badge" id="shiftBadge" type="button">وردية غير مفتوحة</button><button class="btn btn-ghost btn-sm" id="platformLangBtn" type="button" title="تغيير اللغة" aria-label="تغيير اللغة">EN</button><button class="gear" id="settingsBtn" type="button" aria-label="الإعدادات" title="الإعدادات">⚙</button></div>
   </header>
 
   <section id="offlineStatusBar" class="offline-status-bar" role="status" aria-live="polite" dir="rtl">
@@ -244,8 +244,9 @@
           <input id="posSearch" placeholder="ابحث بالاسم أو الباركود">
           <span class="sic">🔍</span>
         </div>
-        <button class="btn btn-outline barcode-camera-btn" id="scanBarcodeBtn" type="button" aria-label="مسح باركود بالكاميرا" style="flex:0 0 auto; padding:10px 14px;" title="مسح باركود بالكاميرا">📷</button>
+        <button class="btn btn-outline barcode-camera-btn" id="scanBarcodeBtn" type="button" aria-label="مسح باركود بالكاميرا" style="flex:0 0 auto; padding:10px 14px;" title="مسح باركود بالكاميرا (F4)">📷</button>
       </div>
+      <p class="kbd-hint">اختصارات الكاشير: <kbd>F2</kbd> أو <kbd>Ctrl+K</kbd> بحث · <kbd>F4</kbd> مسح باركود · <kbd>Ctrl+Enter</kbd> تأكيد البيع · <kbd>Esc</kbd> إغلاق النافذة</p>
       <div class="chips" id="posChips"></div>
       <div class="card" id="restaurantOrderMeta" style="margin:10px 0;padding:10px;">
         <div class="row" style="gap:8px;align-items:end;">
@@ -418,13 +419,13 @@
   <div class="modal" id="modalBody"></div>
 </div>
 
-<script src="src/shared-utils.js"></script>
-<script src="src/performance-metrics.js"></script>
-<script src="src/sale-calculator.js"></script>
-<script src="src/store-repository.js"></script>
-<script src="src/collections-repository.js"></script>
-<script src="src/offline-queue.js"></script>
-<script src="src/offline-status.js"></script>
+<script defer src="src/shared-utils.js"></script>
+<script defer src="src/performance-metrics.js"></script>
+<script defer src="src/sale-calculator.js"></script>
+<script defer src="src/store-repository.js"></script>
+<script defer src="src/collections-repository.js"></script>
+<script defer src="src/offline-queue.js"></script>
+<script defer src="src/offline-status.js"></script>
 <!-- AUTH_ALIASES_START --><script>window.__MATGAR_AUTH_ALIASES__={};</script><!-- AUTH_ALIASES_END -->
 <script type="module" src="src/app.js"></script>
 </body>

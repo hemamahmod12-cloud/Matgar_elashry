@@ -33,13 +33,6 @@
     return global.firebase.firestore();
   }
 
-  function functionsApi() {
-    if (!global.firebase || !global.firebase.app || !global.firebase.functions) {
-      throw new Error('Firebase Functions غير متاحة');
-    }
-    return global.firebase.app().functions('europe-west1');
-  }
-
   function collection(name) {
     return db().collection('stores').doc(STORE_ID).collection(name);
   }
