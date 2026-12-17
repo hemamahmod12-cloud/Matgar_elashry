@@ -30,6 +30,37 @@ let renderFrame = null;
 let productIndex = { source: null, all: [], active: [], byId: new Map(), names: [] };
 function perfStart(name){ window.MatgarPerf?.start(name); }
 function perfEnd(name){ window.MatgarPerf?.end(name); }
+/* سجل أخطاء صحة النظام: أي خطأ ولو بسيطًا يُسجَّل محليًا (آخر 50 نوعًا،
+   التكرار بعدّاد، بلا بيانات حساسة) ويظهر في لوحة صحة النظام للمدير
+   بدل أن يضيع في console. الالتقاط العام (window.onerror و
+   unhandledrejection) مثبّت مبكرًا في index.html قبل أي وحدة؛ هنا
+   نسجّل أخطاء الحفظ والمزامنة والاشتراكات صراحة من مصادرها. */
+const HEALTH_ERRORS_KEY = 'matgar-health-errors-v1';
+let healthBadgeReady = false; // يصبح true بعد تعريف الشارة أسفل الوحدة
+function readHealthErrorLog(){
+  try{
+    const parsed = JSON.parse(localStorage.getItem(HEALTH_ERRORS_KEY) || '[]');
+    return Array.isArray(parsed) ? parsed.filter(item => item && item.source && item.message) : [];
+  }catch(_e){ return []; }
+}
+function recordHealthError(source, error){
+  try{
+    const message = error && typeof error === 'object'
+      ? [error.code, error.message].filter(Boolean).join(' — ') || String(error)
+      : String(error ?? '');
+    if(typeof window.__matgarRecordHealthError === 'function'){
+      window.__matgarRecordHealthError(source, message);
+    }else{
+      const next = MatgarUtils.addHealthError(readHealthErrorLog(), { source, message });
+      localStorage.setItem(HEALTH_ERRORS_KEY, JSON.stringify(next));
+    }
+    if(healthBadgeReady) updateHealthBadge(true);
+  }catch(_e){ /* سجل الأخطاء لا يجب أن يوقف النظام أبدًا */ }
+}
+function clearHealthErrorLog(){
+  try{ localStorage.removeItem(HEALTH_ERRORS_KEY); }catch(_e){}
+  if(healthBadgeReady) updateHealthBadge(true);
+}
 function rebuildProductIndex(){
   const products = Array.isArray(state.products) ? state.products : [];
   if(productIndex.source === products) return;
@@ -156,17 +187,19 @@ try{
     db.enablePersistence({ synchronizeTabs: true }).catch(err => {
       // failed-precondition = فاتح أكتر من تاب لنفس الموقع؛ unimplemented = متصفح قديم مش بيدعمها
       console.warn('Offline persistence غير مفعّلة:', err.code);
+      recordHealthError('التخزين المحلي لقاعدة البيانات', err);
     });
     auth = firebase.auth();
     auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(err => {
       console.warn('تعذر تثبيت جلسة Firebase محليًا:', err.code || err.message);
+      recordHealthError('جلسة تسجيل الدخول', err);
     });
     // تطبيق ثانوي منفصل: بيستخدم بس لحظة إنشاء مستخدم جديد من شاشة الإعدادات
     // عشان إنشاء حساب Firebase Auth لموظف جديد ميعملش تسجيل خروج تلقائي للمدير الحالي
     const secondaryApp = firebase.initializeApp(firebaseConfig, 'Secondary');
     secondaryAuth = secondaryApp.auth();
   }
-}catch(e){ db = null; }
+}catch(e){ db = null; recordHealthError('تهيئة قاعدة البيانات', e); }
 if(db) firestoreRepository = MatgarStore.createStoreRepository(db);
 
 // بيحول اسم المستخدم لصيغة إيميل صالحة لـ Firebase Auth (مش محتاج يكون إيميل حقيقي)
@@ -367,6 +400,7 @@ async function storageGet(key){
         storageMode = 'firebase-fallback';
       }
       console.warn('تعذر قراءة مستند Firebase:', key, e);
+      recordHealthError(`قراءة البيانات (${key})`, e);
     }
   }
   if(hasClaudeStorage){
@@ -399,6 +433,7 @@ async function storageSet(key, value){
       firebaseReadFailed = true;
       storageMode = 'firebase-fallback';
       console.error('تعذر حفظ البيانات في Firebase:', key, e);
+      recordHealthError(`حفظ البيانات (${key})`, e);
       if(currentUser) return false;
     }
   }
@@ -425,7 +460,7 @@ async function syncDirtyLocalData(){
     try{
       const value = await idbGet(key);
       if(value != null){ await fsSet(key, value); clearOfflineDirty(key); uploaded += 1; }
-    }catch(error){ console.warn('تعذر رفع التعديل المحلي:', key, error); }
+    }catch(error){ console.warn('تعذر رفع التعديل المحلي:', key, error); recordHealthError(`رفع تعديل محلي (${key})`, error); }
   }
   if(uploaded) await loadAll();
   startRealtimeSync();
@@ -482,6 +517,7 @@ async function loadAll(){
       state.shifts = next.shifts || [];
       storageOK = true;
       storageMode = 'firebase';
+      markCloudSyncSuccess();
       invalidateProductIndex();
       return;
     }
@@ -519,6 +555,7 @@ async function loadAll(){
     state.deletedProducts = [];
     state.categories = ['وجبات','مشروبات ساخنة','مشروبات باردة','حلويات','إضافات'];
     invalidateProductIndex();
+    recordHealthError('تحميل بيانات المحل', e);
     toast('تعذر تحميل بيانات المتجر — تحقق من الاتصال وحاول مرة أخرى');
   } finally {
     perfEnd('loadAll');
@@ -578,6 +615,7 @@ async function ensureSalesHistoryForRange(startMs, label){
       return true;
     }catch(e){
       console.warn('تعذر جلب باقي تاريخ المبيعات:', e);
+      recordHealthError('جلب باقي تاريخ المبيعات', e);
       reportHistoryIncomplete = true;
       toast('تعذر جلب باقي فواتير الفترة — أرقام التقرير جزئية');
       return false;
@@ -595,7 +633,10 @@ function simpleHash(str){
 }
 
 function save(which){
-  if(!storageOK) return Promise.resolve(false);
+  if(!storageOK){
+    recordHealthError(`حفظ البيانات (${which})`, 'التخزين غير متاح — لم يُحفظ التعديل');
+    return Promise.resolve(false);
+  }
   if(which === 'products') invalidateProductIndex();
   const existing = pendingSaves.get(which);
   if(existing) return existing.promise;
@@ -609,9 +650,15 @@ function save(which){
       const result = COLLECTIONS_BACKEND_ENABLED
         ? await MatgarCollections.writeState(which, state[which])
         : await storageSet(KEYS[which], value);
+      if(result === false){
+        recordHealthError(`حفظ البيانات (${which})`, 'رفضت قاعدة البيانات الحفظ');
+      }else if(navigator.onLine && COLLECTIONS_BACKEND_ENABLED){
+        markCloudSyncSuccess();
+      }
       resolvePromise(result !== false);
     }catch(e){
       console.error('تعذر حفظ البيانات:', which, e);
+      recordHealthError(`حفظ البيانات (${which})`, e);
       resolvePromise(false);
     }finally{ perfEnd(`save.${which}`); }
   }, 40);
@@ -663,15 +710,16 @@ function startRealtimeSync(){
     // قراءة آلاف الحركات بعد loadAll مباشرة، وحركات البيع/الاسترجاع
     // المحلية تُضاف فورًا، وحركات الأجهزة الأخرى تصل عند فتح شاشة
     // المخزون (تحديث نافذ عند الطلب) أو إعادة الدخول.
-    realtimeUnsubs.push(MatgarCollections.subscribeProducts((items, deletedItems) => { state.products = items; state.deletedProducts = deletedItems || []; invalidateProductIndex(); rerender(); }, () => {}));
+    const onSubscriptionError = label => error => recordHealthError(`الاشتراك اللحظي (${label})`, error);
+    realtimeUnsubs.push(MatgarCollections.subscribeProducts((items, deletedItems) => { state.products = items; state.deletedProducts = deletedItems || []; markCloudSyncSuccess(); invalidateProductIndex(); rerender(); }, onSubscriptionError('المنتجات')));
     if(currentUser.role === 'cashier'){
       realtimeUnsubs.push(MatgarCollections.subscribeOwnSales(currentUser.id, items => {
-        state.sales = mergeWindowedItems(state.sales, items); rerender();
-      }, () => {}, historyWindowStartMs));
+        state.sales = mergeWindowedItems(state.sales, items); markCloudSyncSuccess(); rerender();
+      }, onSubscriptionError('مبيعاتي'), historyWindowStartMs));
     } else {
       realtimeUnsubs.push(MatgarCollections.subscribeWindowedCollection('sales', historyWindowStartMs, items => {
-        state.sales = mergeWindowedItems(state.sales, items); rerender();
-      }, () => {}));
+        state.sales = mergeWindowedItems(state.sales, items); markCloudSyncSuccess(); rerender();
+      }, onSubscriptionError('المبيعات')));
     }
     return;
   }
@@ -689,7 +737,7 @@ function startRealtimeSync(){
       if(!modalOpen){
         scheduleRender();
       }
-    }, () => { /* تجاهل أخطاء الصلاحيات قبل تسجيل الدخول */ });
+    }, error => { if(currentUser) recordHealthError(`الاشتراك اللحظي (${docKey})`, error); });
     realtimeUnsubs.push(unsub);
   });
 }
@@ -805,6 +853,7 @@ async function createCloudBackup(){
     toast(`تم إنشاء النسخة السحابية بنجاح ✅ (${sizeMb} ميجابايت)`);
   }catch(e){
     console.error('cloud backup failed', e);
+    recordHealthError('النسخة الاحتياطية السحابية', e);
     toast('فشل إنشاء النسخة السحابية — تحقق من الاتصال وحاول مرة أخرى');
   }
 }
@@ -882,10 +931,12 @@ async function runWeeklyBackupDownload(){
     if(!backup) return 'cancelled';
   }catch(e){
     console.error('weekly backup prepare failed', e);
+    recordHealthError('تجهيز النسخة الاحتياطية الأسبوعية', e);
     return 'failed';
   }
   try{ downloadBackupFile(backup); }catch(e){
     console.error('weekly backup download failed', e);
+    recordHealthError('تنزيل النسخة الاحتياطية الأسبوعية', e);
     return 'failed';
   }
   recordWeeklyBackupSuccess(backup);
@@ -935,7 +986,7 @@ async function maybeAutoMonthlySheet(){
   try{
     await downloadReportSheet(latest.report, { ...latest.range, label: monthLabel(latest.range.startMs) }, `ملخص شهر ${monthLabel(latest.range.startMs)}`, false, 'ملخص-شهري');
     saveWeeklyBackupState({ monthSheetDownloadedFor: latest.key });
-  }catch(e){ console.warn('monthly sheet auto download failed', e); }
+  }catch(e){ console.warn('monthly sheet auto download failed', e); recordHealthError('تنزيل شيت الملخص الشهري', e); }
 }
 function weeklyBackupBannerHtml(){
   if(!currentUser || currentUser.role !== 'admin') return '';
@@ -2836,7 +2887,7 @@ function showApp(){
   // ناجحة (محلية أو سحابية) تُنزَّل نسخة JSON كاملة عند هذا الدخول، من
   // سياق الدخول نفسه حتى لا يحجب المتصفح التنزيل. الفشل يُعلَن ببانر
   // ثابت ولا يُسجَّل نجاحًا. لا بيانات تُرفع للسحابة هنا.
-  maybeAutoWeeklyBackup().catch(e => console.error('weekly auto backup failed', e));
+  maybeAutoWeeklyBackup().catch(e => { console.error('weekly auto backup failed', e); recordHealthError('النسخة الاحتياطية التلقائية', e); });
 }
 function logout(reason){
   const auditPromise = currentUser
@@ -3319,40 +3370,230 @@ async function buildFullBackupPayload(){
 function lastCloudSyncAt(){
   try{ return Number(localStorage.getItem('matgar-last-cloud-sync-v1') || 0); }catch(_e){ return 0; }
 }
+// آخر اتصال سحابي ناجح فعلًا: يُحدَّث عند تحميل البيانات وحفظها ووصول
+// لقطة اشتراك ومزامنة الطابور — لا عند مزامنة الأوفلاين فقط كما كان،
+// فلا تعرض اللوحة «لم تتم مزامنة» رغم عمل السحابة. مخنوق زمنيًا حتى
+// لا نكتب localStorage مع كل لقطة.
+let lastCloudSyncMarkAt = 0;
 function markCloudSyncSuccess(){
-  try{ localStorage.setItem('matgar-last-cloud-sync-v1', String(Date.now())); }catch(_e){}
+  const now = Date.now();
+  if(now - lastCloudSyncMarkAt < 30000) return;
+  lastCloudSyncMarkAt = now;
+  try{ localStorage.setItem('matgar-last-cloud-sync-v1', String(now)); }catch(_e){}
+}
+/* لوحة صحة النظام الشاملة: فحوص من الحالة المحمّلة والقياسات الموجودة
+   (صفر قراءات Firestore إضافية)، وسجل الأخطاء الملتقطة، وشارة على
+   مدخلها عند أي خطأ أو تحذير. فحص الاتصال الحي قراءة مستند واحد وبطلب
+   صريح من المدير فقط. الكاشير يرى نسخة مختصرة تخص عمله (اتصال، طابور
+   جهازه، ورديته، مطبخه، نسخة التطبيق) — بلا نسخ احتياطي ولا مخزون
+   ولا تفاصيل سجل الأخطاء ولا زر مسح، حتى لا تتسرب أرقام المحل ولا
+   يُمسح دليل خطأ يحتاجه المدير. */
+let healthPingLatencyMs = null;
+async function serviceWorkerHealth(){
+  if(!('serviceWorker' in navigator)) return { supported:false, active:false, waiting:false, cacheVersion:'' };
+  try{
+    const registration = await navigator.serviceWorker.getRegistration();
+    let cacheVersion = '';
+    if(window.caches){
+      const keys = await caches.keys().catch(() => []);
+      const shell = keys.find(key => key.startsWith('matgar-elashry-shell-'));
+      if(shell) cacheVersion = shell.replace('matgar-elashry-shell-', '');
+    }
+    return {
+      supported: true,
+      active: !!(registration && registration.active),
+      waiting: !!(registration && registration.waiting),
+      cacheVersion
+    };
+  }catch(_e){
+    return { supported:true, active:false, waiting:false, cacheVersion:'' };
+  }
 }
 async function getSystemHealthSnapshot(){
   perfStart('healthCheck');
+  const isAdmin = currentUser && currentUser.role === 'admin';
   const queue = window.MatgarOfflineQueue;
-  const items = queue ? await queue.list().catch(() => []) : [];
+  const queueItems = queue ? await queue.list().catch(error => {
+    recordHealthError('قراءة طابور المزامنة', error);
+    return [];
+  }) : [];
   const estimate = navigator.storage?.estimate ? await navigator.storage.estimate().catch(() => ({})) : {};
+  const sw = await serviceWorkerHealth();
   perfEnd('healthCheck');
   const perf = window.MatgarPerf?.snapshot ? window.MatgarPerf.snapshot() : { durations:{}, counts:{} };
-  return { online:navigator.onLine, cloud:!!db && storageMode === 'firebase', storageMode, pending:items.filter(x => x.status === 'pending' || x.status === 'syncing').length, failed:items.filter(x => x.status === 'failed').length, lastError:items.find(x => x.lastError)?.lastError || '', lastSync:lastCloudSyncAt(), products:state.products.length, sales:state.sales.length, localBytes:estimate.usage || 0, quotaBytes:estimate.quota || 0, perf };
+  const errorLog = readHealthErrorLog();
+  const health = MatgarUtils.systemHealthChecks({
+    nowMs: Date.now(),
+    isAdmin,
+    currentUserId: currentUser?.id || '',
+    online: navigator.onLine,
+    cloud: !!db && storageMode === 'firebase',
+    storageMode,
+    dataLoadFailed,
+    lastSyncAt: lastCloudSyncAt(),
+    lastSyncLatencyMs: healthPingLatencyMs,
+    queueItems,
+    backup: isAdmin ? weeklyBackupState() : null,
+    shifts: state.shifts,
+    sales: state.sales,
+    products: state.products,
+    sw,
+    localBytes: estimate.usage || 0,
+    quotaBytes: estimate.quota || 0,
+    perfDurations: perf.durations || {},
+    errorLog
+  });
+  return { isAdmin, health, errorLog, perf };
 }
+// فحص اتصال حي: قراءة مستند الإعدادات الواحد فقط، بطلب صريح من المدير،
+// لقياس زمن الاستجابة الحقيقي بدل الاكتفاء بحالة الشبكة.
+async function pingCloudConnection(){
+  if(!currentUser || currentUser.role !== 'admin') return;
+  const started = performance.now();
+  try{
+    if(!db || typeof MatgarCollections === 'undefined' || !MatgarCollections.collection){
+      throw new Error('قاعدة البيانات غير مهيأة');
+    }
+    await MatgarCollections.collection('settings').doc('main').get();
+    healthPingLatencyMs = Math.max(0, performance.now() - started);
+    markCloudSyncSuccess();
+    toast(`الاتصال بالسحابة يعمل — زمن الاستجابة ${Math.round(healthPingLatencyMs)} مللي ثانية`);
+  }catch(e){
+    healthPingLatencyMs = null;
+    recordHealthError('فحص الاتصال بالسحابة', e);
+    toast('تعذر الوصول للسحابة — سُجّل الخطأ في لوحة صحة النظام');
+  }
+  openSystemHealth();
+}
+const HEALTH_STATUS_META = {
+  ok:   { icon:'✓', label:'سليم', pill:'pill-ok' },
+  warn: { icon:'⚠', label:'يحتاج متابعة', pill:'pill-warn' },
+  bad:  { icon:'✗', label:'مشكلة', pill:'pill-bad' },
+  info: { icon:'ℹ', label:'معلومة', pill:'pill-warn' }
+};
 async function openSystemHealth(){
   openModal('<div class="modal-title">لوحة صحة النظام</div><div id="healthPanel" class="stack"><div class="empty">جاري الفحص...</div></div>');
   const h = await getSystemHealthSnapshot();
   const panel = document.getElementById('healthPanel');
   if(!panel) return;
-  const cloudText = h.cloud ? 'متصل بالسحابة' : (h.online ? 'السحابة غير متاحة' : 'بدون إنترنت');
-  const cloudCls = h.cloud ? 'pill-ok' : (h.online ? 'pill-bad' : 'pill-warn');
-  const last = h.lastSync ? new Date(h.lastSync).toLocaleString('ar-EG') : 'لم تتم مزامنة ناجحة بعد';
-  const used = h.localBytes ? `${(h.localBytes/1024/1024).toFixed(2)} ميجابايت` : 'غير متاح';
+  const overall = HEALTH_STATUS_META[h.health.overall] || HEALTH_STATUS_META.ok;
+  const overallText = h.health.overall === 'ok'
+    ? 'النظام سليم — كل الفحوص ناجحة'
+    : `يوجد ${h.health.badCount ? `${h.health.badCount} مشكلة` : ''}${h.health.badCount && h.health.warnCount ? ' و' : ''}${h.health.warnCount ? `${h.health.warnCount} تحذير` : ''} — راجع التفاصيل بالأسفل`;
+  const checkRows = h.health.checks.map(check => {
+    const meta = HEALTH_STATUS_META[check.status] || HEALTH_STATUS_META.info;
+    return `<div class="health-check health-${check.status}">
+      <span class="health-icon" aria-hidden="true">${meta.icon}</span>
+      <div class="health-check-body">
+        <div class="row between" style="gap:8px;"><b>${esc(check.title)}</b><span class="pill ${meta.pill}">${meta.label}</span></div>
+        <div class="muted" style="margin-top:3px;">${esc(check.detail)}</div>
+        ${check.action ? `<div class="health-action">${esc(check.action)}</div>` : ''}
+      </div>
+    </div>`;
+  }).join('');
   const perfLabels = { loadAll:'تحميل البيانات', renderAll:'رسم الشاشة', healthCheck:'فحص الصحة' };
   const perfRows = Object.entries(h.perf.durations || {})
     .filter(([_name, v]) => Number(v.samples || 0) > 0)
     .slice(-4)
     .map(([name,v]) => `<div class="rline"><span>${esc(perfLabels[name] || name)}</span><b>${Number(v.lastMs || 0).toFixed(1)} ms</b><span class="muted">متوسط ${Number(v.averageMs || 0).toFixed(1)} · ${Number(v.samples || 0)} قياس</span></div>`).join('');
+  // سجل الأخطاء للمدير فقط؛ الكاشير يرى عدّاد الفحص وحده دون التفاصيل.
+  const errorRows = h.isAdmin ? h.errorLog.map(item => `
+    <div class="health-error">
+      <div class="row between" style="gap:8px;">
+        <b>${esc(item.source)}</b>
+        <span class="muted">${esc(new Date(Number(item.lastAt || item.at) || Date.now()).toLocaleString('ar-EG'))}${Number(item.count) > 1 ? ` · تكرر ${Number(item.count)} مرة` : ''}</span>
+      </div>
+      <div class="health-error-message">${esc(item.message)}</div>
+    </div>`).join('') : '';
   panel.innerHTML = `
-    <div class="card"><div class="row between"><b>الاتصال السحابي</b><span class="pill ${cloudCls}">${cloudText}</span></div><div class="muted" style="margin-top:7px;">آخر مزامنة ناجحة: ${esc(last)}</div></div>
-    <div class="card"><div class="rline"><span>فواتير بانتظار المزامنة</span><b>${h.pending}</b></div><div class="rline"><span>فواتير فشلت</span><b>${h.failed}</b></div>${h.lastError ? `<div class="muted" style="color:var(--danger);">آخر سبب: ${esc(h.lastError)}</div>` : '<div class="muted">لا توجد أخطاء مسجلة في الطابور</div>'}</div>
-    <div class="card"><div class="rline"><span>المنيو</span><b>${h.products}</b></div><div class="rline"><span>الفواتير</span><b>${h.sales}</b></div><div class="rline"><span>التخزين المحلي المستخدم</span><b>${used}</b></div></div>
+    <div class="card health-overall health-${h.health.overall}">
+      <div class="row between" style="gap:8px;"><b>الحالة العامة</b><span class="pill ${overall.pill}">${overall.icon} ${overall.label}</span></div>
+      <div class="muted" style="margin-top:6px;">${esc(overallText)}</div>
+    </div>
+    <div class="card"><b>فحوص النظام</b><div class="health-checks">${checkRows}</div></div>
+    ${h.isAdmin ? `<div class="card">
+      <div class="row between" style="gap:8px;"><b>سجل الأخطاء على هذا الجهاز</b>${h.errorLog.length ? '<button class="btn btn-ghost btn-sm" id="healthClearErrorsBtn" type="button">مسح السجل</button>' : ''}</div>
+      ${errorRows || '<div class="muted" style="margin-top:6px;">لا أخطاء مسجلة — أي خطأ يحدث سيظهر هنا تلقائيًا</div>'}
+    </div>` : ''}
     <div class="card"><b>قياسات الأداء الأخيرة</b>${perfRows || '<div class="muted" style="margin-top:6px;">لا قياسات بعد في هذه الجلسة</div>'}</div>
-    <button class="btn btn-primary btn-block" id="healthRefreshBtn">إعادة الفحص</button>`;
+    ${h.isAdmin ? '<button class="btn btn-outline btn-block" id="healthPingBtn" type="button">فحص الاتصال الآن</button>' : ''}
+    <button class="btn btn-primary btn-block" id="healthRefreshBtn" type="button">إعادة الفحص</button>`;
   document.getElementById('healthRefreshBtn')?.addEventListener('click', openSystemHealth);
+  document.getElementById('healthPingBtn')?.addEventListener('click', pingCloudConnection);
+  document.getElementById('healthClearErrorsBtn')?.addEventListener('click', () => {
+    if(!confirm('مسح سجل الأخطاء من هذا الجهاز؟')) return;
+    clearHealthErrorLog();
+    toast('تم مسح سجل الأخطاء');
+    openSystemHealth();
+  });
+  updateHealthBadge(true);
 }
+// شارة مدخل صحة النظام: نقطة على زر الإعدادات وعدّاد على زر اللوحة
+// داخلها عند أي مشكلة أو تحذير، دون نوافذ منبثقة. الحساب من الحالة
+// المحملة وسجل الأخطاء وعدّاد الطابور، مخنوق زمنيًا حتى لا يقرأ
+// IndexedDB مع كل رسم شاشة.
+let healthBadgeUpdatedAt = 0;
+let healthBadgeUpdating = false;
+async function updateHealthBadge(force = false){
+  const now = Date.now();
+  if(healthBadgeUpdating || (!force && now - healthBadgeUpdatedAt < 15000)) return;
+  healthBadgeUpdating = true;
+  healthBadgeUpdatedAt = now;
+  try{
+    const isAdmin = currentUser && currentUser.role === 'admin';
+    const queueItems = window.MatgarOfflineQueue
+      ? await window.MatgarOfflineQueue.list().catch(() => [])
+      : [];
+    const health = MatgarUtils.systemHealthChecks({
+      nowMs: now,
+      isAdmin,
+      currentUserId: currentUser?.id || '',
+      online: navigator.onLine,
+      cloud: !!db && storageMode === 'firebase',
+      storageMode,
+      dataLoadFailed,
+      lastSyncAt: lastCloudSyncAt(),
+      lastSyncLatencyMs: healthPingLatencyMs,
+      queueItems,
+      backup: isAdmin ? weeklyBackupState() : null,
+      shifts: state.shifts,
+      sales: state.sales,
+      products: state.products,
+      sw: { supported: 'serviceWorker' in navigator, active: !!navigator.serviceWorker?.controller, waiting: false, cacheVersion: '' },
+      localBytes: 0,
+      quotaBytes: 0,
+      perfDurations: {},
+      errorLog: readHealthErrorLog()
+    });
+    const attention = health.badCount + health.warnCount;
+    const gear = document.getElementById('settingsBtn');
+    if(gear){
+      let dot = gear.querySelector('.health-gear-dot');
+      if(!dot){
+        dot = document.createElement('span');
+        dot.className = 'health-gear-dot';
+        gear.appendChild(dot);
+      }
+      dot.hidden = !currentUser || attention === 0;
+      dot.classList.toggle('is-bad', health.badCount > 0);
+      gear.title = attention
+        ? `الإعدادات — صحة النظام: ${health.badCount} مشكلة و${health.warnCount} تحذير`
+        : 'الإعدادات';
+    }
+    const badge = document.getElementById('systemHealthBadge');
+    if(badge){
+      badge.hidden = attention === 0;
+      badge.textContent = String(attention);
+      badge.className = `health-entry-badge ${health.badCount ? 'is-bad' : 'is-warn'}`;
+    }
+  }catch(_e){ /* الشارة لا يجب أن توقف الرسم أبدًا */ }
+  finally{ healthBadgeUpdating = false; }
+}
+healthBadgeReady = true;
+window.__matgarHealthBadgeRefresh = () => updateHealthBadge(true);
+window.addEventListener('offline-queue-changed', () => updateHealthBadge(true));
+window.addEventListener('online', () => updateHealthBadge(true));
+window.addEventListener('offline', () => updateHealthBadge(true));
 function openSettings(){
   const isAdmin = currentUser && currentUser.role === 'admin';
   const initial = esc((currentUser.name||'?').trim().charAt(0));
@@ -3377,7 +3618,7 @@ function openSettings(){
       <button class="btn btn-primary btn-block" id="syncOfflineDirectBtn" style="margin-bottom:8px;">مزامنة الآن</button>
       <button class="btn btn-outline btn-block" id="offlineSalesBtn">فتح مركز المزامنة</button>
     </div>
-    <button class="btn btn-ghost btn-block" id="systemHealthBtn" style="margin-bottom:14px;">لوحة صحة النظام</button>
+    <button class="btn btn-ghost btn-block" id="systemHealthBtn" style="margin-bottom:14px;">لوحة صحة النظام <span class="health-entry-badge" id="systemHealthBadge" hidden></span></button>
     <div class="card" style="margin-bottom:14px;">
       <div class="row between"><b>مظهر المنصة</b><span class="muted">يُحفظ تلقائيًا</span></div>
       <div class="theme-choice" role="group" aria-label="اختيار مظهر المنصة">
@@ -3443,6 +3684,7 @@ function openSettings(){
   document.getElementById('syncOfflineDirectBtn')?.addEventListener('click', retryOfflineQueue);
   document.getElementById('offlineSalesBtn')?.addEventListener('click', openOfflineSalesViewer);
   document.getElementById('systemHealthBtn')?.addEventListener('click', openSystemHealth);
+  updateHealthBadge(true);
   if(window.MatgarOfflineQueue){
     window.MatgarOfflineQueue.count().then(count => {
       const label = document.getElementById('offlineSettingsCount');
@@ -3925,6 +4167,7 @@ async function exportBackup(){
   }catch(e){
     // لا تنزيل صامت لنسخة ناقصة (نافذة 90 يومًا) على أنها كاملة.
     console.error('export backup failed', e);
+    recordHealthError('تنزيل نسخة احتياطية', e);
     toast('تعذر تجهيز النسخة الكاملة — تحقق من الاتصال وحاول مرة أخرى');
     return;
   }
@@ -4142,6 +4385,7 @@ function renderAll(){
   applyPlatformLanguage(document.getElementById('view-' + view));
   const modalBack = document.getElementById('modalBack');
   if(modalBack?.classList.contains('open')) applyPlatformLanguage(modalBack);
+  updateHealthBadge();
   perfEnd('renderAll');
 }
 function continueAfter(ms){ return new Promise(resolve => setTimeout(resolve, ms)); }
@@ -4204,4 +4448,4 @@ export function setSaleInProgress(value){ saleInProgress = value; }
 export function setOfflineSyncInProgress(value){ offlineSyncInProgress = value; }
 export function setActiveOfflineOperationId(value){ activeOfflineOperationId = value; }
 
-export { state, save, currentUser, db, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemName, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, syncDirtyLocalData, dispatchOfflineQueueChanged, markCloudSyncSuccess, updateShiftBadge, currentOpenShift, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage };
+export { state, save, currentUser, db, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemName, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, syncDirtyLocalData, dispatchOfflineQueueChanged, markCloudSyncSuccess, recordHealthError, updateShiftBadge, currentOpenShift, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage };

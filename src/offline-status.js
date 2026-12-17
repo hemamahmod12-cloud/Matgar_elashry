@@ -113,6 +113,11 @@ if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js', { scope: './' })
       .then(registration => registration.update().catch(() => {}))
-      .catch(error => console.warn('تعذر تسجيل Service Worker:', error));
+      .catch(error => {
+        console.warn('تعذر تسجيل Service Worker:', error);
+        if (window.__matgarRecordHealthError) {
+          window.__matgarRecordHealthError('Service Worker', (error && error.message) || String(error));
+        }
+      });
   }, { once: true });
 }

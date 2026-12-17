@@ -1,4 +1,4 @@
-import { state, save, currentUser, db, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemName, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, syncDirtyLocalData, dispatchOfflineQueueChanged, markCloudSyncSuccess, updateShiftBadge, currentOpenShift, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, setSaleInProgress, setOfflineSyncInProgress, setActiveOfflineOperationId } from './app.js';
+import { state, save, currentUser, db, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemName, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, syncDirtyLocalData, dispatchOfflineQueueChanged, markCloudSyncSuccess, recordHealthError, updateShiftBadge, currentOpenShift, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, setSaleInProgress, setOfflineSyncInProgress, setActiveOfflineOperationId } from './app.js';
 /* ---------------- cart state (in-memory only) ---------------- */
 let cart = []; // {productId, name, price, buyPrice, qty, discount} — discount = خصم مبلغ ثابت على السطر كله
 export function setCart(value){ cart = value; }
@@ -814,6 +814,7 @@ async function confirmSale(options = {}){
         code.includes('unavailable') || code.includes('network') ? 'الاتصال بالسحابة غير متاح' :
         'تعذر حفظ الفاتورة';
       console.error('confirmSale failed', e);
+      recordHealthError('تأكيد البيع', e);
       try{ localStorage.setItem('matgar-last-sale-error', JSON.stringify({ code: e?.code || '', message: e?.message || '', at: Date.now() })); }catch(_e){}
       const detail = e?.code || e?.message;
       toast(`${reason}${detail ? ` (${detail})` : ''}. حاول مرة أخرى`);
@@ -833,6 +834,7 @@ async function syncOfflineSales(manual = false){
     pending = await window.MatgarOfflineQueue.pending();
   }catch(error){
     console.error('offline queue read failed', error);
+    recordHealthError('قراءة طابور المزامنة', error);
     if(manual) toast('تعذر فتح الفواتير المعلقة؛ أعد فتح المنصة وحاول مرة أخرى');
     return;
   }
@@ -876,6 +878,7 @@ async function syncOfflineSales(manual = false){
         const permanent = error && (error.message === 'insufficient-stock' || error.message === 'insufficient-payment' || error.message === 'insufficient-wallet-balance');
         const exhausted = attempt >= 5;
         const retryDelay = Math.min(60000, 2000 * (2 ** Math.max(0, attempt - 1)));
+        recordHealthError('مزامنة فاتورة دون اتصال', error);
         await window.MatgarOfflineQueue.update(operation.clientOperationId, {
           status: permanent || exhausted ? 'failed' : 'pending',
           lastError: error?.message || 'sync-failed',
@@ -907,7 +910,7 @@ async function retryOfflineQueue(){
   if(!navigator.onLine){ toast('لا يوجد اتصال بالإنترنت حاليًا'); return; }
   let failed;
   try{ failed = (await window.MatgarOfflineQueue.list()).filter(item => item.status === 'failed'); }
-  catch(error){ console.error('offline queue list failed', error); toast('تعذر قراءة الفواتير المعلقة'); return; }
+  catch(error){ console.error('offline queue list failed', error); recordHealthError('قراءة طابور المزامنة', error); toast('تعذر قراءة الفواتير المعلقة'); return; }
   await Promise.all(failed.map(item => window.MatgarOfflineQueue.update(item.clientOperationId, { status:'pending', lastError:null, nextAttemptAt:0 })));
   await syncOfflineSales(true);
 }

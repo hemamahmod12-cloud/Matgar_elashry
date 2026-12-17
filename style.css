@@ -616,6 +616,28 @@ label{display:block;margin-bottom:6px;color:var(--muted);font-size:13px;font-wei
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important;scroll-behavior:auto!important}
 }
+/* لوحة صحة النظام: فحوص بحالة واضحة وسجل أخطاء وشارة مدخل هادئة */
+.health-checks{display:flex;flex-direction:column;margin-top:8px}
+.health-check{display:flex;gap:10px;padding:10px 2px;border-top:1px solid var(--line-soft)}
+.health-check:first-child{border-top:0}
+.health-icon{flex:0 0 26px;width:26px;height:26px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:900;font-size:14px;background:var(--accent-soft);color:var(--good)}
+.health-warn .health-icon{background:var(--amber-soft);color:var(--warn)}
+.health-bad .health-icon{background:var(--bad-soft);color:var(--bad)}
+.health-info .health-icon{background:var(--blue-soft);color:var(--blue)}
+.health-check-body{flex:1;min-width:0}
+.health-action{margin-top:4px;font-size:13px;color:var(--accent-strong)}
+.health-overall.health-bad{border-color:var(--danger-border)}
+.health-overall.health-warn{border-color:var(--amber)}
+.health-error{padding:10px 2px;border-top:1px solid var(--line-soft)}
+.health-error:first-of-type{border-top:0;margin-top:6px}
+.health-error-message{margin-top:3px;color:var(--danger);font-size:13px;word-break:break-word}
+.health-entry-badge{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:99px;font-size:12px;font-weight:900;vertical-align:middle;background:var(--amber-soft);color:var(--warn)}
+.health-entry-badge.is-bad{background:var(--bad-soft);color:var(--bad)}
+.health-entry-badge[hidden]{display:none}
+.gear{position:relative}
+.health-gear-dot{position:absolute;top:5px;inset-inline-end:5px;width:9px;height:9px;border-radius:50%;background:var(--amber);border:2px solid var(--surface)}
+.health-gear-dot.is-bad{background:var(--bad)}
+.health-gear-dot[hidden]{display:none}
 @media print{
   nav.tabbar,header.topbar,.checkout-bar,.offline-status-bar,#startupNotice{display:none!important}
   main{max-width:none;padding:0}

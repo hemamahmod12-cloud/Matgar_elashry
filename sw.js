@@ -1,4 +1,4 @@
-const CACHE_NAME = 'matgar-elashry-shell-v26';
+const CACHE_NAME = 'matgar-elashry-shell-v27';
 const SAME_ORIGIN_SHELL = [
   './',
   './index.html',

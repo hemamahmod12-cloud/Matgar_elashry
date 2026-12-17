@@ -1017,6 +1017,302 @@
     return 'ok';
   }
 
+
+  /* ===== صحة النظام وسجل الأخطاء =====
+     أي خطأ في النظام ولو بسيطًا يجب أن يظهر للمدير في لوحة صحة النظام
+     بدل أن يضيع في console أو toast عابر. السجل محلي محدود (آخر 50
+     نوع خطأ) ويبقى بعد التحديث في localStorage عند المستدعي؛ التكرار
+     نفسه يُجمَّع بعدّاد حتى لا يُغرق السجل. الرسائل تُنقّى من البريد
+     وكلمات السر والرموز الطويلة قبل الحفظ، ولا تُحفظ أي بيانات حساسة.
+     الفحوص حساب نقي من الحالة المحمّلة والقياسات الموجودة — صفر قراءات
+     Firestore إضافية؛ فحص الاتصال الحي بزر صريح عند المستدعي فقط. */
+  const HEALTH_ERROR_LOG_MAX = 50;
+  function sanitizeHealthMessage(value) {
+    let text = String(value === null || value === undefined ? '' : value);
+    text = text.replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '[بريد مخفي]');
+    text = text.replace(/(password|passwd|pwd|باسورد|كلمة المرور|كلمه المرور)\s*[:=]?\s*\S+/gi, '$1 [مخفي]');
+    text = text.replace(/\b[A-Za-z0-9_-]{32,}\b/g, '[رمز مخفي]');
+    text = text.replace(/\s+/g, ' ').trim();
+    return text.slice(0, 300);
+  }
+  function addHealthError(list, entry, nowMs, maxEntries) {
+    const now = Number(nowMs) || Date.now();
+    const max = Math.max(1, Number(maxEntries) || HEALTH_ERROR_LOG_MAX);
+    const source = sanitizeHealthMessage(entry && entry.source).slice(0, 80) || 'النظام';
+    const message = sanitizeHealthMessage(entry && entry.message) || 'خطأ غير معروف';
+    const existing = (Array.isArray(list) ? list : [])
+      .filter(item => item && item.source && item.message)
+      .map(item => ({ ...item }));
+    const index = existing.findIndex(item => item.source === source && item.message === message);
+    let record;
+    if (index >= 0) {
+      record = { ...existing[index], count: (Number(existing[index].count) || 1) + 1, lastAt: now };
+      existing.splice(index, 1);
+    } else {
+      record = { source, message, at: now, lastAt: now, count: 1 };
+    }
+    return [record, ...existing].slice(0, max);
+  }
+  function healthErrorSummary(list) {
+    const items = (Array.isArray(list) ? list : []).filter(Boolean);
+    return {
+      distinct: items.length,
+      occurrences: items.reduce((sum, item) => sum + (Number(item.count) || 1), 0),
+      latestAt: items.reduce((max, item) => Math.max(max, Number(item.lastAt || item.at) || 0), 0)
+    };
+  }
+  function healthAgeLabel(fromMs, nowMs) {
+    const from = Number(fromMs) || 0;
+    if (!from) return 'غير معروف';
+    const diff = Math.max(0, (Number(nowMs) || Date.now()) - from);
+    const minutes = Math.floor(diff / 60000);
+    if (minutes < 1) return 'الآن';
+    if (minutes < 60) return `منذ ${minutes} دقيقة`;
+    const hours = Math.floor(minutes / 60);
+    if (hours < 48) return `منذ ${hours} ساعة`;
+    return `منذ ${Math.floor(hours / 24)} يوم`;
+  }
+
+  // فحوص صحة شاملة: كل فحص حالة (ok/warn/bad/info) وتفصيل عربي قصير
+  // وما يفعله المدير. الصلاحيات تُفرض هنا كخط دفاع أخير مثل ملخص
+  // المتابعة: النسخ الاحتياطي والمخزون للمدير فقط، وأي دور آخر لا يرى
+  // إلا ورديته وطلبات مطبخه هو. المدخلات كلها من الحالة المحمّلة.
+  function systemHealthChecks(input) {
+    const data = input || {};
+    const nowMs = Number(data.nowMs) || Date.now();
+    const isAdmin = !!data.isAdmin;
+    const userId = String(data.currentUserId || '');
+    const checks = [];
+    const add = (id, title, status, detail, action) =>
+      checks.push({ id, title, status, detail: detail || '', action: action || '' });
+
+    if (!data.online) {
+      add('connection', 'الاتصال بقاعدة البيانات', 'warn',
+        'بدون إنترنت — العمل المحلي مستمر والمبيعات تُحفظ في طابور المزامنة',
+        'تحقق من الشبكة؛ ستتم المزامنة تلقائيًا عند عودتها');
+    } else if (data.cloud) {
+      add('connection', 'الاتصال بقاعدة البيانات', 'ok', 'متصل بقاعدة البيانات السحابية');
+    } else if (data.storageMode === 'browser' || data.storageMode === 'claude') {
+      add('connection', 'الاتصال بقاعدة البيانات', 'warn',
+        'الحفظ محلي على هذا الجهاز فقط — البيانات لا تصل للأجهزة الأخرى',
+        'تحقق من إعدادات Firebase والاتصال بالسحابة');
+    } else {
+      add('connection', 'الاتصال بقاعدة البيانات', 'bad',
+        'الإنترنت متاح لكن قاعدة البيانات السحابية غير متاحة',
+        'حدّث الصفحة؛ إن استمرت المشكلة راجع سجل الأخطاء بالأسفل');
+    }
+
+    const latency = Number(data.lastSyncLatencyMs);
+    const latencyText = Number.isFinite(latency) && latency >= 0 && data.lastSyncLatencyMs !== null && data.lastSyncLatencyMs !== undefined
+      ? ` · زمن آخر فحص اتصال ${Math.round(latency)} مللي ثانية` : '';
+    const lastSyncAt = Number(data.lastSyncAt) || 0;
+    if (!lastSyncAt) {
+      add('lastSync', 'آخر مزامنة ناجحة', 'warn',
+        `لم تُسجَّل مزامنة سحابية ناجحة على هذا الجهاز بعد${latencyText}`,
+        isAdmin ? 'اضغط «فحص الاتصال الآن» للتأكد من الوصول للسحابة' : 'أخبر المدير إن استمرت المشكلة');
+    } else if (nowMs - lastSyncAt > 24 * 60 * 60 * 1000) {
+      add('lastSync', 'آخر مزامنة ناجحة', 'warn',
+        `آخر مزامنة ناجحة ${healthAgeLabel(lastSyncAt, nowMs)}${latencyText}`,
+        'تحقق من الاتصال وحدّث الصفحة');
+    } else {
+      add('lastSync', 'آخر مزامنة ناجحة', 'ok',
+        `آخر مزامنة ناجحة ${healthAgeLabel(lastSyncAt, nowMs)}${latencyText}`);
+    }
+
+    const queueItems = (Array.isArray(data.queueItems) ? data.queueItems : []).filter(Boolean);
+    const queuePending = queueItems.filter(item => item.status === 'pending' || item.status === 'syncing');
+    const queueFailed = queueItems.filter(item => item.status === 'failed');
+    const queueOldest = [...queuePending, ...queueFailed]
+      .reduce((oldest, item) => Math.min(oldest, Number(item.createdAt) || Infinity), Infinity);
+    const queueAge = Number.isFinite(queueOldest) ? `، أقدمها ${healthAgeLabel(queueOldest, nowMs)}` : '';
+    if (queueFailed.length) {
+      const reason = sanitizeHealthMessage((queueFailed.find(item => item.lastError) || {}).lastError);
+      add('queue', 'عمليات دون اتصال', 'bad',
+        `${queueFailed.length} عملية فشلت ولم تصل للسحابة${queuePending.length ? ` و${queuePending.length} بانتظار المزامنة` : ''}${queueAge}${reason ? ` · آخر سبب: ${reason}` : ''}`,
+        'افتح مركز المزامنة من الإعدادات، راجع السبب، ثم أعد المحاولة');
+    } else if (queuePending.length) {
+      add('queue', 'عمليات دون اتصال', 'warn',
+        `${queuePending.length} عملية بانتظار المزامنة ولم تصل للسحابة بعد${queueAge}`,
+        data.online ? 'افتح مركز المزامنة من الإعدادات واضغط «مزامنة الآن»' : 'ستتم مزامنتها تلقائيًا عند عودة الإنترنت');
+    } else {
+      add('queue', 'عمليات دون اتصال', 'ok', 'لا عمليات معلقة — كل شيء وصل للسحابة');
+    }
+
+    if (isAdmin && data.backup) {
+      const lastBackupAt = Number(data.backup.lastSuccessAt) || 0;
+      const backupFailedAt = Number(data.backup.lastFailureAt) || 0;
+      if (backupFailedAt > lastBackupAt) {
+        add('backup', 'النسخة الاحتياطية', 'bad',
+          `آخر محاولة نسخ احتياطي فشلت ${healthAgeLabel(backupFailedAt, nowMs)}${lastBackupAt ? `، وآخر نسخة ناجحة ${healthAgeLabel(lastBackupAt, nowMs)}` : '، ولا توجد نسخة ناجحة بعد'}`,
+          'نزّل نسخة احتياطية الآن من الإعدادات وتحقق من مجلد التنزيلات');
+      } else if (!lastBackupAt) {
+        add('backup', 'النسخة الاحتياطية', 'warn',
+          'لم تُنزَّل أي نسخة احتياطية بعد على هذا الجهاز',
+          'نزّل نسخة احتياطية من الإعدادات الآن');
+      } else if (weeklyBackupDue(lastBackupAt, nowMs)) {
+        add('backup', 'النسخة الاحتياطية', 'warn',
+          `آخر نسخة ناجحة ${healthAgeLabel(lastBackupAt, nowMs)} — النسخة الأسبوعية مستحقة`,
+          'نزّل النسخة الأسبوعية من الإعدادات أو من بانر المتابعة');
+      } else {
+        add('backup', 'النسخة الاحتياطية', 'ok',
+          `آخر نسخة ناجحة ${healthAgeLabel(lastBackupAt, nowMs)}`);
+      }
+    }
+
+    const openShifts = (Array.isArray(data.shifts) ? data.shifts : [])
+      .filter(shift => shift && shift.deleted !== true && shift.status === 'open'
+        && (isAdmin || String(shift.openedById || '') === userId))
+      .sort((a, b) => overviewTimestamp(a.openedAt) - overviewTimestamp(b.openedAt));
+    if (!openShifts.length) {
+      add('shift', 'الوردية', 'info', 'لا وردية مفتوحة حاليًا');
+    } else {
+      const oldestShift = openShifts[0];
+      const openedAt = overviewTimestamp(oldestShift.openedAt);
+      const shiftAgeHours = openedAt ? (nowMs - openedAt) / 3600000 : 0;
+      const multi = openShifts.length > 1 ? ` · ${openShifts.length} ورديات مفتوحة` : '';
+      if (shiftAgeHours > 72) {
+        add('shift', 'الوردية', 'bad',
+          `وردية #${oldestShift.shiftNo ?? '—'} مفتوحة ${healthAgeLabel(openedAt, nowMs)}${multi}`,
+          'أغلق الوردية إن انتهت؛ بقاؤها مفتوحة يخلط نقد الأيام');
+      } else if (shiftAgeHours > 24 || openShifts.length > 1) {
+        add('shift', 'الوردية', 'warn',
+          `وردية #${oldestShift.shiftNo ?? '—'} مفتوحة ${healthAgeLabel(openedAt, nowMs)}${multi}`,
+          'راجع الوردية وأغلقها إن انتهت');
+      } else {
+        add('shift', 'الوردية', 'ok',
+          `وردية #${oldestShift.shiftNo ?? '—'} مفتوحة ${healthAgeLabel(openedAt, nowMs)}`);
+      }
+    }
+
+    const visibleSales = (Array.isArray(data.sales) ? data.sales : [])
+      .filter(sale => sale && (isAdmin || String(sale.cashierId || '') === userId));
+    const kitchenStatuses = ['new', 'preparing', 'ready'];
+    const kitchenPending = visibleSales
+      .filter(sale => !sale.returned && kitchenStatuses.includes(sale.kitchenStatus || 'new'))
+      .sort((a, b) => overviewTimestamp(a.date || a.createdAt) - overviewTimestamp(b.date || b.createdAt));
+    if (!kitchenPending.length) {
+      add('kitchen', 'طلبات المطبخ', 'ok', 'لا طلبات مطبخ معلقة');
+    } else {
+      const counts = { new: 0, preparing: 0, ready: 0 };
+      kitchenPending.forEach(sale => { counts[sale.kitchenStatus || 'new'] += 1; });
+      const oldest = kitchenPending[0];
+      const oldestAt = overviewTimestamp(oldest.date || oldest.createdAt);
+      const waitMinutes = oldestAt ? Math.max(0, Math.floor((nowMs - oldestAt) / 60000)) : 0;
+      const detail = `${kitchenPending.length} طلب معلق (جديد ${counts.new} · قيد التحضير ${counts.preparing} · جاهز ${counts.ready})، أقدمها #${oldest.invoiceNo ?? '—'} منتظر ${healthAgeLabel(oldestAt, nowMs)}`;
+      if (waitMinutes > 240) {
+        add('kitchen', 'طلبات المطبخ', 'bad', detail,
+          'افتح شاشة المطبخ: حدّث حالة الطلبات القديمة أو سلّمها');
+      } else if (waitMinutes > 60) {
+        add('kitchen', 'طلبات المطبخ', 'warn', detail,
+          'افتح شاشة المطبخ وراجع الطلب الأقدم');
+      } else {
+        add('kitchen', 'طلبات المطبخ', 'ok', detail);
+      }
+    }
+
+    if (isAdmin) {
+      const activeProducts = (Array.isArray(data.products) ? data.products : [])
+        .filter(product => product && product.deleted !== true && product.active !== false);
+      const outOfStock = activeProducts.filter(product => (Number(product.qty) || 0) <= 0);
+      const lowStock = activeProducts.filter(product =>
+        (Number(product.qty) || 0) > 0 && (Number(product.qty) || 0) <= (Number(product.minQty) || 0));
+      const names = list => list.slice(0, 5).map(product => String(product.name || '')).filter(Boolean).join('، ');
+      if (outOfStock.length) {
+        add('stock', 'المخزون', 'bad',
+          `${outOfStock.length} صنف نافد${names(outOfStock) ? `: ${names(outOfStock)}` : ''}${lowStock.length ? ` · و${lowStock.length} صنف منخفض` : ''}`,
+          'زوّد المخزون أو أخفِ الأصناف النافدة من المنيو');
+      } else if (lowStock.length) {
+        add('stock', 'المخزون', 'warn',
+          `${lowStock.length} صنف منخفض المخزون${names(lowStock) ? `: ${names(lowStock)}` : ''}`,
+          'راجع شاشة المكونات واطلب الناقص قبل نفاده');
+      } else {
+        add('stock', 'المخزون', 'ok', 'لا أصناف نافدة أو منخفضة المخزون');
+      }
+    }
+
+    const productCount = (Array.isArray(data.products) ? data.products : [])
+      .filter(product => product && product.deleted !== true).length;
+    if (data.dataLoadFailed) {
+      add('data', 'بيانات المحل', 'bad',
+        'فشل تحميل بيانات المحل — المعروض قد لا يكون كاملًا',
+        'حدّث الصفحة؛ إن استمرت المشكلة راجع سجل الأخطاء بالأسفل');
+    } else if (!productCount) {
+      add('data', 'بيانات المحل', 'warn',
+        'المنيو فارغ — لا أصناف محمّلة للبيع',
+        isAdmin ? 'استورد المنيو أو أضف أصنافًا من شاشة المنيو' : 'أخبر المدير أن المنيو فارغ');
+    } else {
+      add('data', 'بيانات المحل', 'ok',
+        `${productCount} صنف في المنيو · ${visibleSales.length} فاتورة محمّلة`);
+    }
+
+    const sw = data.sw;
+    if (!sw || !sw.supported) {
+      add('sw', 'نسخة التطبيق (Service Worker)', 'warn',
+        'غير مدعوم في هذا المتصفح — العمل دون إنترنت والتحديث التلقائي محدودان',
+        'استخدم متصفحًا حديثًا مثل Chrome');
+    } else if (sw.waiting) {
+      add('sw', 'نسخة التطبيق (Service Worker)', 'warn',
+        'يوجد تحديث جديد بانتظار التفعيل',
+        'حدّث الصفحة لتفعيل أحدث نسخة');
+    } else if (sw.active) {
+      add('sw', 'نسخة التطبيق (Service Worker)', 'ok',
+        `يعمل${sw.cacheVersion ? ` · إصدار الكاش ${sw.cacheVersion}` : ''}`);
+    } else {
+      add('sw', 'نسخة التطبيق (Service Worker)', 'warn',
+        'مسجّل لكنه لم يُفعَّل بعد',
+        'حدّث الصفحة مرة واحدة');
+    }
+
+    const localBytes = Number(data.localBytes) || 0;
+    const quotaBytes = Number(data.quotaBytes) || 0;
+    if (!quotaBytes) {
+      add('storage', 'التخزين المحلي', 'info', 'حجم التخزين المحلي غير متاح في هذا المتصفح');
+    } else {
+      const ratio = localBytes / quotaBytes;
+      const detail = `المستخدم ${(localBytes / 1024 / 1024).toFixed(2)} ميجابايت من ${(quotaBytes / 1024 / 1024).toFixed(0)} ميجابايت (${Math.round(ratio * 100)}٪)`;
+      if (ratio >= 0.95) {
+        add('storage', 'التخزين المحلي', 'bad', detail,
+          'فرّغ مساحة على الجهاز؛ امتلاء التخزين يوقف الحفظ المحلي');
+      } else if (ratio >= 0.8) {
+        add('storage', 'التخزين المحلي', 'warn', detail,
+          'اقترب التخزين المحلي من الامتلاء — فرّغ مساحة قريبًا');
+      } else {
+        add('storage', 'التخزين المحلي', 'ok', detail);
+      }
+    }
+
+    const perfDurations = data.perfDurations || {};
+    const loadPerf = perfDurations.loadAll || {};
+    if (!Number(loadPerf.samples)) {
+      add('perf', 'الأداء', 'info', 'لا قياسات أداء بعد في هذه الجلسة');
+    } else if (Number(loadPerf.lastMs) > 8000) {
+      add('perf', 'الأداء', 'warn',
+        `تحميل البيانات أخذ ${(Number(loadPerf.lastMs) / 1000).toFixed(1)} ثانية آخر مرة`,
+        'تحقق من سرعة الشبكة؛ إن تكرر البطء راجع سجل الأخطاء');
+    } else {
+      add('perf', 'الأداء', 'ok',
+        `تحميل البيانات ${Number(loadPerf.lastMs || 0).toFixed(0)} مللي ثانية آخر مرة`);
+    }
+
+    const errorSummary = healthErrorSummary(data.errorLog);
+    if (!errorSummary.distinct) {
+      add('errors', 'سجل الأخطاء', 'ok', 'لا أخطاء مسجلة على هذا الجهاز');
+    } else {
+      add('errors', 'سجل الأخطاء', 'warn',
+        `${errorSummary.occurrences} خطأ مسجل (${errorSummary.distinct} نوعًا)، أحدثها ${healthAgeLabel(errorSummary.latestAt, nowMs)}`,
+        isAdmin ? 'راجع سجل الأخطاء بالأسفل؛ امسحه بعد معالجة السبب' : 'أخبر المدير بوجود أخطاء مسجلة');
+    }
+
+    const badCount = checks.filter(check => check.status === 'bad').length;
+    const warnCount = checks.filter(check => check.status === 'warn').length;
+    return {
+      checks,
+      badCount,
+      warnCount,
+      overall: badCount ? 'bad' : (warnCount ? 'warn' : 'ok')
+    };
+  }
+
   // النسخة الاحتياطية الأسبوعية التلقائية: تُستحق بعد 7 أيام كاملة منذ
   // آخر نسخة ناجحة. بلا آخر نسخة تُستحق فورًا. منطق نقي قابل للاختبار.
   const WEEKLY_BACKUP_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -1034,6 +1330,8 @@
     storePeriodReport, periodReportCsvRows, monthSummaryRange,
     createPasswordVerifier, verifyPasswordVerifier,
     estimateJsonBytes, cloudBackupDecision, CLOUD_BACKUP_WARN_BYTES, CLOUD_BACKUP_MAX_BYTES,
-    weeklyBackupDue, WEEKLY_BACKUP_INTERVAL_MS
+    weeklyBackupDue, WEEKLY_BACKUP_INTERVAL_MS,
+    sanitizeHealthMessage, addHealthError, healthErrorSummary, healthAgeLabel,
+    systemHealthChecks, HEALTH_ERROR_LOG_MAX
   });
 }(window));
