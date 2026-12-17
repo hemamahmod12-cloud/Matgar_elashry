@@ -45,22 +45,27 @@ assert.doesNotMatch(html, /users: state\.users,\s*suppliers/);
 assert.match(html, /function applyTheme\(mode = getThemeMode\(\)\)/);
 assert.match(html, /matgar-theme-v1/);
 assert.match(html, /data-theme-choice/);
-assert.match(html, /html\[data-theme="warm"\]/);
-// الوضع الداكن متقاعد: السمات الأربع فقط (warm/green/navy/charcoal) وملف
-// الوضع الداكن متقاعد: السمات الأربع فقط، وملف dark-theme.css والـpatch حُذفا.
+assert.match(html, /html\[data-theme="light-mint"\]/);
+assert.match(html, /html\[data-theme="light-sky"\]/);
+assert.match(html, /html\[data-theme="light-lavender"\]/);
+assert.match(html, /data-theme-choice="emerald"/);
+assert.match(html, /data-theme-choice="graphite"/);
+assert.doesNotMatch(html, /desktop-layout-fix\.css/);
+// السمات الست المعتمدة فقط؛ ملفا dark-theme.css وdesktop-layout-fix.css حُذفا.
 assert.doesNotMatch(html, /dark-theme\.css/);
 assert.doesNotMatch(html, /html\[data-theme="dark"\]/);
-assert.match(html, /button:active\{transform:scale\(\.975\)\}/);
+assert.match(html, /\.btn:active\{transform:scale\(\.975\)\}/);
 assert.match(html, /<form id="loginForm" novalidate>/);
 assert.match(html, /loginForm'\)\.addEventListener\('submit'/);
 assert.match(html, /id="loginSubmitBtn"/);
 assert.match(html, /id="l_username"[^>]+autocomplete="username"/);
 assert.match(html, /id="l_password"[^>]+autocomplete="current-password"/);
-assert.match(sw, /matgar-elashry-shell-v21/);
+assert.match(sw, /matgar-elashry-shell-v22/);
 assert.doesNotMatch(sw, /dark-theme\.css/);
 assert.doesNotMatch(sw, /category-filter-patch\.js/);
 assert.match(sw, /\.\/src\/performance-metrics\.js/);
 assert.match(sw, /\.\/style\.css/);
+assert.doesNotMatch(sw, /desktop-layout-fix\.css/);
 assert.match(sw, /\.\/src\/app\.js/);
 assert.match(sw, /\.\/src\/cashier\.js/);
 

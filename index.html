@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl" data-theme="warm">
+<html lang="ar" dir="rtl" data-theme="light-mint">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -10,7 +10,7 @@
 <meta property="og:url" content="https://hemamahmod12-cloud.github.io/Matgar_elashry/">
 <meta property="og:image" content="https://hemamahmod12-cloud.github.io/Matgar_elashry/icon-512.png">
 <meta property="og:type" content="website">
-<meta name="application-version" content="v2.1-offline-status"><meta name="theme-color" content="#3a2a1e">
+<meta name="application-version" content="v2.1-offline-status"><meta name="theme-color" content="#d9efe3">
 <link rel="manifest" href="manifest.json">
 <link id="faviconFallback" rel="icon" href="favicon.ico">
 <link id="favicon192" rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
@@ -28,8 +28,21 @@
 <script defer src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
 <script defer src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
 <script defer src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+  <script>
+    // تطبيق السمة المحفوظة قبل أول رسم؛ أي قيمة قديمة تهاجر للأخضر الفاتح.
+    (function applySavedTheme(){
+      var choices = ['light-mint','light-sky','light-lavender','emerald','navy','graphite'];
+      var metaColors = {'light-mint':'#d9efe3','light-sky':'#d8e9f6','light-lavender':'#e3d8f2',emerald:'#0f1f1a',navy:'#0e1728',graphite:'#1b1a17'};
+      var saved = null;
+      try{ saved = localStorage.getItem('matgar-theme-v1'); }catch(_e){}
+      var theme = choices.indexOf(saved) >= 0 ? saved : 'light-mint';
+      document.documentElement.dataset.theme = theme;
+      document.documentElement.dataset.themeMode = theme;
+      var meta = document.querySelector('meta[name="theme-color"]');
+      if(meta) meta.setAttribute('content', metaColors[theme]);
+    })();
+  </script>
   <link rel="stylesheet" href="./style.css">
-  <link rel="stylesheet" href="./desktop-layout-fix.css">
 </head>
 <body>
 
@@ -108,6 +121,15 @@
       <button type="button" class="btn btn-ghost btn-block" id="forgotPwBtn" style="margin-top:8px;">نسيت كلمة المرور؟</button>
       <div id="offlineLoginHint" class="muted" style="text-align:center;font-size:11px;margin-top:12px;line-height:1.6;"></div>
       </form>
+      <div class="login-theme-label">لون الواجهة</div>
+      <div class="login-theme-choice" role="group" aria-label="اختيار لون الواجهة">
+        <button type="button" data-theme-choice="light-mint" aria-label="أخضر فاتح" title="أخضر فاتح"><span class="theme-dot" data-dot="light-mint"></span></button>
+        <button type="button" data-theme-choice="light-sky" aria-label="سماوي فاتح" title="سماوي فاتح"><span class="theme-dot" data-dot="light-sky"></span></button>
+        <button type="button" data-theme-choice="light-lavender" aria-label="بنفسجي فاتح" title="بنفسجي فاتح"><span class="theme-dot" data-dot="light-lavender"></span></button>
+        <button type="button" data-theme-choice="emerald" aria-label="زمردي" title="زمردي"><span class="theme-dot" data-dot="emerald"></span></button>
+        <button type="button" data-theme-choice="navy" aria-label="كحلي" title="كحلي"><span class="theme-dot" data-dot="navy"></span></button>
+        <button type="button" data-theme-choice="graphite" aria-label="جرافيت وذهبي" title="جرافيت وذهبي"><span class="theme-dot" data-dot="graphite"></span></button>
+      </div>
     </div>
   </div>
 </div>
@@ -189,8 +211,8 @@
         <span class="sic">🔍</span>
       </div>
       <button class="btn btn-primary btn-block" id="addProdBtn" style="margin-bottom:8px;">+ إضافة صنف للمنيو</button>
-      <div class="card" style="margin:0 0 10px;padding:11px 13px;background:linear-gradient(135deg,#fffaf0,#f5fbf8);border-color:#ead9ae;">
-        <b style="color:#173b4f;">منيو المطعم والكافيه</b>
+      <div class="card menu-intro-card">
+        <b>منيو المطعم والكافيه</b>
         <div class="muted" style="font-size:11px;margin-top:4px;line-height:1.6;">نظّم الوجبات والمشروبات والحلويات، وحدد المقاسات والإضافات ومحطة التحضير ومدة تجهيز كل صنف.</div>
       </div>
       <div class="row" style="margin-bottom:10px;">

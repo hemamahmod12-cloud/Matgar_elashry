@@ -97,7 +97,7 @@ function toast(msg){
   if(!el){
     el = document.createElement('div');
     el.id = 'toastEl';
-    el.style.cssText = 'position:fixed;bottom:135px;right:50%;transform:translateX(50%);background:var(--ink);color:#fff;padding:10px 18px;border-radius:24px;font-size:13px;font-weight:500;z-index:80;max-width:88%;text-align:center;box-shadow:var(--shadow-lg);animation:toastIn .22s cubic-bezier(.2,.8,.2,1);';
+    el.style.cssText = 'position:fixed;bottom:135px;right:50%;transform:translateX(50%);background:var(--ink);color:var(--bg);padding:10px 18px;border-radius:99px;font-size:13px;font-weight:500;z-index:80;max-width:88%;text-align:center;box-shadow:var(--shadow-lg);animation:toastIn .22s cubic-bezier(.2,.8,.2,1);';
     document.body.appendChild(el);
   }
   el.style.animation = 'none'; void el.offsetWidth; el.style.animation = 'toastIn .22s cubic-bezier(.2,.8,.2,1)';

@@ -1401,12 +1401,12 @@ function renderStockView(){
   const banner = document.getElementById('lowStockBanner');
   let bannerHtml = '';
   if(low.length){
-    bannerHtml += `<div class="card" style="background:var(--amber-soft); border-color:#EAD8AE; margin-bottom:8px;">
+    bannerHtml += `<div class="card" style="background:var(--amber-soft); border-color:var(--line); margin-bottom:8px;">
       <b style="color:var(--amber);">تنبيه:</b> ${low.length} منتج بحاجة لإعادة تعبئة (${low.slice(0,3).map(p=>esc(p.name)).join('، ')}${low.length>3?'...':''})
     </div>`;
   }
   if(expiring.length){
-    bannerHtml += `<div class="card" style="background:var(--danger-soft); border-color:#F0CFC9; margin-bottom:8px;">
+    bannerHtml += `<div class="card" style="background:var(--danger-soft); border-color:var(--danger-border); margin-bottom:8px;">
       <b style="color:var(--danger);">صلاحية:</b> ${expiring.length} منتج قربت أو انتهت صلاحيته (${expiring.slice(0,3).map(p=>esc(p.name)).join('، ')}${expiring.length>3?'...':''})
     </div>`;
   }
@@ -1441,7 +1441,7 @@ document.getElementById('openMoveBtn').addEventListener('click', () => {
       <input type="hidden" id="m_prod_id">
       <div id="m_prod_results" class="stack" style="margin-top:6px; max-height:180px; overflow-y:auto;"></div>
     </div>
-    <div id="m_move_summary" class="card" style="display:none;margin-bottom:12px;background:var(--primary-soft);border-color:#b7d8d4;"></div>
+    <div id="m_move_summary" class="card" style="display:none;margin-bottom:12px;background:var(--primary-soft);border-color:var(--line);"></div>
     <div id="m_recent_moves" class="card" style="display:none;margin-bottom:12px;"></div>
     <div class="field">
       <label>نوع الحركة</label>
@@ -1486,7 +1486,7 @@ document.getElementById('openMoveBtn').addEventListener('click', () => {
       if(!match){ toast('لا يوجد منتج بهذا الباركود: ' + value); return; }
       nextId.value = match.id;
       nextSearch.value = match.name + ' (باركود: ' + value + ')';
-      nextResults.innerHTML = `<div class="prod-item" style="padding:8px 10px;border-color:#b7d8d4;"><div class="name" style="font-size:13px;">${esc(match.name)}</div><div class="sub">تم اختيار الصنف · المتاح: ${match.qty} ${esc(match.unit||'')}</div></div>`;
+      nextResults.innerHTML = `<div class="prod-item" style="padding:8px 10px;border-color:var(--line);"><div class="name" style="font-size:13px;">${esc(match.name)}</div><div class="sub">تم اختيار الصنف · المتاح: ${match.qty} ${esc(match.unit||'')}</div></div>`;
       barcodeSuccessFeedback(match.name);
       refreshMoveDetails();
     }, 0);
@@ -2160,7 +2160,7 @@ function showLoginScreen(){
 }
 function showApp(){
   document.getElementById('loginScreen').style.display = 'none';
-  document.getElementById('app').style.display = 'flex';
+  document.getElementById('app').style.display = '';
   applyRolePermissions();
   renderAll();
   renderStartupNotice();
@@ -2579,21 +2579,49 @@ function storageModeLabel(){
   if(storageMode === 'browser') return { text:'📱 حفظ محلي على هذا الجهاز فقط', cls:'pill-warn' };
   return { text:'⚠️ بدون حفظ دائم (بيانات هذه الجلسة فقط)', cls:'pill-bad' };
 }
-const THEME_CHOICES = ['warm','green','navy','charcoal'];
+const THEME_CHOICES = ['light-mint','light-sky','light-lavender','emerald','navy','graphite'];
+const THEME_LABELS = {
+  'light-mint':'أخضر فاتح',
+  'light-sky':'سماوي فاتح',
+  'light-lavender':'بنفسجي فاتح',
+  emerald:'زمردي',
+  navy:'كحلي',
+  graphite:'جرافيت وذهبي'
+};
+const THEME_META_COLORS = {
+  'light-mint':'#d9efe3',
+  'light-sky':'#d8e9f6',
+  'light-lavender':'#e3d8f2',
+  emerald:'#0f1f1a',
+  navy:'#0e1728',
+  graphite:'#1b1a17'
+};
 function getThemeMode(){
   try{
     const saved = localStorage.getItem('matgar-theme-v1');
     if(THEME_CHOICES.includes(saved)) return saved;
-    return 'warm'; // القيم القديمة (light/dark/system) تُهاجَر للدافئة المعتمدة
-  }catch(_e){ return 'warm'; }
+    return 'light-mint'; // القيم القديمة كلها تهاجر للأخضر الفاتح المعتمد
+  }catch(_e){ return 'light-mint'; }
 }
 function applyTheme(mode = getThemeMode()){
-  const chosen = THEME_CHOICES.includes(mode) ? mode : 'warm';
+  const chosen = THEME_CHOICES.includes(mode) ? mode : 'light-mint';
   document.documentElement.dataset.theme = chosen;
   document.documentElement.dataset.themeMode = chosen;
   try{ localStorage.setItem('matgar-theme-v1', chosen); }catch(_e){}
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_META_COLORS[chosen]);
+  document.querySelectorAll('[data-theme-choice]').forEach(item => {
+    const selected = item.dataset.themeChoice === chosen;
+    item.classList.toggle('is-selected', selected);
+    item.setAttribute('aria-pressed', selected ? 'true' : 'false');
+  });
   return chosen;
 }
+document.addEventListener('click', event => {
+  const button = event.target.closest?.('[data-theme-choice]');
+  if(!button) return;
+  const mode = applyTheme(button.dataset.themeChoice);
+  if(!button.closest('#loginScreen')) toast(`تم تفعيل سمة ${THEME_LABELS[mode]}`);
+});
 applyTheme();
 function backupUser(user){
   return { id:user.id, name:user.name, username:user.username, role:user.role, authEmail:user.authEmail || '', active: user.active !== false };
@@ -2678,7 +2706,7 @@ function openSettings(){
     <div class="card" style="margin-bottom:14px;">
       <div class="row between"><b>مظهر المنصة</b><span class="muted">يُحفظ تلقائيًا</span></div>
       <div class="theme-choice" role="group" aria-label="اختيار مظهر المنصة">
-        ${[['warm','دافئة'],['green','خضراء'],['navy','كحلية'],['charcoal','رمادية']].map(([value,label]) => `<button type="button" class="btn btn-ghost ${getThemeMode()===value?'is-selected':''}" data-theme-choice="${value}"><span class="theme-dot" data-dot="${value}"></span>${label}</button>`).join('')}
+        ${[['light-mint','أخضر فاتح'],['light-sky','سماوي فاتح'],['light-lavender','بنفسجي فاتح'],['emerald','زمردي'],['navy','كحلي'],['graphite','جرافيت وذهبي']].map(([value,label]) => `<button type="button" class="btn btn-ghost ${getThemeMode()===value?'is-selected':''}" data-theme-choice="${value}"><span class="theme-dot" data-dot="${value}"></span>${label}</button>`).join('')}
       </div>
     </div>
     <div style="clear:both;"></div>
@@ -2738,11 +2766,6 @@ function openSettings(){
   document.getElementById('syncOfflineDirectBtn')?.addEventListener('click', retryOfflineQueue);
   document.getElementById('offlineSalesBtn')?.addEventListener('click', openOfflineSalesViewer);
   document.getElementById('systemHealthBtn')?.addEventListener('click', openSystemHealth);
-  document.querySelectorAll('[data-theme-choice]').forEach(button => button.addEventListener('click', () => {
-    const mode = applyTheme(button.dataset.themeChoice);
-    document.querySelectorAll('[data-theme-choice]').forEach(item => item.classList.toggle('is-selected', item.dataset.themeChoice === mode));
-    toast({ warm:'تم تفعيل السمة الدافئة', green:'تم تفعيل السمة الخضراء', navy:'تم تفعيل السمة الكحلية', charcoal:'تم تفعيل السمة الرمادية' }[mode] || 'تم تغيير السمة');
-  }));
   if(window.MatgarOfflineQueue){
     window.MatgarOfflineQueue.count().then(count => {
       const label = document.getElementById('offlineSettingsCount');
@@ -3306,7 +3329,7 @@ function updateBranding(){
   const splashLogo = document.getElementById('splashLogo');
   if(splashLogo){
     splashLogo.innerHTML = logoDataUrl
-      ? `<img src="${logoDataUrl}" alt="شعار ${esc(name)}" style="width:100%;height:100%;object-fit:contain;border-radius:18px;background:#fff;padding:7px;">`
+      ? `<img src="${logoDataUrl}" alt="شعار ${esc(name)}" style="width:100%;height:100%;object-fit:contain;border-radius:13px;background:var(--surface);padding:7px;">`
       : '🏪';
   }
   document.querySelectorAll('link[rel="icon"], link[rel="apple-touch-icon"]').forEach(link => {

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'matgar-elashry-shell-v21';
+const CACHE_NAME = 'matgar-elashry-shell-v22';
 const SAME_ORIGIN_SHELL = [
   './',
   './index.html',
@@ -8,7 +8,6 @@ const SAME_ORIGIN_SHELL = [
   './icon-192.png',
   './icon-512.png',
   './style.css',
-  './desktop-layout-fix.css',
   // الخطوط العربية فقط في التخزين المسبق (واجهة عربية أساسًا، والأوزان
   // الأربعة مستخدمة فعلًا). ملفات اللاتينية تُخزَّن عند أول استخدام فعلي
   // لها عبر معالج fetch بالأسفل بدل تحميل 78KB إضافية عند التثبيت.
