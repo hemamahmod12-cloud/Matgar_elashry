@@ -195,7 +195,7 @@ test('القواعد: كل قراءة حقل قد يغيب محروسة بـ in 
   assert.match(rules, /\('nextShiftNo' in resource\.data\)/, 'عدّاد الورديات');
   assert.match(rules, /\('initialized' in request\.resource\.data\)/, 'إنشاء bootstrap');
   // لا يبقى أي قراءة .data.deleted بلا حارس في isStaff
-  assert.match(rules, /\(!\('deleted' in staffDoc\(storeId\)\.data\) \|\| staffDoc\(storeId\)\.data\.deleted != true\)/);
+  assert.match(rules, /\(!\('deleted' in staffDoc\(storeId\)\.data\)\s*\|\| !\(staffDoc\(storeId\)\.data\.deleted in \[true, 'true', 1\]\)\)/);
 });
 
 /* ---------- حسابات البيع الكاملة بأرقام معروفة ---------- */

@@ -20,11 +20,23 @@
     active: 'active', 'ظاهر للبيع': 'active'
   };
 
+  const arabicDigitsToLatin = text => String(text)
+    .replace(/[٠-٩]/g, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)));
+    ;
+
   function escapeHtml(value) {
     if (value === null || value === undefined) return '';
     return String(value).replace(/[&<>"']/g, char => ({
       '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
     }[char]));
+  }
+
+  // دور المدير بصيغ قديمة: سجل قديم قد يحمل 'Admin' أو 'مدير' أو
+  // مسافات زائدة، فلا يُقفل المدير الحقيقي خارج أدواته بحارس صارم.
+  function isAdminRole(role) {
+    const value = String(role == null ? '' : role).trim().toLowerCase();
+    return value === 'admin' || value === 'administrator'
+      || value === 'manager' || value === 'مدير';
   }
 
   // تطبيع الباركود نصيًا: Excel قد يحوّل 001234 إلى الرقم 1234، أو يعرض
@@ -39,8 +51,7 @@
       if (Number.isInteger(value) && Math.abs(value) < 1e21) return value.toFixed(0);
       value = String(value);
     }
-    let text = String(value).trim()
-      .replace(/[٠-٩]/g, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
+    let text = arabicDigitsToLatin(String(value).trim())
       .replace(/[\s_]+/g, '');
     const scientific = text.match(/^\+?(\d+)(?:\.(\d+))?[eE]\+?(\d+)$/);
     if (scientific && Number(scientific[3]) <= 100) {
@@ -74,8 +85,7 @@
      +20/0020/01 تتوحد على الصيغة المحلية 01…، وأي رقم آخر 8–15
      رقمًا يُقبل كما هو. غير الصالح يرجع نصًا فارغًا. */
   function normalizeCustomerPhone(value) {
-    let text = String(value || '').trim()
-      .replace(/[٠-٩]/g, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
+    let text = arabicDigitsToLatin(String(value || '').trim())
       .replace(/[\s\-().]/g, '');
     if (text.startsWith('+')) text = text.slice(1);
     else if (text.startsWith('00')) text = text.slice(2);
@@ -634,8 +644,7 @@
   // فاصلة عشرية (12,5 → 12.5). الكود القديم كان يحوّل أول فاصلة إلى نقطة
   // فيحوّل "1,000" إلى 1 خطأً.
   function importNumber(value, fallback = 0) {
-    let normalized = String(value ?? '').trim()
-      .replace(/[٠-٩]/g, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
+    let normalized = arabicDigitsToLatin(String(value ?? '').trim())
       .replace(/٫/g, '.')
       .replace(/٬/g, '');
     normalized = normalized.replace(/\s/g, '');
@@ -1021,6 +1030,7 @@
         taxTotal += Number(sale.tax) || 0;
         let itemsMargin = 0, itemsDiscount = 0;
         for (const item of (Array.isArray(sale.items) ? sale.items : [])) {
+          if (!item || typeof item !== 'object') continue;
           const lineDiscount = Number(item.discount ?? item.lineDiscount) || 0;
           // التكلفة: لقطة قديمة إن وُجدت، وإلا من مجموعة المدير
           // السرية (وصفة السطر أو buyPrice) — فاتورة الكاشير
@@ -1915,7 +1925,8 @@
     const shifts = Array.isArray(data.shifts) ? data.shifts : [];
     const expenses = Array.isArray(data.expenses) ? data.expenses : [];
     const customers = Array.isArray(data.customers) ? data.customers : [];
-    const totalRevenue = sales.reduce((sum, sale) => sum + num(sale.total), 0);
+    const totalRevenue = sales.filter(sale => sale && sale.returned !== true)
+      .reduce((sum, sale) => sum + num(sale.total), 0);
     const totalExpenses = expenses.reduce((sum, expense) => sum + num(expense.amount), 0);
     const summaryRows = [
       [{ v: 'نسخة احتياطية — مطعم وكافيه العشري', style: 'title', span: 4 }],
@@ -1960,7 +1971,7 @@
       header(['التاريخ', 'رقم الفاتورة', 'الإجمالي', 'طريقة الدفع', 'الكاشير', 'عدد الأصناف']),
       ...(sales.length ? sales.map(sale => [
         { v: dateVal(sale.date), style: 'datetime' },
-        { v: sale.invoiceNumber || sale.id || '', style: 'center' },
+        { v: sale.invoiceNo ?? sale.invoiceNumber ?? sale.id ?? '', style: 'center' },
         { v: moneyVal(sale.total), style: 'money' },
         { v: sale.paymentMethod || '', style: 'text' },
         { v: sale.cashierName || '', style: 'text' },
@@ -2428,8 +2439,7 @@
   // يقبل +20… أو 0020… أو المحلي المصري 01… (11 رقمًا) فيحوّله،
   // ويرفض ما عداه (طول 8–15 رقمًا ولا يبدأ بصفر بعد التطبيع).
   function normalizeWhatsappNumber(value) {
-    let text = String(value || '').trim()
-      .replace(/[٠-٩]/g, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
+    let text = arabicDigitsToLatin(String(value || '').trim())
       .replace(/[\s\-().]/g, '');
     if (text.startsWith('+')) text = text.slice(1);
     else if (text.startsWith('00')) text = text.slice(2);
@@ -2588,7 +2598,9 @@
       .map(([productId, qty]) => ({ productId, qty }));
   }
   function hasRecipe(product) {
-    return !!(product && Array.isArray(product.recipe) && product.recipe.length);
+    // وصفة كل مكوناتها غير صالحة ليست وصفة: اعتماد الخام كان
+    // يجعل المتاح صفرًا لصنف كميته موجودة.
+    return !!(product && normalizeRecipe(product.recipe, product.id).length);
   }
   // خصومات مكونات مجمّعة عبر أسطر البيع وأحجامها: كل سطر
   // { qty, recipe, factor } ومعامل الحجم يضاعف الوصفة (كبير = 1.5×).
@@ -2664,7 +2676,8 @@
       const stock = byId && typeof byId.get === 'function'
         ? byId.get(ingredient.productId)
         : (byId || {})[ingredient.productId];
-      const qty = stock && stock.deleted !== true ? Math.max(0, Number(stock.qty) || 0) : 0;
+      const qty = stock && stock.deleted !== true && stock.deleted !== 'true' && stock.deleted !== 1
+        ? Math.max(0, Number(stock.qty) || 0) : 0;
       servings = Math.min(servings, Math.floor(qty / ingredient.qty));
     });
     return Number.isFinite(servings) ? Math.max(0, servings) : 0;
@@ -2750,15 +2763,18 @@
       });
   }
   function stockCountTotals(lines) {
-    const list = Array.isArray(lines) ? lines : [];
+    const list = (Array.isArray(lines) ? lines : [])
+      .filter(line => line && typeof line === 'object');
+    const diffOf = line => Number(line.diff) || 0;
+    const valueOf = line => Number(line.diffValue) || 0;
     return {
       countedItems: list.length,
-      diffItems: list.filter(line => Number(line.diff) !== 0).length,
-      shortageValue: roundMoney(list.filter(line => line.diff < 0)
-        .reduce((sum, line) => sum + Math.abs(line.diffValue || 0), 0)),
-      surplusValue: roundMoney(list.filter(line => line.diff > 0)
-        .reduce((sum, line) => sum + (line.diffValue || 0), 0)),
-      netDiffValue: roundMoney(list.reduce((sum, line) => sum + (line.diffValue || 0), 0))
+      diffItems: list.filter(line => diffOf(line) !== 0).length,
+      shortageValue: roundMoney(list.filter(line => diffOf(line) < 0)
+        .reduce((sum, line) => sum + Math.abs(valueOf(line)), 0)),
+      surplusValue: roundMoney(list.filter(line => diffOf(line) > 0)
+        .reduce((sum, line) => sum + valueOf(line), 0)),
+      netDiffValue: roundMoney(list.reduce((sum, line) => sum + valueOf(line), 0))
     };
   }
   // شيت تقرير فروق الجرد بنفس مولّد الشيتات الاحترافي الحالي.
@@ -2809,8 +2825,11 @@
   // والإيقاف/الحذف صريحان فقط. يُستخدم لكل بريد مرشح على حدة.
   function loginRecordDecision(recordData, username) {
     if (!recordData) return 'missing';
-    if (recordData.deleted === true) return 'deleted';
-    if (recordData.active === false) return 'inactive';
+    // boolean قديم نصي/رقمي: 'true'/1 حذف، و'false'/0 إيقاف.
+    if (recordData.deleted === true || recordData.deleted === 'true'
+        || recordData.deleted === 1) return 'deleted';
+    if (recordData.active === false || recordData.active === 'false'
+        || recordData.active === 0) return 'inactive';
     const recordUsername = String(recordData.username || '').trim().toLowerCase();
     const wanted = String(username || '').trim().toLowerCase();
     if (recordUsername && wanted && recordUsername !== wanted) return 'username-changed';
@@ -2818,7 +2837,10 @@
     // بـ permission-denied فيرى المستخدم متجرًا فارغًا برسالة عامة
     // مضللة — ارفضه هنا برسالة تحدد السبب. بعد فحص الاسم حتى لا
     // يحجب سجل مستخدم آخر بلا دور المرشح الشرعي التالي.
-    if (!['admin', 'cashier'].includes(recordData.role)) return 'role-missing';
+    const roleValue = String(recordData.role == null ? '' : recordData.role)
+      .trim().toLowerCase();
+    if (!isAdminRole(roleValue) && roleValue !== 'cashier'
+        && roleValue !== 'كاشير') return 'role-missing';
     return 'ok';
   }
   // تجربة البريدات المرشحة بالترتيب مع التحقق من سجل المتجر لكل حساب
@@ -2912,7 +2934,7 @@
   }
 
   global.MatgarUtils = Object.freeze({
-    escapeHtml, normalizeBarcode, barcodeKey, roundMoney, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
+    escapeHtml, isAdminRole, normalizeBarcode, barcodeKey, roundMoney, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
     csvCells, mapCsvHeader, parseCSV, parseCSVWithMeta, prepareMenuImport, importNumber,
     csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary, storeOverviewSummary, lowStockProducts,
     PAYMENT_METHODS, paymentPartsOf, paymentAmountOf, paymentCashAmount, paymentLabel,

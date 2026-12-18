@@ -228,13 +228,13 @@
 
   async function readCollection(name) {
     const snapshot = await collection(name).get();
-    return snapshot.docs.map(item => ({ ...item.data(), id: item.id }));
+    return docsFromSnapshot(snapshot);
   }
 
   // قراءة بفلتر — للكاشير: مبيعاته هو فقط (القواعد تمنع قراءة مبيعات غيره).
   async function readFiltered(name, field, op, value) {
     const snapshot = await collection(name).where(field, op, value).get();
-    return snapshot.docs.map(item => ({ ...item.data(), id: item.id }));
+    return docsFromSnapshot(snapshot);
   }
 
   function timestampFromMillis(ms) {
@@ -382,14 +382,14 @@
     const lists = await Promise.all(openShifts.map(async shift => {
       if (!isCashier) {
         const snapshot = await collection('sales').where('shiftId', '==', String(shift.id)).get();
-        return snapshot.docs.map(item => ({ ...item.data(), id: item.id }));
+        return docsFromSnapshot(snapshot);
       }
       try {
         const snapshot = await collection('sales')
           .where('cashierId', '==', String(currentUser.id))
           .where('shiftId', '==', String(shift.id))
           .get();
-        return snapshot.docs.map(item => ({ ...item.data(), id: item.id }));
+        return docsFromSnapshot(snapshot);
       } catch (err) {
         if (!isIndexError(err)) throw err;
         const own = await readFiltered('sales', 'cashierId', '==', String(currentUser.id));
@@ -410,7 +410,7 @@
         .orderBy('createdAt', 'desc')
         .limit(200)
         .get();
-      return snapshot.docs.map(item => ({ ...item.data(), id: item.id }));
+      return docsFromSnapshot(snapshot);
     } catch (err) {
       if (isIndexError(err)) {
         // الفهرس المركب غير مبني بعد: اجلب الأحدث ورشّح في الذاكرة
@@ -418,7 +418,7 @@
         // kitchenStatus (غير مسلَّمة) بدل استبعادها.
         const snapshot = await collection('sales')
           .orderBy('createdAt', 'desc').limit(200).get();
-        return snapshot.docs.map(item => ({ ...item.data(), id: item.id }))
+        return docsFromSnapshot(snapshot)
           .filter(sale => !sale.returned && sale.kitchenStatus !== 'served');
       }
       throw err;
@@ -764,10 +764,37 @@
   async function writeState(name, value) {
     if (name === 'settings') {
       const data = stripLoyaltySettings(value && typeof value === 'object' ? value : {});
+      // عدّاد الفواتير مصدره invoiceCounters/main وحده: قيمة
+      // settings.invoiceCounter في الذاكرة (افتراضي 1000 عند كل
+      // تحميل) كانت تعيد بعث الحقل المكرر في Firestore بعد حذفه
+      // بالتطبيع. قبل حذفه نهائيًا يُرفع العدّاد الرئيسي فوق
+      // قيمته الحالية في المستند حتى لا يضيع حد أدنى تاريخي.
+      const legacyCounter = Math.floor(numberOrZero(data.invoiceCounter));
+      delete data.invoiceCounter;
+      let counterFloorSafe = legacyCounter <= 0;
+      if (legacyCounter > 0) {
+        try {
+          const counterRef = collection('invoiceCounters').doc('main');
+          const [counterSnap, settingsSnap] = await Promise.all([
+            counterRef.get(), collection('settings').doc('main').get()
+          ]);
+          const storedLegacy = settingsSnap.exists
+            ? Math.floor(numberOrZero(settingsSnap.data().invoiceCounter)) : 0;
+          const currentNext = counterSnap.exists
+            ? Math.floor(numberOrZero(counterSnap.data().nextInvoiceNo)) : 0;
+          const target = Math.max(currentNext, storedLegacy, 1000);
+          if (!counterSnap.exists || target > currentNext) {
+            await counterRef.set({ nextInvoiceNo: target, updatedAt: serverTimestamp() },
+              { merge: true });
+          }
+          counterFloorSafe = true;
+        } catch (_e) { /* فشل الرفع: لا حذف للحقل هذه المرة */ }
+      }
       const removed = [...new Set([
         ...(global.MatgarUtils && global.MatgarUtils.settingsRemovedKeys
           ? global.MatgarUtils.settingsRemovedKeys(lastSettingsKeys, data) : []),
-        ...LOYALTY_SETTING_KEYS
+        ...LOYALTY_SETTING_KEYS,
+        ...(counterFloorSafe ? ['invoiceCounter'] : [])
       ])];
       const ref = collection('settings').doc('main');
       if (removed.length && global.firebase && global.firebase.firestore
@@ -1799,8 +1826,8 @@
     batch.set(collection('settings').doc('main'), {
       storeName: 'مطعم وكافيه العشري',
       taxRate: 0,
-      currency: 'ج.م',
-      invoiceCounter: 1000
+      currency: 'ج.م'
+      // لا invoiceCounter هنا: مصدر الترقيم الوحيد invoiceCounters/main.
     }, { merge: true });
     batch.set(collection('invoiceCounters').doc('main'), {
       nextInvoiceNo: 1000,
@@ -1972,9 +1999,10 @@
     if (!Array.isArray(data.products) || !Array.isArray(data.sales)) {
       throw new Error('النسخة ناقصة: المنتجات والمبيعات مطلوبة');
     }
-    // نسخة قديمة بلا مصفوفة moves: الحركات تُستعاد فارغة بدل
-    // رفض النسخة كلها بسببها.
-    if (!Array.isArray(data.moves)) data.moves = [];
+    // نسخة قديمة بلا مصفوفة moves: لا تُمس الحركات الحالية أصلًا
+    // (غياب الحقل لا يعني فارغة — كان يمسح تاريخ المخزون كله).
+    const hasMoves = Array.isArray(data.moves);
+    if (!hasMoves) data.moves = [];
     let undatedSales = 0;
     let undatedShifts = 0;
     const prepare = (items, label, validate) => {
@@ -2196,26 +2224,45 @@
     }
     const counterRef = collection('invoiceCounters').doc('main');
     const counterSnap = await counterRef.get();
-    const currentNext = counterSnap.exists ? numberOrZero(counterSnap.data().nextInvoiceNo) : 1000;
+    const currentNext = counterSnap.exists
+      ? Math.floor(numberOrZero(counterSnap.data().nextInvoiceNo)) : 1000;
     const maxInvoice = prepared.sales.reduce((max, item) => Math.max(max, item.data.invoiceNo), 999);
-    const backupCounter = numberOrZero(data.settings && data.settings.invoiceCounter);
+    const backupCounter = Math.floor(numberOrZero(data.settings && data.settings.invoiceCounter));
     const nextInvoiceNo = Math.max(1000, currentNext, backupCounter, maxInvoice + 1);
+    // عدّاد الورديات يُرفع فوق أعلى رقم مستعاد حتى لا يتكرر رقم
+    // وردية بعد استعادة على متجر عدّاده أقل.
+    const shiftCounterRef = collection('invoiceCounters').doc('shift');
+    const shiftCounterSnap = await shiftCounterRef.get();
+    const currentNextShift = shiftCounterSnap.exists
+      ? Math.floor(numberOrZero(shiftCounterSnap.data().nextShiftNo)) : 1;
+    const maxShiftNo = prepared.shifts.reduce(
+      (max, item) => Math.max(max, Math.floor(numberOrZero(item.data.shiftNo))), 0);
+    const nextShiftNo = Math.max(1, currentNextShift, maxShiftNo + 1);
 
     const writeOps = [];
     targetNames.forEach(name => prepared[name].forEach(item => {
       writeOps.push({ type: 'set', ref: collection(name).doc(item.id), data: item.data });
     }));
+    // لا حذف لزائد إلا لمجموعة أعلنت النسخة وجودها/اكتمالها:
+    // غياب حقل في نسخة قديمة كان يمسح الموردين/الفئات/المصروفات/
+    // الحركات الحالية كلها بصمت. التكلفة المستخرجة من buyPrice
+    // دمج لا استبدال، فلا حذف فيها أبدًا.
+    const deleteAllowed = name => {
+      if (name === 'shifts') return data.shiftsComplete === true;
+      if (name === 'parkedOrders') return data.parkedComplete === true;
+      if (name === 'categories') return Array.isArray(data.categories);
+      if (name === 'suppliers') return Array.isArray(data.suppliers);
+      if (name === 'expenses') return Array.isArray(data.expenses);
+      if (name === 'stockMoves') return hasMoves;
+      if (name === 'productCosts') return Array.isArray(data.productCosts);
+      return true;
+    };
     const deleteOps = [];
     targetNames.forEach(name => {
-      // الورديات والطلبات المعلقة لا تُحذف إلا إن أعلنت النسخة
-      // اكتمالها صراحة (shiftsComplete/parkedComplete) — نسخة
-      // قديمة أو جزئية (من حالة محلية مقصوصة) كانت تمسح القديم
-      // منها نهائيًا بصمت عند الاستعادة.
-      if ((name === 'shifts' && data.shiftsComplete !== true)
-        || (name === 'parkedOrders' && data.parkedComplete !== true)) return;
+      if (!deleteAllowed(name)) return;
       const keep = new Set(prepared[name].map(item => item.id));
       existingIds[name].forEach(id => {
-        if (!keep.has(id)) deleteOps.push({ type: 'delete', ref: collection(name).doc(id) });
+        if (!keep.has(id)) deleteOps.push({ type: 'delete', name, ref: collection(name).doc(id) });
       });
     });
     const commitOps = async ops => {
@@ -2228,8 +2275,17 @@
         await batch.commit();
       }
     };
+    // حركات المخزون تحديثها ممنوع بالقواعد (allow update: if false):
+    // كتابة set فوق حركة موجودة كانت ترفض دفعتها فتترك استعادة
+    // نصفية. تُحذف الحركات الحالية أولًا (حذف المدير مسموح) ثم
+    // تُنشأ حركات النسخة، وإعادة التشغيل بعد فشل آمنة.
+    if (hasMoves) {
+      const moveDeletes = [...existingIds.stockMoves].map(id => (
+        { type: 'delete', ref: collection('stockMoves').doc(id) }));
+      await commitOps(moveDeletes);
+    }
     await commitOps(writeOps);
-    await commitOps(deleteOps);
+    await commitOps(deleteOps.filter(op => op.name !== 'stockMoves'));
     const settings = stripLoyaltySettings(data.settings || {});
     delete settings.invoiceCounter;
     settings.taxRate = Math.min(100, Math.max(0, numberOrZero(settings.taxRate)));
@@ -2240,9 +2296,11 @@
       LOYALTY_SETTING_KEYS.forEach(key => {
         settingsPatch[key] = global.firebase.firestore.FieldValue.delete();
       });
+      settingsPatch.invoiceCounter = global.firebase.firestore.FieldValue.delete();
     }
     settingsBatch.set(collection('settings').doc('main'), settingsPatch, { merge: true });
     settingsBatch.set(counterRef, { nextInvoiceNo, updatedAt: serverTimestamp() }, { merge: true });
+    settingsBatch.set(shiftCounterRef, { nextShiftNo, updatedAt: serverTimestamp() }, { merge: true });
     await settingsBatch.commit();
 
     // التحقق بعد الاستعادة بعدّ التجميع بدل قراءة المستندات كلها مرة
@@ -2262,8 +2320,7 @@
       // نسخة جزئية تحتفظ عمدًا بالورديات/المعلقة القديمة غير الموجودة
       // فيها، فالمتوقع يشمل المحتفظ به لا سطور النسخة فقط — وإلا
       // نجحت الكتابة ثم أعلن التحقق فشلًا كاذبًا بعدها.
-      const retained = ((name === 'shifts' && data.shiftsComplete !== true)
-        || (name === 'parkedOrders' && data.parkedComplete !== true))
+      const retained = !deleteAllowed(name)
         ? [...existingIds[name]].filter(id => !prepared[name].some(item => item.id === id)).length
         : 0;
       const expected = prepared[name].length + retained;
@@ -2592,9 +2649,25 @@
           if (String(shiftSnap.data().openedById || '') !== uid && actor.role !== 'admin') {
             throw new Error('لا يمكن البيع على وردية مستخدم آخر');
           }
+        } else if (actor.activeShiftId) {
+          // طلب بلا shiftId (طابور أوفلاين قديم/واجهة لم تلتقط
+          // الوردية) وبائع له وردية مفتوحة فعلًا: تُنسب الفاتورة
+          // لورديته هو فتدخل مجاميعها، بدل shiftId=null ومجاميع
+          // صفر كما حدث حيًا. لا نسبة لوردية غيره أبدًا؛ وإن لم
+          // تكن مفتوحة/له، يبقى سلوك المدير/الكاشير كما هو أسفل.
+          const ownRef = collection('shifts').doc(String(actor.activeShiftId));
+          const ownSnap = await tx.get(ownRef);
+          if (ownSnap.exists && ownSnap.data().status === 'open'
+              && String(ownSnap.data().openedById || '') === uid) {
+            shiftRef = ownRef;
+            shiftSnap = ownSnap;
+          } else if (actor.role !== 'admin') {
+            throw new Error('افتح وردية أولًا قبل البيع');
+          }
         } else if (actor.role !== 'admin') {
           throw new Error('افتح وردية أولًا قبل البيع');
         }
+        const effectiveShiftId = shiftRef ? shiftRef.id : null;
         // العميل والتوصيل: بيانات العميل تصل مع الطلب، ومستنده يُقرأ
         // هنا داخل المعاملة ويُكتب تحديث طلباته مع الفاتورة نفسها.
         const rawOrderEarly = saleRequest.restaurantOrder && typeof saleRequest.restaurantOrder === 'object'
@@ -2820,7 +2893,13 @@
         }
         const payment = resolveSalePayment(saleRequest, total);
 
-        const invoiceNo = counterSnap.exists ? Math.max(1000, Math.floor(numberOrZero(counterSnap.data().nextInvoiceNo) || 1000)) : 1000;
+        // مصدر ترقيم واحد فعليًا هو invoiceCounters/main؛ قيمة
+        // settings.invoiceCounter القديمة المكررة تُقرأ هنا كحد
+        // أدنى فقط حتى لا يُعاد استعمال رقم فاتورة تاريخية إن كانت
+        // أعلى، والتطبيع يحذفها بعد رفع العدّاد فوقها.
+        const legacySettingsCounter = Math.floor(numberOrZero(settings.invoiceCounter));
+        const invoiceNo = Math.max(1000, legacySettingsCounter,
+          counterSnap.exists ? Math.floor(numberOrZero(counterSnap.data().nextInvoiceNo) || 1000) : 1000);
         const now = serverTimestamp();
         const saleRef = collection('sales').doc(String(requestId));
         const soldAtMs = offlineSnapshot
@@ -2843,7 +2922,7 @@
           saleRequestId: String(requestId),
           date: soldAtMs,
           soldAt: timestampFromMillis(soldAtMs),
-          shiftId: saleRequest.shiftId ? String(saleRequest.shiftId) : null,
+          shiftId: effectiveShiftId,
           // بلا أي تكلفة في فاتورة الكاشير: التكلفة في productCosts
           // للمدير فقط ويحسبها منها. الوصفة المجمدة مكونات وكميات
           // فقط، للاسترجاع وحساب تكلفة المدير.
@@ -3174,6 +3253,7 @@
               && customer.totalSpent >= numberOrZero(sale.total))
               ? roundCents(customer.totalSpent - numberOrZero(sale.total)) : 0),
             lastSaleId: saleRef.id,
+            lastReturnSaleId: saleRef.id,
             updatedAt: now,
             updatedBy: uid
           });
@@ -3196,6 +3276,7 @@
             salesCount: Math.max(0, countBase(shift.salesCount) - 1),
             deleted: false, // شفاء وردية قديمة بلا deleted (القواعد تشترطه)
             lastSaleId: saleRef.id,
+            lastReturnSaleId: saleRef.id,
             updatedAt: now
           });
         }
@@ -3207,6 +3288,7 @@
           invoiceNo: sale.invoiceNo,
           total: sale.total,
           byUserId: uid,
+          byUserName: String(actor.name || ''),
           details: { invoiceNo: sale.invoiceNo, total: sale.total, customerId: returnCustomerId || null, skippedRestockProductIds },
           createdAt: now
         });
@@ -3241,6 +3323,15 @@
   // ملاحظة: النموذج القديم storeData لا يمسحه التطبيق (القواعد تمنعه) —
   // يُحذف يدويًا من Firebase console.
   async function wipeTestData() {
+    // فحص مدير صريح داخل الدالة المدمّرة، لا اعتماد على القواعد
+    // وحدها لرفض كاشير في منتصف الحذف.
+    const wipeUid = currentUid();
+    if (!wipeUid) throw new Error('يجب تسجيل الدخول أولًا');
+    const wipeUserSnap = await collection('users').doc(wipeUid).get();
+    if (!wipeUserSnap.exists || wipeUserSnap.data().role !== 'admin'
+        || !accountActive(wipeUserSnap.data())) {
+      throw new Error('مسح بيانات التجربة للمدير فقط');
+    }
     const wipeCollections = ['products', 'sales', 'stockMoves', 'categories', 'suppliers', 'expenses', 'shifts', 'parkedOrders', 'saleRequests', 'returnRequests', 'auditLog', 'backups', 'customers', 'productCosts', 'purchaseOrders', 'stockCounts'];
     const counts = {};
     try {
@@ -3263,14 +3354,33 @@
         }
       }
       await collection('invoiceCounters').doc('main').set({ nextInvoiceNo: 1000, lastSaleId: '', lastCashierId: currentUid() }, { merge: true });
-      await collection('settings').doc('main').set({ invoiceCounter: 1000 }, { merge: true });
+      await collection('invoiceCounters').doc('shift').set({ nextShiftNo: 1, lastShiftId: '', lastCashierId: currentUid() }, { merge: true });
+      // لقطات الكتابة تصف بيانات ممسوحة: بلا تصفيرها يبعث حفظ
+      // لاحق هياكل {deleted:true} للممسوح فيعود كأشباح.
+      lastWritten.clear();
+      lastSettingsKeys = null;
+      // مصدر الترقيم واحد (invoiceCounters/main): النسخة المكررة
+      // في الإعدادات تُحذف ولا تُعاد كتابتها بعد المسح.
+      if (global.firebase && global.firebase.firestore
+          && global.firebase.firestore.FieldValue) {
+        await collection('settings').doc('main').set(
+          { invoiceCounter: global.firebase.firestore.FieldValue.delete() },
+          { merge: true });
+      }
       try {
         const auth = global.firebase && global.firebase.auth ? global.firebase.auth() : null;
         const uid = auth && auth.currentUser ? auth.currentUser.uid : '';
+        let byUserName = '';
+        try {
+          const userSnap = await collection('users').doc(uid).get();
+          if (userSnap.exists) byUserName = String(userSnap.data().name || '');
+        } catch (_e) { /* الاسم أفضل جهد */ }
         await collection('auditLog').doc(createId()).set({
           byUserId: uid,
+          byUserName,
           action: 'wipe-test-data',
           targetType: 'store',
+          details: { counts },
           createdAt: global.firebase.firestore.FieldValue.serverTimestamp()
         });
       } catch (auditErr) {
@@ -3309,8 +3419,10 @@
     if (!uid) throw new Error('يجب تسجيل الدخول أولًا');
     const userSnap = await withTimeout(collection('users').doc(uid).get(), 20000,
       'انتهت مهلة التحقق من حساب المدير');
-    if (!userSnap.exists || userSnap.data().role !== 'admin'
-      || !accountActive(userSnap.data())) {
+    const isAdmin = global.MatgarUtils && global.MatgarUtils.isAdminRole
+      ? global.MatgarUtils.isAdminRole(userSnap.exists && userSnap.data().role)
+      : userSnap.exists && userSnap.data().role === 'admin';
+    if (!isAdmin || !accountActive(userSnap.data())) {
       throw new Error('تنظيف وتطبيع السجلات للمدير فقط');
     }
     // التكلفة القديمة على المنتج ترحّل أولًا لمكانها السري، فلا
@@ -3332,11 +3444,50 @@
     const counterIds = new Set((docsByCollection.invoiceCounters || []).map(doc => String(doc.id)));
     const maxInvoiceNo = (docsByCollection.sales || []).reduce(
       (max, sale) => Math.max(max, Math.floor(Number(sale.invoiceNo) || 0)), 0);
+    // توحيد عدّاد الفواتير: settings.invoiceCounter نسخة مكررة
+    // قديمة؛ يُرفع العدّاد الرئيسي فوقها أولًا ثم تُحذف في الختم
+    // أسفل، فلا يبقى مصدران يتباعدان ولا يُعاد رقم تاريخي.
+    let legacySettingsCounter = 0;
+    let settingsReadOk = false;
+    try {
+      const settingsSnap = await withTimeout(collection('settings').doc('main').get(),
+        20000, 'انتهت مهلة قراءة الإعدادات');
+      settingsReadOk = true;
+      if (settingsSnap.exists) {
+        legacySettingsCounter = Math.max(0,
+          Math.floor(numberOrZero(settingsSnap.data().invoiceCounter)));
+      }
+    } catch (_e) { legacySettingsCounter = 0; }
+    if (legacySettingsCounter > 0) {
+      const mainCounter = (docsByCollection.invoiceCounters || [])
+        .find(doc => String(doc.id) === 'main');
+      const currentNext = mainCounter
+        ? Math.floor(numberOrZero(mainCounter.nextInvoiceNo)) : 0;
+      const targetNext = Math.max(currentNext, legacySettingsCounter,
+        maxInvoiceNo + 1, 1000);
+      if (mainCounter && targetNext > currentNext) {
+        // دمج في رقعة موجودة لنفس المستند بدل رقعتين في دفعة
+        // واحدة وحساب التغيير مرتين في التقرير.
+        const existing = patches.find(entry => entry.collection === 'invoiceCounters'
+          && entry.id === 'main');
+        if (existing) {
+          existing.patch.nextInvoiceNo = targetNext;
+          if (!existing.fields.includes('nextInvoiceNo')) {
+            existing.fields.push('nextInvoiceNo');
+          }
+        } else {
+          patches.push({ collection: 'invoiceCounters', id: 'main',
+            patch: { nextInvoiceNo: targetNext }, fields: ['nextInvoiceNo'] });
+          report.collections.invoiceCounters.changed += 1;
+          report.totalChanged += 1;
+        }
+      }
+    }
     const maxShiftNo = (docsByCollection.shifts || []).reduce(
       (max, shift) => Math.max(max, Math.floor(Number(shift.shiftNo) || 0)), 0);
     if (!counterIds.has('main')) {
       patches.push({ collection: 'invoiceCounters', id: 'main', create: true,
-        patch: { nextInvoiceNo: Math.max(maxInvoiceNo + 1, 1000), lastCashierId: uid, lastSaleId: '' },
+        patch: { nextInvoiceNo: Math.max(maxInvoiceNo + 1, legacySettingsCounter, 1000), lastCashierId: uid, lastSaleId: '' },
         fields: ['nextInvoiceNo', 'lastCashierId', 'lastSaleId'] });
       report.collections.invoiceCounters.changed += 1;
       report.totalChanged += 1;
@@ -3397,14 +3548,28 @@
       LOYALTY_SETTING_KEYS.forEach(key => {
         schemaStamp[key] = global.firebase.firestore.FieldValue.delete();
       });
+      // العدّاد المكرر يُحذف بعد رفع الرئيسي فوقه أعلاه — وفقط
+      // إن نجحت قراءة الإعدادات، وإلا قد نضيع حدًا أدنى تاريخيًا.
+      if (settingsReadOk) {
+        schemaStamp.invoiceCounter = global.firebase.firestore.FieldValue.delete();
+      }
     }
     await withTimeout(collection('settings').doc('main').set(
       schemaStamp, { merge: true }), 30000, 'انتهت مهلة ختم إصدار المخطط');
+    // قيد مراجعة واحد فقط وبنية موحدة (details خريطة ككل القيود):
+    // كتابة ثانية من الواجهة وأخرى هنا بـ details نصية أنتجتا حيًا
+    // قيدين لنفس العملية إحداهما مشوهة — الواجهة لا تكتب بعد الآن.
     try {
       await collection('auditLog').add({
         byUserId: uid,
+        byUserName: String((userSnap.exists && userSnap.data().name) || ''),
         action: 'تنظيف وتطبيع السجلات',
-        details: `سجلات مفحوصة ${report.totalDocs}، مصلحة ${written}، بلا إصلاح ${report.totalUnfixable}`,
+        targetType: 'settings',
+        details: {
+          totalDocs: report.totalDocs,
+          written,
+          totalUnfixable: report.totalUnfixable
+        },
         createdAt: serverTimestamp()
       });
     } catch (_e) { /* سجل المراجعة أفضل جهد — التطبيع نفسه تم */ }

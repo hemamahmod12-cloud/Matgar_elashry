@@ -170,7 +170,6 @@ header.topbar{position:sticky;top:0;z-index:30;display:flex;align-items:center;g
 .topbar-brand{display:flex;align-items:center;gap:12px;min-width:0;flex:0 1 auto}
 .topbar-logo{width:46px;height:46px;flex:0 0 46px;display:grid;place-items:center;border:1px solid var(--brass);border-radius:var(--radius-md);background:var(--brand-soft);color:var(--brass);object-fit:contain;overflow:hidden}
 .topbar-logo img{width:100%;height:100%;object-fit:contain;display:block}
-.topbar-logo-fallback{font-size:22px}
 header.topbar .store-name{max-width:32vw;padding:0;border:0;background:none;color:var(--ink);font-size:19px;font-weight:700;line-height:1.35;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 header.topbar .date{color:var(--muted);font-size:12px;line-height:1.45;white-space:nowrap}
 .page-context{min-width:0;flex:1;display:flex;flex-direction:column;gap:1px}

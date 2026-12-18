@@ -21,7 +21,7 @@ assert.ok(html.indexOf('src/offline-status.js') < html.indexOf('type="module" sr
 
 // الكود الميت المؤكد محذوف، والمقصود بقاؤه باقٍ.
 assert.doesNotMatch(repo, /function functionsApi/);
-assert.ok(fs.existsSync('category-filter-patch.js'), 'stub فحص CI يبقى');
+assert.ok(!fs.existsSync('category-filter-patch.js'), 'stub فحص CI حُذف مع إصلاح ci.yml');
 assert.ok(fs.existsSync('functions/README.md'), 'functions موثقة كغير منشورة');
 
 // لا متغير CSS معرّف بلا استخدام، ولا مستخدم بلا تعريف.
@@ -44,7 +44,7 @@ assert.match(css, /\.btn-sm\{min-height:44px;/);
 assert.match(css, /\.chip\{flex:0 0 auto;min-height:44px;/);
 assert.match(css, /--faint:#5f6f66;/);
 
-assert.match(sw, /matgar-elashry-shell-v54/);
+assert.match(sw, /matgar-elashry-shell-v57/);
 
 // حساب التقرير بتمريرة واحدة: أرقام معروفة ثابتة (نفس ما قبل التحسين).
 const sandbox = { window: {}, console };

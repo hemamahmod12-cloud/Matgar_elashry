@@ -1,6 +1,10 @@
-/* اختبار تنفيذي لقواعد النموذج الجديد stores/{storeId}.
+/* اختبار تنفيذي لقواعد النموذج stores/{storeId} على محاكي Firestore.
    التشغيل: npx firebase emulators:exec --only firestore --project demo-matgar-staging "node tests/firestore-rules-emulator.test.cjs"
-   (يحتاج Java للمحاكي؛ يعمل في CI عبر .github/workflows/firestore-rules-emulator.yml) */
+   (يحتاج Java للمحاكي؛ يعمل في CI عبر .github/workflows/firestore-rules-emulator.yml)
+   يغطي شكل معاملة البيع الحالي: طلب pending أولًا، ثم معاملة واحدة
+   تُكمل الطلب وتنشئ الفاتورة وتقدّم العدّاد وتخصم المخزون بحركة
+   حتمية وتحدّث مجاميع الوردية — إضافة إلى بيانات قديمة ناقصة
+   الحقول (بلا active/deleted/role) ومسارات الرفض الحرجة. */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const {
@@ -8,12 +12,22 @@ const {
   assertSucceeds,
   initializeTestEnvironment
 } = require('@firebase/rules-unit-testing');
-const { doc, getDoc, setDoc, collection, getDocs, query, where, serverTimestamp } = require('firebase/firestore');
+const {
+  doc, getDoc, setDoc, collection, getDocs, query, where,
+  writeBatch, serverTimestamp
+} = require('firebase/firestore');
 
 const PROJECT_ID = process.env.FIRESTORE_TEST_PROJECT || 'demo-matgar-staging';
 const ADMIN_UID = 'admin-uid-001';
+const LEGACY_ADMIN_UID = 'legacy-admin-uid';
 const CASHIER_UID = 'cashier-uid-001';
+const LEGACY_CASHIER_UID = 'legacy-cashier-uid';
 const OTHER_CASHIER_UID = 'cashier-uid-002';
+const NO_ROLE_UID = 'norole-uid';
+const INACTIVE_UID = 'inactive-uid';
+
+let passed = 0;
+async function ok(name, promise) { await promise; passed++; console.log('OK  ', name); }
 
 (async () => {
   const testEnv = await initializeTestEnvironment({
@@ -21,98 +35,273 @@ const OTHER_CASHIER_UID = 'cashier-uid-002';
     firestore: { rules: fs.readFileSync('firestore.rules', 'utf8') }
   });
   try {
-    // تجهيز بيانات بلا قواعد: مستخدمون نشطون + فاتورة للكاشير الأول.
+    // تجهيز بيانات بلا قواعد: مستخدمون (منهم قديم ناقص الحقول) +
+    // منتجات + عدّادان + وردية مفتوحة للكاشير + فاتورة سابقة له.
     await testEnv.withSecurityRulesDisabled(async context => {
       const db = context.firestore();
-      await setDoc(doc(db, 'stores/main/users', ADMIN_UID), { name: 'Admin', username: 'admin', role: 'admin', active: true });
-      await setDoc(doc(db, 'stores/main/users', CASHIER_UID), { name: 'Cashier', username: 'cashier', role: 'cashier', active: true });
-      await setDoc(doc(db, 'stores/main/users', OTHER_CASHIER_UID), { name: 'Cashier2', username: 'cashier2', role: 'cashier', active: true });
-      await setDoc(doc(db, 'stores/main/sales', 'sale-1'), {
-        invoiceNo: 1001, cashierId: CASHIER_UID, cashierName: 'Cashier',
-        items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 10,
-        paymentMethod: 'نقدي', returned: false, kitchenStatus: 'new'
-      });
+      const u = (id, data) => setDoc(doc(db, 'stores/main/users', id), data);
+      await u(ADMIN_UID, { name: 'Admin', username: 'manager1', role: 'admin', active: true, activeShiftId: null });
+      // مدير قديم: دور manager وبلا active وبلا deleted (حالة حية).
+      await u(LEGACY_ADMIN_UID, { name: 'abo mahmoud', username: 'manager1', role: 'manager' });
+      await u(CASHIER_UID, { name: 'Cashier', username: 'ahmed', role: 'cashier', active: true, activeShiftId: 'shift-1' });
+      await u(LEGACY_CASHIER_UID, { name: 'Old', username: 'old', role: 'cashier' }); // بلا active/deleted
+      await u(OTHER_CASHIER_UID, { name: 'Cashier2', username: 'cashier2', role: 'cashier', active: true });
+      await u(NO_ROLE_UID, { name: 'X', username: 'x', active: true });               // بلا role
+      await u(INACTIVE_UID, { name: 'Y', username: 'y', role: 'cashier', active: false });
+      await setDoc(doc(db, 'stores/main/settings', 'main'), { storeName: 'مطعم وكافيه العشري' });
+      await setDoc(doc(db, 'stores/main/products', 'p1'),
+        { name: 'شاي', qty: 20, sellPrice: 10, deleted: false, category: 'مشروبات-ساخنة' });
+      // منتج قديم بلا deleted.
+      await setDoc(doc(db, 'stores/main/products', 'p-old'),
+        { name: 'قهوة', qty: 10, sellPrice: 25, category: 'مشروبات-ساخنة' });
       await setDoc(doc(db, 'stores/main/invoiceCounters', 'main'), { nextInvoiceNo: 1000 });
+      await setDoc(doc(db, 'stores/main/invoiceCounters', 'shift'), { nextShiftNo: 2 });
+      await setDoc(doc(db, 'stores/main/shifts', 'shift-1'), {
+        shiftNo: 1, status: 'open', openedAt: 1700000000000, openedById: CASHIER_UID,
+        openingCash: 500, deleted: false, totalSales: 0, cashSales: 0,
+        cardSales: 0, walletSales: 0, salesCount: 0
+      });
+      await setDoc(doc(db, 'stores/main/sales', 'sale-1'), {
+        invoiceNo: 999, cashierId: CASHIER_UID, cashierName: 'Cashier',
+        items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 10,
+        paymentMethod: 'نقدي', received: 10, change: 0, returned: false,
+        kitchenStatus: 'new', createdAt: serverTimestamp()
+      });
     });
 
+    const ctx = id => testEnv.authenticatedContext(id).firestore();
     const unauthenticated = testEnv.unauthenticatedContext().firestore();
-    const admin = testEnv.authenticatedContext(ADMIN_UID).firestore();
-    const cashier = testEnv.authenticatedContext(CASHIER_UID).firestore();
-    const otherCashier = testEnv.authenticatedContext(OTHER_CASHIER_UID).firestore();
+    const admin = ctx(ADMIN_UID);
+    const legacyAdmin = ctx(LEGACY_ADMIN_UID);
+    const cashier = ctx(CASHIER_UID);
+    const legacyCashier = ctx(LEGACY_CASHIER_UID);
+    const otherCashier = ctx(OTHER_CASHIER_UID);
+    const P = 'stores/main/products/p1';
 
-    // غير المسجّل: كل شيء مرفوض.
-    await assertFails(getDoc(doc(unauthenticated, 'stores/main/products', 'p1')));
-    // النموذج القديم مرفوض تمامًا حتى للمدير.
-    await assertFails(getDoc(doc(admin, 'storeData/products')));
-    await assertFails(getDoc(doc(admin, 'auditLog', 'x')));
+    // غير المسجّل والنموذج القديم: كل شيء مرفوض.
+    await ok('anonymous is denied', assertFails(getDoc(doc(unauthenticated, P))));
+    await ok('legacy model storeData denied for admin',
+      assertFails(getDoc(doc(admin, 'storeData/products'))));
+    await ok('legacy model root auditLog denied for admin',
+      assertFails(getDoc(doc(admin, 'auditLog', 'x'))));
 
-    // المنتجات: قراءة للموظفين، كتابة كاملة للمدير فقط؛ والكاشير ينقص
-    // الكمية فقط وقت البيع (لا يغيّر السعر أو الاسم).
-    const product = { name: 'شاي', buyPrice: 5, sellPrice: 10, qty: 20, minQty: 5, deleted: false };
-    await assertSucceeds(setDoc(doc(admin, 'stores/main/products', 'p1'), product));
-    await assertSucceeds(getDoc(doc(cashier, 'stores/main/products', 'p1')));
-    await assertFails(setDoc(doc(cashier, 'stores/main/products', 'p2'), product));
-    await assertSucceeds(setDoc(doc(cashier, 'stores/main/products', 'p1'), { qty: 19, updatedAt: serverTimestamp(), updatedBy: CASHIER_UID }, { merge: true }));
-    await assertFails(setDoc(doc(cashier, 'stores/main/products', 'p1'), { sellPrice: 99 }, { merge: true }));
+    // بيانات قديمة: غياب deleted/active لا يقفل، غياب role يرفض بأمان.
+    await ok('legacy admin (manager, no active/deleted) reads products',
+      assertSucceeds(getDoc(doc(legacyAdmin, P))));
+    await ok('legacy cashier (no active/deleted) reads products',
+      assertSucceeds(getDoc(doc(legacyCashier, P))));
+    await ok('user without role is denied',
+      assertFails(getDoc(doc(ctx(NO_ROLE_UID), P))));
+    await ok('inactive user is denied',
+      assertFails(getDoc(doc(ctx(INACTIVE_UID), P))));
 
-    // الفواتير: الكاشير يقرأ فواتيره فقط، وينشئ فاتورة صحيحة كاملة من
-    // المتصفح (معاملة البيع)؛ وفاتورة ناقصة أو بإجمالي خاطئ تُرفض.
-    await assertSucceeds(getDoc(doc(cashier, 'stores/main/sales', 'sale-1')));
-    await assertFails(getDoc(doc(otherCashier, 'stores/main/sales', 'sale-1')));
-    await assertSucceeds(getDoc(doc(admin, 'stores/main/sales', 'sale-1')));
-    await assertFails(setDoc(doc(cashier, 'stores/main/sales', 'sale-2'), { invoiceNo: 1002, cashierId: CASHIER_UID, total: 5 }));
-    await assertSucceeds(setDoc(doc(cashier, 'stores/main/sales', 'sale-2'), {
-      invoiceNo: 1002, cashierId: CASHIER_UID, cashierName: 'Cashier',
-      items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 10,
-      paymentMethod: 'نقدي', received: 10, returned: false, createdAt: serverTimestamp()
-    }));
-    await assertFails(setDoc(doc(cashier, 'stores/main/sales', 'sale-3'), {
-      invoiceNo: 1003, cashierId: CASHIER_UID, cashierName: 'Cashier',
-      items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 999,
-      paymentMethod: 'نقدي', received: 999, returned: false, createdAt: serverTimestamp()
-    }));
-    // ... لكن يحدّث حالة المطبخ فقط.
-    await assertSucceeds(setDoc(doc(cashier, 'stores/main/sales', 'sale-1'), { kitchenStatus: 'preparing' }, { merge: true }));
-    await assertFails(setDoc(doc(cashier, 'stores/main/sales', 'sale-1'), { total: 999 }, { merge: true }));
-    // ... ويعلّم فاتورته مرتجعة (مرة واحدة فقط).
-    await assertSucceeds(setDoc(doc(cashier, 'stores/main/sales', 'sale-1'), { returned: true, returnedAt: serverTimestamp(), returnedBy: CASHIER_UID }, { merge: true }));
-    await assertFails(setDoc(doc(cashier, 'stores/main/sales', 'sale-1'), { returned: true, returnedAt: serverTimestamp(), returnedBy: CASHIER_UID }, { merge: true }));
-    // استعلام مبيعات الكاشير بفلتر cashierId يعمل؛ وبدون فلتر يُرفض.
-    await assertSucceeds(getDocs(query(collection(cashier, 'stores/main/sales'), where('cashierId', '==', CASHIER_UID))));
-    await assertFails(getDocs(collection(cashier, 'stores/main/sales')));
+    // الإعدادات/التطبيع والتكلفة السرية للمدير فقط.
+    await ok('admin updates settings (normalization stamp)',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/settings', 'main'),
+        { schemaVersion: 1, recordsNormalizedAt: 1700000000000 }, { merge: true })));
+    await ok('legacy admin updates settings',
+      assertSucceeds(setDoc(doc(legacyAdmin, 'stores/main/settings', 'main'),
+        { schemaVersion: 1 }, { merge: true })));
+    await ok('cashier cannot update settings',
+      assertFails(setDoc(doc(cashier, 'stores/main/settings', 'main'),
+        { schemaVersion: 99 }, { merge: true })));
+    await ok('cashier cannot write productCosts (secret cost)',
+      assertFails(setDoc(doc(cashier, 'stores/main/productCosts', 'p1'), { buyPrice: 3 })));
+    await ok('admin writes productCosts',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/productCosts', 'p1'), { buyPrice: 3 })));
 
-    // المستخدمون: الكاشير يقرأ سجله فقط؛ المدير يقرأ الكل ويعدّل.
-    await assertSucceeds(getDoc(doc(cashier, 'stores/main/users', CASHIER_UID)));
-    await assertFails(getDoc(doc(cashier, 'stores/main/users', ADMIN_UID)));
-    await assertSucceeds(setDoc(doc(admin, 'stores/main/users', 'new-uid'), { name: 'N', username: 'n', role: 'cashier', active: true }));
-    await assertFails(setDoc(doc(cashier, 'stores/main/users', 'new-uid-2'), { name: 'N', username: 'n2', role: 'cashier', active: true }));
+    // المنتجات: إنشاء للمدير فقط؛ الكاشير لا يغيّر سعرًا ولا كمية وحدها
+    // (تغيير الكمية يجب أن يرتبط بحركة مخزون في نفس المعاملة).
+    const product = { name: 'عصير', sellPrice: 40, qty: 30, deleted: false };
+    await ok('admin creates product',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/products', 'p2'), product)));
+    await ok('cashier cannot create product',
+      assertFails(setDoc(doc(cashier, 'stores/main/products', 'p3'), product)));
+    await ok('cashier cannot change price',
+      assertFails(setDoc(doc(cashier, P), { sellPrice: 99 }, { merge: true })));
+    await ok('cashier cannot change qty without a stock move',
+      assertFails(setDoc(doc(cashier, P),
+        { qty: 19, updatedAt: serverTimestamp(), updatedBy: CASHIER_UID }, { merge: true })));
 
-    // طلب بيع صحيح من الكاشير يُقبل؛ وطلب بإجمالي خاطئ يُرفض.
-    const saleRequest = {
+    // المستخدمون: الكاشير يقرأ سجله فقط؛ المدير يقرأ وينشئ.
+    await ok('cashier reads own user record',
+      assertSucceeds(getDoc(doc(cashier, 'stores/main/users', CASHIER_UID))));
+    await ok('cashier cannot read admin record',
+      assertFails(getDoc(doc(cashier, 'stores/main/users', ADMIN_UID))));
+    await ok('admin creates user',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/users', 'new-uid'),
+        { name: 'N', username: 'n', role: 'cashier', active: true })));
+    await ok('cashier cannot create user',
+      assertFails(setDoc(doc(cashier, 'stores/main/users', 'new-uid-2'),
+        { name: 'N', username: 'n2', role: 'cashier', active: true })));
+
+    // طلب بيع: يُنشأ pending فقط؛ أجزاء دفع مزوَّرة المجموع تُرفض من
+    // لحظة الإنشاء، وإنشاء طلب مكتمل مباشرة مرفوض.
+    const saleId = 'sale-req-1';
+    const pendingRequest = {
       cashierId: CASHIER_UID, status: 'pending',
       items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 10,
       paymentMethod: 'نقدي'
     };
-    await assertSucceeds(setDoc(doc(cashier, 'stores/main/saleRequests', 'req-1'), saleRequest));
-    await assertFails(setDoc(doc(cashier, 'stores/main/saleRequests', 'req-2'), { ...saleRequest, total: 999 }));
-    // إكمال طلب البيع: صاحبه فقط، من pending إلى completed.
-    await assertSucceeds(setDoc(doc(cashier, 'stores/main/saleRequests', 'req-1'), { status: 'completed', saleId: 'sale-2', invoiceNo: 1002, completedAt: serverTimestamp() }, { merge: true }));
-    await assertFails(setDoc(doc(otherCashier, 'stores/main/saleRequests', 'req-1'), { status: 'completed', saleId: 'sale-2', invoiceNo: 1002, completedAt: serverTimestamp() }, { merge: true }));
+    await ok('cashier creates pending sale request',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/saleRequests', saleId), pendingRequest)));
+    await ok('forged payment parts request is denied',
+      assertFails(setDoc(doc(cashier, 'stores/main/saleRequests', 'req-forged'), {
+        ...pendingRequest, paymentMethod: 'تقسيم',
+        paymentParts: [{ method: 'نقدي', amount: 4 }], cashReceived: 4
+      })));
+    await ok('direct completed request creation is denied',
+      assertFails(setDoc(doc(cashier, 'stores/main/saleRequests', 'req-direct'),
+        { ...pendingRequest, status: 'completed', saleId: 'req-direct', invoiceNo: 1000 })));
+    await ok('direct sale without completed request is denied',
+      assertFails(setDoc(doc(cashier, 'stores/main/sales', 'sale-direct'), {
+        invoiceNo: 1000, cashierId: CASHIER_UID, saleRequestId: 'sale-direct',
+        items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 10,
+        paymentMethod: 'نقدي', received: 10, change: 0, returned: false,
+        createdAt: serverTimestamp()
+      })));
 
-    // حركات المخزون: الكاشير ينشئ حركة صحيحة باسمه فقط.
-    await assertSucceeds(setDoc(doc(cashier, 'stores/main/stockMoves', 'm1'), { type: 'out', productId: 'p1', qty: 1, saleId: 'sale-1', source: 'sale', byUserId: CASHIER_UID, createdAt: serverTimestamp() }));
-    await assertFails(setDoc(doc(cashier, 'stores/main/stockMoves', 'm2'), { type: 'out', productId: 'p1', qty: 1, saleId: 'sale-1', source: 'sale', byUserId: OTHER_CASHIER_UID, createdAt: serverTimestamp() }));
-    // حركة يدوية (توريد/هالك/تسوية/رصيد افتتاحي): بلا فاتورة، لكن بمصدر manual.
-    await assertSucceeds(setDoc(doc(cashier, 'stores/main/stockMoves', 'm3'), { type: 'in', productId: 'p1', qty: 5, saleId: '', source: 'manual', byUserId: CASHIER_UID, createdAt: serverTimestamp() }));
-    // حركة بيع بلا saleId تُرفض؛ وحركة بلا مصدر تُرفض.
-    await assertFails(setDoc(doc(cashier, 'stores/main/stockMoves', 'm4'), { type: 'out', productId: 'p1', qty: 1, saleId: '', source: 'sale', byUserId: CASHIER_UID, createdAt: serverTimestamp() }));
-    await assertFails(setDoc(doc(cashier, 'stores/main/stockMoves', 'm5'), { type: 'out', productId: 'p1', qty: 1, saleId: 'sale-1', byUserId: CASHIER_UID, createdAt: serverTimestamp() }));
+    // بيع كاشير كامل كمعاملة واحدة: إكمال الطلب + فاتورة + عدّاد +
+    // خصم مخزون + حركة حتمية + مجاميع وردية.
+    const batch = writeBatch(cashier);
+    batch.set(doc(cashier, 'stores/main/saleRequests', saleId), {
+      status: 'completed', saleId, invoiceNo: 1000, completedAt: serverTimestamp()
+    }, { merge: true });
+    batch.set(doc(cashier, 'stores/main/sales', saleId), {
+      invoiceNo: 1000, cashierId: CASHIER_UID, cashierName: 'Cashier', saleRequestId: saleId,
+      items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 10,
+      paymentMethod: 'نقدي', received: 10, change: 0, returned: false,
+      shiftId: 'shift-1', kitchenStatus: 'new', createdAt: serverTimestamp()
+    });
+    batch.set(doc(cashier, 'stores/main/invoiceCounters', 'main'),
+      { nextInvoiceNo: 1001, lastSaleId: saleId, lastCashierId: CASHIER_UID }, { merge: true });
+    batch.set(doc(cashier, P),
+      { qty: 19, updatedAt: serverTimestamp(), updatedBy: CASHIER_UID, lastStockMoveId: saleId + '_p1', lastSaleId: saleId },
+      { merge: true });
+    batch.set(doc(cashier, 'stores/main/stockMoves', saleId + '_p1'), {
+      productId: 'p1', productName: 'شاي', type: 'out', qty: 1, reason: 'بيع',
+      saleId, source: 'sale', byUserId: CASHIER_UID, createdAt: serverTimestamp()
+    });
+    batch.set(doc(cashier, 'stores/main/shifts', 'shift-1'), {
+      totalSales: 10, cashSales: 10, cardSales: 0, walletSales: 0, salesCount: 1,
+      lastSaleId: saleId, updatedAt: serverTimestamp()
+    }, { merge: true });
+    await ok('cashier full sale transaction (request+sale+counter+stock+move+shift)',
+      assertSucceeds(batch.commit()));
 
-    // عدّاد الفواتير: الكاشير يزيده بمقدار 1 فقط.
-    await assertSucceeds(setDoc(doc(cashier, 'stores/main/invoiceCounters', 'main'), { nextInvoiceNo: 1001, updatedAt: serverTimestamp() }, { merge: true }));
-    await assertFails(setDoc(doc(cashier, 'stores/main/invoiceCounters', 'main'), { nextInvoiceNo: 1003, updatedAt: serverTimestamp() }, { merge: true }));
+    // عدّاد الفواتير: لا رجوع ولا قفز بلا فاتورة مرتبطة.
+    await ok('counter cannot go backwards',
+      assertFails(setDoc(doc(cashier, 'stores/main/invoiceCounters', 'main'),
+        { nextInvoiceNo: 1000, lastSaleId: saleId, lastCashierId: CASHIER_UID }, { merge: true })));
+    await ok('counter cannot jump without a sale',
+      assertFails(setDoc(doc(cashier, 'stores/main/invoiceCounters', 'main'),
+        { nextInvoiceNo: 1003, updatedAt: serverTimestamp() }, { merge: true })));
+    await ok('cashier cannot forge sale total (equation)',
+      assertFails(setDoc(doc(cashier, 'stores/main/sales', 'sale-forged'), {
+        invoiceNo: 1001, cashierId: CASHIER_UID, saleRequestId: 'sale-forged',
+        items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 999,
+        paymentMethod: 'نقدي', received: 999, change: 0, returned: false,
+        createdAt: serverTimestamp()
+      })));
+    await ok('cashier cannot give manual discount (admin only)',
+      assertFails(setDoc(doc(cashier, 'stores/main/sales', 'sale-disc'), {
+        invoiceNo: 1001, cashierId: CASHIER_UID, saleRequestId: 'sale-disc',
+        items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 5, tax: 0, total: 5,
+        paymentMethod: 'نقدي', received: 5, change: 0, returned: false,
+        createdAt: serverTimestamp()
+      })));
 
-    console.log('firestore rules emulator tests: OK');
+    // الفواتير: صاحبها والمدير يقرآن، غيره لا؛ القائمة بفلتر فقط.
+    await ok('cashier reads own sale',
+      assertSucceeds(getDoc(doc(cashier, 'stores/main/sales', 'sale-1'))));
+    await ok('other cashier cannot read sale',
+      assertFails(getDoc(doc(otherCashier, 'stores/main/sales', 'sale-1'))));
+    await ok('admin reads any sale',
+      assertSucceeds(getDoc(doc(admin, 'stores/main/sales', 'sale-1'))));
+    await ok('cashier lists own sales with filter',
+      assertSucceeds(getDocs(query(collection(cashier, 'stores/main/sales'),
+        where('cashierId', '==', CASHIER_UID)))));
+    await ok('cashier cannot list all sales',
+      assertFails(getDocs(collection(cashier, 'stores/main/sales'))));
+
+    // المطبخ: انتقال للأمام لصاحب الفاتورة فقط، ولا تعديل إجمالي.
+    await ok('owner advances kitchen status',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/sales', 'sale-1'),
+        { kitchenStatus: 'preparing' }, { merge: true })));
+    await ok('owner cannot change sale total',
+      assertFails(setDoc(doc(cashier, 'stores/main/sales', 'sale-1'),
+        { total: 999 }, { merge: true })));
+
+    // حركات المخزون: لا حركة يدوية للكاشير، ولا حركة باسم غيره،
+    // ولا تكرار لحركة بيع حتمية.
+    await ok('cashier cannot create manual stock move',
+      assertFails(setDoc(doc(cashier, 'stores/main/stockMoves', 'm-manual'), {
+        productId: 'p1', productName: 'شاي', type: 'in', qty: 5, reason: 'توريد',
+        saleId: '', source: 'manual', byUserId: CASHIER_UID, createdAt: serverTimestamp()
+      })));
+    await ok('cashier cannot create move for another user',
+      assertFails(setDoc(doc(cashier, 'stores/main/stockMoves', 'm-other'), {
+        productId: 'p1', productName: 'شاي', type: 'out', qty: 1, reason: 'بيع',
+        saleId, source: 'sale', byUserId: OTHER_CASHIER_UID, createdAt: serverTimestamp()
+      })));
+    await ok('sale stock move cannot be rewritten',
+      assertFails(setDoc(doc(cashier, 'stores/main/stockMoves', saleId + '_p1'), {
+        productId: 'p1', productName: 'شاي', type: 'out', qty: 2, reason: 'بيع',
+        saleId, source: 'sale', byUserId: CASHIER_UID, createdAt: serverTimestamp()
+      })));
+
+    // الاسترجاع: تعليم الفاتورة وحده مرفوض؛ يمر فقط مع طلب استرجاع
+    // مكتمل في نفس المعاملة، ومرة واحدة فقط.
+    await ok('marking returned alone is denied',
+      assertFails(setDoc(doc(cashier, 'stores/main/sales', 'sale-1'),
+        { returned: true, returnedAt: serverTimestamp(), returnedBy: CASHIER_UID },
+        { merge: true })));
+    await ok('cashier creates pending return request',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/returnRequests', 'ret-1'), {
+        cashierId: CASHIER_UID, status: 'pending', saleId: 'sale-1',
+        items: [{ productId: 'p1', qty: 1 }]
+      })));
+    const returnBatch = writeBatch(cashier);
+    returnBatch.set(doc(cashier, 'stores/main/returnRequests', 'ret-1'),
+      { status: 'completed', completedAt: serverTimestamp() }, { merge: true });
+    returnBatch.set(doc(cashier, 'stores/main/sales', 'sale-1'), {
+      returned: true, returnedAt: serverTimestamp(), returnedBy: CASHIER_UID,
+      returnRequestId: 'ret-1'
+    }, { merge: true });
+    await ok('return transaction (request + sale marking)',
+      assertSucceeds(returnBatch.commit()));
+    await ok('second return marking is denied',
+      assertFails(setDoc(doc(cashier, 'stores/main/sales', 'sale-1'),
+        { returned: true, returnedAt: serverTimestamp(), returnedBy: CASHIER_UID, returnRequestId: 'ret-1' },
+        { merge: true })));
+
+    // سجل المراجعة: details خريطة دائمًا، وإجراء الكاشير مقيد.
+    await ok('cashier audit entry with map details',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/auditLog', 'audit-1'), {
+        action: 'بيع فاتورة', byUserId: CASHIER_UID, details: { invoiceNo: 1000 }
+      })));
+    await ok('audit entry with string details is denied',
+      assertFails(setDoc(doc(cashier, 'stores/main/auditLog', 'audit-2'), {
+        action: 'بيع فاتورة', byUserId: CASHIER_UID, details: 'نص مشوه'
+      })));
+
+    // إغلاق الوردية: صاحبها فقط، بمعادلة فارق صحيحة وإخلاء المؤشر.
+    await ok('other cashier cannot close shift',
+      assertFails(setDoc(doc(legacyCashier, 'stores/main/shifts', 'shift-1'),
+        { status: 'closed', closedAt: serverTimestamp(), closingCash: 510, expectedCash: 510, cashDifference: 0 },
+        { merge: true })));
+    const closeBatch = writeBatch(cashier);
+    closeBatch.set(doc(cashier, 'stores/main/shifts', 'shift-1'), {
+      status: 'closed', closedAt: serverTimestamp(), closingCash: 510,
+      expectedCash: 510, cashDifference: 0, updatedAt: serverTimestamp()
+    }, { merge: true });
+    closeBatch.set(doc(cashier, 'stores/main/users', CASHIER_UID),
+      { activeShiftId: null }, { merge: true });
+    await ok('owner closes shift with correct cash equation',
+      assertSucceeds(closeBatch.commit()));
+
+    assert.ok(passed >= 40, `expected at least 40 checks, got ${passed}`);
+    console.log(`firestore rules emulator tests: OK (${passed} checks)`);
   } finally {
     await testEnv.clearFirestore();
     await testEnv.cleanup();

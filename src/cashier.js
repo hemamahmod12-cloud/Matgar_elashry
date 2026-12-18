@@ -1,4 +1,4 @@
-import { state, save, currentUser, db, isDemoMode, demoCustomers, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemName, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, syncDirtyLocalData, dispatchOfflineQueueChanged, markCloudSyncSuccess, recordHealthError, updateShiftBadge, currentOpenShift, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, availableServingsFor, setSaleInProgress, setOfflineSyncInProgress, setActiveOfflineOperationId } from './app.js';
+import { state, save, currentUser, db, isDemoMode, demoCustomers, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, syncDirtyLocalData, dispatchOfflineQueueChanged, markCloudSyncSuccess, recordHealthError, updateShiftBadge, currentOpenShift, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, availableServingsFor, setSaleInProgress, setOfflineSyncInProgress, setActiveOfflineOperationId } from './app.js';
 /* ---------------- cart state (in-memory only) ---------------- */
 let cart = []; // {productId, name, price, qty, discount, size, factor, modifiers} — بلا أي تكلفة: سرية للمدير
 export function setCart(value){ cart = value; }
@@ -351,7 +351,11 @@ function addConfiguredLine(p, options){
   const size = options?.size || null;
   const modifiers = cleanMenuOptions(options?.modifiers);
   const extra = modifiers.reduce((sum, item) => sum + Number(item.price || 0), 0);
-  const price = Math.max(0, Number(size?.price ?? p.sellPrice ?? 0) + extra);
+  const rawPrice = Number(size?.price ?? p.sellPrice ?? 0) + extra;
+  if(!Number.isFinite(rawPrice)){
+    toast('سعر الصنف غير صالح — حدد سعره من إدارة المنتجات أولًا'); return;
+  }
+  const price = Math.max(0, rawPrice);
   const suffix = [size?.name, modifiers.map(m => m.name).join(' + ')].filter(Boolean).join(' · ');
   const lineKey = `${p.id}::${size?.name || ''}::${modifiers.map(m => m.name).join('|')}`;
   const line = cart.find(c => cartLineKey(c) === lineKey);
@@ -551,13 +555,13 @@ function posTileHtml(p){
   const low = qty <= Number(p.minQty || 0);
   const initial = esc(String(p.name || 'م').trim().charAt(0) || 'م');
   return `
-    <button class="product-tile ${qty <= 0 ? 'is-empty' : ''}" data-add="${p.id}" type="button" aria-label="إضافة ${esc(p.name)} إلى السلة">
+    <button class="product-tile ${qty <= 0 ? 'is-empty' : ''}" data-add="${esc(p.id)}" type="button" aria-label="إضافة ${esc(p.name)} إلى السلة">
       <span class="product-tile-head">
         <span class="product-avatar">${initial}</span>
         <span class="product-category">${esc(p.category || 'عام')}</span>
       </span>
       <span class="product-tile-name">${esc(p.name)}</span>
-      <span class="menu-meta">${p.type==='drink' ? '<span class="menu-badge">مشروب</span>' : p.type==='dessert' ? '<span class="menu-badge">حلوى</span>' : '<span class="menu-badge">وجبة</span>'}${cleanMenuOptions(p.sizes).length ? `<span class="menu-badge">${cleanMenuOptions(p.sizes).length} أحجام</span>` : ''}${cleanMenuOptions(p.modifiers).length ? `<span class="menu-badge">${cleanMenuOptions(p.modifiers).length} إضافات</span>` : ''}${p.preparationTime ? `<span class="menu-badge">${p.preparationTime} د</span>` : ''}</span>
+      <span class="menu-meta">${p.type==='drink' ? '<span class="menu-badge">مشروب</span>' : p.type==='dessert' ? '<span class="menu-badge">حلوى</span>' : '<span class="menu-badge">وجبة</span>'}${cleanMenuOptions(p.sizes).length ? `<span class="menu-badge">${cleanMenuOptions(p.sizes).length} أحجام</span>` : ''}${cleanMenuOptions(p.modifiers).length ? `<span class="menu-badge">${cleanMenuOptions(p.modifiers).length} إضافات</span>` : ''}${Number(p.preparationTime) > 0 ? `<span class="menu-badge">${Number(p.preparationTime)} د</span>` : ''}</span>
       <span class="product-tile-footer">
         <span class="product-stock ${low ? 'is-low' : ''}">${qty > 0 ? `متاح ${qty} ${MatgarUtils.hasRecipe(p) ? 'حصة' : esc(p.unit || '')}` : 'نفد المخزون'}</span>
         <strong class="product-price num">${money(p.sellPrice)}</strong>
@@ -572,7 +576,7 @@ function renderPosList(){
   // مشروب تحت تبويب الأكل ولا وجبة تحت تبويب المشروبات أبدًا.
   let list = (term ? searchProducts(term) : activeProducts())
     .filter(p => posMenuSection === 'all' || MatgarUtils.menuSectionOf(p) === posMenuSection)
-    .filter(p => posFilterCat === 'الكل' || p.category === posFilterCat);
+    .filter(p => posFilterCat === 'الكل' || (String(p.category || 'عام').trim() || 'عام') === posFilterCat);
   const wrap = document.getElementById('posList');
   const moreWrap = document.getElementById('posLoadMoreWrap');
   if(list.length === 0){
@@ -1619,7 +1623,11 @@ async function confirmSale(options = {}){
       };
       // مزامنة أوفلاين معادة لفاتورة اكتملت أصلًا: الفاتورة موجودة في
       // القائمة من التحميل، فلا نكررها محليًا.
-      if(!state.sales.some(s => s.id === sale.id)){
+      if(state.sales.some(s => String(s.id) === String(sale.id))){
+        // موجودة من تحميل سابق ومجاميع ورديتها محسوبة: لا زيادة
+        // محلية ثانية عند إعادة مزامنة نفس العملية.
+        saleAlreadyPresent = true;
+      } else {
         state.sales = [sale, ...state.sales];
         // حركات المخزون بلا اشتراك لحظي: تُضاف محليًا فورًا مجمّعة لكل
         // منتج كما كتبتها المعاملة، وتُستبدل بنسخة الخادم عند تحديث
@@ -2022,4 +2030,5 @@ function showReceipt(sale){
   document.getElementById('printKitchenBtn').addEventListener('click', () => printKitchenTicket(sale));
 }
 
-export { cart, toast, openModal, closeModal, renderPosSectionTabs, renderPosChips, renderPosList, renderCart, renderParkedSection, printSale, printKitchenTicket, openBarcodeScanner, barcodeSuccessFeedback, openOfflineSalesViewer, retryOfflineQueue, posFilterCat, posSearchTerm, posRenderLimit, posMenuSection, addConfiguredLine, addToCart, cartLineKey, cartTotal, changeCartQty, confirmSale, confirmSaleViaCollections, lineTotal, openMenuOptions, readRestaurantOrder, removeCartLine, renderCartSection, renderPayModal, reopenPayModalIfCartNotEmpty, restoreRestaurantOrder, scheduleCartRender, setLineDiscount, showReceipt, stopBarcodeScan, syncOfflineSales, receiptCustomerLines, receiptTotalsLines };
+export function setModalCloseOverride(fn){ modalCloseOverride = fn; }
+export { cart, toast, openModal, closeModal, renderPosSectionTabs, renderPosChips, renderPosList, renderCart, renderParkedSection, printSale, printKitchenTicket, openBarcodeScanner, barcodeSuccessFeedback, openOfflineSalesViewer, retryOfflineQueue, posFilterCat, posRenderLimit, posMenuSection, cartTotal, confirmSale, restoreRestaurantOrder, syncOfflineSales, receiptCustomerLines, receiptTotalsLines };

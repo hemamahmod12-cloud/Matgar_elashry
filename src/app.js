@@ -1,6 +1,6 @@
 // ES module: was the inline <script> in index.html (IIFE removed;
 // module scope replaces it). No logic changes, only import/export.
-import { cart, toast, openModal, closeModal, renderPosChips, renderPosList, renderCart, renderParkedSection, printSale, printKitchenTicket, restoreRestaurantOrder, openBarcodeScanner, barcodeSuccessFeedback, openOfflineSalesViewer, retryOfflineQueue, setCart, receiptCustomerLines, receiptTotalsLines } from './cashier.js';
+import { cart, toast, openModal, closeModal, setModalCloseOverride, renderPosChips, renderPosList, renderCart, renderParkedSection, printSale, printKitchenTicket, restoreRestaurantOrder, openBarcodeScanner, barcodeSuccessFeedback, openOfflineSalesViewer, retryOfflineQueue, setCart, receiptCustomerLines, receiptTotalsLines } from './cashier.js';
 
 
 /* ---------------- storage layer ---------------- */
@@ -2534,7 +2534,10 @@ function openReceivePurchaseOrder(order){
         if(move.unitCost > 0){
           upsertById(state.productCosts, { id: move.productId, buyPrice: move.unitCost });
         }
-        state.moves.unshift(move);
+        // المسار المحلي دفع الحركة أصلًا عند بنائها؛ لا تكرار.
+        if(!state.moves.some(existing => String(existing.id) === String(move.id))){
+          state.moves.unshift(move);
+        }
       });
       invalidateProductIndex();
       closeModal(); renderStockView(); renderPosList(); renderProdMgmt();
@@ -2961,6 +2964,9 @@ function isHistoryCompleteFromMs(fromMs) {
 function monthLabel(startMs) {
   return new Date(Number(startMs) || 0).toLocaleDateString('ar-EG', { month: 'long', year: 'numeric' });
 }
+function clearPeriodChips() {
+  document.querySelectorAll('#periodReportChips .chip').forEach(c => { c.classList.remove('active'); c.setAttribute('aria-pressed', 'false'); });
+}
 function periodReportRange() {
   if (periodReportMonth) {
     const range = MatgarUtils.monthSummaryRange(Date.now(), periodReportMonth.monthsAgo);
@@ -3186,7 +3192,7 @@ document.getElementById('periodReportChips')?.addEventListener('click', async e 
   if (!chip) return;
   periodReportDays = Number(chip.getAttribute('data-period-days')) || 7;
   periodReportMonth = null;
-  document.querySelectorAll('#periodReportChips .chip').forEach(c => { c.classList.remove('active'); c.setAttribute('aria-pressed', 'false'); });
+  clearPeriodChips();
   chip.classList.add('active'); chip.setAttribute('aria-pressed', 'true');
   const range = periodReportRange();
   await ensureSalesHistoryForRange(range.previousStartMs, range.label);
@@ -3198,7 +3204,7 @@ document.getElementById('periodReportCustomBtn')?.addEventListener('click', asyn
   if (!Number.isInteger(days) || days < 7 || days > 60) { toast('أدخل عدد أيام صحيح من 7 إلى 60'); return; }
   periodReportDays = days;
   periodReportMonth = null;
-  document.querySelectorAll('#periodReportChips .chip').forEach(c => { c.classList.remove('active'); c.setAttribute('aria-pressed', 'false'); });
+  clearPeriodChips();
   const range = periodReportRange();
   await ensureSalesHistoryForRange(range.previousStartMs, range.label);
   renderPeriodReport();
@@ -3216,7 +3222,7 @@ document.getElementById('monthlySummaryList')?.addEventListener('click', async e
   const downloadBtn = e.target.closest('[data-monthly-download]');
   if (openBtn) {
     periodReportMonth = { monthsAgo: Number(openBtn.getAttribute('data-monthly-open')) || 1 };
-    document.querySelectorAll('#periodReportChips .chip').forEach(c => { c.classList.remove('active'); c.setAttribute('aria-pressed', 'false'); });
+    clearPeriodChips();
     const range = periodReportRange();
     await ensureSalesHistoryForRange(range.previousStartMs, range.label);
     markMonthlySummarySeen(range.key);
@@ -3231,7 +3237,7 @@ document.getElementById('monthlySummaryBanner')?.addEventListener('click', async
   const dismissBtn = e.target.closest('[data-monthly-dismiss]');
   if (openBtn) {
     periodReportMonth = { monthsAgo: 1 };
-    document.querySelectorAll('#periodReportChips .chip').forEach(c => { c.classList.remove('active'); c.setAttribute('aria-pressed', 'false'); });
+    clearPeriodChips();
     const range = periodReportRange();
     await ensureSalesHistoryForRange(range.previousStartMs, range.label);
     markMonthlySummarySeen(range.key);
@@ -4099,7 +4105,7 @@ document.getElementById('overviewContent')?.addEventListener('click', async e =>
   const dismissBtn = e.target.closest('[data-monthly-dismiss]');
   if (openBtn) {
     periodReportMonth = { monthsAgo: 1 };
-    document.querySelectorAll('#periodReportChips .chip').forEach(c => { c.classList.remove('active'); c.setAttribute('aria-pressed', 'false'); });
+    clearPeriodChips();
     const range = periodReportRange();
     await ensureSalesHistoryForRange(range.previousStartMs, range.label);
     markMonthlySummarySeen(range.key);
@@ -6069,22 +6075,60 @@ async function exportBackupJson(){
   recordWeeklyBackupSuccess(backup);
 }
 let normalizeRecordsInProgress = false;
+// تأكيد داخل المنصة نفسها: حوارات المتصفح الأصلية (confirm/alert)
+// لا تظهر لبعض المتصفحات/الأدوات فيبدو الزر معطّلًا؛ النافذة هنا
+// ظاهرة دائمًا بأزرار واضحة.
+function confirmInApp(title, message, confirmLabel){
+  return new Promise(resolve => {
+    let settled = false;
+    const finish = value => {
+      if(settled) return;
+      settled = true;
+      setModalCloseOverride(null);
+      closeModal();
+      resolve(value);
+    };
+    openModal(`<div class="modal-title">${esc(title)}</div>
+      <p style="line-height:1.9;white-space:pre-line;">${esc(message)}</p>
+      <div class="row" style="gap:8px;justify-content:flex-end;">
+        <button class="btn btn-outline" id="confirmInAppCancel" type="button">إلغاء</button>
+        <button class="btn btn-primary" id="confirmInAppOk" type="button">${esc(confirmLabel || 'تأكيد')}</button>
+      </div>`);
+    // إغلاق بـ X/Escape/الخلفية يحسم الوعد كإلغاء، وإلا علق
+    // التدفق وعلم التقدم حتى إعادة التحميل.
+    setModalCloseOverride(() => finish(false));
+    document.getElementById('confirmInAppOk')?.addEventListener('click', () => finish(true));
+    document.getElementById('confirmInAppCancel')?.addEventListener('click', () => finish(false));
+  });
+}
 async function normalizeRecordsFlow(){
   if(demoMode){ toast('تنظيف وتطبيع السجلات غير متاح في الوضع التجريبي'); return; }
-  if(!currentUser || currentUser.role !== 'admin'){ toast('تنظيف وتطبيع السجلات للمدير فقط'); return; }
+  // إعادة إيجاد المستخدم الحالي من أحدث قائمة: نسخة جلسة قديمة قد
+  // تحمل دورًا ناقصًا فيُرفض المدير الحقيقي خطأً.
+  if(currentUser) currentUser = state.users.find(u => u.id === currentUser.id) || currentUser;
+  if(!currentUser || !MatgarUtils.isAdminRole(currentUser.role)){ toast('تنظيف وتطبيع السجلات للمدير فقط'); return; }
   if(normalizeRecordsInProgress){ toast('جارٍ تنظيف وتطبيع السجلات...'); return; }
   if(!navigator.onLine){ toast('لا يوجد اتصال بالإنترنت — التطبيع يحتاج اتصالًا'); return; }
-  if(!confirm('سيُفحص كل سجل في المنصة وتُكمل حقوله الناقصة وتُظبط أنواعه، بلا حذف أي سجل وبلا تغيير مبلغ أو كمية حقيقية.\n\nأولًا ستُنزَّل نسخة استعادة JSON كاملة. متابعة؟')) return;
+  const go = await confirmInApp('🧹 تنظيف وتطبيع السجلات',
+    'سيُفحص كل سجل في المنصة وتُكمل حقوله الناقصة وتُظبط أنواعه، بلا حذف أي سجل وبلا تغيير مبلغ أو كمية حقيقية.\n\nأولًا ستُنزَّل نسخة استعادة JSON كاملة. متابعة؟',
+    'متابعة');
+  if(!go) return;
   normalizeRecordsInProgress = true;
-  const statusEl = document.getElementById('normalizeRecordsStatus');
-  const setStatus = text => { if(statusEl) statusEl.textContent = text; };
+  const setStatus = text => {
+    const el = document.getElementById('normalizeRecordsStatus');
+    if(el) el.textContent = text;
+    toast(text);
+  };
   try{
     setStatus('جارٍ تجهيز نسخة الاستعادة قبل التنفيذ...');
     const backup = await buildFullBackupPayload();
     if(!backup){ setStatus('أُلغي التطبيع — لم تُنزَّل النسخة.'); return; }
     downloadBackupJsonFile(backup);
     recordWeeklyBackupSuccess(backup);
-    if(!confirm('نُزّلت نسخة الاستعادة (JSON). تنفيذ تنظيف وتطبيع السجلات الآن؟')){ setStatus('أُلغي التطبيع بعد تنزيل النسخة.'); return; }
+    const execute = await confirmInApp('تنفيذ التطبيع',
+      'نُزّلت نسخة الاستعادة (JSON). تنفيذ تنظيف وتطبيع السجلات الآن؟',
+      'تنفيذ الآن');
+    if(!execute){ setStatus('أُلغي التطبيع بعد تنزيل النسخة.'); return; }
     const report = await MatgarCollections.normalizeAllRecords({
       onProgress: text => setStatus(text)
     });
@@ -6092,17 +6136,18 @@ async function normalizeRecordsFlow(){
       .map(entry => `${entry.label}: ${entry.changed} مصلح من ${entry.total}`
         + (entry.unfixable.length ? ` — ${entry.unfixable.length} بلا إصلاح (تُركت كما هي)` : ''))
       .join('\n');
-    setStatus(`اكتمل التطبيع: ${report.written} سجل مصلح من ${report.totalDocs} مفحوص.`);
-    logAudit('تنظيف وتطبيع السجلات', 'settings', { written: report.written, totalDocs: report.totalDocs });
+    // قيد المراجعة يكتبه normalizeAllRecords وحده ببنية موحدة —
+    // كتابة ثانية هنا كانت تنتج قيدًا مكررًا لنفس العملية.
     await loadAll();
     renderAll();
-    alert(`اكتمل تنظيف وتطبيع السجلات ✅\n\n${lines}\n\nإجمالي المصلح: ${report.written} من ${report.totalDocs} سجل.`
-      + (report.totalUnfixable ? `\nسجلات تُركت كما هي لاستحالة إصلاحها دون اختراع بيانات: ${report.totalUnfixable} — تفاصيلها في تقرير التطبيع.` : ''));
+    await confirmInApp('اكتمل تنظيف وتطبيع السجلات ✅',
+      `${lines}\n\nإجمالي المصلح: ${report.written} من ${report.totalDocs} سجل.`
+      + (report.totalUnfixable ? `\nسجلات تُركت كما هي لاستحالة إصلاحها دون اختراع بيانات: ${report.totalUnfixable}.` : ''),
+      'تمام');
   }catch(e){
     console.error('normalize records failed', e);
     recordHealthError('تنظيف وتطبيع السجلات', e);
-    setStatus('تعذر إكمال التطبيع — لم يُحذف أي سجل، وإعادة التشغيل آمنة.');
-    toast(`تعذر إكمال تنظيف وتطبيع السجلات: ${e && e.message ? e.message : 'تحقق من الاتصال وحاول مرة أخرى'}`);
+    toast(`تعذر إكمال تنظيف وتطبيع السجلات: ${e && e.message ? e.message : 'تحقق من الاتصال وحاول مرة أخرى'} — لم يُحذف أي سجل، وإعادة التشغيل آمنة.`);
   }finally{
     normalizeRecordsInProgress = false;
   }
