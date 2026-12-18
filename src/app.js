@@ -1571,6 +1571,9 @@ document.getElementById('prodMgmtList').addEventListener('click', async e => {
     const restored = { ...p, deleted:false,
       qty: typeof p.qty === 'number' && Number.isFinite(p.qty) ? p.qty : 0,
       sellPrice: typeof p.sellPrice === 'number' && Number.isFinite(p.sellPrice) ? p.sellPrice : 0,
+      // سعر مفقود أصلًا لا يُشفى بصفر صامت فيُباع مجانًا — يُعلَّم
+      // حتى يحدد المدير سعره، والكاشير يمنع إضافته للسلة حتى then.
+      needsPrice: !(typeof p.sellPrice === 'number' && Number.isFinite(p.sellPrice)),
       name: String(p.name || 'صنف').slice(0, 200) };
     delete restored.deletedAt;
     const previousProducts = state.products;
@@ -1847,6 +1850,9 @@ function openProductForm(p, overrides){
       category: document.getElementById('f_category').value,
       // لا buyPrice على مستند المنتج: التكلفة في productCosts سرية.
       sellPrice, minQty, recipe,
+      // النموذج يحدد سعرًا صريحًا (ولو صفرًا بقرار المدير) فيزيل
+      // علم السعر المفقود من استيراد/استرجاع سابق.
+      needsPrice: false,
       unit: document.getElementById('f_unit').value,
       supplier: document.getElementById('f_supplier').value.trim(),
       expiryDate: document.getElementById('f_expiry').value || '',
@@ -2081,7 +2087,9 @@ document.getElementById('openMoveBtn').addEventListener('click', () => {
     if(!p){ summaryWrap.style.display='none'; recentWrap.style.display='none'; return; }
     const type = document.getElementById('m_type').value;
     const value = parseFloat(document.getElementById('m_qty').value) || 0;
-    const after = type === 'in' ? p.qty + value : type === 'out' ? Math.max(0,p.qty-value) : value;
+    // كمية قديمة بلا qty كانت تعرض «الرصيد بعد الحركة: NaN».
+    const liveQty = Number(p.qty) || 0;
+    const after = type === 'in' ? liveQty + value : type === 'out' ? Math.max(0, liveQty - value) : value;
     summaryWrap.style.display='block';
     summaryWrap.innerHTML = `<b>ملخص الحركة</b><div class="muted" style="margin-top:4px;">${esc(p.name)} · ${type==='in'?'وارد':type==='out'?'منصرف':'تسوية جرد'} · الكمية: <b>${value}</b> · الرصيد بعد الحركة: <b>${after}</b> ${esc(p.unit||'')}</div>`;
     const recent = state.moves.filter(m => m.productId === p.id).slice(0,5);
@@ -2203,12 +2211,14 @@ document.getElementById('openMoveBtn').addEventListener('click', () => {
         if(!p) throw new Error('product-not-found');
         productName = p.name;
         let moveQty = val;
-        if(type === 'in') p.qty += val;
+        // كمية قديمة بلا qty (أو نصية) كانت تُحوَّل إلى NaN هنا.
+        const liveQty = Number(p.qty) || 0;
+        if(type === 'in') p.qty = liveQty + val;
         else if(type === 'out'){
-          if(val > p.qty) throw new Error('insufficient-stock:' + p.qty);
-          p.qty -= val;
+          if(val > liveQty) throw new Error('insufficient-stock:' + liveQty);
+          p.qty = liveQty - val;
         } else if(type === 'adjust'){
-          moveQty = Math.abs(val - p.qty);
+          moveQty = Math.abs(val - liveQty);
           p.qty = val;
         }
         state.moves.unshift({ id: uid(), date: Date.now(), productId:p.id, productName:p.name, type, qty: moveQty, reason: reason || (type==='adjust'?'تسوية جرد':'') });
@@ -3723,11 +3733,33 @@ document.getElementById('customersList')?.addEventListener('click', async e => {
 });
 
 /* ================= ملخص واتساب يومي =================
-   للمدير فقط. بلا API مدفوع وبلا إرسال تلقائي صامت: الزر يفتح
-   واتساب برسالة ملخص اليوم جاهزة على رقم صاحب المحل المضبوط في
-   الإعدادات، والمدير يضغط إرسال بنفسه. الأرقام من البيانات
-   المحمّلة أصلًا — صفر قراءات إضافية. */
-function openWhatsappDailySummary(){
+   للمدير فقط. بلا API مدفوع وبلا إرسال تلقائي صامت. رابط wa.me نص
+   فقط ولا يحمل مرفقًا أبدًا — لذلك زر واحد واضح: يبني ملف Excel
+   بملخص اليوم، فإن دعم المتصفح مشاركة الملفات (Web Share API)
+   شارك الملف + النص مباشرة؛ وإلا نزّل الملف ثم فتح واتساب بالنص
+   ويرفق المدير الملف يدويًا من المحادثة. المدير يضغط إرسال بنفسه.
+   الأرقام من البيانات المحمّلة أصلًا — صفر قراءات إضافية. */
+function buildDailySummaryXlsx(){
+  const start = new Date(); start.setHours(0, 0, 0, 0);
+  const end = new Date(start); end.setDate(end.getDate() + 1);
+  const previous = new Date(start); previous.setDate(previous.getDate() - 1);
+  const report = cachedPeriodReport(start.getTime(), end.getTime(), previous.getTime(), start.getTime());
+  const partial = !isHistoryCompleteFromMs(start.getTime());
+  const comparisonPartial = !isHistoryCompleteFromMs(previous.getTime());
+  const dateKey = new Date().toISOString().slice(0, 10);
+  const sheets = MatgarUtils.periodReportXlsxSheets(report, {
+    title: 'ملخص اليوم',
+    storeName: state.settings.storeName || 'مطعم وكافيه العشري',
+    periodLabel: new Date().toLocaleDateString('ar-EG'),
+    generatedLabel: new Date().toLocaleDateString('ar-EG'),
+    partial, comparisonPartial
+  });
+  return {
+    bytes: MatgarUtils.buildStyledXlsx(sheets),
+    filename: `ملخص-اليوم-${dateKey}${partial || comparisonPartial ? '-جزئي' : ''}.xlsx`
+  };
+}
+async function openWhatsappDailySummary(){
   if(!currentUser || currentUser.role !== 'admin'){
     toast('ملخص الواتساب اليومي للمدير فقط');
     return;
@@ -3746,6 +3778,24 @@ function openWhatsappDailySummary(){
     toast(result.reason);
     return;
   }
+  const { bytes, filename } = buildDailySummaryXlsx();
+  let file = null;
+  try{ file = new File([bytes], filename, { type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }); }catch(_e){ file = null; }
+  let canShareFiles = false;
+  try{ canShareFiles = !!(file && navigator.canShare && navigator.canShare({ files:[file] })); }catch(_e){ canShareFiles = false; }
+  const plan = MatgarUtils.whatsappExcelSharePlan({ canShareFiles });
+  if(file && plan.mode === 'share-file'){
+    try{
+      await navigator.share({ files:[file], text: result.message, title:'ملخص اليوم' });
+      toast('تمت المشاركة — اختر واتساب وأرسل الملخص');
+      return;
+    }catch(e){
+      if(e && e.name === 'AbortError') return; // ألغى المدير نافذة المشاركة بنفسه
+      // أي فشل آخر يسقط للمسار الاحتياطي: تنزيل ثم واتساب بالنص
+    }
+  }
+  downloadXlsxFile(bytes, filename);
+  toast(plan.note);
   window.open(result.href, '_blank', 'noopener');
 }
 
@@ -3867,7 +3917,7 @@ function renderOverview(){
     <section class="overview-card card" aria-label="ملخص واتساب اليومي">
       <div class="overview-card-head"><h2>ملخص واتساب اليومي</h2></div>
       <p class="overview-note">يفتح واتساب برسالة ملخص اليوم جاهزة على رقم صاحب المحل، وأنت تضغط إرسال بنفسك — لا إرسال تلقائيًا صامتًا.</p>
-      <button type="button" class="btn btn-primary btn-block" data-whatsapp-daily>إرسال ملخص اليوم واتساب</button>
+      <button type="button" class="btn btn-primary btn-block" data-whatsapp-daily>ملخص اليوم واتساب + Excel</button>
     </section>` : ''}
 
     <nav class="overview-actions" aria-label="أزرار سريعة">
@@ -4158,11 +4208,13 @@ function exitDemoStore(){
 }
 document.getElementById('demoExitBtn')?.addEventListener('click', exitDemoStore);
 function showLoginScreen(){
+  document.getElementById('splash').style.display = 'none';
   renderLoginScreen();
   document.getElementById('loginScreen').style.display = 'flex';
   document.getElementById('app').style.display = 'none';
 }
 function showApp(){
+  document.getElementById('splash').style.display = 'none';
   document.getElementById('loginScreen').style.display = 'none';
   document.getElementById('app').style.display = '';
   applyRolePermissions();
@@ -4445,9 +4497,9 @@ document.getElementById('loginForm').addEventListener('submit', async (event) =>
     await cacheOfflineSession(username, password, currentUser);
     showApp();
   }catch(e){
-    // الإيقاف/الحذف/تغيير الاسم ليست محاولات كلمة مرور فاشلة، فلا
+    // الإيقاف/الحذف/تغيير الاسم/غياب الدور ليست محاولات كلمة مرور فاشلة، فلا
     // تُحتسب ضمن قفل المحاولات.
-    if(!['auth/user-inactive','auth/user-record-missing','auth/username-changed','auth/record-check-failed'].includes(e.code)){
+    if(!['auth/user-inactive','auth/user-record-missing','auth/username-changed','auth/user-role-missing','auth/record-check-failed'].includes(e.code)){
       recordFailedAttempt(username);
     }
     errEl.textContent = e.code === 'auth/username-changed'
@@ -4456,6 +4508,8 @@ document.getElementById('loginForm').addEventListener('submit', async (event) =>
       ? 'هذا الحساب محذوف من سجل المتجر. تواصل مع المدير.'
       : e.code === 'auth/user-inactive'
       ? 'هذا الحساب موقوف حاليًا. تواصل مع المدير.'
+      : e.code === 'auth/user-role-missing'
+      ? 'هذا الحساب بلا صلاحية محددة. اطلب من المدير تحديد صلاحيتك من شاشة المستخدمين.'
       : e.code === 'auth/record-check-failed'
       ? 'تعذر التحقق من سجل المتجر — تحقق من الاتصال وحاول مرة أخرى.'
       : 'اسم المستخدم أو كلمة المرور غير صحيحة';
@@ -4573,36 +4627,54 @@ function openShiftManager(){
   const sales = shiftSales(shift);
   // النقد المتوقع = رصيد الافتتاح + جزء النقدي من المبيعات − مصروفات
   // الوردية. البطاقة والمحفظة للعرض فقط، لا تدخل الدرج.
-  const shiftCash = MatgarUtils.shiftCashSummary(shift, sales, state.expenses);
+  // تُمرَّر كل المبيعات (لا مبيعات الوردية فقط) حتى يحسب الملخص
+  // الفواتير القديمة بلا وردية ضمن زمن الوردية ويحذّر منها.
+  const shiftCash = MatgarUtils.shiftCashSummary(shift, state.sales, state.expenses);
   const cashSales = shiftCash.cashSales;
   const cardSales = sales.reduce((n,s)=>n+MatgarUtils.paymentAmountOf(s,'بطاقة'),0);
   const walletSales = sales.reduce((n,s)=>n+MatgarUtils.paymentAmountOf(s,'محفظة'),0);
   const expectedCash = shiftCash.expectedCash;
   openModal(`<div class="modal-title">الوردية #${shift.shiftNo}</div>
-    <div class="card" style="margin-bottom:12px;"><div class="rline"><span>بدأت</span><b>${fmtDateShort(shift.openedAt)}</b></div><div class="rline"><span>عدد الفواتير</span><b>${sales.length}</b></div><div class="rline"><span>إجمالي المبيعات</span><b>${money(sales.reduce((n,s)=>n+Number(s.total||0),0))}</b></div><div class="rline"><span>نقدي (في الدرج)</span><b>${money(cashSales)}</b></div><div class="rline"><span>بطاقة</span><b>${money(cardSales)}</b></div><div class="rline"><span>محفظة</span><b>${money(walletSales)}</b></div><div class="rline"><span>رسوم توصيل (${sales.filter(s=>s.restaurantOrder?.orderType==='delivery'||s.deliveryStatus).length} طلب)</span><b>${money(sales.reduce((n,s)=>n+Number(s.deliveryFee||0),0))}</b></div><div class="rline"><span>نقاط ولاء</span><b>كسب ${sales.reduce((n,s)=>n+Number(s.loyaltyPointsEarned||0),0)} · استبدال ${sales.reduce((n,s)=>n+Number(s.loyaltyPointsRedeemed||0),0)}</b></div><div class="rline"><span>مصروفات الوردية</span><b>-${money(shiftCash.shiftExpenses)}</b></div><div class="rline"><span>النقد المتوقع</span><b>${money(expectedCash)}</b></div></div>
+    <div class="card" style="margin-bottom:12px;"><div class="rline"><span>بدأت</span><b>${fmtDateShort(shift.openedAt)}</b></div><div class="rline"><span>عدد الفواتير</span><b>${sales.length}</b></div><div class="rline"><span>إجمالي المبيعات</span><b>${money(sales.reduce((n,s)=>n+Number(s.total||0),0))}</b></div><div class="rline"><span>نقدي (في الدرج)</span><b>${money(cashSales)}</b></div><div class="rline"><span>بطاقة</span><b>${money(cardSales)}</b></div><div class="rline"><span>محفظة</span><b>${money(walletSales)}</b></div><div class="rline"><span>رسوم توصيل (${sales.filter(s=>s.restaurantOrder?.orderType==='delivery'||s.deliveryStatus).length} طلب)</span><b>${money(sales.reduce((n,s)=>n+Number(s.deliveryFee||0),0))}</b></div><div class="rline"><span>نقاط ولاء</span><b>كسب ${sales.reduce((n,s)=>n+Number(s.loyaltyPointsEarned||0),0)} · استبدال ${sales.reduce((n,s)=>n+Number(s.loyaltyPointsRedeemed||0),0)}</b></div><div class="rline"><span>مصروفات الوردية</span><b>-${money(shiftCash.shiftExpenses)}</b></div><div class="rline"><span>النقد المتوقع</span><b>${money(expectedCash)}</b></div>${shiftCash.unassignedCount ? `<div class="rline" style="color:var(--danger)"><span>فواتير قديمة بلا وردية في نفس الفترة (غير محسوبة هنا)</span><b>${shiftCash.unassignedCount} فاتورة - ${money(shiftCash.unassignedTotal)}</b></div>` : ''}</div>
     <div class="field"><label for="shiftClosingCash">النقد الفعلي عند الإغلاق</label><input id="shiftClosingCash" type="number" inputmode="decimal" value="${expectedCash}"></div>
     <button class="btn btn-danger btn-block" id="closeShiftBtn">إغلاق الوردية وطباعة ملخصها</button>`);
   document.getElementById('closeShiftBtn').addEventListener('click', async () => {
     const closeShiftBtn = document.getElementById('closeShiftBtn');
     if(closeShiftBtn.disabled) return;
     closeShiftBtn.disabled = true;
+    // بلا إنترنت معاملة الإغلاق تنتظر للأبد — نرفض فورًا برسالة صريحة
+    // بدل زر معطل بلا استجابة (هذا ما علّق الإغلاق حيًا).
+    if(!navigator.onLine){
+      closeShiftBtn.disabled = false;
+      toast('لا يوجد اتصال بالإنترنت — أغلق الوردية بعد عودة الاتصال');
+      return;
+    }
+    const originalText = closeShiftBtn.textContent;
+    closeShiftBtn.textContent = 'جارٍ إغلاق الوردية…';
     const closingCash = Math.max(0, Number(document.getElementById('shiftClosingCash').value) || 0);
     try{
-      let closedShift;
-      if(!demoMode && COLLECTIONS_BACKEND_ENABLED){
-        closedShift = await MatgarCollections.closeShift(shift.id, {
-          closedAt: Date.now(), closingCash, expectedCash
-        });
-        Object.assign(shift, closedShift);
-      } else {
+      // مهلة 20 ثانية: المعاملة قد تُتمّ على الخادم بعد المهلة، فعند
+      // انتهائها نطلب التحقق قبل إعادة المحاولة؛ وإعادة إغلاق وردية
+      // مغلقة أصلًا مرفوضة برسالة صريحة فإعادة المحاولة آمنة.
+      const closedShift = await MatgarUtils.withTimeout((async () => {
+        if(!demoMode && COLLECTIONS_BACKEND_ENABLED){
+          const closed = await MatgarCollections.closeShift(shift.id, {
+            closedAt: Date.now(), closingCash, expectedCash
+          });
+          Object.assign(shift, closed);
+          return closed;
+        }
         shift.status = 'closed'; shift.closedAt = Date.now(); shift.closingCash = closingCash; shift.expectedCash = expectedCash; shift.cashDifference = closingCash - expectedCash;
         if(!await save('shifts')) throw new Error('تعذر حفظ إغلاق الوردية');
-        closedShift = shift;
-      }
+        return shift;
+      })(), MatgarUtils.OPERATION_TIMEOUT_MS, 'انتهت مهلة إغلاق الوردية');
       closeModal(); updateShiftBadge(); printShift(closedShift, sales); toast('تم إغلاق الوردية وحفظ ملخصها');
     }catch(e){
       closeShiftBtn.disabled = false;
-      toast('تعذر إغلاق الوردية — ' + (e.message || 'تحقق من الاتصال'));
+      closeShiftBtn.textContent = originalText;
+      toast(e && e.code === 'operation-timeout'
+        ? 'انتهت مهلة إغلاق الوردية — قد تكون أُغلقت بالفعل؛ أعد فتح إدارة الوردية للتحقق قبل إعادة المحاولة'
+        : 'تعذر إغلاق الوردية — ' + (e.message || 'تحقق من الاتصال'));
     }
   });
 }
@@ -4687,7 +4759,11 @@ function buildBackupPayload(history){
     sales: history?.sales || state.sales, moves: history?.moves || state.moves,
     categories: state.categories, settings: state.settings,
     users: state.users.map(backupUser), suppliers: state.suppliers,
-    parked: state.parked, expenses: history?.expenses || state.expenses, shifts: state.shifts,
+    parked: history?.parkedOrders || state.parked, expenses: history?.expenses || state.expenses, shifts: history?.shifts || state.shifts,
+    // علامتا اكتمال الورديات والطلبات المعلقة: الاستعادة لا تحذف
+    // القديم منهما إلا إن كانت النسخة كاملة فعلًا فيهما.
+    shiftsComplete: Array.isArray(history?.shifts),
+    parkedComplete: Array.isArray(history?.parkedOrders),
     // العملاء فقط مع التاريخ الكامل؛ نسخة محلية بلا تاريخ لا تحمل
     // قائمة فارغة قد تمسح العملاء عند الاستعادة.
     ...(Array.isArray(history?.customers) ? { customers: history.customers } : {}),
@@ -6100,8 +6176,12 @@ function continueAfter(ms){ return new Promise(resolve => setTimeout(resolve, ms
 async function tryRestoreAuthSession(){
   if(demoMode || !auth) return false;
   try{
+    // أول استدعاء لـ onAuthStateChanged يحمل الحالة الحالية (مستخدم
+    // أو لا شيء) — انتظار 2.5 ثانية كاملة لمستخدم غير مسجل كان
+    // يترك الشاشة فارغة عند كل فتح؛ المهلة الآن احتياط فقط إن لم
+    // يُستدعَ الحدث أبدًا.
     const user = await new Promise(resolve => {
-      const unsub = auth.onAuthStateChanged(u => { if(u){ unsub(); resolve(u); } });
+      const unsub = auth.onAuthStateChanged(u => { try{ unsub(); }catch(_e){} resolve(u || null); });
       setTimeout(() => { try{ unsub(); }catch(_e){} resolve(auth.currentUser || null); }, 2500);
     });
     if(!user || demoMode) return false;
@@ -6110,7 +6190,12 @@ async function tryRestoreAuthSession(){
       try{ await auth.signOut(); }catch(_e){}
       return false;
     }
-    const snap = await MatgarCollections.collection('users').doc(String(user.uid)).get();
+    // قراءة سجل المستخدم وتحميل بيانات المحل بمهلة: بلا مهلة كان
+    // أي تعليق في الشبكة أو Firestore يبقي شاشة الفتح فارغة للأبد
+    // (لا دخول ولا تطبيق)؛ عند المهلة نعرض شاشة الدخول كالمعتاد.
+    const snap = await MatgarUtils.withTimeout(
+      MatgarCollections.collection('users').doc(String(user.uid)).get(),
+      5000, 'انتهت مهلة قراءة سجل المستخدم');
     if(!snap.exists){
       try{ await auth.signOut(); }catch(_e){}
       return false;
@@ -6122,7 +6207,7 @@ async function tryRestoreAuthSession(){
     }
     if(demoMode) return false;
     currentUser = record;
-    await loadAll();
+    await MatgarUtils.withTimeout(loadAll(), 10000, 'انتهت مهلة تحميل بيانات المحل');
     if(demoMode) return false; // التجريبي بدأ أثناء الاستعادة: لا نقاطعه
     const fresh = state.users.find(u => u.id === record.id);
     if(fresh && !isActiveUser(fresh)){
@@ -6142,12 +6227,17 @@ async function tryRestoreAuthSession(){
   // الخطأ الطبيعي قبل المصادقة إلى تحذير "الحفظ المحلي مؤقت فقط" ويظل هذا
   // الوضع عالقًا حتى بعد نجاح تسجيل الدخول.
   // يتم تحميل بيانات المتجر بعد نجاح Firebase Authentication داخل مسار الدخول.
-  await Promise.race([loadAuthAliases(), continueAfter(900)]);
-  await Promise.race([loadLocalUsersForLogin(), continueAfter(900)]);
+  // القراءتان المبكرتان بالتوازي (كانتا متتاليتين: حتى 1.8 ثانية قبل
+  // إخفاء شاشة البداية). وشاشة البداية تبقى ظاهرة أثناء استعادة
+  // الجلسة — إخفاؤها قبلها كان يترك الصفحة فارغة (علامة مائية فقط)
+  // حتى يقرر الاسترداد، وبلا مهلة كان التعليق فيها للأبد.
+  await Promise.all([
+    Promise.race([loadAuthAliases(), continueAfter(900)]),
+    Promise.race([loadLocalUsersForLogin(), continueAfter(900)])
+  ]);
   updateBranding();
   applyWelcomeLanguage();
   applyPlatformLanguage();
-  document.getElementById('splash').style.display = 'none';
   if(await tryRestoreAuthSession()) return;
   showLoginScreen();
   if(!storageOK) toast('تنبيه: المتصفح ده مش بيدعم الحفظ الدائم، البيانات هتُحفظ لهذه الجلسة فقط');

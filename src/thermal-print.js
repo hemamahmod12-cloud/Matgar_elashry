@@ -22,7 +22,11 @@
     return num(value).toFixed(2) + ' ' + String(currency || 'ج.م');
   }
   function dateTimeText(ms) {
-    const date = new Date(num(ms) || Date.now());
+    // بلا تاريخ لا يُطبع تاريخ اليوم على فاتورة قديمة (رقم مضلل
+    // على مستند رسمي) — تُعرض شرطة بدلًا منه.
+    const value = num(ms);
+    if (!value) return '—';
+    const date = new Date(value);
     try {
       return date.toLocaleString('ar-EG', {
         year: 'numeric', month: '2-digit', day: '2-digit',
@@ -33,7 +37,9 @@
     }
   }
   function timeText(ms) {
-    const date = new Date(num(ms) || Date.now());
+    const value = num(ms);
+    if (!value) return '—';
+    const date = new Date(value);
     try {
       return date.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
     } catch (_e) {

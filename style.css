@@ -397,6 +397,7 @@ label{display:block;margin-bottom:6px;color:var(--muted);font-size:13px;font-wei
 #splash .logo img,.login-hero .mark img{width:100%;height:100%;object-fit:contain;display:block}
 #splash .splash-brand{color:var(--ink);font-size:22px;font-weight:700}
 #splash .splash-tag{margin-top:-8px;color:var(--muted);font-size:13px}
+#splash .splash-loading{color:var(--muted);font-size:13px}
 #splash .spin{width:27px;height:27px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--accent);animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 .welcome-tools,.login-welcome-tools{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}

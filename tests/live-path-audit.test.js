@@ -189,7 +189,7 @@ test('القواعد: كل قراءة حقل قد يغيب محروسة بـ in 
   assert.match(rules, /\('customerId' in customerSaleAfter\(storeId\)\)/, 'عميل الفاتورة في تحديث النقاط');
   assert.match(rules, /\('loyaltyBalanceAfter' in customerSaleAfter\(storeId\)\)/, 'رصيد ما بعد البيع');
   assert.match(rules, /\('loyaltyBalanceAfterReturn' in customerSaleAfter\(storeId\)\)/, 'رصيد ما بعد الاسترجاع');
-  assert.match(rules, /\('nextInvoiceNo' in resource\.data\)/, 'عدّاد الفواتير');
+  assert.match(rules, /getAfter\(docRef\(storeId, 'sales', request\.resource\.data\.lastSaleId\)\)\.data\.invoiceNo \+ 1/, 'عدّاد الفواتير يُتحقق منه بعد المعاملة لا من قيمته القديمة');
   assert.match(rules, /\('nextShiftNo' in resource\.data\)/, 'عدّاد الورديات');
   assert.match(rules, /\('initialized' in request\.resource\.data\)/, 'إنشاء bootstrap');
   // لا يبقى أي قراءة .data.deleted بلا حارس في isStaff

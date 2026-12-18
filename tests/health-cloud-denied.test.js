@@ -57,7 +57,7 @@ test('تحديث الكاش الاستباقي: تسجيل SW يستدعي updat
   assert.ok(offline.includes("addEventListener('controllerchange'"), 'مستمع تولي متحكم جديد');
   assert.ok(offline.includes('matgar-sw-controller-reload'), 'حارس جلسة ضد حلقة إعادة التحميل');
   assert.ok(offline.includes('window.location.reload()'), 'إعادة تحميل لالتقاط النسخة الجديدة');
-  assert.match(read('sw.js'), /matgar-elashry-shell-v47/);
+  assert.match(read('sw.js'), /matgar-elashry-shell-v49/);
   assert.ok(read('sw.js').includes('skipWaiting()'), 'SW الجديد يتولى فورًا');
   assert.ok(read('sw.js').includes('clients.claim()'), 'SW الجديد يطالب بالعملاء');
 });

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'matgar-elashry-shell-v47';
+const CACHE_NAME = 'matgar-elashry-shell-v49';
 const CACHE_PREFIX = 'matgar-elashry-shell-';
 // نواة لا تعمل المنصة بدونها: فشل تخزين أيٍّ منها يُفشل التثبيت كله
 // فيبقى الـ SW القديم خادمًا بدل نسخة نصف مخزنة تفتح مكسورة أوفلاين.

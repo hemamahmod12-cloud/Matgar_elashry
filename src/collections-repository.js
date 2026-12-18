@@ -379,7 +379,15 @@
         .get();
       return snapshot.docs.map(item => ({ ...item.data(), id: item.id }));
     } catch (err) {
-      if (isIndexError(err)) return [];
+      if (isIndexError(err)) {
+        // الفهرس المركب غير مبني بعد: اجلب الأحدث ورشّح في الذاكرة
+        // بدل إفراغ شاشة المطبخ بصمت — ويشمل هذا فواتير قديمة بلا
+        // kitchenStatus (غير مسلَّمة) بدل استبعادها.
+        const snapshot = await collection('sales')
+          .orderBy('createdAt', 'desc').limit(200).get();
+        return snapshot.docs.map(item => ({ ...item.data(), id: item.id }))
+          .filter(sale => !sale.returned && sale.kitchenStatus !== 'served');
+      }
       throw err;
     }
   }
@@ -502,7 +510,7 @@
   // بطلب صريح من المدير وبعد تحذير الحصة، لا عند كل دخول.
   async function fetchFullHistory(currentUser) {
     const isCashier = !!(currentUser && currentUser.role === 'cashier');
-    const [sales, moves, expenses, customers, productCosts, purchaseOrders, stockCounts] = await Promise.all([
+    const [sales, moves, expenses, customers, productCosts, purchaseOrders, stockCounts, shifts, parkedOrders] = await Promise.all([
       isCashier
         ? readFiltered('sales', 'cashierId', '==', String(currentUser.id))
         : readCollection('sales'),
@@ -513,7 +521,12 @@
       isCashier ? Promise.resolve([]) : readCollection('customers'),
       isCashier ? Promise.resolve([]) : readCollection('productCosts'),
       isCashier ? Promise.resolve([]) : readCollection('purchaseOrders'),
-      isCashier ? Promise.resolve([]) : readCollection('stockCounts')
+      isCashier ? Promise.resolve([]) : readCollection('stockCounts'),
+      // الورديات والطلبات المعلقة كانتا تؤخذان من الحالة المحلية
+      // المقصوصة (300/200) فتُمسح القديمة عند الاستعادة — تُجلبان
+      // كاملتين للمدير هنا.
+      isCashier ? Promise.resolve(null) : readCollection('shifts'),
+      isCashier ? Promise.resolve(null) : readCollection('parkedOrders')
     ]);
     return {
       sales: sortByDateDesc(sales),
@@ -522,7 +535,9 @@
       customers,
       productCosts,
       purchaseOrders: sortByDateDesc(purchaseOrders),
-      stockCounts: sortByDateDesc(stockCounts)
+      stockCounts: sortByDateDesc(stockCounts),
+      ...(shifts ? { shifts: sortByDateDesc(shifts) } : {}),
+      ...(parkedOrders ? { parkedOrders } : {})
     };
   }
 
@@ -1050,6 +1065,10 @@
       }
       const order = orderSnap.data();
       const items = cleanPurchaseItems(order.items);
+      // أمر قديم سقطت كل سطوره في التنظيف (بلا qty موجبة): كتابة
+      // items فارغة ترفضها القواعد — ارفض برسالة صريحة بدل رفض
+      // صامت من القواعد في نهاية المعاملة.
+      if (!items.length) throw new Error('أمر الشراء بلا أصناف صالحة — راجع سطور الأمر');
       const receivedNow = [];
       Object.entries(receipts || {}).forEach(([productId, rawQty]) => {
         const qty = roundQty(rawQty);
@@ -1106,6 +1125,10 @@
       });
       const status = purchaseStatusOf(items, order.status);
       tx.update(orderRef, {
+        // أمر قديم بلا supplierName: القواعد تشترط الاسم في المستند
+        // بعد التحديث، والاستلام لا يكتبه — شفِه باسم عام بدل رفض
+        // الاستلام كله بـ permission-denied.
+        supplierName: String(order.supplierName || 'مورد').slice(0, 200),
         items, status,
         totalCost: roundCents(items.reduce((sum, line) => sum + line.qty * line.unitCost, 0)),
         deleted: false, // شفاء أمر قديم بلا deleted (القواعد تشترطه في validPurchaseOrder)
@@ -1222,7 +1245,13 @@
       const dedupedLines = [...new Map((Array.isArray(count.lines) ? count.lines : [])
         .filter(line => line && line.productId)
         .map(line => [String(line.productId), line])).values()];
+      // جلسة بلا سطور، أو سطر بلا عدّ فعلي رقمي: عدّ مفقود كان
+      // يُعامل صفرًا فيُصفّر مخزون المنتج بصمت عند التسوية.
+      if (!dedupedLines.length) throw new Error('جلسة الجرد بلا سطور');
       for (const line of dedupedLines) {
+        if (typeof line.countedQty !== 'number' || !Number.isFinite(line.countedQty)) {
+          throw new Error('سطر جرد بلا عدّ فعلي: ' + String(line.name || line.productId));
+        }
         const snap = await tx.get(collection('products').doc(String(line.productId)));
         if (!snap.exists || snap.data().deleted === true) {
           throw new Error(`صنف الجرد غير موجود: ${line.name || line.productId}`);
@@ -1875,9 +1904,14 @@
       if (data[key] !== undefined && !Array.isArray(data[key])) throw new Error(`حقل ${key} في النسخة غير صالح`);
       if ((data[key] || []).length > 30000) throw new Error(`حقل ${key} أكبر من حد الاستعادة الآمن`);
     }
-    if (!Array.isArray(data.products) || !Array.isArray(data.sales) || !Array.isArray(data.moves)) {
-      throw new Error('النسخة ناقصة: المنتجات والمبيعات والحركات مطلوبة');
+    if (!Array.isArray(data.products) || !Array.isArray(data.sales)) {
+      throw new Error('النسخة ناقصة: المنتجات والمبيعات مطلوبة');
     }
+    // نسخة قديمة بلا مصفوفة moves: الحركات تُستعاد فارغة بدل
+    // رفض النسخة كلها بسببها.
+    if (!Array.isArray(data.moves)) data.moves = [];
+    let undatedSales = 0;
+    let undatedShifts = 0;
     const prepare = (items, label, validate) => {
       const seen = new Set();
       return (items || []).map((raw, index) => {
@@ -1944,8 +1978,14 @@
           delete doc.paymentParts;
           if (!['نقدي', 'بطاقة', 'محفظة'].includes(doc.paymentMethod)) doc.paymentMethod = 'نقدي';
         }
-        if (!doc.createdAt) doc.createdAt = timestampFromMillis(Number(doc.date) || Date.now());
-        if (!Number(doc.date)) doc.date = timestampMillis(doc.createdAt) || Date.now();
+        if (!doc.createdAt) doc.createdAt = timestampFromMillis(Number(doc.date) || 0);
+        // فاتورة بلا أي تاريخ لا تُختم بتاريخ اليوم (كان يضخّم
+        // إيرادات اليوم والتقارير) — تبقى بلا تاريخ وتُعدّ في
+        // نتيجة الاستعادة.
+        if (!Number(doc.date)) {
+          doc.date = timestampMillis(doc.createdAt) || 0;
+          if (!doc.date) undatedSales++;
+        }
       }),
       stockMoves: prepare(data.moves, 'moves', doc => {
         if (!String(doc.productId || '')) throw new Error('حركة مخزون بلا منتج في النسخة');
@@ -1957,7 +1997,7 @@
         doc.productName = String(doc.productName || 'صنف').slice(0, 200);
         doc.reason = String(doc.reason || 'استعادة نسخة احتياطية').slice(0, 300);
         doc.byUserId = String(doc.byUserId || uid);
-        if (!doc.createdAt) doc.createdAt = timestampFromMillis(Number(doc.date) || Date.now());
+        if (!doc.createdAt) doc.createdAt = timestampFromMillis(Number(doc.date) || 0);
       }),
       categories: (data.categories || []).map((name, index) => ({
         id: normalizeCategoryId(name, index),
@@ -1976,13 +2016,16 @@
       expenses: prepare(data.expenses, 'expenses', doc => {
         doc.deleted = doc.deleted === true;
         doc.amount = Math.max(0, numberOrZero(doc.amount));
-        doc.date = Number(doc.date) || timestampMillis(doc.createdAt) || Date.now();
+        doc.date = Number(doc.date) || timestampMillis(doc.createdAt) || 0;
       }),
       shifts: prepare(data.shifts, 'shifts', (doc, id) => {
         doc.deleted = doc.deleted === true;
         doc.status = doc.status === 'open' ? 'open' : 'closed';
         doc.openedById = String(doc.openedById || uid);
-        doc.openedAt = Number(doc.openedAt) || Date.now();
+        // openedAt كـ Timestamp قديم يُقرأ بـ timestampMillis؛
+        // وبلا أي تاريخ تبقى 0 بدل ختمها بتاريخ اليوم.
+        doc.openedAt = Number(doc.openedAt) || timestampMillis(doc.openedAt) || 0;
+        if (!doc.openedAt) undatedShifts++;
         if (!Number.isInteger(doc.shiftNo) || doc.shiftNo < 1) {
           const fromId = Number(String(id).replace(/\D/g, ''));
           doc.shiftNo = Number.isInteger(fromId) && fromId >= 1 ? fromId : 1;
@@ -1993,6 +2036,18 @@
     // العملاء: نسخة قديمة بلا حقل customers لا تمس العملاء الحاليين
     // أبدًا؛ تُستعاد فقط إن وُجد الحقل في النسخة صراحة.
     if (Array.isArray(data.customers)) {
+      // عميل قديم معرّفه مولّد محليًا لا يساوي تليفونه: أعد تعيين
+      // المعرّف إلى مفتاح التليفون (مع إسقاط التكرار) بدل رفض
+      // النسخة كلها بسببه. بلا مفتاح تليفون أصلًا يبقى المدقق
+      // يرفضه صراحة.
+      const seenCustomerKeys = new Set();
+      data.customers = data.customers.filter(item => {
+        const key = customerPhoneKey((item && item.phone) || (item && item.id));
+        if (!key || seenCustomerKeys.has(key)) return !key;
+        seenCustomerKeys.add(key);
+        item.id = key;
+        return true;
+      });
       prepared.customers = prepare(data.customers, 'customers', (doc, id) => {
         const key = customerPhoneKey(doc.phone || id);
         if (!key || key !== id) throw new Error('عميل برقم تليفون لا يطابق معرّفه في النسخة');
@@ -2003,7 +2058,7 @@
         doc.ordersCount = Math.max(0, Math.floor(numberOrZero(doc.ordersCount)));
         doc.totalSpent = roundCents(Math.max(0, numberOrZero(doc.totalSpent)));
         doc.lastSaleId = String(doc.lastSaleId || '');
-        if (!doc.createdAt) doc.createdAt = timestampFromMillis(Date.now());
+        if (!doc.createdAt) doc.createdAt = timestampFromMillis(0);
         if (!doc.updatedAt) doc.updatedAt = doc.createdAt;
         doc.createdBy = String(doc.createdBy || uid);
         doc.updatedBy = String(doc.updatedBy || uid);
@@ -2042,7 +2097,7 @@
         doc.totalCost = roundCents(doc.items.reduce(
           (sum, line) => sum + line.qty * line.unitCost, 0));
         doc.deleted = doc.deleted === true;
-        if (!doc.createdAt) doc.createdAt = timestampFromMillis(Number(doc.date) || Date.now());
+        if (!doc.createdAt) doc.createdAt = timestampFromMillis(Number(doc.date) || 0);
       });
     }
     if (Array.isArray(data.stockCounts)) {
@@ -2060,7 +2115,7 @@
         })).filter(line => line.productId);
         if (!doc.lines.length) throw new Error('جلسة جرد بلا سطور صالحة في النسخة');
         doc.deleted = doc.deleted === true;
-        if (!doc.createdAt) doc.createdAt = timestampFromMillis(Number(doc.date) || Date.now());
+        if (!doc.createdAt) doc.createdAt = timestampFromMillis(Number(doc.date) || 0);
       });
     }
     // أسماء فئات مكررة بعد التطبيع تُدمج بدل رفض النسخة كلها.
@@ -2085,6 +2140,12 @@
     }));
     const deleteOps = [];
     targetNames.forEach(name => {
+      // الورديات والطلبات المعلقة لا تُحذف إلا إن أعلنت النسخة
+      // اكتمالها صراحة (shiftsComplete/parkedComplete) — نسخة
+      // قديمة أو جزئية (من حالة محلية مقصوصة) كانت تمسح القديم
+      // منها نهائيًا بصمت عند الاستعادة.
+      if ((name === 'shifts' && data.shiftsComplete !== true)
+        || (name === 'parkedOrders' && data.parkedComplete !== true)) return;
       const keep = new Set(prepared[name].map(item => item.id));
       existingIds[name].forEach(id => {
         if (!keep.has(id)) deleteOps.push({ type: 'delete', ref: collection(name).doc(id) });
@@ -2124,8 +2185,16 @@
         size = (await ref.get()).size;
       }
       counts[name] = size;
-      if (size !== prepared[name].length) {
-        throw new Error(`فشل التحقق بعد الاستعادة في ${name}: المتوقع ${prepared[name].length} والموجود ${size}`);
+      // نسخة جزئية تحتفظ عمدًا بالورديات/المعلقة القديمة غير الموجودة
+      // فيها، فالمتوقع يشمل المحتفظ به لا سطور النسخة فقط — وإلا
+      // نجحت الكتابة ثم أعلن التحقق فشلًا كاذبًا بعدها.
+      const retained = ((name === 'shifts' && data.shiftsComplete !== true)
+        || (name === 'parkedOrders' && data.parkedComplete !== true))
+        ? [...existingIds[name]].filter(id => !prepared[name].some(item => item.id === id)).length
+        : 0;
+      const expected = prepared[name].length + retained;
+      if (size !== expected) {
+        throw new Error(`فشل التحقق بعد الاستعادة في ${name}: المتوقع ${expected} والموجود ${size}`);
       }
     }
     ['products', 'sales', 'moves', 'categories', 'suppliers', 'parked', 'expenses', 'shifts',
@@ -2136,7 +2205,7 @@
           : prepared[name];
         if (source) seedSnapshot(name, source.map(item => ({ id: item.id, ...item.data })));
       });
-    return { counts, nextInvoiceNo, usersRestored: false };
+    return { counts, nextInvoiceNo, usersRestored: false, undated: { sales: undatedSales, shifts: undatedShifts } };
   }
 
 
@@ -2347,6 +2416,11 @@
   function priceSaleLine(product, requested) {
     const sizes = Array.isArray(product.sizes) ? product.sizes : [];
     const modifiers = Array.isArray(product.modifiers) ? product.modifiers : [];
+    // سعر ناقص لا يُحوَّل إلى صفر صامتًا فيُباع الصنف مجانًا:
+    // ارفض السطر برسالة صريحة تحدد الصنف، حتى يصحح المدير سعره.
+    if (typeof product.sellPrice !== 'number' || !Number.isFinite(product.sellPrice)) {
+      throw new Error('سعر البيع ناقص لهذا الصنف: ' + String(product.name || product.id || ''));
+    }
     let base = numberOrZero(product.sellPrice);
     const sizeName = String(requested.size || '').trim();
     let size = '';
@@ -2354,6 +2428,9 @@
     if (sizeName) {
       const match = sizes.find(s => String(s.name || '').trim() === sizeName);
       if (!match) throw new Error('الحجم المطلوب غير متاح لهذا الصنف: ' + String(product.name || ''));
+      if (typeof match.price !== 'number' || !Number.isFinite(match.price)) {
+        throw new Error('سعر الحجم ناقص لهذا الصنف: ' + String(product.name || ''));
+      }
       base = numberOrZero(match.price);
       size = String(match.name);
       // معامل وصفة الحجم (كبير يستهلك مكونات أكثر) إن عرّفه المدير.
@@ -2369,6 +2446,9 @@
       const key = String(match.name || '').trim().toLowerCase();
       if (seenModifiers.has(key)) throw new Error('إضافة مكررة في نفس السطر: ' + String(match.name || ''));
       seenModifiers.add(key);
+      if (typeof match.price !== 'number' || !Number.isFinite(match.price)) {
+        throw new Error('سعر الإضافة ناقص لهذا الصنف: ' + String(match.name || ''));
+      }
       extra += numberOrZero(match.price);
       validatedModifiers.push({ name: String(match.name), price: numberOrZero(match.price) });
     }
@@ -2503,6 +2583,11 @@
           const product = productSnap.data();
           if (product.deleted === true) throw new Error('أحد المنتجات محذوف');
           if (product.active === false) throw new Error('المنتج غير متاح للبيع: ' + String(product.name || ''));
+          // صنف قديم بلا اسم: القواعد تتسامح معه الآن، لكن بيعه
+          // بلا اسم يخفي الخطأ — ارفضه برسالة صريحة تحدد الصنف.
+          if (typeof product.name !== 'string' || !product.name.trim()) {
+            throw new Error('بيانات الصنف ناقصة (بلا اسم): ' + productId);
+          }
           soldProducts.set(productId, { ref: productRef, product });
           for (const { requested, qty, index } of group.lines) {
             // أوفلاين: الفاتورة مدفوعة أصلًا بأسعار مجمدة؛ التسعير
@@ -2536,6 +2621,20 @@
             // وصفة مجمدة على سطر الفاتورة (مكونات وكميات لكل وحدة،
             // بلا أي تكلفة): الاسترجاع يعيد ما خُصم فعلًا، والمدير
             // يحسب تكلفتها من مجموعته السرية.
+            // مكوّن بلا qty رقمية كان يُسقطه normalizeRecipe صامتًا
+            // فلا يُخصم أبدًا (انجراف مخزون) — أونلاين ارفض السطر
+            // برسالة تحدد الصنف بدل الخصم الناقص الصامت.
+            if (!offlineSnapshot && Array.isArray(product.recipe) && product.recipe.length) {
+              const rawIds = new Set(product.recipe
+                .filter(entry => entry && String(entry.productId || ''))
+                .map(entry => String(entry.productId)));
+              const normIds = new Set(recipe.map(entry => String(entry.productId)));
+              for (const rawId of rawIds) {
+                if (!normIds.has(rawId)) {
+                  throw new Error('وصفة الصنف ناقصة كمية مكون: ' + String(product.name || ''));
+                }
+              }
+            }
             const frozenRecipe = recipe.map(ingredient => ({
               productId: ingredient.productId,
               qty: roundQty(ingredient.qty * factor)
@@ -2566,6 +2665,14 @@
             throw new Error(entry.isIngredient
               ? `مكون الوصفة غير موجود أو محذوف (لازم لصنف: ${entry.forName})`
               : 'أحد المنتجات غير موجود');
+          }
+          // كمية غير رقمية (مستند قديم بلا qty) كانت تُقرأ صفرًا
+          // فيُرفض البيع برسالة «مخزون غير كافٍ» المضللة — حدّد
+          // السبب الحقيقي: بيانات ناقصة.
+          if (typeof product.qty !== 'number' || !Number.isFinite(product.qty)) {
+            throw new Error(entry.isIngredient
+              ? `كمية مخزون المكوّن ناقصة (لازم لصنف: ${entry.forName})`
+              : 'كمية المخزون ناقصة لهذا الصنف: ' + String(product.name || ''));
           }
           if (roundQty(product.qty) < entry.totalQty) {
             throw new Error(entry.isIngredient
@@ -2706,8 +2813,16 @@
             phone: customerProfile.phone,
             address: customerProfile.address || String(existingCustomer?.address || ''),
             points: loyaltyBalanceAfter,
-            ordersCount: Math.max(0, Math.floor(numberOrZero(existingCustomer?.ordersCount))) + 1,
-            totalSpent: roundCents(numberOrZero(existingCustomer?.totalSpent) + total),
+            // أساسا العدّادين كما تقرأهما القواعد من المستند القديم
+            // (customerUpdatedBySale): صحيح وإلا صفر، رقمي وإلا صفر —
+            // حسابهما من numberOrZero كان يكتب 3/355 بينما القاعدة
+            // تتوقع 1/255 لعميل قديم بعدّاد كسري أو إجمالي نصي،
+            // فيُرفض البيع كله بـ permission-denied.
+            ordersCount: (Number.isInteger(existingCustomer?.ordersCount)
+              ? existingCustomer.ordersCount : 0) + 1,
+            totalSpent: roundCents(((typeof existingCustomer?.totalSpent === 'number'
+              && Number.isFinite(existingCustomer.totalSpent))
+              ? existingCustomer.totalSpent : 0) + total),
             lastOrderAt: now,
             lastSaleId: saleRef.id,
             updatedAt: now,
@@ -2970,9 +3085,17 @@
           tx.update(returnCustomerRef, {
             ...customerBackfill(customer, returnCustomerId, now, uid),
             points: loyaltyBalanceAfterReturn,
-            ordersCount: Math.max(0, Math.floor(numberOrZero(customer.ordersCount)) - 1),
-            totalSpent: roundCents(Math.max(0,
-              numberOrZero(customer.totalSpent) - numberOrZero(sale.total))),
+            // نفس أساس القواعد في فرع الاسترجاع من
+            // customerUpdatedBySale: صحيح موجب وإلا صفر، ورقمي لا
+            // يقل عن إجمالي الفاتورة وإلا صفر — حسابهما من
+            // numberOrZero كان يخالف القاعدة لعميل قديم بعدّاد
+            // كسري أو إجمالي نصي فيُرفض الاسترجاع كله.
+            ordersCount: (Number.isInteger(customer.ordersCount) && customer.ordersCount > 0
+              ? customer.ordersCount - 1 : 0),
+            totalSpent: ((typeof customer.totalSpent === 'number'
+              && Number.isFinite(customer.totalSpent)
+              && customer.totalSpent >= numberOrZero(sale.total))
+              ? roundCents(customer.totalSpent - numberOrZero(sale.total)) : 0),
             lastSaleId: saleRef.id,
             updatedAt: now,
             updatedBy: uid

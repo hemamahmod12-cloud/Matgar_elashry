@@ -42,7 +42,7 @@ assert.match(rules, /resource\.data\.openedById == request\.auth\.uid/);
 assert.match(rules, /getAfter\(docRef\(storeId, 'users', request\.auth\.uid\)\)\.data\.activeShiftId == shiftId/);
 // الطلبات المعلقة لصاحبها، والعدّاد يتقدم خطوة واحدة مرتبطة بفاتورة.
 assert.match(rules, /resource\.data\.createdById == request\.auth\.uid/);
-assert.match(rules, /request\.resource\.data\.nextInvoiceNo == resource\.data\.nextInvoiceNo \+ 1/);
+assert.match(rules, /request\.resource\.data\.nextInvoiceNo == getAfter\(docRef\(storeId, 'sales', request\.resource\.data\.lastSaleId\)\)\.data\.invoiceNo \+ 1/);
 assert.match(rules, /changedOnly\(\['status', 'saleId', 'invoiceNo', 'completedAt',/);
 assert.match(rules, /changedOnly\(\['status', 'completedAt'\]\)/);
 // الإعداد الأول لمتجر جديد فقط، لا لمتجر له إعدادات قائمة.

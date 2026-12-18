@@ -314,6 +314,9 @@ function stockDeductionsForCart(cartLines){
   return totals;
 }
 function addConfiguredLine(p, options){
+  // صنف معلَّم بلا سعر (استيراد/استرجاع بصفر): لا يُضاف للسلة
+  // حتى يحدد المدير سعره، بدل بيعه مجانًا بصمت.
+  if(p.needsPrice){ toast('سعر الصنف غير محدد — حدد سعره من إدارة المنتجات أولًا'); return; }
   const size = options?.size || null;
   const modifiers = Array.isArray(options?.modifiers) ? options.modifiers : [];
   const extra = modifiers.reduce((sum, item) => sum + Number(item.price || 0), 0);
@@ -1319,7 +1322,9 @@ async function confirmDemoSale(orderMeta, saleShiftId, silent){
     const insufficient = [];
     deductions.forEach((group, productId) => {
       const product = findProduct(productId);
-      const available = product ? (product.qty || 0) : 0;
+      // كمية نصية قديمة ("abc") تمرّ فحص (qty||0) لأنها truthy
+      // ثم تُحفظ NaN — قوّمها رقميًا قبل المقارنة والخصم.
+      const available = product ? (Number(product.qty) || 0) : 0;
       if(available < group.qty) insufficient.push(`${group.name} (متاح: ${available}، مطلوب: ${group.qty})`);
     });
     if(insufficient.length) throw new Error('الكمية المتاحة لا تكفي: ' + insufficient.join('، '));
@@ -1342,7 +1347,7 @@ async function confirmDemoSale(orderMeta, saleShiftId, silent){
     deductions.forEach((group, productId) => {
       const product = findProduct(productId);
       if(product){
-        product.qty = Math.round(Math.max(0, product.qty - group.qty) * 1000000) / 1000000;
+        product.qty = Math.round(Math.max(0, (Number(product.qty) || 0) - group.qty) * 1000000) / 1000000;
         state.moves.unshift({ id: uid(), date: Date.now(), productId: product.id, productName: product.name, type: 'out', qty: group.qty, reason: 'بيع فاتورة #' + invoiceNo });
       }
     });
@@ -1640,7 +1645,7 @@ async function confirmSale(options = {}){
         const insufficient = [];
         deductions.forEach((group, productId) => {
           const p = findProduct(productId);
-          const available = p ? (p.qty||0) : 0;
+          const available = p ? (Number(p.qty) || 0) : 0;
           if(available < group.qty) insufficient.push({ name:group.name, available, requested:group.qty });
         });
         if(insufficient.length) throw Object.assign(new Error('insufficient-stock'), { insufficient });
@@ -1657,7 +1662,7 @@ async function confirmSale(options = {}){
         deductions.forEach((group, productId) => {
           const p = findProduct(productId);
           if(p){
-            p.qty = Math.round(Math.max(0, p.qty - group.qty) * 1000000) / 1000000;
+            p.qty = Math.round(Math.max(0, (Number(p.qty) || 0) - group.qty) * 1000000) / 1000000;
             state.moves.unshift({ id: uid(), date: Date.now(), productId:p.id, productName:p.name, type:'out', qty:group.qty, reason:'بيع فاتورة #'+invoiceNo });
           }
         });
@@ -1791,8 +1796,18 @@ async function syncOfflineSales(manual = false){
       await window.MatgarOfflineQueue.update(operation.clientOperationId, {
         status:'syncing', attempts:attempt, lastAttemptAt:Date.now(), lastError:null, nextAttemptAt:0
       });
+      // حمولة قديمة بلا shiftId، أو على وردية أُغلقت قبل المزامنة:
+      // أعد إسنادها للوردية المفتوحة الحالية بدل موتها بعد 5
+      // محاولات فاشلة. بلا وردية مفتوحة تُترك للمحاولة (قد تُفتح
+      // وردية لاحقًا) فيرفضها confirmSale برسالة واضحة.
+      const openShiftNow = currentOpenShift();
+      const resolvedShiftId = MatgarUtils.resolveOfflineShiftId(
+        payload.shiftId, state.shifts, openShiftNow ? openShiftNow.id : null);
+      const syncPayload = resolvedShiftId === payload.shiftId
+        ? payload
+        : { ...payload, shiftId: resolvedShiftId };
       try{
-        const sale = await confirmSale({ fromOfflineQueue:true, silent:true, payload });
+        const sale = await confirmSale({ fromOfflineQueue:true, silent:true, payload: syncPayload });
         if(!sale) throw new Error('offline-sale-not-completed');
         await window.MatgarOfflineQueue.remove(operation.clientOperationId);
         synced += 1;

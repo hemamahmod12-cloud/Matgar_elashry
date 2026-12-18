@@ -118,11 +118,20 @@ service cloud.firestore {
     // بـ validProduct، والعميل الجديد يكتب deleted:false فيشفى
     // المستند من أول بيع. بقية الحقول والأنواع صارمة كما هي.
     function validProductUpdate(data) {
-      return data.keys().hasAll(['name', 'qty', 'sellPrice'])
-        && data.name is string && data.name.size() > 0 && data.name.size() <= 200
-        && data.qty is number && data.qty >= 0 && data.qty <= 1000000
+      // تحديث منتج موجود: مستند قديم ناقص name/qty/sellPrice يُعامل
+      // كأن الحقل غائب من المستندين — اشتراطه كان يرفض خصم مخزون
+      // بيع شرعي (واستلام شراء وتسوية جرد وحركة يدوية) كله بـ
+      // permission-denied حتى للمدير، لأن تحديث الكمية لا يكتب
+      // هذه الحقول فلا تُشفى أبدًا. الإنشاء يبقى صارمًا
+      // بـ validProduct، والعميل يرفض بيع صنف بلا سعر صراحةً
+      // (priceSaleLine) حتى لا يتحول التسامح إلى بيع مجاني.
+      return ((data.name is string && data.name.size() > 0 && data.name.size() <= 200)
+            || (!('name' in data) && !('name' in resource.data)))
+        && ((data.qty is number && data.qty >= 0 && data.qty <= 1000000)
+            || (!('qty' in data) && !('qty' in resource.data)))
         && (!('buyPrice' in data) || money(data.buyPrice))
-        && money(data.sellPrice)
+        && ((!('sellPrice' in data) && !('sellPrice' in resource.data))
+            || money(data.sellPrice))
         && (!('deleted' in data) || data.deleted is bool)
         && (!('active' in data) || data.active is bool)
         && (!('category' in data) || data.category is string)
@@ -251,6 +260,7 @@ service cloud.firestore {
         && money(data.received) && money(data.change)
         && data.discount <= data.subtotal
         && data.total >= data.subtotal - data.discount
+          - (('loyaltyDiscount' in data) ? data.loyaltyDiscount : 0)
         && data.paymentMethod in ['نقدي', 'بطاقة', 'محفظة', 'تقسيم']
         // بأجزاء: بنية ومجموع صارمان، والباقي من النقدي المسلَّم فقط،
         // والمستلم = الإجمالي + الباقي. بلا أجزاء (عميل قديم أثناء
@@ -335,12 +345,21 @@ service cloud.firestore {
     // تُعامل كغير محذوفة، وإلا رفضت القواعد تحديث مجاميعها ففشل بيع
     // شرعي كله بـ permission-denied حتى للمدير. الإنشاء يبقى صارمًا.
     function validShiftUpdate(data) {
-      return data.keys().hasAll(['shiftNo', 'status', 'openedAt', 'openedById', 'openingCash'])
-        && data.shiftNo is int && data.shiftNo >= 1
+      // تحديث وردية موجودة (مجاميع بيع/إغلاق): وردية قديمة ناقصة أي
+      // حقل لا يكتبه التحديث تُعامل كأن الحقل غائب من المستندين —
+      // اشتراطه في المستند بعد التحديث كان يرفض بيعًا/إغلاقًا شرعيًا
+      // كله بـ permission-denied حتى للمدير، ولا يُشفى لأن التحديث
+      // نفسه لا يكتب الحقل. الإنشاء يبقى صارمًا بـ validShift.
+      return data.keys().hasAll(['status'])
         && data.status in ['open', 'closed']
-        && data.openedAt is number
-        && data.openedById is string
-        && money(data.openingCash)
+        && ((data.shiftNo is int && data.shiftNo >= 1)
+            || (!('shiftNo' in data) && !('shiftNo' in resource.data)))
+        && ((data.openedAt is number || data.openedAt is timestamp)
+            || (!('openedAt' in data) && !('openedAt' in resource.data)))
+        && ((data.openedById is string)
+            || (!('openedById' in data) && !('openedById' in resource.data)))
+        && (((!('openingCash' in data) && !('openingCash' in resource.data)))
+            || money(data.openingCash))
         && (!('deleted' in data) || data.deleted is bool);
     }
     function validRequest(data) {
@@ -644,6 +663,10 @@ service cloud.firestore {
                 && request.resource.data.deliveryStatus == 'on_way')
               || (('deliveryStatus' in resource.data) && resource.data.deliveryStatus == 'on_way'
                 && request.resource.data.deliveryStatus == 'delivered')
+              // فاتورة توصيل قديمة بلا deliveryStatus تُعامل «جديد» —
+              // كما يفعل فرع المطبخ مع kitchenStatus الغائبة.
+              || (!('deliveryStatus' in resource.data)
+                && request.resource.data.deliveryStatus == 'on_way')
             ))
           // استرجاع: ضمن معاملة طلب استرجاع مكتمل لصاحب الفاتورة/المدير.
           // فاتورة قديمة بلا returned تُعامل كغير مرتجعة (كما في
@@ -749,16 +772,31 @@ service cloud.firestore {
           || (bootstrapReady(storeId) && counterId in ['main', 'shift'])
           || (isStaff(storeId) && counterId == 'shift'
             && request.resource.data.lastCashierId == request.auth.uid
-            && existsAfter(docRef(storeId, 'shifts', request.resource.data.lastShiftId)));
+            && existsAfter(docRef(storeId, 'shifts', request.resource.data.lastShiftId)))
+          // عدّاد رئيسي غير موجود أصلًا: الكاشير ينشئه ضمن معاملة
+          // البيع نفسها إن طابق الفاتورة بعد المعاملة — كان الإنشاء
+          // ممنوعًا عليه فيرفض أول بيع بعد فقدان العدّاد.
+          || (isStaff(storeId) && counterId == 'main'
+            && request.resource.data.lastSaleId is string
+            && existsAfter(docRef(storeId, 'sales', request.resource.data.lastSaleId))
+            && ('invoiceNo' in getAfter(docRef(storeId, 'sales', request.resource.data.lastSaleId)).data)
+            && getAfter(docRef(storeId, 'sales', request.resource.data.lastSaleId)).data.invoiceNo is int
+            && request.resource.data.nextInvoiceNo == getAfter(docRef(storeId, 'sales', request.resource.data.lastSaleId)).data.invoiceNo + 1
+            && request.resource.data.lastCashierId == request.auth.uid);
         // العدّاد يتقدم خطوة واحدة فقط ويرتبط بفاتورة/وردية بعد المعاملة؛
         // المدير يستطيع ضبطه في الاستعادة/المسح بشرط عدم الرجوع في main
         // إلا عند مسح بيانات التجربة الموثق في الكود.
         allow update: if isAdmin(storeId)
           || (isStaff(storeId) && counterId == 'main'
-            && ('nextInvoiceNo' in resource.data)
-            && request.resource.data.nextInvoiceNo == resource.data.nextInvoiceNo + 1
-            && request.resource.data.lastCashierId == request.auth.uid
-            && existsAfter(docRef(storeId, 'sales', request.resource.data.lastSaleId)))
+            // العدّاد يُتحقق منه بعد المعاملة (الفاتورة المرتبطة)،
+            // لا من قيمته القديمة — عدّاد قديم بلا nextInvoiceNo
+            // كان يرفض بيع الكاشير كله رغم أن المعاملة تكتبه صحيحًا.
+            && request.resource.data.lastSaleId is string
+            && existsAfter(docRef(storeId, 'sales', request.resource.data.lastSaleId))
+            && ('invoiceNo' in getAfter(docRef(storeId, 'sales', request.resource.data.lastSaleId)).data)
+            && getAfter(docRef(storeId, 'sales', request.resource.data.lastSaleId)).data.invoiceNo is int
+            && request.resource.data.nextInvoiceNo == getAfter(docRef(storeId, 'sales', request.resource.data.lastSaleId)).data.invoiceNo + 1
+            && request.resource.data.lastCashierId == request.auth.uid)
           || (isStaff(storeId) && counterId == 'shift'
             && ('nextShiftNo' in resource.data)
             && request.resource.data.nextShiftNo == resource.data.nextShiftNo + 1

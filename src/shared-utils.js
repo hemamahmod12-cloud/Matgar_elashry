@@ -127,6 +127,19 @@
   function normalizeOrderType(value) {
     return orderTypeMeta(value).value;
   }
+  // إعادة إسناد فاتورة أوفلاين قديمة عند المزامنة: بلا shiftId، أو
+  // على وردية أُغلقت قبل المزامنة — تُسند للوردية المفتوحة الحالية
+  // بدل موتها بعد 5 محاولات فاشلة. بلا وردية مفتوحة ترجع null
+  // (تعيد المحاولة لاحقًا بعد فتح وردية). وردية غير محمّلة محليًا
+  // تُترك كما هي لتقرر المعاملة فيها.
+  function resolveOfflineShiftId(payloadShiftId, shifts, openShiftId) {
+    const current = String(openShiftId || '');
+    if (!payloadShiftId) return current || null;
+    const found = (Array.isArray(shifts) ? shifts : [])
+      .find(item => String(item && item.id || '') === String(payloadShiftId));
+    if (found && found.status !== 'open' && current) return current;
+    return String(payloadShiftId);
+  }
   /* ============ فصل المنيو: أكل / مشروبات / حلويات / أخرى ============
      قاعدة التصنيف (قراءة فقط — لا ترحيل بيانات ولا تغيير أي قيمة
      مخزنة في type أو category):
@@ -552,6 +565,9 @@
           kitchenStation: 'main',
           active: true,
           ...patch,
+          // صنف جديد بلا سعر في الملف: سعره 0 افتراضيًا لكنه معلَّم
+          // حتى يحدده المدير، فلا يُباع مجانًا بصمت.
+          needsPrice: !('sellPrice' in patch),
           deleted: false
         };
         merged.push(product);
@@ -571,9 +587,11 @@
         }
         // صنف قديم/مستعاد بلا qty أو sellPrice: كتابة merge بلا
         // الحقلين تُرفض بقواعد validProduct فتفشل دفعة الاستيراد
-        // كلها؛ نكملهما بصفر صريح في هذه الكتابة وحدها.
+        // كلها؛ نكملهما بصفر صريح في هذه الكتابة وحدها، مع تعليم
+        // السعر المفقود (needsPrice) حتى لا يُباع الصنف مجانًا.
         if (patch.qty === undefined && !(typeof existing.qty === 'number' && Number.isFinite(existing.qty))) patch.qty = 0;
-        if (patch.sellPrice === undefined && !(typeof existing.sellPrice === 'number' && Number.isFinite(existing.sellPrice))) patch.sellPrice = 0;
+        if (patch.sellPrice === undefined && !(typeof existing.sellPrice === 'number' && Number.isFinite(existing.sellPrice))) { patch.sellPrice = 0; patch.needsPrice = true; }
+        else if (typeof patch.sellPrice === 'number' && Number.isFinite(patch.sellPrice)) patch.needsPrice = false;
         const updatedProduct = { ...existing, ...patch, id: existing.id, deleted: false };
         delete updatedProduct.deletedAt;
         merged[existingIndex] = updatedProduct;
@@ -768,10 +786,19 @@
     // والرسوم داخلة في الإجمالي فلا تُضاف للنقد مرة ثانية).
     const ownSales = (Array.isArray(sales) ? sales : [])
       .filter(sale => sale.shiftId != null && String(sale.shiftId) === String(shift.id ?? '') && !sale.returned);
+    // فواتير قديمة بلا shiftId ضمن زمن الوردية: لا تُنسب لها، لكن
+    // تُحسب وتُعرض كتحذير عند الإغلاق بدل إسقاطها بصمت من النقد
+    // المتوقع (تظهر كفارق موجب في الدرج بلا تفسير).
+    const unassigned = (Array.isArray(sales) ? sales : [])
+      .filter(sale => (sale.shiftId == null || sale.shiftId === '') && !sale.returned
+        && Number(sale.date || 0) >= openedAt && Number(sale.date || 0) <= closedAt);
     return {
       cashSales: roundMoney(cashSales),
       shiftExpenses: roundMoney(shiftExpenses),
       expectedCash: roundMoney(Math.max(0, Number(shift.openingCash || 0) + cashSales - shiftExpenses)),
+      unassignedCount: unassigned.length,
+      unassignedTotal: roundMoney(unassigned.reduce((sum, sale) => sum + (Number(sale.total) || 0), 0)),
+      unassignedCash: roundMoney(unassigned.reduce((sum, sale) => sum + paymentCashAmount(sale), 0)),
       deliveryFees: roundMoney(ownSales.reduce((sum, sale) => sum + (Number(sale.deliveryFee) || 0), 0)),
       deliveryCount: ownSales.filter(sale => sale.restaurantOrder?.orderType === 'delivery' || sale.deliveryStatus).length,
       loyaltyPointsEarned: ownSales.reduce((sum, sale) => sum + (Number(sale.loyaltyPointsEarned) || 0), 0),
@@ -2499,6 +2526,25 @@
       href: `https://wa.me/${digits}?text=${encodeURIComponent(summary.message)}`
     };
   }
+  // لماذا لا يرسل الملخص ملف Excel عبر واتساب؟ رابط wa.me نص فقط
+  // ولا يحمل مرفقًا أبدًا — لا معامل ملف فيه ولا API مجاني يرسل
+  // ملفًا. التدفق الصحيح: حيث يدعم المتصفح مشاركة الملفات
+  // (Web Share API مع canShare) يُشارك ملف Excel + النص مباشرة
+  // فيختار المدير واتساب؛ وإلا يُنزَّل الملف أولًا ثم يُفتح واتساب
+  // بالنص ويرفق المدير الملف يدويًا من المحادثة.
+  function whatsappExcelSharePlan(input) {
+    const data = input || {};
+    if (data.canShareFiles) {
+      return {
+        mode: 'share-file',
+        note: 'ستُشارك ملف Excel مع نص الملخص مباشرة — اختر واتساب من قائمة المشاركة ثم أرسل'
+      };
+    }
+    return {
+      mode: 'download-then-whatsapp',
+      note: 'رابط واتساب لا يحمل ملفًا: نُزّل ملف Excel أولًا، ثم سيُفتح واتساب بالنص — أرفق الملف من المحادثة (＋ ← مستند) ثم أرسل'
+    };
+  }
 
   /* ===== الوصفات والتكلفة السرية وأوامر الشراء والجرد =====
      الوصفة (مكونات وكميات لكل وحدة مباعة) على مستند الصنف نفسه لأن
@@ -2755,6 +2801,11 @@
     const recordUsername = String(recordData.username || '').trim().toLowerCase();
     const wanted = String(username || '').trim().toLowerCase();
     if (recordUsername && wanted && recordUsername !== wanted) return 'username-changed';
+    // سجل قديم بلا role: الدخول كان ينجح ثم تُرفض كل قراءة سحابية
+    // بـ permission-denied فيرى المستخدم متجرًا فارغًا برسالة عامة
+    // مضللة — ارفضه هنا برسالة تحدد السبب. بعد فحص الاسم حتى لا
+    // يحجب سجل مستخدم آخر بلا دور المرشح الشرعي التالي.
+    if (!['admin', 'cashier'].includes(recordData.role)) return 'role-missing';
     return 'ok';
   }
   // تجربة البريدات المرشحة بالترتيب مع التحقق من سجل المتجر لكل حساب
@@ -2788,6 +2839,7 @@
     if (rejection) {
       const code = rejection === 'inactive' ? 'auth/user-inactive'
         : rejection === 'username-changed' ? 'auth/username-changed'
+        : rejection === 'role-missing' ? 'auth/user-role-missing'
         : 'auth/user-record-missing';
       throw Object.assign(new Error(rejection), { code });
     }
@@ -2822,16 +2874,41 @@
     try { if (storage) storage.removeItem(PENDING_ONLINE_SALE_KEY); } catch (_e) {}
   }
 
+  // مهلة لأي عملية قد تنتظر الشبكة بلا نهاية: معاملة Firestore
+  // تنتظر وصول الخادم، فإن انقطع الاتصال أثناءها يبقى الوعد معلقًا
+  // للأبد والزر معطلًا بلا أي رسالة — هذا ما علّق إغلاق الوردية.
+  // السباق لا يلغي العملية نفسها (قد تُتمّ على الخادم بعد المهلة)،
+  // فالمتصل يجب أن يتحقق من الحالة قبل إعادة المحاولة؛ إعادة إغلاق
+  // وردية مغلقة أصلًا مرفوضة برسالة صريحة فإعادة المحاولة آمنة.
+  const OPERATION_TIMEOUT_MS = 20000;
+  function withTimeout(promise, ms, message) {
+    const limit = Number.isFinite(ms) && ms > 0 ? ms : OPERATION_TIMEOUT_MS;
+    let timer = null;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        reject(Object.assign(new Error(message || 'انتهت المهلة'), { code: 'operation-timeout' }));
+      }, limit);
+    });
+    return Promise.race([
+      Promise.resolve(promise).then(
+        (value) => { clearTimeout(timer); return value; },
+        (err) => { clearTimeout(timer); throw err; }
+      ),
+      timeout
+    ]);
+  }
+
   global.MatgarUtils = Object.freeze({
     escapeHtml, normalizeBarcode, barcodeKey, roundMoney, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
     csvCells, mapCsvHeader, parseCSV, parseCSVWithMeta, prepareMenuImport, importNumber,
     csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary, storeOverviewSummary, lowStockProducts,
     PAYMENT_METHODS, paymentPartsOf, paymentAmountOf, paymentCashAmount, paymentLabel,
-    normalizeWhatsappNumber, dailyWhatsappSummary, whatsappDailyLink,
+    normalizeWhatsappNumber, dailyWhatsappSummary, whatsappDailyLink, whatsappExcelSharePlan,
     normalizeCustomerPhone, deliveryLoyaltySettings, ORDER_TYPES, orderTypeMeta,
-    normalizeOrderType, orderLabelForSale, tablePickerOptions,
+    normalizeOrderType, orderLabelForSale, tablePickerOptions, resolveOfflineShiftId,
     MENU_SECTIONS, menuSectionOf, menuSectionLabel, groupMenuBySection,
     describeFirestoreError,
+    withTimeout, OPERATION_TIMEOUT_MS,
     normalizeRecipe, hasRecipe, recipeDeductions, costMapOf, costValueOf,
     recipeUnitCost, productUnitCost, saleItemUnitCost, availableServings,
     PURCHASE_STATUS_LABELS, purchaseOrderTotals,
