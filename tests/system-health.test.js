@@ -86,13 +86,23 @@ assert.match(queueCheck.detail, /1 عملية فشلت/);
 assert.match(queueCheck.detail, /insufficient-stock/);
 assert.equal(queueHealth.overall, 'bad');
 
-// نسخة مستحقة وفاشلة تظهر.
-const dueBackup = utils.systemHealthChecks({ ...healthyInput, backup: { lastSuccessAt: now - 8 * DAY, lastFailureAt: 0 } });
+// نسخة مستحقة وفاشلة تظهر إن كان التنزيل التلقائي مفعّلًا صراحة.
+const dueBackup = utils.systemHealthChecks({ ...healthyInput, backup: { autoEnabled: true, lastSuccessAt: now - 8 * DAY, lastFailureAt: 0 } });
 assert.equal(dueBackup.checks.find(check => check.id === 'backup').status, 'warn');
-const failedBackup = utils.systemHealthChecks({ ...healthyInput, backup: { lastSuccessAt: now - DAY, lastFailureAt: now - 3600000 } });
+const failedBackup = utils.systemHealthChecks({ ...healthyInput, backup: { autoEnabled: true, lastSuccessAt: now - DAY, lastFailureAt: now - 3600000 } });
 assert.equal(failedBackup.checks.find(check => check.id === 'backup').status, 'bad');
-const noBackup = utils.systemHealthChecks({ ...healthyInput, backup: { lastSuccessAt: 0, lastFailureAt: 0 } });
+const noBackup = utils.systemHealthChecks({ ...healthyInput, backup: { autoEnabled: true, lastSuccessAt: 0, lastFailureAt: 0 } });
 assert.equal(noBackup.checks.find(check => check.id === 'backup').status, 'warn');
+// الإيقاف الافتراضي/الصريح معلومة لا تحذير، حتى لو النسخة مستحقة.
+for (const backup of [
+  { lastSuccessAt: now - 8 * DAY, lastFailureAt: now - 3600000 },
+  { autoEnabled: false, lastSuccessAt: 0, lastFailureAt: 0 }
+]) {
+  const disabledBackup = utils.systemHealthChecks({ ...healthyInput, backup });
+  const check = disabledBackup.checks.find(item => item.id === 'backup');
+  assert.equal(check.status, 'info');
+  assert.match(check.detail, /التنزيل التلقائي متوقف/);
+}
 
 // وردية طويلة، مطبخ قديم، مخزون نافد، أخطاء مسجلة.
 const troubled = utils.systemHealthChecks({
@@ -165,7 +175,7 @@ assert.match(css, /\.health-check\{/);
 assert.match(css, /\.health-gear-dot\{/);
 
 // كاش SW رُفع لأن ملفات مخزنة تغيّرت، وأقواس CSS متوازنة.
-assert.match(sw, /matgar-elashry-shell-v49/);
+assert.match(sw, /matgar-elashry-shell-v52/);
 assert.equal((css.match(/\{/g) || []).length, (css.match(/\}/g) || []).length);
 
 console.log('system-health: ok');

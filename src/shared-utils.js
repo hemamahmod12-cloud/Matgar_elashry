@@ -2227,7 +2227,13 @@
     if (isAdmin && data.backup) {
       const lastBackupAt = Number(data.backup.lastSuccessAt) || 0;
       const backupFailedAt = Number(data.backup.lastFailureAt) || 0;
-      if (backupFailedAt > lastBackupAt) {
+      if (data.backup.autoEnabled !== true) {
+        // الإيقاف هو الافتراضي وقرار صريح من المدير، لا عطل ولا
+        // استحقاق ملحّ — التنزيل اليدوي يبقى متاحًا من الإعدادات.
+        add('backup', 'النسخة الاحتياطية', 'info',
+          `التنزيل التلقائي متوقف على هذا الجهاز${lastBackupAt ? `، وآخر نسخة ناجحة ${healthAgeLabel(lastBackupAt, nowMs)}` : '، ولا توجد نسخة ناجحة بعد'}`,
+          'نزّل نسخة يدويًا من الإعدادات عند الحاجة، أو فعّل التلقائي منها');
+      } else if (backupFailedAt > lastBackupAt) {
         add('backup', 'النسخة الاحتياطية', 'bad',
           `آخر محاولة نسخ احتياطي فشلت ${healthAgeLabel(backupFailedAt, nowMs)}${lastBackupAt ? `، وآخر نسخة ناجحة ${healthAgeLabel(lastBackupAt, nowMs)}` : '، ولا توجد نسخة ناجحة بعد'}`,
           'نزّل نسخة احتياطية الآن من الإعدادات وتحقق من مجلد التنزيلات');

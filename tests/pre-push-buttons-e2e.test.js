@@ -405,13 +405,13 @@ const nav = async view => {
   assert.equal($('view-' + view).classList.contains('active'), true, `شاشة ${view} لم تُفتح`);
 };
 
-test('جرد الأزرار: 163 قالب زر + 3 عناصر role=button، وكل زر ثابت مربوط فعليًا', () => {
+test('جرد الأزرار: 164 قالب زر + 3 عناصر role=button، وكل زر ثابت مربوط فعليًا', () => {
   const counts = {};
   for (const f of ['index.html', 'src/app.js', 'src/cashier.js', 'src/demo-store.js', 'src/thermal-print.js']) {
     counts[f] = (read(f).match(/<button\b/g) || []).length;
   }
   assert.deepEqual(counts, {
-    'index.html': 55, 'src/app.js': 83, 'src/cashier.js': 25,
+    'index.html': 55, 'src/app.js': 84, 'src/cashier.js': 25,
     'src/demo-store.js': 0, 'src/thermal-print.js': 0
   }, 'تغيّر جرد الأزرار — حدّث الجرد والاختبار معًا');
   const roleButtons = (read('src/app.js').match(/role="button"/g) || []).length;
@@ -1331,18 +1331,63 @@ test('كاشير: خصم سطر مرفوض، بيع بلا وردية مرفوض
 });
 
 /* ================= غير تجريبي: نسخ واستيراد ومستخدمون ================= */
-test('مدير غير تجريبي: نسخة أسبوعية وتصدير Excel/JSON محليًا', async () => {
-  run("currentUser = { id:'admin1', name:'مدير', username:'manager1', role:'admin', active:true }; showApp();");
-  await p.tick(30);
+test('مدير غير تجريبي: النسخة التلقائية متوقفة افتراضيًا واليدوية تعمل', async () => {
+  // دخول مدير بلا أي إعداد محفوظ: مستحقة زمنيًا لكن لا تنزيل ولا بانر.
   p.localStorage.removeItem('matgar-weekly-backup-v1');
+  let downloadsBefore = p.downloads.length;
+  run("weeklyBackupAttemptedThisSession = false; currentUser = { id:'admin1', name:'مدير', username:'manager1', role:'admin', active:true }; showApp();");
+  await p.tick(60);
+  assert.equal(run('weeklyAutoBackupEnabled()'), false, 'التلقائي مفعّل بلا اختيار صريح');
+  assert.equal(p.downloads.length, downloadsBefore, 'نُزّلت نسخة تلقائية رغم الإيقاف الافتراضي');
   await nav('overview');
   run('renderOverview();'); await p.tick(20);
-  const weekly = p.document.querySelector('[data-weekly-backup-now]');
-  assert.ok(weekly, 'زر النسخة الأسبوعية في المتابعة غائب');
-  let downloadsBefore = p.downloads.length;
-  p.click(weekly); await p.tick(60);
-  assert.equal(p.downloads.length, downloadsBefore + 1, 'النسخة الأسبوعية لم تُنزَّل');
+  assert.equal(p.document.querySelector('[data-weekly-backup-now]'), null,
+    'بانر النسخة الأسبوعية ظاهر رغم إيقاف التلقائي');
+
+  // مفتاح الإعدادات يُحفظ فورًا ويبقى عند إعادة فتح الإعدادات.
+  p.click('settingsBtn'); await p.tick(25);
+  assert.equal($('weeklyAutoBackupEnabled').value, '0', 'المفتاح لا يعرض الإيقاف الافتراضي');
+  $('weeklyAutoBackupEnabled').value = '1';
+  p.fire('weeklyAutoBackupEnabled', 'change'); await p.tick(10);
+  assert.equal(JSON.parse(p.localStorage.getItem('matgar-weekly-backup-v1')).autoEnabled, true,
+    'تفعيل النسخة التلقائية لم يُحفظ');
+  $('weeklyAutoBackupEnabled').value = '0';
+  p.fire('weeklyAutoBackupEnabled', 'change'); await p.tick(10);
+  assert.equal(JSON.parse(p.localStorage.getItem('matgar-weekly-backup-v1')).autoEnabled, false,
+    'إيقاف النسخة التلقائية لم يُحفظ');
+  run('openSettings();'); await p.tick(25);
+  assert.equal($('weeklyAutoBackupEnabled').value, '0', 'الإيقاف لم يبقَ بعد إعادة فتح الإعدادات');
+
+  // التنزيل اليدوي يعمل أثناء الإيقاف.
+  downloadsBefore = p.downloads.length;
+  p.click('weeklyBackupNowBtn'); await p.tick(60);
+  assert.equal(p.downloads.length, downloadsBefore + 1, 'النسخة اليدوية لم تُنزَّل أثناء الإيقاف');
   assert.match(p.downloads.at(-1).filename, /\.xlsx$/);
+  if (p.modalOpen()) p.click(p.document.querySelector('#modalBody [data-close]'));
+
+  // تفعيل صريح + استحقاق: دخول المدير ينزّل النسخة.
+  p.localStorage.setItem('matgar-weekly-backup-v1', JSON.stringify({
+    autoEnabled: true, lastSuccessAt: Date.now() - 8 * 24 * 60 * 60 * 1000
+  }));
+  downloadsBefore = p.downloads.length;
+  run('weeklyBackupAttemptedThisSession = false; showApp();');
+  await p.tick(80);
+  assert.ok(p.downloads.length > downloadsBefore, 'النسخة التلقائية المفعّلة لم تُنزَّل عند دخول المدير');
+  assert.equal(JSON.parse(p.localStorage.getItem('matgar-weekly-backup-v1')).autoEnabled, true,
+    'نجاح النسخة مسح إعداد التفعيل');
+
+  // إيقاف صريح + استحقاق: دخول جديد بلا أي تنزيل.
+  p.localStorage.setItem('matgar-weekly-backup-v1', JSON.stringify({
+    autoEnabled: false, lastSuccessAt: Date.now() - 8 * 24 * 60 * 60 * 1000
+  }));
+  downloadsBefore = p.downloads.length;
+  run('weeklyBackupAttemptedThisSession = false; showApp();');
+  await p.tick(60);
+  assert.equal(p.downloads.length, downloadsBefore, 'نُزّلت نسخة تلقائية رغم الإيقاف الصريح');
+  await nav('overview');
+  run('renderOverview();'); await p.tick(20);
+  assert.equal(p.document.querySelector('[data-weekly-backup-now]'), null,
+    'بانر النسخة الأسبوعية ظاهر رغم الإيقاف الصريح');
   p.click('settingsBtn'); await p.tick(25);
   downloadsBefore = p.downloads.length;
   p.click('exportBtn'); await p.tick(60);

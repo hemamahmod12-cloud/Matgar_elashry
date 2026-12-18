@@ -1038,14 +1038,15 @@ async function loadAutoBackups(limit){
   }catch(e){ return []; }
 }
 
-/* ---------------- نسخة احتياطية تلقائية أسبوعية على جهاز المدير ----------------
-   النسخة السحابية عند الطلب وحدها لا تحمي من خلل في قاعدة البيانات إن لم
-   يتذكر المدير إنشاءها؛ لذلك تُنزَّل نسخة JSON كاملة تلقائيًا على جهاز
-   المدير عند دخوله إن مرّت 7 أيام منذ آخر نسخة ناجحة (محلية أو سحابية).
-   التنزيل محلي فقط — لا كتابات Firestore جديدة — ويتم من سياق الدخول
-   نفسه حتى لا يحجبه المتصفح. الفشل أو رفض تحذير الحصة يُسجَّل فشلًا
-   ويُعلَن ببانر ثابت بزر تنزيل يدوي، ولا يُسجَّل نجاحًا بصمت.
-   الكاشير لا يشمله هذا إطلاقًا، وبدون إنترنت يُؤجَّل لأول دخول متصل. */
+/* ---------------- نسخة احتياطية أسبوعية على جهاز المدير ----------------
+   التنزيل التلقائي متوقف افتراضيًا بأمر صاحب المنصة: لا يُنزَّل أي ملف
+   عند الدخول ما لم يفعّله المدير صراحة من الإعدادات على هذا الجهاز.
+   عند التفعيل فقط، تُنزَّل نسخة كاملة عند دخول المدير إن مرّت 7 أيام
+   منذ آخر نسخة ناجحة (محلية أو سحابية). التنزيل محلي فقط — لا كتابات
+   Firestore جديدة — ويتم من سياق الدخول نفسه حتى لا يحجبه المتصفح.
+   الفشل يُسجَّل ويُعلَن ببانر ثابت بزر تنزيل يدوي، ولا يُسجَّل نجاحًا
+   بصمت. الكاشير لا يشمله هذا إطلاقًا، وبدون إنترنت يُؤجَّل لأول دخول
+   متصل. أزرار التنزيل اليدوي تعمل دائمًا سواء كان التلقائي مفعّلًا أم لا. */
 const WEEKLY_BACKUP_KEY = 'matgar-weekly-backup-v1';
 let weeklyBackupAttemptedThisSession = false;
 let weeklyBackupInProgress = false;
@@ -1053,14 +1054,25 @@ function weeklyBackupState(){
   try{ return JSON.parse(localStorage.getItem(WEEKLY_BACKUP_KEY) || '{}') || {}; }catch(_e){ return {}; }
 }
 function saveWeeklyBackupState(patch){
-  try{ localStorage.setItem(WEEKLY_BACKUP_KEY, JSON.stringify({ ...weeklyBackupState(), ...patch })); }catch(_e){}
+  try{
+    localStorage.setItem(WEEKLY_BACKUP_KEY, JSON.stringify({ ...weeklyBackupState(), ...patch }));
+    return true;
+  }catch(_e){ return false; }
+}
+function weeklyAutoBackupEnabled(){
+  // غياب الإعداد أو أي قيمة غير true تعني الإيقاف — لا تفعيل ضمني
+  // من حالة قديمة أو تالفة أو من مجرد وجود نسخة سابقة.
+  return weeklyBackupState().autoEnabled === true;
 }
 function weeklyBackupStatusText(){
   const st = weeklyBackupState();
   const last = Number(st.lastSuccessAt) || 0;
-  if(!last) return 'لم تُنزَّل أي نسخة احتياطية تلقائية بعد على هذا الجهاز';
+  const mode = st.autoEnabled === true
+    ? 'التنزيل التلقائي مفعّل على هذا الجهاز'
+    : 'التنزيل التلقائي متوقف على هذا الجهاز';
+  if(!last) return `${mode} · لم تُنزَّل أي نسخة احتياطية بعد على هذا الجهاز`;
   const size = st.lastSizeBytes ? ` · ${(Number(st.lastSizeBytes)/1024).toFixed(0)} كيلوبايت` : '';
-  return `آخر نسخة احتياطية ناجحة: ${new Date(last).toLocaleDateString('ar-EG')}${size}`;
+  return `${mode} · آخر نسخة احتياطية ناجحة: ${new Date(last).toLocaleDateString('ar-EG')}${size}`;
 }
 function downloadBackupFile(backup){
   // النسخة المقروءة: ملف Excel منسق يفتح بضغطة على ويندوز — ملف JSON
@@ -1118,6 +1130,7 @@ async function runWeeklyBackupDownload(){
 async function maybeAutoWeeklyBackup(){
   if(demoMode) return;
   if(!currentUser || currentUser.role !== 'admin') return;
+  if(!weeklyAutoBackupEnabled()) return; // الافتراضي إيقاف — لا تنزيل بلا تفعيل صريح
   if(weeklyBackupAttemptedThisSession) return;
   if(!navigator.onLine) return; // بدون إنترنت يُؤجَّل لأول دخول متصل
   if(!MatgarUtils.weeklyBackupDue(weeklyBackupState().lastSuccessAt, Date.now())) return;
@@ -1166,6 +1179,7 @@ async function maybeAutoMonthlySheet(){
 }
 function weeklyBackupBannerHtml(){
   if(demoMode || !currentUser || currentUser.role !== 'admin') return '';
+  if(!weeklyAutoBackupEnabled()) return ''; // الإيقاف يعني لا تنزيل ولا بانر إلحاح
   const st = weeklyBackupState();
   const last = Number(st.lastSuccessAt) || 0;
   const failed = Number(st.lastFailureAt || 0) > last;
@@ -4235,10 +4249,9 @@ function showApp(){
     if(!demoMode) restoreStashedCart();
   }
   if(demoMode) return; // لا نسخة أسبوعية ولا مزامنة طابور في التجريبي
-  // نسخة أسبوعية تلقائية على جهاز المدير: إن مرّت 7 أيام منذ آخر نسخة
-  // ناجحة (محلية أو سحابية) تُنزَّل نسخة JSON كاملة عند هذا الدخول، من
-  // سياق الدخول نفسه حتى لا يحجب المتصفح التنزيل. الفشل يُعلَن ببانر
-  // ثابت ولا يُسجَّل نجاحًا. لا بيانات تُرفع للسحابة هنا.
+  // نسخة أسبوعية على جهاز المدير: التنزيل التلقائي متوقف افتراضيًا،
+  // ولا يعمل عند هذا الدخول إلا إن فعّله المدير صراحة من الإعدادات
+  // ومرّت 7 أيام منذ آخر نسخة ناجحة. لا بيانات تُرفع للسحابة هنا.
   maybeAutoWeeklyBackup().catch(e => { console.error('weekly auto backup failed', e); recordHealthError('النسخة الاحتياطية التلقائية', e); });
   // مزامنة الطابور عند فتح التطبيق/الدخول، لا انتظار حدث online فقط.
   window.dispatchEvent(new Event('matgar:sync-offline-queue'));
@@ -5229,6 +5242,20 @@ function openSettings(){
     <div class="muted" style="margin-bottom:8px;">نزّل نسخة كاملة من كل بياناتك (منتجات، مبيعات، مستخدمين) — <b>ملف Excel</b> للقراءة والمراجعة ويفتح مباشرة على ويندوز، و<b>ملف JSON</b> للاستعادة فقط (الاستيراد لا يقبل ملف Excel). أو أنشئ نسخة سحابية عند الحاجة — تُجلب البيانات كاملة وقت الإنشاء ويُفحص حجمها قبل الحفظ.</div>
     <button class="btn btn-outline btn-block" id="exportBtn" style="margin-bottom:8px;">تنزيل نسخة احتياطية (Excel)</button>
     <button class="btn btn-ghost btn-block" id="exportBackupJsonBtn" style="margin-bottom:8px;">📥 تنزيل نسخة الاستعادة (JSON)</button>
+    <div class="card" style="margin-bottom:14px;">
+      <div class="h2" style="margin:0 0 6px;">تنظيف وتطبيع السجلات</div>
+      <div class="muted" style="margin-bottom:8px;line-height:1.7;">سجل بيانات واحد محترف يقود المنصة: يكمل الحقول الناقصة ويظبط الأنواع في كل السجلات (منتجات، عملاء، ورديات، فواتير، مصروفات، موردون، شراء، جرد، مستخدمون، عدّادات) — بلا حذف أي سجل وبلا تغيير مبلغ أو كمية حقيقية. تُنزَّل نسخة استعادة JSON أولًا، ثم يظهر تقرير بعدد السجلات المصلحة في كل مجموعة. آمن لإعادة التشغيل.</div>
+      <button class="btn btn-outline btn-block" id="normalizeRecordsBtn" type="button">🧹 تنظيف وتطبيع السجلات الآن</button>
+      <div class="muted" id="normalizeRecordsStatus" style="margin-top:8px;font-size:13px;line-height:1.7;"></div>
+    </div>
+    <div class="field">
+      <label for="weeklyAutoBackupEnabled">التنزيل التلقائي للنسخة الأسبوعية على هذا الجهاز</label>
+      <select id="weeklyAutoBackupEnabled">
+        <option value="0" ${weeklyAutoBackupEnabled() ? '' : 'selected'}>إيقاف (الافتراضي)</option>
+        <option value="1" ${weeklyAutoBackupEnabled() ? 'selected' : ''}>تشغيل — تنزيل عند دخول المدير كل 7 أيام</option>
+      </select>
+      <div class="muted" style="font-size:12px;margin-top:4px;">يُحفظ اختيارك فورًا على هذا الجهاز ويُحترم بعد إعادة التحميل والدخول. الإيقاف لا يمنع التنزيل اليدوي بالأزرار.</div>
+    </div>
     <div class="muted" style="margin-bottom:8px;" id="weeklyBackupStatus"></div>
     <button class="btn btn-outline btn-block" id="weeklyBackupNowBtn" style="margin-bottom:8px;">💾 تنزيل نسخة أسبوعية الآن</button>
     <label class="btn btn-ghost btn-block" style="text-align:center; margin-bottom:8px;">
@@ -5445,8 +5472,25 @@ function openSettings(){
     document.getElementById('openCustomersSettingsBtn')?.addEventListener('click', () => { closeModal(); selectView('customers'); });
     document.getElementById('exportBtn').addEventListener('click', exportBackup);
     document.getElementById('exportBackupJsonBtn')?.addEventListener('click', exportBackupJson);
+    document.getElementById('normalizeRecordsBtn')?.addEventListener('click', normalizeRecordsFlow);
     const weeklyStatus = document.getElementById('weeklyBackupStatus');
     if(weeklyStatus) weeklyStatus.textContent = weeklyBackupStatusText();
+    document.getElementById('weeklyAutoBackupEnabled')?.addEventListener('change', e => {
+      const enabled = e.target.value === '1';
+      const saved = saveWeeklyBackupState({ autoEnabled: enabled });
+      // قراءة تحقق فورية: لا نعلن حفظ الإيقاف/التشغيل إن لم يثبت في
+      // التخزين، حتى لا يعود التنزيل بعد إعادة التحميل على وهم الحفظ.
+      if(!saved || weeklyAutoBackupEnabled() !== enabled){
+        e.target.value = weeklyAutoBackupEnabled() ? '1' : '0';
+        toast('تعذّر حفظ اختيار النسخة التلقائية على هذا الجهاز — لم يتغير الإعداد');
+        return;
+      }
+      if(weeklyStatus) weeklyStatus.textContent = weeklyBackupStatusText();
+      toast(enabled
+        ? 'تم تشغيل التنزيل التلقائي للنسخة الأسبوعية على هذا الجهاز'
+        : 'تم إيقاف التنزيل التلقائي للنسخة الأسبوعية على هذا الجهاز');
+      renderAll();
+    });
     document.getElementById('weeklyBackupNowBtn')?.addEventListener('click', downloadWeeklyBackupNow);
     document.getElementById('importFile').addEventListener('change', importBackup);
     const auditBtn = document.getElementById('auditLogBtn');
@@ -5918,6 +5962,45 @@ async function exportBackupJson(){
   downloadBackupJsonFile(backup);
   toast('تم تنزيل نسخة الاستعادة (JSON) — احتفظ بها للاستعادة، ولا تفتحها للقراءة؛ ملف Excel هو المقروء');
   recordWeeklyBackupSuccess(backup);
+}
+let normalizeRecordsInProgress = false;
+async function normalizeRecordsFlow(){
+  if(demoMode){ toast('تنظيف وتطبيع السجلات غير متاح في الوضع التجريبي'); return; }
+  if(!currentUser || currentUser.role !== 'admin'){ toast('تنظيف وتطبيع السجلات للمدير فقط'); return; }
+  if(normalizeRecordsInProgress){ toast('جارٍ تنظيف وتطبيع السجلات...'); return; }
+  if(!navigator.onLine){ toast('لا يوجد اتصال بالإنترنت — التطبيع يحتاج اتصالًا'); return; }
+  if(!confirm('سيُفحص كل سجل في المنصة وتُكمل حقوله الناقصة وتُظبط أنواعه، بلا حذف أي سجل وبلا تغيير مبلغ أو كمية حقيقية.\n\nأولًا ستُنزَّل نسخة استعادة JSON كاملة. متابعة؟')) return;
+  normalizeRecordsInProgress = true;
+  const statusEl = document.getElementById('normalizeRecordsStatus');
+  const setStatus = text => { if(statusEl) statusEl.textContent = text; };
+  try{
+    setStatus('جارٍ تجهيز نسخة الاستعادة قبل التنفيذ...');
+    const backup = await buildFullBackupPayload();
+    if(!backup){ setStatus('أُلغي التطبيع — لم تُنزَّل النسخة.'); return; }
+    downloadBackupJsonFile(backup);
+    recordWeeklyBackupSuccess(backup);
+    if(!confirm('نُزّلت نسخة الاستعادة (JSON). تنفيذ تنظيف وتطبيع السجلات الآن؟')){ setStatus('أُلغي التطبيع بعد تنزيل النسخة.'); return; }
+    const report = await MatgarCollections.normalizeAllRecords({
+      onProgress: text => setStatus(text)
+    });
+    const lines = Object.values(report.collections)
+      .map(entry => `${entry.label}: ${entry.changed} مصلح من ${entry.total}`
+        + (entry.unfixable.length ? ` — ${entry.unfixable.length} بلا إصلاح (تُركت كما هي)` : ''))
+      .join('\n');
+    setStatus(`اكتمل التطبيع: ${report.written} سجل مصلح من ${report.totalDocs} مفحوص.`);
+    logAudit('تنظيف وتطبيع السجلات', 'settings', { written: report.written, totalDocs: report.totalDocs });
+    await loadAll();
+    renderAll();
+    alert(`اكتمل تنظيف وتطبيع السجلات ✅\n\n${lines}\n\nإجمالي المصلح: ${report.written} من ${report.totalDocs} سجل.`
+      + (report.totalUnfixable ? `\nسجلات تُركت كما هي لاستحالة إصلاحها دون اختراع بيانات: ${report.totalUnfixable} — تفاصيلها في تقرير التطبيع.` : ''));
+  }catch(e){
+    console.error('normalize records failed', e);
+    recordHealthError('تنظيف وتطبيع السجلات', e);
+    setStatus('تعذر إكمال التطبيع — لم يُحذف أي سجل، وإعادة التشغيل آمنة.');
+    toast(`تعذر إكمال تنظيف وتطبيع السجلات: ${e && e.message ? e.message : 'تحقق من الاتصال وحاول مرة أخرى'}`);
+  }finally{
+    normalizeRecordsInProgress = false;
+  }
 }
 function importBackup(e){
   if(demoMode){ toast('استيراد النسخ غير متاح في الوضع التجريبي'); e.target.value = ''; return; }

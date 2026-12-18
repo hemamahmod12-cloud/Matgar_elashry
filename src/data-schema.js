@@ -1,0 +1,494 @@
+/* سجل البيانات الموحد — مخطط واحد يقود المنصة كلها.
+   لا «بيانات قديمة» و«بيانات جديدة»: كل سجل في كل مجموعة له نفس
+   الحقول والأنواع والافتراضيات (موثقة في docs/DATA-SCHEMA.md)،
+   والتطبيع الشامل (زر «تنظيف وتطبيع السجلات» في الإعدادات) يكمل
+   أي سجل تاريخي ناقص أو خاطئ النوع مرة واحدة، بلا حذف أي سجل
+   وبلا تغيير مبلغ أو كمية حقيقية: الرقم النصي يصبح رقمًا بنفس
+   القيمة، والحقل الغائب يأخذ افتراضيه الموثق، والقيمة المستحيلة
+   (سالب حيث تشترط القواعد موجبًا، عدّاد كسري، اسم أطول من الحد)
+   تُصحَّح وتُذكر في التقرير. ما لا يمكن إصلاحه دون اختراع بيانات
+   (أمر شراء بلا سطور، مصروف بمبلغ سالب) يبقى كما هو ويُبلَّغ عنه.
+   الدوال هنا نقية (بلا Firestore) لتُختبر بمحاكاة بيانات قديمة
+   مخلوطة؛ الكتابة الفعلية في collections-repository. */
+(function (global) {
+  'use strict';
+
+  const SCHEMA_VERSION = 1;
+  // قيمة خاصة تعني «احذف الحقل فعليًا» — المستودع يحوّلها إلى
+  // FieldValue.delete() عند الكتابة.
+  const DELETE_FIELD = '__matgarDeleteField__';
+
+  const COLLECTIONS = [
+    { name: 'products', label: 'المنتجات' },
+    { name: 'categories', label: 'الفئات' },
+    { name: 'suppliers', label: 'الموردون' },
+    { name: 'productCosts', label: 'التكلفة السرية' },
+    { name: 'customers', label: 'العملاء' },
+    { name: 'users', label: 'المستخدمون' },
+    { name: 'shifts', label: 'الورديات' },
+    { name: 'sales', label: 'الفواتير' },
+    { name: 'expenses', label: 'المصروفات' },
+    { name: 'parkedOrders', label: 'الطلبات المعلقة' },
+    { name: 'purchaseOrders', label: 'أوامر الشراء' },
+    { name: 'stockCounts', label: 'جلسات الجرد' },
+    { name: 'invoiceCounters', label: 'العدّادات' }
+  ];
+  // مجموعات لا تُطبَّع كتابةً: حركات المخزون سجل محاسبي ثابت
+  // (القواعد تمنع تحديثها أصلًا)، وطلبات البيع/الاسترجاع سجل
+  // معاملات مكتملة، وسجل المراجعة والنسخ السحابية أرشيف.
+  const IMMUTABLE_COLLECTIONS = ['stockMoves', 'saleRequests', 'returnRequests', 'auditLog', 'backups'];
+
+  const has = (data, field) => !!data && Object.prototype.hasOwnProperty.call(data, field)
+    && data[field] !== undefined;
+
+  // رقم من قيمة قديمة: الرقم كما هو، والنص الرقمي («١٢٥٫٥» أو
+  // "125.5") بقيمته، وما عداه null (غير قابل للقراءة كرقم).
+  function num(value) {
+    if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+    if (typeof value === 'string') {
+      const cleaned = value.trim()
+        .replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+        .replace(/٫/g, '.').replace(/٬/g, '').replace(/,/g, '');
+      if (!cleaned) return null;
+      const parsed = Number(cleaned);
+      return Number.isFinite(parsed) ? parsed : null;
+    }
+    return null;
+  }
+  const roundCents = value => Math.round(value * 100) / 100;
+  function tsMillis(value) {
+    if (!value) return 0;
+    if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+    if (typeof value.toMillis === 'function') return value.toMillis();
+    if (typeof value.seconds === 'number') return value.seconds * 1000;
+    const parsed = num(value);
+    return parsed === null ? 0 : parsed;
+  }
+  const isBool = value => typeof value === 'boolean';
+  // قيمة منطقية قديمة: true/false كما هي، والنصوص الشائعة تُقرأ،
+  // والغائب/غير المفهوم يرجع الافتراضي الموثق للحقل.
+  function boolOr(value, fallback) {
+    if (isBool(value)) return value;
+    if (value === 'true' || value === 1 || value === '1') return true;
+    if (value === 'false' || value === 0 || value === '0') return false;
+    return fallback;
+  }
+  function str(value, max) {
+    const text = value === null || value === undefined ? '' : String(value);
+    return max ? text.slice(0, max) : text;
+  }
+  const sameJson = (a, b) => JSON.stringify(a === undefined ? null : a)
+    === JSON.stringify(b === undefined ? null : b);
+
+  // باني التصحيح: لا يكتب إلا الحقول المتغيرة فعلًا — إعادة تشغيل
+  // التطبيع على سجل مطبَّع ترجع تصحيحًا فارغًا (idempotent).
+  function patcher(data) {
+    const patch = {};
+    const fields = [];
+    return {
+      patch,
+      fields,
+      set(field, value) {
+        if (!sameJson(data[field], value)) { patch[field] = value; fields.push(field); }
+      },
+      // حقل مطلوب في المخطط: يُكتب إن غاب أو اختلف نوعه/قيمته.
+      ensure(field, value) {
+        if (!has(data, field) || !sameJson(data[field], value)) {
+          patch[field] = value; fields.push(field);
+        }
+      }
+    };
+  }
+
+  // مبلغ تشترط القواعد أن يكون رقمًا بين 0 و100 مليون: النصي
+  // بقيمته، والغائب/غير المقروء/السالب صفرًا (ويُذكر في التقرير
+  // عبر اسم الحقل)، والأكبر من الحد يُقصّ للحد.
+  function moneyValue(value) {
+    const parsed = num(value);
+    if (parsed === null || parsed < 0) return 0;
+    return roundCents(Math.min(100000000, parsed));
+  }
+  function countValue(value) {
+    const parsed = num(value);
+    if (parsed === null || parsed < 0) return 0;
+    return Math.floor(parsed);
+  }
+  function qtyValue(value, max) {
+    const parsed = num(value);
+    if (parsed === null || parsed < 0) return 0;
+    return Math.min(max || 1000000, Math.round(parsed * 1000000) / 1000000);
+  }
+
+  function normalizeRecipeList(recipe, selfId) {
+    const byId = new Map();
+    (Array.isArray(recipe) ? recipe : []).forEach(entry => {
+      const productId = str(entry && entry.productId).trim();
+      const qty = num(entry && entry.qty);
+      if (!productId || productId === String(selfId || '')) return;
+      if (qty === null || qty <= 0 || qty > 1000000) return;
+      byId.set(productId, Math.round(((byId.get(productId) || 0) + qty) * 1000000) / 1000000);
+    });
+    return [...byId.entries()].slice(0, 50).map(([productId, qty]) => ({ productId, qty }));
+  }
+  // أحجام/إضافات: قائمة عناصر {name, price} بأنواع سليمة؛ العنصر
+  // بلا اسم يُحذف من القائمة (لا يُباع حجم مجهول)، والسعر النصي
+  // يصبح رقمًا بقيمته.
+  function normalizeOptionsList(list) {
+    if (!Array.isArray(list)) return [];
+    return list
+      .map(entry => {
+        if (!entry || typeof entry !== 'object') return null;
+        const name = str(entry.name, 100).trim();
+        if (!name) return null;
+        const out = { ...entry, name, price: moneyValue(entry.price) };
+        if (has(entry, 'factor')) {
+          const factor = num(entry.factor);
+          out.factor = factor !== null && factor > 0 ? factor : 1;
+        }
+        return out;
+      })
+      .filter(Boolean)
+      .slice(0, 50);
+  }
+  // سطور فاتورة/طلب: الكمية والسعر أرقام بقيمتهما، والاسم مقصوص
+  // لحد القواعد. السطر نفسه لا يُحذف أبدًا من فاتورة تاريخية.
+  function normalizeSaleItems(items) {
+    if (!Array.isArray(items)) return null;
+    return items.map(item => {
+      if (!item || typeof item !== 'object') return item;
+      const out = { ...item };
+      if (has(item, 'name')) out.name = str(item.name, 200);
+      if (has(item, 'qty')) out.qty = qtyValue(item.qty);
+      ['price', 'sellPrice', 'unitPrice', 'total', 'lineTotal'].forEach(field => {
+        if (has(item, field)) out[field] = moneyValue(item[field]);
+      });
+      return out;
+    });
+  }
+
+  const NORMALIZERS = {
+    products(id, data, ctx, p, unfixable) {
+      const name = str(data.name, 200).trim();
+      p.ensure('name', name || 'صنف بدون اسم');
+      p.ensure('qty', qtyValue(data.qty));
+      // صنف بلا سعر لا يُباع مجانًا: سعر صفر + علامة needsPrice
+      // حتى يدخل المدير سعرًا صريحًا (نفس اتفاق الاستيراد).
+      const sellPrice = moneyValue(data.sellPrice);
+      p.ensure('sellPrice', sellPrice);
+      if (!has(data, 'sellPrice') || num(data.sellPrice) === null) p.set('needsPrice', true);
+      else if (data.needsPrice === true && sellPrice > 0) p.set('needsPrice', false);
+      p.ensure('deleted', boolOr(data.deleted, false));
+      p.ensure('active', boolOr(data.active, true));
+      p.ensure('category', str(data.category, 100));
+      p.ensure('barcode', str(data.barcode, 64).trim());
+      p.ensure('unit', str(data.unit, 30));
+      p.ensure('minQty', qtyValue(data.minQty));
+      p.ensure('sizes', normalizeOptionsList(data.sizes));
+      p.ensure('modifiers', normalizeOptionsList(data.modifiers));
+      p.ensure('recipe', normalizeRecipeList(data.recipe, id));
+      // buyPrice مكانه productCosts؛ الترحيل يسبق التطبيع في
+      // المستودع، وما بقي هنا تعارض تكلفة يُبلَّغ ولا يُمسح.
+      if (has(data, 'buyPrice')) {
+        p.set('buyPrice', moneyValue(data.buyPrice));
+        unfixable.push('تكلفة شراء باقية على المنتج (تعارض مع التكلفة السرية) — راجعها من شاشة المنيو');
+      }
+      if (has(data, 'deletedAt') && num(data.deletedAt) === null) p.set('deletedAt', 0);
+    },
+    categories(id, data, ctx, p) {
+      p.ensure('name', str(data.name, 100).trim() || str(id, 100));
+      p.ensure('deleted', boolOr(data.deleted, false));
+    },
+    suppliers(id, data, ctx, p) {
+      p.ensure('name', str(data.name, 200).trim() || 'مورد');
+      p.ensure('deleted', boolOr(data.deleted, false));
+      if (has(data, 'phone')) p.set('phone', str(data.phone, 30));
+      if (has(data, 'address')) p.set('address', str(data.address, 300));
+    },
+    productCosts(id, data, ctx, p) {
+      p.ensure('buyPrice', moneyValue(data.buyPrice));
+      if (has(data, 'recipeCost')) p.set('recipeCost', moneyValue(data.recipeCost));
+      if (has(data, 'updatedBy')) p.set('updatedBy', str(data.updatedBy, 128));
+    },
+    customers(id, data, ctx, p) {
+      p.ensure('name', str(data.name, 100).trim());
+      p.ensure('phone', String(id));
+      p.ensure('address', str(data.address, 300));
+      p.ensure('points', Math.min(1000000000, countValue(data.points)));
+      p.ensure('ordersCount', countValue(data.ordersCount));
+      p.ensure('totalSpent', moneyValue(data.totalSpent));
+      p.ensure('lastSaleId', str(data.lastSaleId, 128));
+      p.ensure('createdBy', str(data.createdBy, 128));
+      p.ensure('updatedBy', str(data.updatedBy, 128) || str(ctx.adminUid, 128));
+      const createdMs = tsMillis(data.createdAt) || tsMillis(data.lastOrderAt)
+        || tsMillis(data.date) || ctx.now;
+      if (!has(data, 'createdAt') || tsMillis(data.createdAt) === 0) p.set('createdAt', createdMs);
+      const updatedMs = tsMillis(data.updatedAt) || createdMs;
+      if (!has(data, 'updatedAt') || tsMillis(data.updatedAt) === 0) p.set('updatedAt', updatedMs);
+      if (has(data, 'lastOrderAt') && data.lastOrderAt !== null
+        && tsMillis(data.lastOrderAt) === 0) p.set('lastOrderAt', null);
+      if (has(data, 'deleted')) p.set('deleted', boolOr(data.deleted, false));
+    },
+    users(id, data, ctx, p, unfixable) {
+      const username = str(data.username, 100).trim();
+      const name = str(data.name, 100).trim();
+      p.ensure('username', username || name || str(id, 100));
+      p.ensure('name', name || username || 'مستخدم');
+      // دور غائب/غير معروف: أقل صلاحية (كاشير) ولا يُخمَّن مديرًا
+      // أبدًا — المدير يرفعه من شاشة المستخدمين إن كان مديرًا.
+      if (data.role !== 'admin' && data.role !== 'cashier') {
+        p.set('role', 'cashier');
+        unfixable.push('دور غير معروف جُعل «كاشير» — ارفعه من شاشة المستخدمين إن كان مديرًا');
+      }
+      p.ensure('active', boolOr(data.active, true));
+      p.ensure('deleted', boolOr(data.deleted, false));
+      if (has(data, 'authEmail') && typeof data.authEmail !== 'string') p.set('authEmail', DELETE_FIELD);
+      if (has(data, 'activeShiftId') && data.activeShiftId !== null
+        && typeof data.activeShiftId !== 'string') p.set('activeShiftId', null);
+      // هاش كلمة مرور قديم لا مكان له في السجل الموحد (الدخول عبر
+      // Firebase Auth) — يُحذف فعليًا لا يُترك نائمًا.
+      if (has(data, 'password')) p.set('password', DELETE_FIELD);
+      if (has(data, 'passwordHash')) p.set('passwordHash', DELETE_FIELD);
+    },
+    shifts(id, data, ctx, p) {
+      const shiftNo = countValue(data.shiftNo);
+      p.ensure('shiftNo', shiftNo >= 1 ? shiftNo : ctx.nextShiftNo());
+      p.ensure('status', data.status === 'open' || data.status === 'closed'
+        ? data.status : (tsMillis(data.closedAt) ? 'closed' : 'open'));
+      const openedMs = tsMillis(data.openedAt) || tsMillis(data.date)
+        || tsMillis(data.createdAt) || tsMillis(data.closedAt);
+      if (typeof data.openedAt !== 'number' || !Number.isFinite(data.openedAt)) {
+        p.set('openedAt', openedMs);
+      }
+      p.ensure('openedById', str(data.openedById, 128));
+      if (has(data, 'openedByName')) p.set('openedByName', str(data.openedByName, 100));
+      p.ensure('openingCash', moneyValue(data.openingCash));
+      p.ensure('deleted', boolOr(data.deleted, false));
+      ['totalSales', 'cashSales', 'cardSales', 'walletSales', 'deliveryFees']
+        .forEach(field => p.ensure(field, moneyValue(data[field])));
+      ['salesCount', 'loyaltyPointsEarned', 'loyaltyPointsRedeemed']
+        .forEach(field => p.ensure(field, countValue(data[field])));
+      p.ensure('lastSaleId', str(data.lastSaleId, 128));
+      // نقد الإغلاق وفارقه قد يكونان سالبين شرعًا (فارق الدرج) —
+      // النوع يُظبط والقيمة لا تُمس.
+      ['closingCash', 'expectedCash', 'cashDifference'].forEach(field => {
+        if (has(data, field)) {
+          const parsed = num(data[field]);
+          p.set(field, parsed === null ? 0 : roundCents(parsed));
+        }
+      });
+      if (has(data, 'closedAt') && typeof data.closedAt !== 'number') {
+        p.set('closedAt', tsMillis(data.closedAt));
+      }
+    },
+    sales(id, data, ctx, p, unfixable) {
+      const invoiceNo = countValue(data.invoiceNo);
+      if (invoiceNo >= 1) p.ensure('invoiceNo', invoiceNo);
+      else unfixable.push('فاتورة بلا رقم صالح — تُركت كما هي');
+      p.ensure('cashierId', str(data.cashierId, 128));
+      const items = normalizeSaleItems(data.items);
+      if (items === null || items.length === 0) unfixable.push('فاتورة بلا سطور صالحة — تُركت كما هي');
+      else p.set('items', items);
+      ['subtotal', 'discount', 'tax', 'total', 'received', 'change',
+        'deliveryFee', 'loyaltyDiscount', 'cashReceived'].forEach(field => {
+        if (has(data, field)) p.set(field, moneyValue(data[field]));
+      });
+      ['loyaltyPointsEarned', 'loyaltyPointsRedeemed'].forEach(field => {
+        if (has(data, field)) p.set(field, countValue(data[field]));
+      });
+      if (has(data, 'loyaltyBalanceAfter') && data.loyaltyBalanceAfter !== null) {
+        p.set('loyaltyBalanceAfter', countValue(data.loyaltyBalanceAfter));
+      }
+      const methods = ['نقدي', 'بطاقة', 'محفظة', 'تقسيم'];
+      if (has(data, 'paymentMethod') && !methods.includes(data.paymentMethod)) {
+        p.set('paymentMethod', Array.isArray(data.paymentParts) && data.paymentParts.length
+          ? 'تقسيم' : 'نقدي');
+        unfixable.push('طريقة دفع غير معروفة جُعلت «نقدي» — راجع الفاتورة');
+      }
+      if (Array.isArray(data.paymentParts)) {
+        p.set('paymentParts', data.paymentParts.map(part => (part && typeof part === 'object'
+          ? { method: str(part.method, 20), amount: moneyValue(part.amount) } : part)));
+      }
+      p.ensure('returned', boolOr(data.returned, false));
+      // التاريخان وجهان لحقيقة واحدة: يُكمل أحدهما من الآخر، ولا
+      // يُختم أيٌّ منهما بتاريخ اليوم أبدًا.
+      const dateMs = tsMillis(data.date) || tsMillis(data.createdAt);
+      if (dateMs) {
+        if (typeof data.date !== 'number') p.set('date', dateMs);
+        if (!has(data, 'createdAt') || tsMillis(data.createdAt) === 0) p.set('createdAt', dateMs);
+      } else {
+        unfixable.push('فاتورة بلا تاريخ — تُركت بلا تاريخ');
+      }
+      if (has(data, 'shiftId') && data.shiftId !== null) p.set('shiftId', str(data.shiftId, 128));
+      else if (!has(data, 'shiftId')) p.set('shiftId', null);
+      // حالة مطبخ/توصيل غائبة على فاتورة تاريخية تبقى غائبة —
+      // إضافتها «جديد» كانت ستغرق المطبخ بطلبات قديمة. الحاضرة
+      // بقيمة مجهولة تُغلق («تم التقديم»/«تم التوصيل»).
+      if (has(data, 'kitchenStatus')
+        && !['new', 'preparing', 'ready', 'served'].includes(data.kitchenStatus)) {
+        p.set('kitchenStatus', 'served');
+      }
+      if (has(data, 'deliveryStatus') && data.deliveryStatus !== null
+        && !['new', 'on_way', 'delivered'].includes(data.deliveryStatus)) {
+        p.set('deliveryStatus', 'delivered');
+      }
+      if (has(data, 'customerId') && data.customerId !== null) {
+        const customerId = str(data.customerId, 15).trim();
+        p.set('customerId', customerId.length >= 8 ? customerId : null);
+      }
+      if (has(data, 'customerName')) p.set('customerName', str(data.customerName, 100));
+      if (has(data, 'customerPhone')) p.set('customerPhone', str(data.customerPhone, 15));
+      if (has(data, 'customerAddress')) p.set('customerAddress', str(data.customerAddress, 300));
+      if (has(data, 'deleted')) p.set('deleted', boolOr(data.deleted, false));
+    },
+    expenses(id, data, ctx, p, unfixable) {
+      const amount = num(data.amount);
+      if (amount === null) p.ensure('amount', 0);
+      else if (amount < 0) unfixable.push('مصروف بمبلغ سالب — تُرك كما هو');
+      else p.ensure('amount', roundCents(amount));
+      p.ensure('deleted', boolOr(data.deleted, false));
+      if (has(data, 'title')) p.set('title', str(data.title, 200));
+      if (has(data, 'category')) p.set('category', str(data.category, 100));
+      if (has(data, 'note')) p.set('note', str(data.note, 500));
+      const dateMs = tsMillis(data.date) || tsMillis(data.createdAt);
+      if (dateMs && typeof data.date !== 'number') p.set('date', dateMs);
+      else if (!dateMs) unfixable.push('مصروف بلا تاريخ — تُرك بلا تاريخ');
+    },
+    parkedOrders(id, data, ctx, p, unfixable) {
+      p.ensure('deleted', boolOr(data.deleted, false));
+      p.ensure('createdById', str(data.createdById, 128));
+      const items = normalizeSaleItems(data.items);
+      if (items === null) { p.set('items', []); unfixable.push('طلب معلق بلا سطور — فُرّغت سطوره'); }
+      else p.set('items', items);
+      const dateMs = tsMillis(data.date) || tsMillis(data.createdAt);
+      if (dateMs && typeof data.date !== 'number') p.set('date', dateMs);
+      if (has(data, 'total')) p.set('total', moneyValue(data.total));
+      if (has(data, 'customerName')) p.set('customerName', str(data.customerName, 100));
+      if (has(data, 'customerPhone')) p.set('customerPhone', str(data.customerPhone, 15));
+    },
+    purchaseOrders(id, data, ctx, p, unfixable) {
+      p.ensure('supplierName', str(data.supplierName, 200).trim() || 'مورد');
+      if (!Array.isArray(data.items) || data.items.length === 0) {
+        unfixable.push('أمر شراء بلا سطور صالحة — تُرك كما هو');
+      } else {
+        p.set('items', data.items.slice(0, 200).map(item => {
+          if (!item || typeof item !== 'object') return item;
+          const out = { ...item };
+          if (has(item, 'qty')) out.qty = qtyValue(item.qty);
+          if (has(item, 'receivedQty')) out.receivedQty = qtyValue(item.receivedQty);
+          ['cost', 'unitCost', 'buyPrice', 'total'].forEach(field => {
+            if (has(item, field)) out[field] = moneyValue(item[field]);
+          });
+          if (has(item, 'name')) out.name = str(item.name, 200);
+          return out;
+        }));
+      }
+      p.ensure('status', ['draft', 'sent', 'partial', 'received'].includes(data.status)
+        ? data.status : 'draft');
+      p.ensure('totalCost', moneyValue(data.totalCost));
+      p.ensure('deleted', boolOr(data.deleted, false));
+      const dateMs = tsMillis(data.date) || tsMillis(data.createdAt);
+      if (dateMs && typeof data.date !== 'number') p.set('date', dateMs);
+    },
+    stockCounts(id, data, ctx, p, unfixable) {
+      p.ensure('status', data.status === 'confirmed' ? 'confirmed' : 'draft');
+      if (!Array.isArray(data.lines) || data.lines.length === 0) {
+        unfixable.push('جلسة جرد بلا سطور — تُركت كما هي');
+      } else {
+        p.set('lines', data.lines.slice(0, 500).map(line => {
+          if (!line || typeof line !== 'object') return line;
+          const out = { ...line };
+          ['systemQty', 'countedQty', 'diffQty'].forEach(field => {
+            if (has(line, field) && line[field] !== null) {
+              const parsed = num(line[field]);
+              out[field] = parsed === null ? null : Math.round(parsed * 1000000) / 1000000;
+            }
+          });
+          if (has(line, 'name')) out.name = str(line.name, 200);
+          return out;
+        }));
+      }
+      p.ensure('deleted', boolOr(data.deleted, false));
+      const dateMs = tsMillis(data.date) || tsMillis(data.createdAt);
+      if (dateMs && typeof data.date !== 'number') p.set('date', dateMs);
+    },
+    invoiceCounters(id, data, ctx, p) {
+      if (id === 'main') {
+        // العدّاد لا يرجع أبدًا: إن كان خلف أعلى فاتورة موجودة
+        // رُفع فوقها حتى لا تتكرر أرقام الفواتير.
+        const next = countValue(data.nextInvoiceNo);
+        p.ensure('nextInvoiceNo', Math.max(next, ctx.maxInvoiceNo + 1, 1000));
+        p.ensure('lastCashierId', str(data.lastCashierId, 128));
+        p.ensure('lastSaleId', str(data.lastSaleId, 128));
+      } else if (id === 'shift') {
+        const next = countValue(data.nextShiftNo);
+        p.ensure('nextShiftNo', Math.max(next, ctx.maxShiftNo + 1, 1));
+        p.ensure('lastCashierId', str(data.lastCashierId, 128));
+        p.ensure('lastShiftId', str(data.lastShiftId, 128));
+      }
+    }
+  };
+
+  function normalizeRecord(collection, id, data, ctx) {
+    const context = { now: Date.now(), adminUid: '', maxInvoiceNo: 0, maxShiftNo: 0,
+      nextShiftNo: () => 1, ...(ctx || {}) };
+    const record = data && typeof data === 'object' ? data : {};
+    const p = patcher(record);
+    const unfixable = [];
+    const normalizer = NORMALIZERS[collection];
+    if (normalizer) normalizer(String(id), record, context, p, unfixable);
+    return { patch: p.patch, fields: p.fields, unfixable };
+  }
+
+  // تطبيع كل المجموعات دفعة واحدة: أعلى رقم فاتورة/وردية يُحسب
+  // أولًا حتى تُسند الأرقام الناقصة فوقه بلا تكرار، والعدّادات
+  // تُرفع فوق الموجود فعلًا.
+  function normalizeAll(docsByCollection, ctx) {
+    const source = docsByCollection || {};
+    const maxInvoiceNo = (source.sales || []).reduce(
+      (max, sale) => Math.max(max, countValue(sale && sale.invoiceNo)), 0);
+    let maxShiftNo = (source.shifts || []).reduce(
+      (max, shift) => Math.max(max, countValue(shift && shift.shiftNo)), 0);
+    const context = { now: Date.now(), adminUid: '', ...(ctx || {}),
+      maxInvoiceNo, maxShiftNo,
+      nextShiftNo: () => { maxShiftNo += 1; return maxShiftNo; } };
+    const report = { schemaVersion: SCHEMA_VERSION, collections: {}, totalDocs: 0,
+      totalChanged: 0, totalUnfixable: 0 };
+    const patches = [];
+    COLLECTIONS.forEach(({ name, label }) => {
+      const docs = Array.isArray(source[name]) ? source[name] : [];
+      const entry = { label, total: docs.length, changed: 0, unfixable: [] };
+      docs.forEach(doc => {
+        const { patch, fields, unfixable } = normalizeRecord(name, doc.id, doc, context);
+        if (fields.length) {
+          entry.changed += 1;
+          patches.push({ collection: name, id: String(doc.id), patch, fields });
+        }
+        unfixable.forEach(reason => entry.unfixable.push({ id: String(doc.id), reason }));
+      });
+      report.collections[name] = entry;
+      report.totalDocs += entry.total;
+      report.totalChanged += entry.changed;
+      report.totalUnfixable += entry.unfixable.length;
+    });
+    return { report, patches };
+  }
+
+  // إنشاء سجل جديد: نفس المخطط من أول لحظة — الافتراضيات تُملأ
+  // والأنواع تُظبط قبل أي كتابة، فلا يولد سجل ناقص أبدًا.
+  function withDefaults(collection, data, ctx) {
+    const record = { ...(data && typeof data === 'object' ? data : {}) };
+    const { patch } = normalizeRecord(collection, record.id || '', record, ctx);
+    Object.entries(patch).forEach(([field, value]) => {
+      if (value === DELETE_FIELD) delete record[field];
+      else record[field] = value;
+    });
+    return record;
+  }
+
+  const api = Object.freeze({
+    SCHEMA_VERSION, DELETE_FIELD, COLLECTIONS, IMMUTABLE_COLLECTIONS,
+    normalizeRecord, normalizeAll, withDefaults, num, tsMillis
+  });
+  global.MatgarSchema = api;
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+}(typeof window !== 'undefined' ? window : globalThis));

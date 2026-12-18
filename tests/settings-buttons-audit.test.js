@@ -30,7 +30,7 @@ const ADMIN_ONLY_IDS = [
   'demoEnterSettingsBtn', 'demoExitSettingsBtn',
   's_name', 'saveSettingsBtn', 'saveLogoBtn', 'removeLogoBtn', 'cancelLogoBtn',
   'refreshAppVersionBtn', 'addUserBtn', 'openCustomersSettingsBtn',
-  'exportBtn', 'exportBackupJsonBtn', 'weeklyBackupNowBtn', 'importFile',
+  'exportBtn', 'exportBackupJsonBtn', 'weeklyAutoBackupEnabled', 'weeklyBackupNowBtn', 'importFile',
   'createCloudBackupBtn', 'viewBackupsBtn', 'auditLogBtn', 'resetAllBtn'
 ];
 test('أزرار المدير فقط داخل منطقة مدير في قالب الإعدادات', () => {

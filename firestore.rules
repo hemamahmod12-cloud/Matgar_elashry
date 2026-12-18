@@ -125,20 +125,34 @@ service cloud.firestore {
       // هذه الحقول فلا تُشفى أبدًا. الإنشاء يبقى صارمًا
       // بـ validProduct، والعميل يرفض بيع صنف بلا سعر صراحةً
       // (priceSaleLine) حتى لا يتحول التسامح إلى بيع مجاني.
+      // حقل قديم خاطئ النوع لا يكتبه تحديث الكمية (buyPrice نصي/
+      // سالب، barcode رقمي، category فارغة null، active نصي، اسم
+      // أطول من الحد) كان يرفض خصم مخزون بيع شرعي كله حتى للمدير
+      // رغم أن البيع لا يمس الحقل أصلًا. القاعدة: قيمة قديمة كما هي
+      // بلا تغيير تمرّ، وأي تغيير فعلي يجب أن يكون صحيح النوع —
+      // فلا يتحول التسامح إلى كتابة فاسدة جديدة.
       return ((data.name is string && data.name.size() > 0 && data.name.size() <= 200)
-            || (!('name' in data) && !('name' in resource.data)))
-        && ((data.qty is number && data.qty >= 0 && data.qty <= 1000000)
+            || (!('name' in data) && !('name' in resource.data))
+            || (('name' in resource.data) && data.name == resource.data.name))
+        && ((data.qty is number && data.qty >= 0)
             || (!('qty' in data) && !('qty' in resource.data)))
-        && (!('buyPrice' in data) || money(data.buyPrice))
+        && (!('buyPrice' in data) || money(data.buyPrice)
+            || (('buyPrice' in resource.data) && data.buyPrice == resource.data.buyPrice))
         && ((!('sellPrice' in data) && !('sellPrice' in resource.data))
             || money(data.sellPrice))
         && (!('deleted' in data) || data.deleted is bool)
-        && (!('active' in data) || data.active is bool)
-        && (!('category' in data) || data.category is string)
-        && (!('barcode' in data) || data.barcode is string)
-        && (!('sizes' in data) || data.sizes is list)
-        && (!('modifiers' in data) || data.modifiers is list)
-        && (!('recipe' in data) || (data.recipe is list && data.recipe.size() <= 50));
+        && (!('active' in data) || data.active is bool
+            || (('active' in resource.data) && data.active == resource.data.active))
+        && (!('category' in data) || data.category is string
+            || (('category' in resource.data) && data.category == resource.data.category))
+        && (!('barcode' in data) || data.barcode is string
+            || (('barcode' in resource.data) && data.barcode == resource.data.barcode))
+        && (!('sizes' in data) || data.sizes is list
+            || (('sizes' in resource.data) && data.sizes == resource.data.sizes))
+        && (!('modifiers' in data) || data.modifiers is list
+            || (('modifiers' in resource.data) && data.modifiers == resource.data.modifiers))
+        && (!('recipe' in data) || (data.recipe is list && data.recipe.size() <= 50)
+            || (('recipe' in resource.data) && data.recipe == resource.data.recipe));
     }
     function validProductCost(data) {
       return data.keys().hasAll(['buyPrice'])
@@ -350,17 +364,26 @@ service cloud.firestore {
       // اشتراطه في المستند بعد التحديث كان يرفض بيعًا/إغلاقًا شرعيًا
       // كله بـ permission-denied حتى للمدير، ولا يُشفى لأن التحديث
       // نفسه لا يكتب الحقل. الإنشاء يبقى صارمًا بـ validShift.
+      // وحقل قديم خاطئ النوع لا يكتبه تحديث المجاميع/الإغلاق
+      // (shiftNo نصي، openedAt نصي، openedById رقمي، openingCash
+      // نصي/سالب) كان يرفض بيعًا/إغلاقًا شرعيًا كله — قيمة قديمة
+      // كما هي بلا تغيير تمرّ، وأي تغيير يجب أن يكون صحيح النوع.
       return data.keys().hasAll(['status'])
         && data.status in ['open', 'closed']
         && ((data.shiftNo is int && data.shiftNo >= 1)
-            || (!('shiftNo' in data) && !('shiftNo' in resource.data)))
+            || (!('shiftNo' in data) && !('shiftNo' in resource.data))
+            || (('shiftNo' in resource.data) && data.shiftNo == resource.data.shiftNo))
         && ((data.openedAt is number || data.openedAt is timestamp)
-            || (!('openedAt' in data) && !('openedAt' in resource.data)))
+            || (!('openedAt' in data) && !('openedAt' in resource.data))
+            || (('openedAt' in resource.data) && data.openedAt == resource.data.openedAt))
         && ((data.openedById is string)
-            || (!('openedById' in data) && !('openedById' in resource.data)))
+            || (!('openedById' in data) && !('openedById' in resource.data))
+            || (('openedById' in resource.data) && data.openedById == resource.data.openedById))
         && (((!('openingCash' in data) && !('openingCash' in resource.data)))
-            || money(data.openingCash))
-        && (!('deleted' in data) || data.deleted is bool);
+            || money(data.openingCash)
+            || (('openingCash' in resource.data) && data.openingCash == resource.data.openingCash))
+        && (!('deleted' in data) || data.deleted is bool
+            || (('deleted' in resource.data) && data.deleted == resource.data.deleted));
     }
     function validRequest(data) {
       return data.cashierId == request.auth.uid
@@ -411,28 +434,28 @@ service cloud.firestore {
       return ('total' in sale)
         && ('cashierId' in sale) && sale.cashierId == request.auth.uid
         && ('shiftId' in sale) && sale.shiftId == shiftId
-        && math.abs((request.resource.data.totalSales - ('totalSales' in resource.data ? resource.data.totalSales : 0))
+        && math.abs((request.resource.data.totalSales - (('totalSales' in resource.data) && resource.data.totalSales is number ? resource.data.totalSales : 0))
             - sign * sale.total) <= 0.011
-        && math.abs((request.resource.data.cashSales - ('cashSales' in resource.data ? resource.data.cashSales : 0))
+        && math.abs((request.resource.data.cashSales - (('cashSales' in resource.data) && resource.data.cashSales is number ? resource.data.cashSales : 0))
             - sign * cash) <= 0.011
-        && math.abs((request.resource.data.cardSales - ('cardSales' in resource.data ? resource.data.cardSales : 0))
+        && math.abs((request.resource.data.cardSales - (('cardSales' in resource.data) && resource.data.cardSales is number ? resource.data.cardSales : 0))
             - sign * (sale.total - cash)) <= 0.011
         && (!('walletSales' in request.resource.data)
             || math.abs((request.resource.data.walletSales
-                  - ('walletSales' in resource.data ? resource.data.walletSales : 0))
+                  - (('walletSales' in resource.data) && resource.data.walletSales is number ? resource.data.walletSales : 0))
                 - sign * saleWalletAmount(sale)) <= 0.011)
-        && request.resource.data.salesCount - ('salesCount' in resource.data ? resource.data.salesCount : 0) == sign
+        && request.resource.data.salesCount - (('salesCount' in resource.data) && resource.data.salesCount is int && resource.data.salesCount >= 0 ? resource.data.salesCount : 0) == sign
         && (!('deliveryFees' in request.resource.data)
             || math.abs((request.resource.data.deliveryFees
-                  - ('deliveryFees' in resource.data ? resource.data.deliveryFees : 0))
+                  - (('deliveryFees' in resource.data) && resource.data.deliveryFees is number ? resource.data.deliveryFees : 0))
                 - sign * ('deliveryFee' in sale ? sale.deliveryFee : 0)) <= 0.011)
         && (!('loyaltyPointsEarned' in request.resource.data)
             || request.resource.data.loyaltyPointsEarned
-                - ('loyaltyPointsEarned' in resource.data ? resource.data.loyaltyPointsEarned : 0)
+                - (('loyaltyPointsEarned' in resource.data) && resource.data.loyaltyPointsEarned is int && resource.data.loyaltyPointsEarned >= 0 ? resource.data.loyaltyPointsEarned : 0)
               == sign * ('loyaltyPointsEarned' in sale ? sale.loyaltyPointsEarned : 0))
         && (!('loyaltyPointsRedeemed' in request.resource.data)
             || request.resource.data.loyaltyPointsRedeemed
-                - ('loyaltyPointsRedeemed' in resource.data ? resource.data.loyaltyPointsRedeemed : 0)
+                - (('loyaltyPointsRedeemed' in resource.data) && resource.data.loyaltyPointsRedeemed is int && resource.data.loyaltyPointsRedeemed >= 0 ? resource.data.loyaltyPointsRedeemed : 0)
               == sign * ('loyaltyPointsRedeemed' in sale ? sale.loyaltyPointsRedeemed : 0));
     }
 
@@ -484,10 +507,10 @@ service cloud.firestore {
             && ('loyaltyBalanceAfter' in customerSaleAfter(storeId))
             && request.resource.data.points == customerSaleAfter(storeId).loyaltyBalanceAfter
             && request.resource.data.ordersCount
-                == (('ordersCount' in resource.data) && resource.data.ordersCount is int
+                == (('ordersCount' in resource.data) && resource.data.ordersCount is int && resource.data.ordersCount >= 0
                     ? resource.data.ordersCount : 0) + 1
             && math.abs(request.resource.data.totalSpent
-                - ((('totalSpent' in resource.data) && resource.data.totalSpent is number
+                - ((('totalSpent' in resource.data) && resource.data.totalSpent is number && resource.data.totalSpent >= 0
                     ? resource.data.totalSpent : 0) + customerSaleAfter(storeId).total)) <= 0.011)
           || (customerSaleAfter(storeId).returned == true
             && ('loyaltyBalanceAfterReturn' in customerSaleAfter(storeId))

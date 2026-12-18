@@ -171,6 +171,39 @@
       if (data.sizes !== undefined && !Array.isArray(data.sizes)) data.sizes = [];
       if (data.modifiers !== undefined && !Array.isArray(data.modifiers)) data.modifiers = [];
     }
+    // السجل الموحد: أي سجل يُكتب من هنا يمر بمخطط data-schema
+    // نفسه الذي يطبّع السجلات التاريخية — افتراضيات كاملة وأنواع
+    // سليمة من أول كتابة، فلا يولد سجل ناقص ولا يبقى «قديم»
+    // و«جديد». حركات المخزون سجل ثابت لا يُعاد كتابته من هنا.
+    const schemaName = { parked: 'parkedOrders' }[name] || name;
+    if (global.MatgarSchema && schemaName !== 'moves' && schemaName !== 'stockMoves'
+      && global.MatgarSchema.COLLECTIONS.some(entry => entry.name === schemaName)) {
+      const completed = global.MatgarSchema.withDefaults(schemaName, data, {
+        adminUid: currentUid()
+      });
+      Object.keys(data).forEach(key => delete data[key]);
+      Object.assign(data, completed);
+      // وردية بلا رقم صالح: لا نخترع رقمًا قد يكرر وردية أخرى —
+      // الحقل يُترك لقيمة الخادم (merge) والتطبيع الشامل يسنده
+      // فوق أعلى رقم موجود فعلًا.
+      if (schemaName === 'shifts'
+        && !(Number.isInteger(data.shiftNo) && data.shiftNo >= 1
+          && Number(item && item.shiftNo) === data.shiftNo)) {
+        if (!(Number(item && item.shiftNo) >= 1)) delete data.shiftNo;
+      }
+      // التكلفة والهاش لا يعودان من باب المخطط.
+      if (name === 'products') delete data.buyPrice;
+      if (name === 'users') { delete data.password; delete data.passwordHash; }
+      // createdAt/updatedAt الرقميان (مُكملان من date) يُكتبان
+      // Timestamp كما بقية السجلات، لا رقمًا يخلط ترتيب الاستعلامات.
+      ['createdAt', 'updatedAt', 'lastOrderAt'].forEach(field => {
+        if (typeof data[field] === 'number' && data[field] > 0
+          && global.firebase && global.firebase.firestore
+          && global.firebase.firestore.Timestamp) {
+          data[field] = timestampFromMillis(data[field]);
+        }
+      });
+    }
     return { id, data };
   }
 
@@ -1475,12 +1508,17 @@
   function customerBackfill(existing, phone, now, uid) {
     const data = existing || {};
     const patch = {};
+    // اسم/عنوان أطول من حد القواعد (100/300) في مستند قديم كان
+    // يرفض تحديث العميل — ومعه فاتورة البيع كلها — لأن الشفاء
+    // السابق لم يمسّ قيمة نصية موجودة مهما طالت. يُقصّ للحد.
     if (typeof data.name !== 'string') patch.name = '';
+    else if (data.name.length > 100) patch.name = data.name.slice(0, 100);
     if (data.phone !== phone) patch.phone = phone;
     if (typeof data.address !== 'string') patch.address = '';
-    if (!Number.isInteger(data.points)) patch.points = Math.max(0, Math.floor(numberOrZero(data.points)));
-    if (!Number.isInteger(data.ordersCount)) patch.ordersCount = Math.max(0, Math.floor(numberOrZero(data.ordersCount)));
-    if (!(typeof data.totalSpent === 'number' && Number.isFinite(data.totalSpent))) patch.totalSpent = roundCents(numberOrZero(data.totalSpent));
+    else if (data.address.length > 300) patch.address = data.address.slice(0, 300);
+    if (!Number.isInteger(data.points) || data.points < 0) patch.points = Math.max(0, Math.floor(numberOrZero(data.points)));
+    if (!Number.isInteger(data.ordersCount) || data.ordersCount < 0) patch.ordersCount = Math.max(0, Math.floor(numberOrZero(data.ordersCount)));
+    if (!(typeof data.totalSpent === 'number' && Number.isFinite(data.totalSpent) && data.totalSpent >= 0)) patch.totalSpent = Math.max(0, roundCents(numberOrZero(data.totalSpent)));
     if (typeof data.lastSaleId !== 'string') patch.lastSaleId = '';
     if (data.createdAt === undefined || data.createdAt === null) patch.createdAt = now;
     if (typeof data.createdBy !== 'string' || !data.createdBy) patch.createdBy = uid;
@@ -2226,8 +2264,15 @@
         return requestId;
       }
     }
+    // بيانات العميل الخام من الواجهة (اسم/عنوان أطول من حد القواعد
+    // أو هاتف بمسافات/بادئة) كانت ترفض إنشاء طلب البيع نفسه بـ
+    // permission-denied عامة قبل أن تبدأ المعاملة — تُنظَّف هنا
+    // بنفس حدود cleanCustomerProfile التي تكتب بها المعاملة.
+    const cleanPayload = payload && payload.customer
+      ? { ...payload, customer: cleanCustomerProfile(payload.customer) }
+      : payload;
     await ref.set({
-      ...payload,
+      ...cleanPayload,
       status: 'pending',
       createdAt: global.firebase.firestore.FieldValue.serverTimestamp()
     });
@@ -2516,10 +2561,11 @@
           ? saleRequest.restaurantOrder : {};
         const isDelivery = rawOrderEarly.orderType === 'delivery';
         const customerProfile = cleanCustomerProfile(saleRequest.customer);
-        if (saleRequest.customer && String(saleRequest.customer.phone || '').trim()
-            && !customerProfile.phone) {
-          throw new Error('رقم تليفون العميل غير صالح');
-        }
+        // طلب الصالة: الاسم ورقم الهاتف اختياريان تمامًا بأمر صاحب
+        // المنصة — هاتف مكتوب ناقص/غير صالح لا يمنع حفظ الفاتورة،
+        // يُعامل كعميل غير معروف (بلا مستند عميل وبلا كسب نقاط).
+        // التوصيل وحده يشترط هاتفًا صالحًا مع الاسم والعنوان أسفل،
+        // والاستلام يشترط اسم المستلم فقط.
         if (isDelivery && (!customerProfile.name || !customerProfile.phone || !customerProfile.address)) {
           throw new Error('طلب التوصيل يحتاج اسم العميل وتليفونه وعنوانه');
         }
@@ -2809,19 +2855,23 @@
         if (customerRef) {
           const existingCustomer = customerSnap.exists ? customerSnap.data() : null;
           const customerPatch = {
-            name: customerProfile.name || String(existingCustomer?.name || ''),
+            // اسم/عنوان قديم أطول من حد القواعد يُقصّ هنا أيضًا،
+            // وإلا رفضت validCustomer تحديث العميل والفاتورة معه.
+            name: (customerProfile.name || String(existingCustomer?.name || '')).slice(0, 100),
             phone: customerProfile.phone,
-            address: customerProfile.address || String(existingCustomer?.address || ''),
+            address: (customerProfile.address || String(existingCustomer?.address || '')).slice(0, 300),
             points: loyaltyBalanceAfter,
             // أساسا العدّادين كما تقرأهما القواعد من المستند القديم
-            // (customerUpdatedBySale): صحيح وإلا صفر، رقمي وإلا صفر —
-            // حسابهما من numberOrZero كان يكتب 3/355 بينما القاعدة
-            // تتوقع 1/255 لعميل قديم بعدّاد كسري أو إجمالي نصي،
-            // فيُرفض البيع كله بـ permission-denied.
+            // (customerUpdatedBySale): صحيح غير سالب وإلا صفر، رقمي
+            // غير سالب وإلا صفر — حسابهما من numberOrZero كان يكتب
+            // 3/355 بينما القاعدة تتوقع 1/255 لعميل قديم بعدّاد
+            // كسري أو إجمالي نصي، فيُرفض البيع كله بـ permission-denied.
             ordersCount: (Number.isInteger(existingCustomer?.ordersCount)
+              && existingCustomer.ordersCount >= 0
               ? existingCustomer.ordersCount : 0) + 1,
             totalSpent: roundCents(((typeof existingCustomer?.totalSpent === 'number'
-              && Number.isFinite(existingCustomer.totalSpent))
+              && Number.isFinite(existingCustomer.totalSpent)
+              && existingCustomer.totalSpent >= 0)
               ? existingCustomer.totalSpent : 0) + total),
             lastOrderAt: now,
             lastSaleId: saleRef.id,
@@ -2838,17 +2888,24 @@
         }
         if (shiftRef && shiftSnap) {
           const shift = shiftSnap.data();
+          // أساس كل مجموع كما تقرأه القواعد من المستند القديم
+          // (shiftTotalsMatchSale): رقمي وإلا صفر للمبالغ، وصحيح
+          // غير سالب وإلا صفر للعدّادات. numberOrZero كان يقرأ
+          // مجموعًا نصيًا ("100") مئةً بينما القاعدة تقرأه صفرًا،
+          // فيختلف الفرق ويُرفض بيع الكاشير كله بـ permission-denied.
+          const moneyBase = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
+          const countBase = (value) => (Number.isInteger(value) && value >= 0 ? value : 0);
           tx.update(shiftRef, {
-            totalSales: roundCents(numberOrZero(shift.totalSales) + total),
+            totalSales: roundCents(moneyBase(shift.totalSales) + total),
             // الدرج يأخذ جزء النقدي فقط؛ cardSales تاريخيًا = كل غير
             // النقدي (بطاقة+محفظة)، وwalletSales تفصيل المحفظة منه.
-            cashSales: roundCents(numberOrZero(shift.cashSales) + payment.cashAmount),
-            cardSales: roundCents(numberOrZero(shift.cardSales) + payment.nonCashAmount),
-            walletSales: roundCents(numberOrZero(shift.walletSales) + payment.walletAmount),
-            deliveryFees: roundCents(numberOrZero(shift.deliveryFees) + deliveryFee),
-            loyaltyPointsEarned: Math.max(0, Math.floor(numberOrZero(shift.loyaltyPointsEarned))) + loyaltyPointsEarned,
-            loyaltyPointsRedeemed: Math.max(0, Math.floor(numberOrZero(shift.loyaltyPointsRedeemed))) + loyaltyRedeemPoints,
-            salesCount: Math.max(0, Math.floor(numberOrZero(shift.salesCount))) + 1,
+            cashSales: roundCents(moneyBase(shift.cashSales) + payment.cashAmount),
+            cardSales: roundCents(moneyBase(shift.cardSales) + payment.nonCashAmount),
+            walletSales: roundCents(moneyBase(shift.walletSales) + payment.walletAmount),
+            deliveryFees: roundCents(moneyBase(shift.deliveryFees) + deliveryFee),
+            loyaltyPointsEarned: countBase(shift.loyaltyPointsEarned) + loyaltyPointsEarned,
+            loyaltyPointsRedeemed: countBase(shift.loyaltyPointsRedeemed) + loyaltyRedeemPoints,
+            salesCount: countBase(shift.salesCount) + 1,
             deleted: false, // شفاء وردية قديمة بلا deleted (القواعد تشترطه)
             lastSaleId: saleRef.id,
             updatedAt: now
@@ -3204,6 +3261,125 @@
     }
   }
 
+  function withTimeout(promise, ms, label) {
+    let timer = null;
+    return Promise.race([
+      Promise.resolve(promise).finally(() => clearTimeout(timer)),
+      new Promise((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(label || 'انتهت مهلة العملية')), ms);
+      })
+    ]);
+  }
+
+  /* ===== تنظيف وتطبيع السجلات: سجل واحد محترف =====
+     زر صريح للمدير في الإعدادات (بعد تنزيل نسخة JSON): يقرأ كل
+     المجموعات كاملة، يكمل الحقول الناقصة ويظبط الأنواع بمخطط
+     data-schema الموحد، ويكتب التصحيحات فقط دفعاتٍ بمهلة، بلا
+     حذف أي سجل وبلا تغيير مبلغ/كمية حقيقية. قابل لإعادة التشغيل:
+     التشغيل الثاني على سجل مطبَّع لا يكتب شيئًا. حركات المخزون
+     وطلبات البيع/الاسترجاع وسجل المراجعة أرشيف ثابت لا يُمس. */
+  async function normalizeAllRecords(options) {
+    const onProgress = options && typeof options.onProgress === 'function'
+      ? options.onProgress : () => {};
+    if (!global.MatgarSchema) throw new Error('وحدة مخطط البيانات غير محملة');
+    const uid = currentUid();
+    if (!uid) throw new Error('يجب تسجيل الدخول أولًا');
+    const userSnap = await withTimeout(collection('users').doc(uid).get(), 20000,
+      'انتهت مهلة التحقق من حساب المدير');
+    if (!userSnap.exists || userSnap.data().role !== 'admin'
+      || !accountActive(userSnap.data())) {
+      throw new Error('تنظيف وتطبيع السجلات للمدير فقط');
+    }
+    // التكلفة القديمة على المنتج ترحّل أولًا لمكانها السري، فلا
+    // يبقى buyPrice على مستند يقرأه الكاشير بعد التطبيع.
+    let costMigration = null;
+    try { costMigration = await migrateProductCosts(); } catch (_e) { costMigration = null; }
+
+    const docsByCollection = {};
+    for (const { name, label } of global.MatgarSchema.COLLECTIONS) {
+      onProgress(`جارٍ قراءة ${label}...`);
+      docsByCollection[name] = await withTimeout(readCollection(name), 90000,
+        `انتهت مهلة قراءة ${label} — تحقق من الاتصال وحاول مرة أخرى`);
+    }
+    const { report, patches } = global.MatgarSchema.normalizeAll(docsByCollection, {
+      now: Date.now(), adminUid: uid
+    });
+    // عدّاد غائب أصلًا يُنشأ فوق أعلى رقم موجود، فلا يولد أول بيع
+    // أو أول وردية بعد التطبيع على عدّاد مفقود.
+    const counterIds = new Set((docsByCollection.invoiceCounters || []).map(doc => String(doc.id)));
+    const maxInvoiceNo = (docsByCollection.sales || []).reduce(
+      (max, sale) => Math.max(max, Math.floor(Number(sale.invoiceNo) || 0)), 0);
+    const maxShiftNo = (docsByCollection.shifts || []).reduce(
+      (max, shift) => Math.max(max, Math.floor(Number(shift.shiftNo) || 0)), 0);
+    if (!counterIds.has('main')) {
+      patches.push({ collection: 'invoiceCounters', id: 'main', create: true,
+        patch: { nextInvoiceNo: Math.max(maxInvoiceNo + 1, 1000), lastCashierId: uid, lastSaleId: '' },
+        fields: ['nextInvoiceNo', 'lastCashierId', 'lastSaleId'] });
+      report.collections.invoiceCounters.changed += 1;
+      report.totalChanged += 1;
+    }
+    if (!counterIds.has('shift')) {
+      patches.push({ collection: 'invoiceCounters', id: 'shift', create: true,
+        patch: { nextShiftNo: Math.max(maxShiftNo + 1, 1), lastCashierId: uid, lastShiftId: '' },
+        fields: ['nextShiftNo', 'lastCashierId', 'lastShiftId'] });
+      report.collections.invoiceCounters.changed += 1;
+      report.totalChanged += 1;
+    }
+    // سجل المدير نفسه: دوره لا يُمس بالتطبيع أبدًا (القواعد تمنع
+    // تغييره ذاتيًا أصلًا، ولا نخاطر بقفل المتجر).
+    const writable = patches.map(entry => {
+      if (entry.collection === 'users' && entry.id === uid && 'role' in entry.patch) {
+        const patch = { ...entry.patch };
+        delete patch.role;
+        return { ...entry, patch, fields: entry.fields.filter(field => field !== 'role') };
+      }
+      return entry;
+    }).filter(entry => entry.fields.length > 0);
+
+    const timestampFields = new Set(['createdAt', 'updatedAt', 'lastOrderAt']);
+    const convertPatch = patch => {
+      const out = {};
+      Object.entries(patch).forEach(([field, value]) => {
+        if (value === global.MatgarSchema.DELETE_FIELD) {
+          out[field] = global.firebase.firestore.FieldValue.delete();
+        } else if (timestampFields.has(field) && typeof value === 'number' && value > 0) {
+          out[field] = timestampFromMillis(value);
+        } else {
+          out[field] = value;
+        }
+      });
+      return out;
+    };
+    let written = 0;
+    for (let start = 0; start < writable.length; start += 400) {
+      const slice = writable.slice(start, start + 400);
+      onProgress(`جارٍ كتابة التصحيحات ${Math.min(start + slice.length, writable.length)} من ${writable.length}...`);
+      const batch = db().batch();
+      slice.forEach(entry => {
+        const ref = collection(entry.collection).doc(entry.id);
+        if (entry.create) batch.set(ref, convertPatch(entry.patch), { merge: true });
+        else batch.update(ref, convertPatch(entry.patch));
+      });
+      await withTimeout(batch.commit(), 90000,
+        'انتهت مهلة كتابة التصحيحات — قد تكون دفعة سابقة وصلت؛ أعد التشغيل فهو آمن ولا يكرر شيئًا');
+      written += slice.length;
+    }
+    // ختم إصدار المخطط على الإعدادات: دليل أن السجل موحد، ومتى.
+    await withTimeout(collection('settings').doc('main').set({
+      schemaVersion: global.MatgarSchema.SCHEMA_VERSION,
+      recordsNormalizedAt: Date.now()
+    }, { merge: true }), 30000, 'انتهت مهلة ختم إصدار المخطط');
+    try {
+      await collection('auditLog').add({
+        byUserId: uid,
+        action: 'تنظيف وتطبيع السجلات',
+        details: `سجلات مفحوصة ${report.totalDocs}، مصلحة ${written}، بلا إصلاح ${report.totalUnfixable}`,
+        createdAt: serverTimestamp()
+      });
+    } catch (_e) { /* سجل المراجعة أفضل جهد — التطبيع نفسه تم */ }
+    return { ...report, written, costMigration };
+  }
+
   global.MatgarCollections = Object.freeze({
     collection,
     readCollection,
@@ -3255,6 +3431,7 @@
     deleteCustomer,
     listCustomerSales,
     updateDeliveryStatus,
-    customerPhoneKey
+    customerPhoneKey,
+    normalizeAllRecords
   });
 }(window));

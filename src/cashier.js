@@ -123,6 +123,16 @@ function syncReferenceField(prefix){
   if(refHint) refHint.textContent = isTable
     ? (refEl.value.trim() ? `الطاولة: ${refEl.value.trim()} — اضغط لتغييرها` : 'بدون طاولة — اضغط لاختيار طاولة')
     : meta.hint;
+  // اسم العميل ورقم هاتفه في الصالة اختياريان تمامًا — التسمية
+  // تقول ذلك صراحة حتى لا يظنهما الكاشير شرطًا لحفظ الفاتورة.
+  // التوصيل يشترطهما مع العنوان، والاستلام يشترط اسم المستلم.
+  const phoneLabel = document.getElementById(prefix === 'pay' ? 'payCustomerPhoneLabel' : 'customerPhoneLabel');
+  if(phoneLabel) phoneLabel.textContent = meta.value === 'delivery'
+    ? 'تليفون العميل (للتوصيل)' : 'تليفون العميل (اختياري)';
+  const nameLabel = document.getElementById(prefix === 'pay' ? 'payCustomerNameLabel' : 'customerNameLabel');
+  if(nameLabel) nameLabel.textContent = meta.value === 'pickup'
+    ? 'اسم العميل المستلم' : meta.value === 'delivery'
+    ? 'اسم العميل (للتوصيل)' : 'اسم العميل (اختياري)';
 }
 // حفظ حقول نافذة الدفع في شاشة الكاشير قبل استبدال محتوى النافذة
 // (إعادة فتح بعد تعديل كمية، أو فتح منتقي الطاولات) حتى لا تضيع.
@@ -1037,11 +1047,11 @@ function renderPayModal(){
     <div class="card" style="margin-bottom:10px;padding:12px;">
       <div class="h2" style="margin-top:0;">العميل والتوصيل والولاء</div>
       <div class="row" style="gap:8px;align-items:end;">
-        <div class="field" style="flex:1;margin:0;"><label for="payCustomerPhone">تليفون العميل</label><input id="payCustomerPhone" type="tel" inputmode="tel" value="${esc(orderBefore.customerPhone)}" placeholder="مثال: 01000000000"></div>
+        <div class="field" style="flex:1;margin:0;"><label for="payCustomerPhone" id="payCustomerPhoneLabel">تليفون العميل (اختياري)</label><input id="payCustomerPhone" type="tel" inputmode="tel" value="${esc(orderBefore.customerPhone)}" placeholder="مثال: 01000000000"></div>
         <button class="btn btn-outline btn-sm" id="payCustomerSearchBtn" type="button" style="flex:0 0 auto;min-height:46px;">بحث</button>
       </div>
       <div class="field-row" style="margin-top:8px;">
-        <div class="field"><label for="payCustomerName">اسم العميل</label><input id="payCustomerName" value="${esc(orderBefore.customerName)}"></div>
+        <div class="field"><label for="payCustomerName" id="payCustomerNameLabel">اسم العميل (اختياري)</label><input id="payCustomerName" value="${esc(orderBefore.customerName)}"></div>
         <div class="field" id="payDeliveryFeeField" style="display:none;"><label for="payDeliveryFee">رسوم التوصيل</label><input id="payDeliveryFee" type="number" inputmode="decimal" min="0" value="${esc(orderBefore.deliveryFee || '')}" placeholder="0.00"></div>
       </div>
       <div class="field"><label for="payCustomerAddress">عنوان العميل (للتوصيل)</label><input id="payCustomerAddress" value="${esc(orderBefore.customerAddress)}"></div>
@@ -1208,7 +1218,12 @@ async function confirmSaleViaCollections(payment, shiftId, payload){
       factor: 1
     }))
   } : null;
-  const requestId = await MatgarCollections.createSaleRequest({
+  // رسالة محددة بالمرحلة بدل permission-denied العامة: إنشاء طلب
+  // البيع مرحلة، وحفظ الفاتورة داخل المعاملة مرحلة أخرى، ولكل
+  // منهما بوابات قواعد مختلفة — التحديد يوجه التشخيص مباشرة.
+  let requestId;
+  try{
+    requestId = await MatgarCollections.createSaleRequest({
     cashierId: currentUser.id,
     cashierName: currentUser.name,
     shiftId: shiftId || null,
@@ -1240,8 +1255,22 @@ async function confirmSaleViaCollections(payment, shiftId, payload){
     loyaltyRedeemPoints: Number(payment.loyaltyPointsRedeemed || 0),
     offlineSnapshot,
     clientOperationId: operationId
-  }, operationId);
-  const result = await MatgarCollections.processSaleRequest(requestId);
+    }, operationId);
+  }catch(e){
+    if(String(e?.code || '').includes('permission-denied')){
+      throw Object.assign(new Error('رفضت قاعدة البيانات إنشاء طلب البيع — راجع بيانات العميل ونوع الطلب ثم حاول مرة أخرى'), { code: e.code });
+    }
+    throw e;
+  }
+  let result;
+  try{
+    result = await MatgarCollections.processSaleRequest(requestId);
+  }catch(e){
+    if(String(e?.code || '').includes('permission-denied')){
+      throw Object.assign(new Error('رفضت قاعدة البيانات حفظ الفاتورة داخل معاملة البيع — لم يُخصم مخزون ولم تُحفظ فاتورة، حاول مرة أخرى'), { code: e.code });
+    }
+    throw e;
+  }
   if(!activeOfflineOperationId){
     pendingOnlineSaleOperation = null;
     // اكتمل البيع: المعرّف المعلق يُمسح حتى لا تعيد فاتورة لاحقة
@@ -1261,7 +1290,12 @@ function validateCustomerAndLoyalty(orderMeta, payment, offline){
   };
   const rawPhone = document.getElementById('payCustomerPhone')?.value.trim()
     || document.getElementById('customerPhone')?.value.trim() || '';
-  if(rawPhone && !customer.phone) throw new Error('رقم تليفون العميل غير صالح');
+  // طلب الصالة: الاسم ورقم الهاتف اختياريان تمامًا — هاتف مكتوب
+  // ناقص لا يمنع حفظ الفاتورة، يُعامل كعميل غير معروف. الاستبدال
+  // وحده يحتاج عميلًا معروفًا بالتليفون (فحصه أسفل).
+  if(rawPhone && !customer.phone && orderMeta.orderType !== 'dine_in'){
+    throw new Error('رقم تليفون العميل غير صالح');
+  }
   if(orderMeta.orderType === 'delivery' && (!customer.name || !customer.phone || !customer.address)){
     throw new Error('طلب التوصيل يحتاج اسم العميل وتليفونه وعنوانه');
   }

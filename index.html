@@ -267,12 +267,12 @@
         <div class="field" style="margin:8px 0 0;"><label for="orderNote">ملاحظات الطلب</label><input id="orderNote" placeholder="بدون بصل، إضافات، ملاحظات للمطبخ..."></div>
         <!-- العميل والتوصيل: البحث بالتليفون يملأ البيانات والنقاط، والتوصيل يحتاج الاسم والتليفون والعنوان -->
         <div class="row" style="gap:8px;align-items:end;margin-top:8px;">
-          <div class="field" style="flex:1;margin:0;"><label for="customerPhone">تليفون العميل</label><input id="customerPhone" type="tel" inputmode="tel" placeholder="مثال: 01000000000"></div>
+          <div class="field" style="flex:1;margin:0;"><label for="customerPhone" id="customerPhoneLabel">تليفون العميل (اختياري)</label><input id="customerPhone" type="tel" inputmode="tel" placeholder="مثال: 01000000000"></div>
           <button class="btn btn-outline btn-sm" id="customerSearchBtn" type="button" style="flex:0 0 auto;min-height:46px;">بحث</button>
           <button class="btn btn-ghost btn-sm" id="customerSaveBtn" type="button" style="flex:0 0 auto;min-height:46px;">حفظ العميل</button>
         </div>
         <div class="row" style="gap:8px;align-items:end;margin-top:8px;">
-          <div class="field" style="flex:1;margin:0;"><label for="customerName">اسم العميل</label><input id="customerName" placeholder="اسم العميل"></div>
+          <div class="field" style="flex:1;margin:0;"><label for="customerName" id="customerNameLabel">اسم العميل (اختياري)</label><input id="customerName" placeholder="اسم العميل"></div>
           <div class="field" id="deliveryFeeField" style="flex:0 0 130px;margin:0;display:none;"><label for="deliveryFee">رسوم التوصيل</label><input id="deliveryFee" type="number" inputmode="decimal" min="0" placeholder="0.00"></div>
         </div>
         <div class="field" style="margin:8px 0 0;"><label for="customerAddress">عنوان العميل (للتوصيل)</label><input id="customerAddress" placeholder="الشارع، رقم العمارة، علامة مميزة..."></div>
@@ -474,6 +474,7 @@
 </div>
 
 <script defer src="src/shared-utils.js"></script>
+<script defer src="src/data-schema.js"></script>
 <script defer src="src/performance-metrics.js"></script>
 <script defer src="src/sale-calculator.js"></script>
 <script defer src="src/store-repository.js"></script>
