@@ -245,7 +245,7 @@
 
     <!-- ===== CASHIER VIEW ===== -->
     <section class="view active" id="view-cashier">
-      <div class="page-head"><div><h1>الطلبات والكاشير</h1><p>استقبل طلبات الصالة والسفري والدليفري من شاشة واحدة</p></div><div class="page-mark">🧾</div></div>
+      <div class="page-head"><div><h1>الطلبات والكاشير</h1><p>استقبل طلبات الصالة والسفري والتوصيل والاستلام من شاشة واحدة</p></div><div class="page-mark">🧾</div></div>
       <div class="search-wrap" style="display:flex; gap:8px; align-items:center;">
         <div style="position:relative; flex:1;">
           <input id="posSearch" placeholder="ابحث بالاسم أو الباركود">
@@ -257,9 +257,11 @@
       <div class="chips" id="posChips"></div>
       <div class="card" id="restaurantOrderMeta" style="margin:10px 0;padding:10px;">
         <div class="row" style="gap:8px;align-items:end;">
-          <div class="field" style="flex:1;margin:0;"><label for="orderType">نوع الطلب</label><select id="orderType"><option value="dine_in">داخل المطعم</option><option value="takeaway">سفري</option><option value="delivery">دليفري</option><option value="pickup">استلام من الفرع</option></select></div>
-          <div class="field" style="flex:1;margin:0;"><label for="orderReference">رقم الطاولة / العميل</label><input id="orderReference" placeholder="مثال: طاولة 4 أو اسم العميل"></div>
+          <div class="field" style="flex:1;margin:0;"><label for="orderType">نوع الطلب</label><select id="orderType"><option value="dine_in">صالة</option><option value="takeaway">سفري</option><option value="delivery">توصيل</option><option value="pickup">استلام</option></select></div>
+          <div class="field" style="flex:1;margin:0;"><label for="orderReference">الطاولة / العميل</label><input id="orderReference" placeholder="اضغط لاختيار طاولة"></div>
         </div>
+        <div class="muted" id="orderTypeHint" style="margin-top:6px;font-size:12.5px;">يأكل في المطعم — اضغط خانة الطاولة لاختيار طاولة</div>
+        <div class="muted" id="orderReferenceHint" style="margin-top:2px;font-size:12.5px;">بدون طاولة — اضغط لاختيار طاولة</div>
         <div class="field" style="margin:8px 0 0;"><label for="orderNote">ملاحظات الطلب</label><input id="orderNote" placeholder="بدون بصل، إضافات، ملاحظات للمطبخ..."></div>
         <!-- العميل والتوصيل: البحث بالتليفون يملأ البيانات والنقاط، والتوصيل يحتاج الاسم والتليفون والعنوان -->
         <div class="row" style="gap:8px;align-items:end;margin-top:8px;">

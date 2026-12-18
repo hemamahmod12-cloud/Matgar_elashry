@@ -32,7 +32,7 @@ assert.match(app, /currentUser\.role !== 'admin'/);
 assert.match(app, /if\(!navigator\.onLine\) return; \/\/ بدون إنترنت يُؤجَّل لأول دخول متصل/);
 assert.match(app, /if\(weeklyBackupAttemptedThisSession\) return;/);
 assert.match(app, /weeklyBackupDue\(weeklyBackupState\(\)\.lastSuccessAt, Date\.now\(\)\)/);
-assert.match(app, /تم تنزيل نسخة احتياطية تلقائية بتاريخ/);
+assert.match(app, /تم تنزيل نسخة احتياطية Excel بتاريخ/);
 
 // الفشل لا يحدّث تاريخ النجاح: الإلغاء والفشل يسجّلان lastFailureAt فقط.
 assert.match(app, /saveWeeklyBackupState\(\{ lastFailureAt: Date\.now\(\) \}\)/);
@@ -64,4 +64,4 @@ assert.match(app, /monthSheetDownloadedFor/);
 assert.match(app, /if\(!latest\.hasActivity \|\| latest\.partial\) return;/);
 
 // الكاش رُفع لأن ملفات مخزنة تغيّرت.
-assert.match(sw, /matgar-elashry-shell-v43/);
+assert.match(sw, /matgar-elashry-shell-v44/);

@@ -16,7 +16,7 @@ assert.match(rules, /getAfter\(docRef\(storeId, 'invoiceCounters', 'main'\)\)\.d
 assert.match(rules, /request\.resource\.data\.saleRequestId == saleId/);
 // الكمية لا تتغير وحدها؛ حركة مقابلة بنفس المقدار والفاعل.
 assert.match(rules, /function productQtyChangeHasMove\(storeId, productId\)/);
-assert.match(rules, /changedOnly\(\['qty', 'updatedAt', 'updatedBy', 'lastStockMoveId', 'lastSaleId'\]\)/);
+assert.match(rules, /changedOnly\(\['qty', 'updatedAt', 'updatedBy', 'lastStockMoveId', 'lastSaleId', 'deleted'\]\)/);
 assert.match(rules, /request\.resource\.data\.source in \['sale', 'return', 'manual', 'purchase', 'stocktake'\]/);
 assert.match(rules, /!\(request\.resource\.data\.source in \['manual', 'purchase', 'stocktake'\]\)\s*\|\| isAdmin\(storeId\)/);
 // التكلفة السرية وأوامر الشراء والجرد للمدير فقط قراءة وكتابة.

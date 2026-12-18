@@ -90,6 +90,27 @@ service cloud.firestore {
         && (!('modifiers' in data) || data.modifiers is list)
         && (!('recipe' in data) || (data.recipe is list && data.recipe.size() <= 50));
     }
+    // تحديث منتج موجود: مستند قديم بلا deleted يُعامل كغير محذوف
+    // (الحذف صريح فقط، كما في isStaff) — اشتراط الحقل في المستند بعد
+    // التحديث كان يرفض خصم مخزون بيع شرعي لصنف قديم بـ
+    // permission-denied حتى للمدير، لأن تحديث الكمية في معاملة البيع
+    // لا يكتب deleted فلا يُشفى المستند أبدًا. الإنشاء يبقى صارمًا
+    // بـ validProduct، والعميل الجديد يكتب deleted:false فيشفى
+    // المستند من أول بيع. بقية الحقول والأنواع صارمة كما هي.
+    function validProductUpdate(data) {
+      return data.keys().hasAll(['name', 'qty', 'sellPrice'])
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 200
+        && data.qty is number && data.qty >= 0 && data.qty <= 1000000
+        && (!('buyPrice' in data) || money(data.buyPrice))
+        && money(data.sellPrice)
+        && (!('deleted' in data) || data.deleted is bool)
+        && (!('active' in data) || data.active is bool)
+        && (!('category' in data) || data.category is string)
+        && (!('barcode' in data) || data.barcode is string)
+        && (!('sizes' in data) || data.sizes is list)
+        && (!('modifiers' in data) || data.modifiers is list)
+        && (!('recipe' in data) || (data.recipe is list && data.recipe.size() <= 50));
+    }
     function validProductCost(data) {
       return data.keys().hasAll(['buyPrice'])
         && money(data.buyPrice)
@@ -128,10 +149,12 @@ service cloud.firestore {
         && ('byUserId' in move) && move.byUserId == request.auth.uid
         && ('qty' in move) && move.qty is number
         && (
+          // هامش فاصلة عائمة: العميل يقرّب الكمية لست منازل، فمساواة
+          // تامة كانت ترفض خصم مكون كسري (10.1 − 0.3 ≠ 9.8 بايتًا).
           (('type' in move) && move.type == 'in'
-            && request.resource.data.qty == oldQty + move.qty)
+            && math.abs(request.resource.data.qty - (oldQty + move.qty)) <= 0.000001)
           || (('type' in move) && move.type == 'out'
-            && request.resource.data.qty == oldQty - move.qty)
+            && math.abs(request.resource.data.qty - (oldQty - move.qty)) <= 0.000001)
         );
     }
     // أجزاء الدفع (تقسيم دفع): القواعد لا تستطيع التكرار على قائمة،
@@ -282,6 +305,18 @@ service cloud.firestore {
         && data.openedById is string
         && money(data.openingCash)
         && data.deleted is bool;
+    }
+    // تحديث وردية موجودة (مجاميع بيع/إغلاق): وردية قديمة بلا deleted
+    // تُعامل كغير محذوفة، وإلا رفضت القواعد تحديث مجاميعها ففشل بيع
+    // شرعي كله بـ permission-denied حتى للمدير. الإنشاء يبقى صارمًا.
+    function validShiftUpdate(data) {
+      return data.keys().hasAll(['shiftNo', 'status', 'openedAt', 'openedById', 'openingCash'])
+        && data.shiftNo is int && data.shiftNo >= 1
+        && data.status in ['open', 'closed']
+        && data.openedAt is number
+        && data.openedById is string
+        && money(data.openingCash)
+        && (!('deleted' in data) || data.deleted is bool);
     }
     function validRequest(data) {
       return data.cashierId == request.auth.uid
@@ -474,11 +509,14 @@ service cloud.firestore {
         allow update: if (isAdmin(storeId)
             && changedOnly(['deleted', 'deletedAt'])
             && request.resource.data.deleted is bool)
-          || (validProduct(request.resource.data)
+          || (validProductUpdate(request.resource.data)
           && (
             isAdmin(storeId)
             || (isStaff(storeId)
-              && changedOnly(['qty', 'updatedAt', 'updatedBy', 'lastStockMoveId', 'lastSaleId'])
+              && changedOnly(['qty', 'updatedAt', 'updatedBy', 'lastStockMoveId', 'lastSaleId', 'deleted'])
+              // شفاء مستند قديم بكتابة deleted:false مسموح، وحذف صنف
+              // من مسار البيع ممنوع (الحذف الناعم للمدير وحده أعلاه).
+              && (!('deleted' in request.resource.data) || request.resource.data.deleted == false)
               && request.resource.data.updatedBy == request.auth.uid
               && productQtyChangeHasMove(storeId, productId))
           ));
@@ -708,21 +746,22 @@ service cloud.firestore {
           && getAfter(docRef(storeId, 'users', request.auth.uid)).data.activeShiftId == shiftId;
         allow update: if (isAdmin(storeId)
             && changedOnly(['deleted']) && request.resource.data.deleted is bool)
-          || (validShift(request.resource.data) && (
+          || (validShiftUpdate(request.resource.data) && (
           isAdmin(storeId)
           || (isStaff(storeId)
             && resource.data.openedById == request.auth.uid
             && request.resource.data.openedById == resource.data.openedById
+            && (!('deleted' in request.resource.data) || request.resource.data.deleted == false)
             && (
               // إغلاق ورديته فقط مع إخلاء مؤشره.
               (resource.data.status == 'open' && request.resource.data.status == 'closed'
-                && changedOnly(['status', 'closedAt', 'closingCash', 'expectedCash', 'cashDifference', 'updatedAt'])
+                && changedOnly(['status', 'closedAt', 'closingCash', 'expectedCash', 'cashDifference', 'updatedAt', 'deleted'])
                 && 'activeShiftId' in getAfter(docRef(storeId, 'users', request.auth.uid)).data
                 && getAfter(docRef(storeId, 'users', request.auth.uid)).data.activeShiftId == null)
               // تحديث مجاميع بيع/استرجاعه فقط، وفروقها مطابقة لنصيب
               // فاتورته (النقدي للدرج، وغير النقدي للبطاقة/المحفظة).
               || (resource.data.status == 'open' && request.resource.data.status == 'open'
-                && changedOnly(['totalSales', 'cashSales', 'cardSales', 'walletSales', 'salesCount', 'lastSaleId', 'updatedAt', 'deliveryFees', 'loyaltyPointsEarned', 'loyaltyPointsRedeemed'])
+                && changedOnly(['totalSales', 'cashSales', 'cardSales', 'walletSales', 'salesCount', 'lastSaleId', 'updatedAt', 'deliveryFees', 'loyaltyPointsEarned', 'loyaltyPointsRedeemed', 'deleted'])
                 && existsAfter(docRef(storeId, 'sales', request.resource.data.lastSaleId))
                 && shiftTotalsMatchSale(storeId, shiftId))
             ))

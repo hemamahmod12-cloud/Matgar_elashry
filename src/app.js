@@ -1049,21 +1049,34 @@ function weeklyBackupStatusText(){
   return `آخر نسخة احتياطية ناجحة: ${new Date(last).toLocaleDateString('ar-EG')}${size}`;
 }
 function downloadBackupFile(backup){
+  // النسخة المقروءة: ملف Excel منسق يفتح بضغطة على ويندوز — ملف JSON
+  // الخام كان يفتح في Notepad كنص مشوّه (أو لا يفتح أصلًا) على لابتوب
+  // بلا تطبيق مرتبط بـ .json، فبدا «صيغة مش بتفتح». هذا الملف للقراءة
+  // والمراجعة فقط؛ الاستعادة تبقى من downloadBackupJsonFile.
   // التنزيل من سياق تفاعل (دخول أو ضغطة زر) حتى لا يحجبه المتصفح.
-  // click() نفسه لا يرجع نجاحًا/فشلًا؛ الفشل الحقيقي يأتي من تجهيز
-  // النسخة، وهو ما يُفحص قبل هذه النقطة.
+  const bytes = MatgarUtils.buildStyledXlsx(MatgarUtils.backupXlsxSheets(backup, {
+    storeName: state.settings.storeName,
+    generatedLabel: new Date().toLocaleString('ar-EG')
+  }));
+  downloadXlsxFile(bytes, 'نسخة-احتياطية-' + new Date().toISOString().slice(0,10) + '.xlsx');
+  return bytes.length; // الحجم الفعلي للملف المنزَّل، لا تقدير JSON
+}
+function downloadBackupJsonFile(backup){
+  // نسخة الاستعادة (JSON): نفس حمولة النسخة الكاملة، للاستعادة فقط —
+  // الاستيراد لا يقبل ملف Excel. تُنزَّل صراحة من زر «تنزيل نسخة
+  // الاستعادة (JSON)» في الإعدادات حتى لا تختلط بالملف المقروء.
   const blob = new Blob([JSON.stringify(backup, null, 2)], { type:'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'نسخة-احتياطية-' + new Date().toISOString().slice(0,10) + '.json';
+  a.download = 'نسخة-استعادة-' + new Date().toISOString().slice(0,10) + '.json';
   document.body.appendChild(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-function recordWeeklyBackupSuccess(backup){
-  const bytes = MatgarUtils.estimateJsonBytes(backup);
+function recordWeeklyBackupSuccess(backup, sizeBytes){
+  const bytes = Number(sizeBytes) > 0 ? Number(sizeBytes) : MatgarUtils.estimateJsonBytes(backup);
   saveWeeklyBackupState({ lastSuccessAt: Date.now(), lastSizeBytes: bytes, lastSalesCount: (backup.sales || []).length, lastFailureAt: 0 });
   return bytes;
 }
@@ -1079,12 +1092,13 @@ async function runWeeklyBackupDownload(){
     recordHealthError('تجهيز النسخة الاحتياطية الأسبوعية', e);
     return 'failed';
   }
-  try{ downloadBackupFile(backup); }catch(e){
+  let downloadedBytes = 0;
+  try{ downloadedBytes = downloadBackupFile(backup); }catch(e){
     console.error('weekly backup download failed', e);
     recordHealthError('تنزيل النسخة الاحتياطية الأسبوعية', e);
     return 'failed';
   }
-  recordWeeklyBackupSuccess(backup);
+  recordWeeklyBackupSuccess(backup, downloadedBytes);
   return 'ok';
 }
 async function maybeAutoWeeklyBackup(){
@@ -1097,7 +1111,7 @@ async function maybeAutoWeeklyBackup(){
   saveWeeklyBackupState({ lastAttemptAt: Date.now() });
   const result = await runWeeklyBackupDownload();
   if(result === 'ok'){
-    toast(`تم تنزيل نسخة احتياطية تلقائية بتاريخ ${new Date().toLocaleDateString('ar-EG')} — تحقق من مجلد التنزيلات`);
+    toast(`تم تنزيل نسخة احتياطية Excel بتاريخ ${new Date().toLocaleDateString('ar-EG')} — ملف يفتح مباشرة، تحقق من مجلد التنزيلات`);
     await maybeAutoMonthlySheet();
     renderAll();
   }else if(result === 'cancelled'){
@@ -1118,7 +1132,7 @@ async function downloadWeeklyBackupNow(){
   try{
     toast('جاري تجهيز النسخة الاحتياطية الكاملة...');
     const result = await runWeeklyBackupDownload();
-    if(result === 'ok') toast(`تم تنزيل النسخة الاحتياطية بتاريخ ${new Date().toLocaleDateString('ar-EG')} — تحقق من مجلد التنزيلات`);
+    if(result === 'ok') toast(`تم تنزيل النسخة الاحتياطية Excel بتاريخ ${new Date().toLocaleDateString('ar-EG')} — ملف يفتح مباشرة، تحقق من مجلد التنزيلات`);
     else if(result === 'cancelled') toast('أُلغي تنزيل النسخة الاحتياطية');
     else toast('تعذّر تنزيل النسخة الاحتياطية — تحقق من الاتصال وحاول مرة أخرى');
     renderAll();
@@ -3320,7 +3334,7 @@ function renderKitchen(){
       ${entries.map(({sale,item}) => { const meta=KITCHEN_STATUS[sale.kitchenStatus||'new']||KITCHEN_STATUS.new; return `<div class="card" style="margin-bottom:8px;padding:10px;border-right:4px solid var(--primary);">
         <div class="row between"><b>طلب #${esc(sale.invoiceNo)}</b><span class="pill ${sale.kitchenStatus==='ready'?'pill-ok':'pill-warn'}">${meta.label}</span></div>
         <div style="font-size:15px;font-weight:900;margin:7px 0;">${esc(saleItemLabel(item))} × ${esc(item.qty)}</div>
-        <div class="muted" style="font-size:12px;">${esc(sale.restaurantOrder?.reference || 'طلب سفري')} · ${esc(sale.restaurantOrder?.note || 'بدون ملاحظات')}</div>
+        <div class="muted" style="font-size:12px;">${esc(MatgarUtils.orderLabelForSale(sale))} · ${esc(sale.restaurantOrder?.note || 'بدون ملاحظات')}</div>
         <div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap;">
           ${meta.next ? `<button class="btn btn-primary btn-sm" data-kitchen-next="${esc(sale.id)}">${meta.nextLabel}</button>` : ''}
           <button class="btn btn-outline btn-sm" data-kitchen-print="${esc(sale.id)}" type="button">🖨️ تذكرة مطبخ</button>
@@ -3376,17 +3390,12 @@ document.getElementById('kitchenBoard')?.addEventListener('click', e => {
 function renderTables(){
   const wrap = document.getElementById('tablesBoard');
   if(!wrap) return;
-  const dineIn = (state.sales||[])
-    .filter(s => !s.returned && s.restaurantOrder?.orderType === 'dine_in' && s.restaurantOrder?.reference)
-    .sort((a,b) => Number(b.date || 0) - Number(a.date || 0));
-  const latest = new Map();
-  dineIn.forEach(s => { const key=String(s.restaurantOrder.reference).trim(); if(key && !latest.has(key)) latest.set(key,s); });
-  const names = [...latest.keys()].sort((a,b)=>a.localeCompare(b,'ar',{numeric:true}));
-  const tableNames = names.length ? names : Array.from({length:12},(_,i)=>`طاولة ${i+1}`);
-  wrap.innerHTML = tableNames.map(name => { const sale=latest.get(name); const busy=!!sale && sale.kitchenStatus !== 'served'; return `<article class="admin-product-card table-card ${busy?'is-low':''}">
-    <div class="admin-product-top"><span class="product-avatar">🪑</span><div class="admin-product-heading"><h3>${esc(name)}</h3><span>${busy ? `طلب #${esc(sale.invoiceNo)} · ${esc(KITCHEN_STATUS[sale.kitchenStatus||'new']?.label||'جديد')}` : 'متاحة'}</span></div></div>
-    <div class="admin-product-status"><span class="pill ${busy?'pill-warn':'pill-ok'}">${busy?'مشغولة':'متاحة'}</span></div>
-  </article>`; }).join('');
+  // نفس مصدر منتقي الطاولات في الكاشير حتى تتطابق الشاشتان.
+  const options = MatgarUtils.tablePickerOptions(state.sales || []);
+  wrap.innerHTML = options.map(table => `<article class="admin-product-card table-card ${table.busy?'is-low':''}">
+    <div class="admin-product-top"><span class="product-avatar">🪑</span><div class="admin-product-heading"><h3>${esc(table.name)}</h3><span>${table.busy ? `طلب #${esc(table.invoiceNo)} · ${esc(KITCHEN_STATUS[table.kitchenStatus||'new']?.label||'جديد')}` : 'متاحة'}</span></div></div>
+    <div class="admin-product-status"><span class="pill ${table.busy?'pill-warn':'pill-ok'}">${table.busy?'مشغولة':'متاحة'}</span></div>
+  </article>`).join('');
 }
 
 /* ================= العملاء والتوصيل =================
@@ -3808,7 +3817,7 @@ function renderOverview(){
 /* ================= NAV ================= */
 const PAGE_CONTEXT = {
   overview: ['متابعة المحل','حال المحل الآن في نظرة سريعة'],
-  cashier: ['الطلبات والكاشير','استقبال طلبات الصالة والسفري والدليفري'],
+  cashier: ['الطلبات والكاشير','استقبال طلبات الصالة والسفري والتوصيل والاستلام'],
   stock: ['مخزون المكونات والحركات','متابعة الكميات والإضافات والنواقص'],
   products: ['إدارة المنيو','إضافة وتعديل واستيراد أصناف المطعم والكافيه'],
   kitchen: ['شاشة المطبخ KDS','متابعة الطلبات ومحطات التحضير'],
@@ -4683,6 +4692,74 @@ async function serviceWorkerHealth(){
     return { supported:true, active:false, waiting:false, cacheVersion:'' };
   }
 }
+/* آخر حفظ إعدادات مثبَت: يُسجَّل في localStorage عند نجاح الحفظ
+   المتحقَّق فقط (writeState يقرأ بعد الكتابة ويرجع false عند أي
+   اختلاف)، ويُعرض في الإعدادات بقيم التليفون/الواتساب/العنوان
+   المقروءة بعد الحفظ — فلا يظهر «محفوظ» إلا ما ثُبّت فعلًا. */
+const LAST_SETTINGS_SAVE_KEY = 'matgar-last-settings-save-v1';
+function recordLastSettingsSave(){
+  try{
+    localStorage.setItem(LAST_SETTINGS_SAVE_KEY, JSON.stringify({
+      at: Date.now(),
+      phone: state.settings.contactPhone || '',
+      whatsapp: state.settings.contactWhatsapp || '',
+      address: state.settings.contactAddress || ''
+    }));
+  }catch(_e){}
+}
+function readLastSettingsSave(){
+  try{
+    const raw = localStorage.getItem(LAST_SETTINGS_SAVE_KEY);
+    if(!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  }catch(_e){ return null; }
+}
+function lastSettingsSaveText(){
+  const record = readLastSettingsSave();
+  if(!record || !Number(record.at)) return 'لم يُسجَّل حفظ للإعدادات بعد على هذا الجهاز.';
+  const when = new Date(Number(record.at)).toLocaleString('ar-EG');
+  const phone = record.phone || '—';
+  const whatsapp = record.whatsapp || '—';
+  const address = record.address || '—';
+  return `آخر حفظ للإعدادات: ${when} · التليفون: ${phone} · الواتساب: ${whatsapp} · العنوان: ${address}`;
+}
+/* تحديث نسخة المنصة الآن: طريق حتمي للنسخة الجديدة. registration.update()
+   يفحص خادمًا جديدًا؛ إن وُجدت نسخة منتظرة تُعاد الصفحة فورًا فتتولى
+   (وcontrollerchange يعيد التحميل مرة لكل جلسة)، وإن لم توجد يُقال
+   صراحة إن النسخة أحدث نسخة — بلا صمت وبلا تبويب قديم عالق. */
+async function refreshAppVersion(){
+  if(!('serviceWorker' in navigator)){ toast('المتصفح لا يدعم Service Worker — حدّث المتصفح'); return; }
+  let registration;
+  try{
+    registration = await navigator.serviceWorker.getRegistration();
+  }catch(_e){ registration = null; }
+  if(!registration){ toast('لا يوجد Service Worker مسجّل — أعد فتح المنصة'); return; }
+  toast('جاري فحص نسخة جديدة من المنصة...');
+  try{ await registration.update(); }catch(_e){
+    toast('تعذّر فحص التحديث — تحقق من الاتصال وحاول مرة أخرى');
+    return;
+  }
+  if(registration.waiting){ window.location.reload(); return; }
+  const found = await new Promise(resolve => {
+    const timer = setTimeout(() => resolve(false), 8000);
+    const onFound = () => {
+      const installing = registration.installing;
+      if(!installing){ clearTimeout(timer); resolve(false); return; }
+      installing.addEventListener('statechange', () => {
+        if(installing.state === 'installed' && navigator.serviceWorker.controller){
+          clearTimeout(timer); resolve(true);
+        }else if(installing.state === 'redundant'){
+          clearTimeout(timer); resolve(false);
+        }
+      });
+    };
+    if(registration.installing) onFound();
+    else registration.addEventListener('updatefound', onFound, { once: true });
+  });
+  if(found) window.location.reload();
+  else toast('نسختك أحدث نسخة متاحة ✅');
+}
 async function getSystemHealthSnapshot(recordPerf = true){
   if(recordPerf) perfStart('healthCheck');
   const isAdmin = currentUser && currentUser.role === 'admin';
@@ -4989,6 +5066,12 @@ function openSettings(){
       </div>
       <div class="muted" style="font-size:12px;margin-top:6px;">صورة PNG أو JPG أو WebP حتى 8 ميجا — تُصغَّر تلقائيًا قبل الحفظ.</div>
     </div>
+    <div class="card" style="margin-bottom:14px;" id="settingsProofCard">
+      <div class="row between" style="margin-bottom:6px;"><b>نسخة المنصة وآخر حفظ</b><span class="pill" id="settingsVersionPill">جارٍ الفحص...</span></div>
+      <div class="muted" id="settingsLastSaveText" style="font-size:13px;line-height:1.7;">لم يُسجَّل حفظ للإعدادات بعد على هذا الجهاز.</div>
+      <button class="btn btn-outline btn-block" id="refreshAppVersionBtn" type="button" style="margin-top:8px;">🔄 تحديث نسخة المنصة الآن</button>
+      <div class="muted" style="font-size:12px;margin-top:6px;line-height:1.6;">إن ظهر أن نسختك قديمة، حدّثها من هنا ثم أعد حفظ الإعدادات — تبويب مفتوح من جلسة قديمة على كود مخزّن هو السبب المرجح لعدم ظهور حفظ سابق.</div>
+    </div>
     <button class="btn btn-primary btn-block" id="saveSettingsBtn" style="margin-bottom:16px;">حفظ</button>
     <hr class="line">
     <div class="row between" style="margin:12px 0 8px;">
@@ -4998,8 +5081,9 @@ function openSettings(){
     <div id="usersList"></div>
     <hr class="line">
     <div class="h2" style="margin:12px 0 8px;">النسخ الاحتياطي</div>
-    <div class="muted" style="margin-bottom:8px;">نزّل نسخة كاملة من كل بياناتك (منتجات، مبيعات، مستخدمين) كملف تقدر تستعيدها بيه على أي نسخة تانية من النظام، أو أنشئ نسخة سحابية عند الحاجة — تُجلب البيانات كاملة وقت الإنشاء ويُفحص حجمها قبل الحفظ.</div>
-    <button class="btn btn-outline btn-block" id="exportBtn" style="margin-bottom:8px;">تنزيل نسخة احتياطية</button>
+    <div class="muted" style="margin-bottom:8px;">نزّل نسخة كاملة من كل بياناتك (منتجات، مبيعات، مستخدمين) — <b>ملف Excel</b> للقراءة والمراجعة ويفتح مباشرة على ويندوز، و<b>ملف JSON</b> للاستعادة فقط (الاستيراد لا يقبل ملف Excel). أو أنشئ نسخة سحابية عند الحاجة — تُجلب البيانات كاملة وقت الإنشاء ويُفحص حجمها قبل الحفظ.</div>
+    <button class="btn btn-outline btn-block" id="exportBtn" style="margin-bottom:8px;">تنزيل نسخة احتياطية (Excel)</button>
+    <button class="btn btn-ghost btn-block" id="exportBackupJsonBtn" style="margin-bottom:8px;">📥 تنزيل نسخة الاستعادة (JSON)</button>
     <div class="muted" style="margin-bottom:8px;" id="weeklyBackupStatus"></div>
     <button class="btn btn-outline btn-block" id="weeklyBackupNowBtn" style="margin-bottom:8px;">💾 تنزيل نسخة أسبوعية الآن</button>
     <label class="btn btn-ghost btn-block" style="text-align:center; margin-bottom:8px;">
@@ -5052,6 +5136,17 @@ function openSettings(){
   }
   if(isAdmin){
     renderUsersList();
+    // بطاقة إثبات الحفظ: إصدار الكاش من serviceWorkerHealth، وآخر حفظ
+    // مثبَت من localStorage — تُعرض عند كل فتح للإعدادات.
+    const versionPill = document.getElementById('settingsVersionPill');
+    const lastSaveEl = document.getElementById('settingsLastSaveText');
+    if(lastSaveEl) lastSaveEl.textContent = lastSettingsSaveText();
+    serviceWorkerHealth().then(sw => {
+      if(!versionPill) return;
+      versionPill.textContent = !sw.supported ? 'Service Worker غير مدعوم'
+        : sw.cacheVersion ? `نسخة الكاش ${sw.cacheVersion}` : 'بلا كاش معروف';
+    }).catch(() => {});
+    document.getElementById('refreshAppVersionBtn')?.addEventListener('click', refreshAppVersion);
     const logoInput = document.getElementById('logoUpload');
     let pendingLogoDataUrl = '';
     if(logoInput) logoInput.addEventListener('change', e => {
@@ -5125,6 +5220,7 @@ function openSettings(){
       }
       pendingLogoDataUrl = '';
       logAudit('تحديث شعار المتجر', 'settings', {});
+      recordLastSettingsSave();
       updateBranding();
       openSettings();
       renderAll();
@@ -5142,6 +5238,7 @@ function openSettings(){
         return;
       }
       logAudit('حذف شعار المتجر', 'settings', {});
+      recordLastSettingsSave();
       updateBranding();
       openSettings();
       renderAll();
@@ -5190,6 +5287,7 @@ function openSettings(){
         return;
       }
       logAudit('تعديل الإعدادات', 'settings', { before, after: { ...state.settings } });
+      recordLastSettingsSave();
       document.querySelector('#storeNameBtn').textContent = state.settings.storeName;
       document.title = state.settings.storeName;
       renderStartupNotice();
@@ -5201,6 +5299,7 @@ function openSettings(){
     document.getElementById('addUserBtn').addEventListener('click', openUserForm);
     document.getElementById('openCustomersSettingsBtn')?.addEventListener('click', () => { closeModal(); selectView('customers'); });
     document.getElementById('exportBtn').addEventListener('click', exportBackup);
+    document.getElementById('exportBackupJsonBtn')?.addEventListener('click', exportBackupJson);
     const weeklyStatus = document.getElementById('weeklyBackupStatus');
     if(weeklyStatus) weeklyStatus.textContent = weeklyBackupStatusText();
     document.getElementById('weeklyBackupNowBtn')?.addEventListener('click', downloadWeeklyBackupNow);
@@ -5622,8 +5721,36 @@ async function exportBackup(){
     toast('تعذر تجهيز النسخة الكاملة — تحقق من الاتصال وحاول مرة أخرى');
     return;
   }
-  downloadBackupFile(backup);
+  let downloadedBytes = 0;
+  try{
+    downloadedBytes = downloadBackupFile(backup);
+  }catch(e){
+    console.error('export backup xlsx failed', e);
+    recordHealthError('تنزيل نسخة احتياطية', e);
+    toast('تعذر إنشاء ملف Excel للنسخة — جرّب زر «تنزيل نسخة الاستعادة (JSON)» أو حاول مرة أخرى');
+    return;
+  }
+  toast('تم تنزيل النسخة الاحتياطية كملف Excel — يفتح مباشرة على ويندوز؛ ونسخة JSON للاستعادة من زرها في الإعدادات');
   // التنزيل اليدوي نسخة كاملة ناجحة أيضًا — تُصفّر عدّاد الأسبوعية.
+  recordWeeklyBackupSuccess(backup, downloadedBytes);
+}
+async function exportBackupJson(){
+  // نسخة الاستعادة (JSON) فقط — لا تُنزَّل تلقائيًا ولا تحل محل ملف
+  // Excel المقروء؛ زر صريح في الإعدادات لأن الاستيراد لا يقبل Excel.
+  if(demoMode){ toast('النسخة الاحتياطية غير متاحة في الوضع التجريبي — البيانات المعروضة تجريبية'); return; }
+  let backup;
+  try{
+    toast('جاري تجهيز نسخة الاستعادة (JSON)...');
+    backup = await buildFullBackupPayload();
+    if(!backup){ toast('أُلغي تنزيل نسخة الاستعادة'); return; }
+  }catch(e){
+    console.error('export backup json failed', e);
+    recordHealthError('تنزيل نسخة الاستعادة', e);
+    toast('تعذر تجهيز نسخة الاستعادة — تحقق من الاتصال وحاول مرة أخرى');
+    return;
+  }
+  downloadBackupJsonFile(backup);
+  toast('تم تنزيل نسخة الاستعادة (JSON) — احتفظ بها للاستعادة، ولا تفتحها للقراءة؛ ملف Excel هو المقروء');
   recordWeeklyBackupSuccess(backup);
 }
 function importBackup(e){
@@ -5795,7 +5922,7 @@ const PLATFORM_TRANSLATIONS = {
   'نقطة البيع':'Point of Sale','اختر المنيو وأتمم الفاتورة من شاشة واحدة':'Select products and complete the invoice from one screen',
   'إنشاء الفواتير وإتمام البيع بسرعة':'Create invoices and complete sales quickly','وردية غير مفتوحة':'Shift not open','جارٍ فحص الاتصال...':'Checking connection...',
   'فواتير معلقة':'Pending invoices','مبيعات بانتظار المزامنة: 0':'Sales waiting to sync: 0','لم تتم المزامنة بعد':'Not synced yet','إخفاء الإشعار':'Hide notification',
-  'ابحث بالاسم أو الباركود':'Search by name or barcode','نوع الطلب':'Order type','داخل المطعم':'Dine-in','سفري':'Takeaway','دليفري':'Delivery','استلام من الفرع':'Pickup',
+  'ابحث بالاسم أو الباركود':'Search by name or barcode','نوع الطلب':'Order type','صالة':'Dine-in','سفري':'Takeaway','توصيل':'Delivery','استلام':'Pickup',
   'رقم الطاولة / العميل':'Table / customer reference','مثال: طاولة 4 أو اسم العميل':'Example: Table 4 or customer name','ملاحظات الطلب':'Order notes','بدون بصل، إضافات، ملاحظات للمطبخ...':'No onions, extras, kitchen notes...',
   'مخزون المكونات والحركات':'Inventory & movements','تابع مخزون المكونات وسجل التوريد والهالك والتسويات':'Track quantities and record additions and shortages','حركة المكونات':'Inventory movement','+ تسجيل حركة':'+ Record movement','آخر حركات المخزون':'Recent movements',
   'إدارة المنيو':'Product management','أنشئ منيو المطعم والكافيه وأدر الأصناف والأسعار والإضافات':'Add, edit, and import hundreds of items at once','ابحث في المنيو':'Search for a product','+ إضافة صنف للمنيو':'+ Add new product',

@@ -803,6 +803,7 @@
       const now = serverTimestamp();
       tx.update(productRef, {
         qty: newQty,
+        deleted: false, // شفاء مستند قديم بلا deleted (القواعد تشترطه)
         updatedAt: now,
         updatedBy: uid,
         lastStockMoveId: id,
@@ -1069,7 +1070,7 @@
         const moveId = createId();
         const newQty = roundQty(numberOrZero(product.qty) + line.qty);
         tx.update(collection('products').doc(line.productId), {
-          qty: newQty, updatedAt: now, updatedBy: uid,
+          qty: newQty, deleted: false, updatedAt: now, updatedBy: uid,
           lastStockMoveId: moveId, lastSaleId: ''
         });
         tx.set(collection('stockMoves').doc(moveId), {
@@ -1235,7 +1236,7 @@
         const type = line.diff > 0 ? 'in' : 'out';
         const qty = Math.abs(line.diff);
         tx.update(collection('products').doc(line.productId), {
-          qty: line.countedQty, updatedAt: now, updatedBy: uid,
+          qty: line.countedQty, deleted: false, updatedAt: now, updatedBy: uid,
           lastStockMoveId: moveId, lastSaleId: ''
         });
         tx.set(collection('stockMoves').doc(moveId), {
@@ -1794,6 +1795,7 @@
       const expectedCash = numberOrZero(patch && patch.expectedCash);
       const updated = {
         status: 'closed',
+        deleted: false, // شفاء وردية قديمة بلا deleted (القواعد تشترطه)
         closedAt: Number(patch && patch.closedAt) || Date.now(),
         closingCash,
         expectedCash,
@@ -2690,6 +2692,7 @@
             loyaltyPointsEarned: Math.max(0, Math.floor(numberOrZero(shift.loyaltyPointsEarned))) + loyaltyPointsEarned,
             loyaltyPointsRedeemed: Math.max(0, Math.floor(numberOrZero(shift.loyaltyPointsRedeemed))) + loyaltyRedeemPoints,
             salesCount: Math.max(0, Math.floor(numberOrZero(shift.salesCount))) + 1,
+            deleted: false, // شفاء وردية قديمة بلا deleted (القواعد تشترطه)
             lastSaleId: saleRef.id,
             updatedAt: now
           });
@@ -2700,6 +2703,7 @@
           const moveId = `${saleRef.id}_${deduction.ref.id}`;
           tx.update(deduction.ref, {
             qty: roundQty(numberOrZero(deduction.product.qty) - deduction.totalQty),
+            deleted: false, // شفاء صنف قديم بلا deleted (القواعد تشترطه)
             updatedAt: now,
             updatedBy: uid,
             lastStockMoveId: moveId,
@@ -2895,6 +2899,7 @@
           const moveId = `${saleRef.id}_return_${restock.ref.id}`;
           tx.update(restock.ref, {
             qty: roundQty(numberOrZero(restock.product.qty) + restock.qty),
+            deleted: false, // شفاء صنف قديم بلا deleted (القواعد تشترطه)
             updatedAt: now,
             updatedBy: uid,
             lastStockMoveId: moveId,
@@ -2944,6 +2949,7 @@
             loyaltyPointsEarned: Math.max(0, Math.floor(numberOrZero(shift.loyaltyPointsEarned)) - returnEarned),
             loyaltyPointsRedeemed: Math.max(0, Math.floor(numberOrZero(shift.loyaltyPointsRedeemed)) - returnRedeemed),
             salesCount: Math.max(0, Math.floor(numberOrZero(shift.salesCount)) - 1),
+            deleted: false, // شفاء وردية قديمة بلا deleted (القواعد تشترطه)
             lastSaleId: saleRef.id,
             updatedAt: now
           });

@@ -59,8 +59,8 @@
 
   /* ---------- نوع الطلب وبياناته ---------- */
   const ORDER_TYPE_LABELS = {
-    dine_in: 'داخل المطعم', takeaway: 'سفري',
-    delivery: 'توصيل', pickup: 'استلام من الفرع'
+    dine_in: 'صالة', takeaway: 'سفري',
+    delivery: 'توصيل', pickup: 'استلام'
   };
   function orderTypeLabel(sale) {
     const type = sale && sale.restaurantOrder && sale.restaurantOrder.orderType;

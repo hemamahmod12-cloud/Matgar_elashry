@@ -120,7 +120,7 @@ test('تذكرة مطبخ: رقم ووقت ونوع/طاولة وأصناف بخ
     restaurantOrder: { orderType: 'dine_in', reference: 'طاولة 4', note: 'بدون بصل' }
   }, { settings: { printPaperWidth: 80 } });
   assert.match(html, /@page\{size:80mm auto/);
-  for (const text of ['تذكرة مطبخ', 'طلب #77', 'الوقت:', 'داخل المطعم',
+  for (const text of ['تذكرة مطبخ', 'طلب #77', 'الوقت:', 'صالة',
     'طاولة 4', 'برجر لحم كلاسيك', 'بطاطس مقلية', 'ملاحظة: بدون بصل']) {
     assert.ok(html.includes(text), `تنقص التذكرة: ${text}`);
   }
@@ -327,7 +327,7 @@ test('المتجر التجريبي للمدير فقط: لا دخول من شا
 test('تحميل الملفين الجديدين وكاش SW v38 يشملهما', () => {
   assert.ok(index.includes('src/thermal-print.js'));
   assert.ok(index.includes('src/demo-store.js'));
-  assert.ok(sw.includes('matgar-elashry-shell-v43'));
+  assert.ok(sw.includes('matgar-elashry-shell-v44'));
   assert.ok(sw.includes('./src/thermal-print.js'));
   assert.ok(sw.includes('./src/demo-store.js'));
 });

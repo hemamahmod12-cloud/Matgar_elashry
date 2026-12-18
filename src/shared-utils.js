@@ -104,6 +104,68 @@
     };
   }
 
+  // أنواع الطلب — مصدر واحد للواجهة والمطبخ والطاولات والإيصالات.
+  // «سفري» و«استلام» كانا خيارين بلا أي فرق سلوكي في أي مكان
+  // (لا الكود يميّزهما ولا المطبخ ولا الطاولات)، فبدا التكرار لصاحب
+  // المحل. القيم الأربع باقية كما هي (لا ترحيل لبيانات قديمة)، لكن
+  // لكل نوع الآن معنى وسلوك مختلف صراحة:
+  // صالة: يأكل في المطعم — على طاولة تُختار من منتقي (أو «بدون طاولة» صراحة).
+  // سفري: ياخد طلبه ويمشي فورًا — بلا طاولة وبلا اسم وبلا عنوان.
+  // توصيل: يوصل لعنوان العميل — الاسم والتليفون والعنوان إجبارية.
+  // استلام: طلب محجوز ييجي العميل يستلمه — اسم المستلم إجباري ليعرفه
+  // المطبخ عند التسليم، وبلا عنوان وبلا طاولة.
+  const ORDER_TYPES = [
+    { value: 'dine_in', label: 'صالة', hint: 'يأكل في المطعم — اضغط خانة الطاولة لاختيار طاولة', needsTable: true },
+    { value: 'takeaway', label: 'سفري', hint: 'ياخد طلبه ويمشي فورًا — بلا طاولة وبلا اسم', needsTable: false },
+    { value: 'delivery', label: 'توصيل', hint: 'يوصل لعنوان العميل — الاسم والتليفون والعنوان إجبارية', needsAddress: true },
+    { value: 'pickup', label: 'استلام', hint: 'طلب محجوز — العميل ييجي يستلمه، واسم المستلم إجباري', needsCustomerName: true }
+  ];
+  function orderTypeMeta(value) {
+    const found = ORDER_TYPES.find(type => type.value === String(value || '').trim());
+    return found || ORDER_TYPES[0];
+  }
+  function normalizeOrderType(value) {
+    return orderTypeMeta(value).value;
+  }
+  // سطر نوع الطلب كما يظهر في المطبخ: بلا افتراض «طلب سفري» لكل ما
+  // بلا مرجع — طلب الصالة بلا طاولة كان يظهر «سفري» خطأً.
+  function orderLabelForSale(sale) {
+    const order = sale && sale.restaurantOrder;
+    if (!order) return 'سفري';
+    const meta = orderTypeMeta(order.orderType);
+    const reference = String(order.reference || '').trim();
+    const name = String((sale && sale.customerName) || order.customerName || '').trim();
+    if (meta.value === 'dine_in') return reference ? `صالة · ${reference}` : 'صالة — بدون طاولة';
+    if (meta.value === 'delivery') return 'توصيل';
+    if (meta.value === 'pickup') return name ? `استلام · ${name}` : 'استلام';
+    return 'سفري';
+  }
+  // خيارات منتقي الطاولات: الطاولات الظاهرة في مبيعات الصالة (الأحدث
+  // أولًا لتحديد المشغول) + 12 طاولة افتراضية عند غياب أي مرجع.
+  // نفس منطق شاشة الطاولات حرفيًا حتى لا يختلف المنتقي عنها.
+  function tablePickerOptions(sales) {
+    const dineIn = (Array.isArray(sales) ? sales : [])
+      .filter(sale => sale && !sale.returned && sale.restaurantOrder
+        && sale.restaurantOrder.orderType === 'dine_in' && sale.restaurantOrder.reference)
+      .sort((a, b) => Number(b.date || 0) - Number(a.date || 0));
+    const latest = new Map();
+    dineIn.forEach(sale => {
+      const key = String(sale.restaurantOrder.reference).trim();
+      if (key && !latest.has(key)) latest.set(key, sale);
+    });
+    const names = [...latest.keys()].sort((a, b) => a.localeCompare(b, 'ar', { numeric: true }));
+    const tableNames = names.length ? names : Array.from({ length: 12 }, (_, i) => `طاولة ${i + 1}`);
+    return tableNames.map(name => {
+      const sale = latest.get(name);
+      return {
+        name,
+        busy: !!sale && sale.kitchenStatus !== 'served',
+        invoiceNo: sale ? (sale.invoiceNo ?? '') : '',
+        kitchenStatus: sale ? (sale.kitchenStatus || 'new') : ''
+      };
+    });
+  }
+
   function formatMoney(value, currency = 'ج.م') {
     return roundMoney(value).toFixed(2) + ' ' + String(currency);
   }
@@ -1734,6 +1796,139 @@
     ];
   }
 
+  // أوراق النسخة الاحتياطية المقروءة (Excel): نفس حمولة JSON الكاملة
+  // (buildBackupPayload) لكن بصيغة تفتح بضغطة على ويندوز بلا تطبيق
+  // مرتبط بـ .json. الأرقام أرقام، والتواريخ تواريخ، والأوراق RTL
+  // بعناوين ملونة ومجمّدة عبر buildStyledXlsx. لا data URL للشعار
+  // هنا (نعم/لا فقط) ولا أي كلمة مرور — هذا الملف للقراءة فقط،
+  // والاستعادة تبقى من ملف JSON المنفصل.
+  function backupXlsxSheets(backup, meta) {
+    const data = backup && typeof backup === 'object' ? backup : {};
+    const info = meta || {};
+    const settings = (data.settings && typeof data.settings === 'object') ? data.settings : {};
+    const header = cells => cells.map(v => ({ v, style: 'header' }));
+    const num = value => { const n = Number(value); return Number.isFinite(n) ? n : 0; };
+    const moneyVal = value => Math.round(num(value) * 100) / 100;
+    const dateVal = value => { const ms = Number(value); return Number.isFinite(ms) && ms > 0 ? ms : ''; };
+    const emptyRow = (text, span) => [{ v: text, style: 'text', span }];
+    const products = Array.isArray(data.products) ? data.products : [];
+    const sales = Array.isArray(data.sales) ? data.sales : [];
+    const moves = Array.isArray(data.moves) ? data.moves : [];
+    const shifts = Array.isArray(data.shifts) ? data.shifts : [];
+    const expenses = Array.isArray(data.expenses) ? data.expenses : [];
+    const customers = Array.isArray(data.customers) ? data.customers : [];
+    const totalRevenue = sales.reduce((sum, sale) => sum + num(sale.total), 0);
+    const totalExpenses = expenses.reduce((sum, expense) => sum + num(expense.amount), 0);
+    const summaryRows = [
+      [{ v: 'نسخة احتياطية — مطعم وكافيه العشري', style: 'title', span: 4 }],
+      [{ v: `${info.storeName || settings.storeName || ''} · ${info.generatedLabel || ''}`, style: 'subtitle', span: 4 }],
+      [{ v: 'تاريخ إنشاء النسخة', style: 'labelBold' }, { v: dateVal(data.exportedAt), style: 'datetime' }, { v: 'إصدار المخطط', style: 'labelBold' }, { v: num(data.schemaVersion) || '', style: 'int' }],
+      [{ v: 'ملاحظة', style: 'labelBold' }, { v: 'ملف للقراءة والمراجعة فقط — الاستعادة تتم من ملف JSON المنفصل «نسخة الاستعادة»', style: 'warn', span: 3 }],
+      [],
+      [{ v: 'الملخص', style: 'section', span: 4 }],
+      header(['البند', 'القيمة', '', '']),
+      [{ v: 'عدد المنتجات', style: 'label' }, { v: products.length, style: 'int' }],
+      [{ v: 'عدد الفواتير', style: 'label' }, { v: sales.length, style: 'int' }],
+      [{ v: 'إجمالي الإيرادات', style: 'labelBold' }, { v: moneyVal(totalRevenue), style: 'moneyTotal' }],
+      [{ v: 'عدد حركات المخزون', style: 'label' }, { v: moves.length, style: 'int' }],
+      [{ v: 'عدد الورديات', style: 'label' }, { v: shifts.length, style: 'int' }],
+      [{ v: 'عدد المصروفات', style: 'label' }, { v: expenses.length, style: 'int' }],
+      [{ v: 'إجمالي المصروفات', style: 'label' }, { v: moneyVal(totalExpenses), style: 'money' }],
+      [{ v: 'عدد العملاء', style: 'label' }, { v: customers.length, style: 'int' }]
+    ];
+    const settingsRows = [
+      [{ v: 'الإعدادات', style: 'title', span: 2 }],
+      header(['الإعداد', 'القيمة']),
+      [{ v: 'اسم المتجر', style: 'label' }, { v: settings.storeName || '', style: 'text' }],
+      [{ v: 'هاتف التواصل', style: 'label' }, { v: settings.contactPhone || '', style: 'text' }],
+      [{ v: 'واتساب', style: 'label' }, { v: settings.contactWhatsapp || '', style: 'text' }],
+      [{ v: 'واتساب صاحب المحل', style: 'label' }, { v: settings.ownerWhatsapp || '', style: 'text' }],
+      [{ v: 'العنوان', style: 'label' }, { v: settings.contactAddress || '', style: 'text' }],
+      [{ v: 'نسبة الضريبة %', style: 'label' }, { v: num(settings.taxRate), style: 'percent' }],
+      [{ v: 'رمز العملة', style: 'label' }, { v: settings.currency || '', style: 'text' }],
+      [{ v: 'شعار مرفوع', style: 'label' }, { v: settings.logoDataUrl ? 'نعم' : 'لا', style: 'center' }]
+    ];
+    const productRows = [
+      [{ v: 'المنتجات', style: 'title', span: 6 }],
+      header(['الصنف', 'الفئة', 'سعر البيع', 'الكمية', 'الوحدة', 'ظاهر للبيع']),
+      ...(products.length ? products.map(product => [
+        { v: product.name || '', style: 'label' }, { v: product.category || '', style: 'text' },
+        { v: moneyVal(product.sellPrice), style: 'money' }, { v: num(product.qty), style: 'qty' },
+        { v: product.unit || '', style: 'center' }, { v: product.active === false ? 'لا' : 'نعم', style: 'center' }
+      ]) : [emptyRow('لا توجد منتجات', 6)])
+    ];
+    const saleRows = [
+      [{ v: 'المبيعات', style: 'title', span: 6 }],
+      header(['التاريخ', 'رقم الفاتورة', 'الإجمالي', 'طريقة الدفع', 'الكاشير', 'عدد الأصناف']),
+      ...(sales.length ? sales.map(sale => [
+        { v: dateVal(sale.date), style: 'datetime' },
+        { v: sale.invoiceNumber || sale.id || '', style: 'center' },
+        { v: moneyVal(sale.total), style: 'money' },
+        { v: sale.paymentMethod || '', style: 'text' },
+        { v: sale.cashierName || '', style: 'text' },
+        { v: Array.isArray(sale.items) ? sale.items.length : 0, style: 'int' }
+      ]) : [emptyRow('لا توجد مبيعات', 6)])
+    ];
+    const moveRows = [
+      [{ v: 'حركات المخزون', style: 'title', span: 5 }],
+      header(['التاريخ', 'الصنف', 'النوع', 'الكمية', 'ملاحظة']),
+      ...(moves.length ? moves.map(move => [
+        { v: dateVal(move.date), style: 'datetime' },
+        { v: move.productName || move.name || '', style: 'label' },
+        { v: move.type || '', style: 'center' },
+        { v: num(move.qty), style: 'qty' },
+        { v: move.note || '', style: 'text' }
+      ]) : [emptyRow('لا توجد حركات مخزون', 5)])
+    ];
+    const shiftRows = [
+      [{ v: 'الورديات', style: 'title', span: 6 }],
+      header(['فتحت', 'أغلقت', 'فتحها', 'رصيد الافتتاح', 'رصيد الإغلاق', 'الحالة']),
+      ...(shifts.length ? shifts.map(shift => [
+        { v: dateVal(shift.openedAt), style: 'datetime' },
+        { v: dateVal(shift.closedAt), style: 'datetime' },
+        { v: shift.openedByName || '', style: 'text' },
+        { v: moneyVal(shift.openingCash), style: 'money' },
+        { v: moneyVal(shift.closingCash), style: 'money' },
+        { v: shift.status === 'open' ? 'مفتوحة' : 'مغلقة', style: 'center' }
+      ]) : [emptyRow('لا توجد ورديات', 6)])
+    ];
+    const expenseRows = [
+      [{ v: 'المصروفات', style: 'title', span: 4 }],
+      header(['التاريخ', 'الفئة', 'المبلغ', 'ملاحظة']),
+      ...(expenses.length ? expenses.map(expense => [
+        { v: dateVal(expense.date), style: 'datetime' },
+        { v: expense.category || '', style: 'text' },
+        { v: moneyVal(expense.amount), style: 'money' },
+        { v: expense.note || '', style: 'text' }
+      ]) : [emptyRow('لا توجد مصروفات', 4)])
+    ];
+    const sheets = [
+      { name: 'الملخص', rows: summaryRows, colWidths: [34, 20, 20, 18], freezeRows: 2, printTitleRows: 2 },
+      { name: 'الإعدادات', rows: settingsRows, colWidths: [26, 44], freezeRows: 2, printTitleRows: 2 },
+      { name: 'المنتجات', rows: productRows, colWidths: [30, 18, 16, 12, 12, 14], freezeRows: 2, printTitleRows: 2, landscape: true },
+      { name: 'المبيعات', rows: saleRows, colWidths: [20, 16, 16, 16, 18, 14], freezeRows: 2, printTitleRows: 2, landscape: true },
+      { name: 'حركات المخزون', rows: moveRows, colWidths: [20, 30, 14, 12, 34], freezeRows: 2, printTitleRows: 2, landscape: true },
+      { name: 'الورديات', rows: shiftRows, colWidths: [20, 20, 18, 16, 16, 12], freezeRows: 2, printTitleRows: 2, landscape: true },
+      { name: 'المصروفات', rows: expenseRows, colWidths: [20, 18, 16, 34], freezeRows: 2, printTitleRows: 2 }
+    ];
+    if (customers.length) {
+      sheets.push({
+        name: 'العملاء',
+        rows: [
+          [{ v: 'العملاء', style: 'title', span: 4 }],
+          header(['الاسم', 'الهاتف', 'النقاط', 'إجمالي المشتريات']),
+          ...customers.map(customer => [
+            { v: customer.name || '', style: 'label' }, { v: customer.phone || '', style: 'text' },
+            { v: num(customer.loyaltyPoints ?? customer.points), style: 'int' },
+            { v: moneyVal(customer.totalSpent), style: 'money' }
+          ])
+        ],
+        colWidths: [30, 18, 12, 18], freezeRows: 2, printTitleRows: 2
+      });
+    }
+    return sheets;
+  }
+
   // محقّق كلمة مرور جلسة الأوفلاين: PBKDF2-SHA256 بملح عشوائي بدل
   // simpleHash الضعيف في localStorage. يرجع null لو WebCrypto غير متاح
   // (سياق غير آمن) فيسقط المستدعي للهاش القديم مع نفس مدة الانتهاء.
@@ -2536,13 +2731,14 @@
     csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary, storeOverviewSummary, lowStockProducts,
     PAYMENT_METHODS, paymentPartsOf, paymentAmountOf, paymentCashAmount, paymentLabel,
     normalizeWhatsappNumber, dailyWhatsappSummary, whatsappDailyLink,
-    normalizeCustomerPhone, deliveryLoyaltySettings,
+    normalizeCustomerPhone, deliveryLoyaltySettings, ORDER_TYPES, orderTypeMeta,
+    normalizeOrderType, orderLabelForSale, tablePickerOptions,
     normalizeRecipe, hasRecipe, recipeDeductions, costMapOf, costValueOf,
     recipeUnitCost, productUnitCost, saleItemUnitCost, availableServings,
     PURCHASE_STATUSES, PURCHASE_STATUS_LABELS, purchaseOrderTotals,
     applyPurchaseReceipt, stockCountLines, stockCountTotals, stockCountXlsxSheets,
     storePeriodReport, storePeriodReportCached, periodReportFingerprint,
-    periodReportCsvRows, periodReportXlsxSheets, buildStyledXlsx, monthSummaryRange,
+    periodReportCsvRows, periodReportXlsxSheets, backupXlsxSheets, buildStyledXlsx, monthSummaryRange,
     createPasswordVerifier, verifyPasswordVerifier,
     estimateJsonBytes, cloudBackupDecision, CLOUD_BACKUP_WARN_BYTES, CLOUD_BACKUP_MAX_BYTES,
     weeklyBackupDue, WEEKLY_BACKUP_INTERVAL_MS,

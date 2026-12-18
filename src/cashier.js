@@ -4,7 +4,7 @@ let cart = []; // {productId, name, price, qty, discount, size, factor, modifier
 export function setCart(value){ cart = value; }
 let restaurantOrder = { orderType:'dine_in', reference:'', note:'' };
 function readRestaurantOrder(){
-  const orderType = document.getElementById('payOrderType')?.value || document.getElementById('orderType')?.value || restaurantOrder.orderType || 'dine_in';
+  const orderType = MatgarUtils.normalizeOrderType(document.getElementById('payOrderType')?.value || document.getElementById('orderType')?.value || restaurantOrder.orderType || 'dine_in');
   const customer = readOrderCustomer();
   const feeRaw = document.getElementById('payDeliveryFee')?.value ?? document.getElementById('deliveryFee')?.value;
   return {
@@ -38,6 +38,7 @@ function restoreRestaurantOrder(meta){
     ? 'ابحث بالتليفون لعرض نقاط العميل قبل الدفع.'
     : customerInfoText(null));
   syncDeliveryFeeField('');
+  syncReferenceField('');
 }
 /* ---------------- العميل والتوصيل والولاء في الكاشير ----------------
    العميل المختار بالبحث بالتليفون يحمل رصيد نقاطه؛ الكسب تلقائي
@@ -86,7 +87,7 @@ function showCustomerInfo(text){
     if(el) el.textContent = text;
   });
 }
-// إظهار رسوم التوصيل عند اختيار الدليفري وملؤها بالافتراضي من الإعدادات.
+// إظهار رسوم التوصيل عند اختيار نوع التوصيل وملؤها بالافتراضي من الإعدادات.
 function syncDeliveryFeeField(prefix){
   const isDelivery = readRestaurantOrder().orderType === 'delivery';
   const wrapId = prefix === 'pay' ? 'payDeliveryFeeField' : 'deliveryFeeField';
@@ -96,6 +97,92 @@ function syncDeliveryFeeField(prefix){
   if(isDelivery && feeEl && feeEl.value === ''){
     feeEl.value = loyaltyCfg().deliveryFee;
   }
+}
+// خانة الطاولة/العميل تتبع نوع الطلب: للصالة تُقرأ فقط وتُفتح منها
+// قائمة اختيار طاولة (الضغط عليها)، ولغيرها نص حر (اسم العميل).
+// التلميح تحتها يشرح نوع الطلب المختار وحالة الطاولة صراحة.
+function syncReferenceField(prefix){
+  const ids = prefix === 'pay'
+    ? { type: 'payOrderType', ref: 'payOrderReference', typeHint: 'payOrderTypeHint', refHint: 'payReferenceHint' }
+    : { type: 'orderType', ref: 'orderReference', typeHint: 'orderTypeHint', refHint: 'orderReferenceHint' };
+  const typeEl = document.getElementById(ids.type);
+  const refEl = document.getElementById(ids.ref);
+  if(!typeEl || !refEl) return;
+  const meta = MatgarUtils.orderTypeMeta(typeEl.value);
+  const isTable = meta.value === 'dine_in';
+  refEl.readOnly = isTable;
+  refEl.placeholder = isTable
+    ? 'اضغط لاختيار طاولة — أو «بدون طاولة»'
+    : meta.value === 'pickup' ? 'اسم العميل المستلم'
+    : meta.value === 'delivery' ? 'اسم العميل (للتوصيل)'
+    : 'اسم العميل (اختياري)';
+  refEl.style.cursor = isTable ? 'pointer' : '';
+  const typeHint = document.getElementById(ids.typeHint);
+  if(typeHint) typeHint.textContent = meta.hint;
+  const refHint = document.getElementById(ids.refHint);
+  if(refHint) refHint.textContent = isTable
+    ? (refEl.value.trim() ? `الطاولة: ${refEl.value.trim()} — اضغط لتغييرها` : 'بدون طاولة — اضغط لاختيار طاولة')
+    : meta.hint;
+}
+// حفظ حقول نافذة الدفع في شاشة الكاشير قبل استبدال محتوى النافذة
+// (إعادة فتح بعد تعديل كمية، أو فتح منتقي الطاولات) حتى لا تضيع.
+function savePayFieldsToMain(){
+  if(!document.getElementById('payCustomerPhone')) return;
+  fillCustomerFields('', readCustomerFields('pay'));
+  const feeEl = document.getElementById('deliveryFee');
+  if(feeEl) feeEl.value = document.getElementById('payDeliveryFee')?.value || '';
+  const typeEl = document.getElementById('orderType');
+  if(typeEl) typeEl.value = document.getElementById('payOrderType')?.value || typeEl.value;
+  const refEl = document.getElementById('orderReference');
+  if(refEl) refEl.value = document.getElementById('payOrderReference')?.value || '';
+  const noteEl = document.getElementById('orderNote');
+  if(noteEl) noteEl.value = document.getElementById('payOrderNote')?.value || '';
+  pendingRedeemPoints = Math.max(0, Math.floor(parseFloat(document.getElementById('payLoyaltyRedeem')?.value) || 0));
+}
+function applyTableChoice(prefix, tableName){
+  const refIds = prefix === 'pay' ? ['payOrderReference', 'orderReference'] : ['orderReference', 'payOrderReference'];
+  const typeIds = prefix === 'pay' ? ['payOrderType', 'orderType'] : ['orderType', 'payOrderType'];
+  typeIds.forEach(id => { const el = document.getElementById(id); if(el) el.value = 'dine_in'; });
+  refIds.forEach(id => { const el = document.getElementById(id); if(el) el.value = tableName || ''; });
+  restaurantOrder.orderType = 'dine_in';
+  restaurantOrder.reference = tableName || '';
+  syncDeliveryFeeField(prefix);
+  syncReferenceField(prefix);
+  syncReferenceField(prefix === 'pay' ? '' : 'pay');
+}
+// منتقي الطاولات: يفتح من خانة الطاولة نفسها. «بدون طاولة» حالة
+// صريحة (طلب صالة بلا طاولة محددة)، لا فراغ صامت. من نافذة الدفع
+// يعود إليها بعد الاختيار حتى لا يضيع ما كُتب فيها.
+function openTablePicker(prefix){
+  if(prefix === 'pay') savePayFieldsToMain();
+  const options = MatgarUtils.tablePickerOptions(state.sales);
+  openModal(`
+    <div class="modal-title">اختيار طاولة</div>
+    <div class="muted" style="margin-bottom:10px;">اختر طاولة الطلب — المشغولة عليها طلب لم يُسلَّم بعد، ويمكن إضافة طلب جديد عليها. أو اختر «بدون طاولة» لطلب صالة بلا طاولة محددة.</div>
+    <div class="stack" id="tablePickerList" style="max-height:46vh;overflow:auto;">
+      ${options.map(o => `<button class="btn ${o.busy ? 'btn-outline' : 'btn-primary'} btn-block" type="button" data-table-pick="${esc(o.name)}" style="margin-bottom:6px;">🪑 ${esc(o.name)}${o.busy ? ` · مشغولة (طلب #${esc(o.invoiceNo)})` : ' · متاحة'}</button>`).join('')}
+    </div>
+    <button class="btn btn-ghost btn-block" type="button" id="tablePickNoneBtn" style="margin-top:6px;">بدون طاولة</button>
+    <button class="btn btn-ghost btn-block" type="button" id="tablePickCancelBtn">إلغاء</button>
+  `);
+  const finish = () => {
+    if(prefix === 'pay'){ closeModal(); document.getElementById('payBtn').click(); }
+    else closeModal();
+  };
+  document.getElementById('tablePickerList').addEventListener('click', e => {
+    const btn = e.target.closest('[data-table-pick]');
+    if(!btn) return;
+    const name = btn.getAttribute('data-table-pick');
+    applyTableChoice(prefix, name);
+    toast(`تم اختيار ${name} للطلب`);
+    finish();
+  });
+  document.getElementById('tablePickNoneBtn').addEventListener('click', () => {
+    applyTableChoice(prefix, '');
+    toast('بدون طاولة — الطلب صالة بلا طاولة محددة');
+    finish();
+  });
+  document.getElementById('tablePickCancelBtn').addEventListener('click', finish);
 }
 async function searchCustomerByPhone(prefix){
   const fields = readCustomerFields(prefix);
@@ -167,7 +254,11 @@ function clearCustomerAfterSale(){
 }
 document.getElementById('customerSearchBtn')?.addEventListener('click', () => searchCustomerByPhone(''));
 document.getElementById('customerSaveBtn')?.addEventListener('click', saveCustomerFromCashier);
-document.getElementById('orderType')?.addEventListener('change', () => syncDeliveryFeeField(''));
+document.getElementById('orderType')?.addEventListener('change', () => { syncDeliveryFeeField(''); syncReferenceField(''); });
+document.getElementById('orderReference')?.addEventListener('click', () => {
+  if(MatgarUtils.orderTypeMeta(document.getElementById('orderType')?.value).value === 'dine_in') openTablePicker('');
+});
+syncReferenceField('');
 document.getElementById('customerPhone')?.addEventListener('input', e => {
   const phone = MatgarUtils.normalizeCustomerPhone(e.target.value);
   if(selectedCustomer && phone !== selectedCustomer.id){
@@ -884,9 +975,11 @@ function renderPayModal(){
       </div>
     </div>
     <div class="field-row">
-      <div class="field"><label for="payOrderType">نوع الطلب</label><select id="payOrderType"><option value="dine_in">داخل المطعم</option><option value="takeaway">سفري</option><option value="delivery">دليفري</option><option value="pickup">استلام من الفرع</option></select></div>
-      <div class="field"><label for="payOrderReference">الطاولة / العميل</label><input id="payOrderReference" value="${esc(orderBefore.reference)}"></div>
+      <div class="field"><label for="payOrderType">نوع الطلب</label><select id="payOrderType"><option value="dine_in">صالة</option><option value="takeaway">سفري</option><option value="delivery">توصيل</option><option value="pickup">استلام</option></select></div>
+      <div class="field"><label for="payOrderReference">الطاولة / العميل</label><input id="payOrderReference" value="${esc(orderBefore.reference)}" placeholder="اضغط لاختيار طاولة"></div>
     </div>
+    <div class="muted" id="payOrderTypeHint" style="font-size:12.5px;margin:-2px 0 2px;"></div>
+    <div class="muted" id="payReferenceHint" style="font-size:12.5px;margin:0 0 8px;"></div>
     <div class="field"><label for="payOrderNote">ملاحظات الطلب</label><input id="payOrderNote" value="${esc(orderBefore.note)}"></div>
     <div class="card" style="margin-bottom:10px;padding:12px;">
       <div class="h2" style="margin-top:0;">العميل والتوصيل والولاء</div>
@@ -939,6 +1032,10 @@ function renderPayModal(){
   `);
   document.getElementById('payOrderType').value = orderBefore.orderType;
   syncDeliveryFeeField('pay');
+  syncReferenceField('pay');
+  document.getElementById('payOrderReference').addEventListener('click', () => {
+    if(document.getElementById('payOrderType').value === 'dine_in') openTablePicker('pay');
+  });
       function recalc(){
       const payment = calculateModalPayment(cart);
         document.getElementById('sumDiscount').textContent = money(payment.discount);
@@ -958,7 +1055,7 @@ function renderPayModal(){
         }
         return payment;
   }
-  document.getElementById('payOrderType').addEventListener('change', () => { syncDeliveryFeeField('pay'); recalc(); });
+  document.getElementById('payOrderType').addEventListener('change', () => { syncDeliveryFeeField('pay'); syncReferenceField('pay'); recalc(); });
   document.getElementById('payDeliveryFee').addEventListener('input', recalc);
   document.getElementById('payLoyaltyRedeem').addEventListener('input', recalc);
   document.getElementById('payCustomerPhone').addEventListener('input', e => {
@@ -1009,18 +1106,7 @@ function reopenPayModalIfCartNotEmpty(){
   if(cart.length === 0){ closeModal(); return; }
   // حفظ بيانات العميل والتوصيل والاستبدال المكتوبة قبل إعادة فتح
   // النافذة بتعديل كمية، حتى لا تضيع من الكاشير.
-  if(document.getElementById('payCustomerPhone')){
-    fillCustomerFields('', readCustomerFields('pay'));
-    const feeEl = document.getElementById('deliveryFee');
-    if(feeEl) feeEl.value = document.getElementById('payDeliveryFee')?.value || '';
-    const typeEl = document.getElementById('orderType');
-    if(typeEl) typeEl.value = document.getElementById('payOrderType')?.value || typeEl.value;
-    const refEl = document.getElementById('orderReference');
-    if(refEl) refEl.value = document.getElementById('payOrderReference')?.value || '';
-    const noteEl = document.getElementById('orderNote');
-    if(noteEl) noteEl.value = document.getElementById('payOrderNote')?.value || '';
-    pendingRedeemPoints = Math.max(0, Math.floor(parseFloat(document.getElementById('payLoyaltyRedeem')?.value) || 0));
-  }
+  savePayFieldsToMain();
   document.getElementById('payBtn').click();
 }
 
@@ -1113,6 +1199,11 @@ function validateCustomerAndLoyalty(orderMeta, payment, offline){
   if(rawPhone && !customer.phone) throw new Error('رقم تليفون العميل غير صالح');
   if(orderMeta.orderType === 'delivery' && (!customer.name || !customer.phone || !customer.address)){
     throw new Error('طلب التوصيل يحتاج اسم العميل وتليفونه وعنوانه');
+  }
+  // الاستلام طلب محجوز يستلمه العميل لاحقًا — اسم المستلم هو ما
+  // يفرّقه عن السفري الفوري ويظهر على تذكرة المطبخ.
+  if(orderMeta.orderType === 'pickup' && !customer.name){
+    throw new Error('طلب الاستلام يحتاج اسم العميل المستلم — اكتب اسمه قبل تأكيد البيع');
   }
   const redeem = Math.max(0, Math.floor(Number(payment.loyaltyPointsRedeemed) || 0));
   if(redeem > 0){
