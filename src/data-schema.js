@@ -46,10 +46,16 @@
   function num(value) {
     if (typeof value === 'number') return Number.isFinite(value) ? value : null;
     if (typeof value === 'string') {
-      const cleaned = value.trim()
+      let cleaned = value.trim()
         .replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
-        .replace(/٫/g, '.').replace(/٬/g, '').replace(/,/g, '');
+        .replace(/٫/g, '.').replace(/٬/g, '');
       if (!cleaned) return null;
+      // فاصلة عشرية «12,5» لا تصبح 125، وفواصل آلاف «1,000» تُحذف،
+      // وما عداهما (hex وغيره) غير مقروء لا يُخمَّن.
+      if (/^-?\d+,\d{1,2}$/.test(cleaned)) cleaned = cleaned.replace(',', '.');
+      else if (/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(cleaned)) cleaned = cleaned.replace(/,/g, '');
+      else if (cleaned.includes(',')) return null;
+      if (!/^-?(\d+\.?\d*|\.\d+)$/.test(cleaned)) return null;
       const parsed = Number(cleaned);
       return Number.isFinite(parsed) ? parsed : null;
     }
@@ -67,11 +73,19 @@
   const isBool = value => typeof value === 'boolean';
   // قيمة منطقية قديمة: true/false كما هي، والنصوص الشائعة تُقرأ،
   // والغائب/غير المفهوم يرجع الافتراضي الموثق للحقل.
-  function boolOr(value, fallback) {
+  function boolOr(value, fallback, unfixable, field) {
     if (isBool(value)) return value;
     if (value === 'true' || value === 1 || value === '1') return true;
     if (value === 'false' || value === 0 || value === '0') return false;
-    return fallback;
+    if (value === undefined || value === null) return fallback;
+    // قيمة حاضرة غير مفهومة («yes»/«disabled») لا تنقلب للافتراضي
+    // الخطر (نشط/غير محذوف/غير مرتجع): تذهب للاتجاه المقيّد الآمن
+    // وتُبلَّغ ليراجعها المدير — وبقاؤها كما هي كان سيرفض رقعة
+    // التطبيع كلها من القواعد.
+    if (Array.isArray(unfixable)) {
+      unfixable.push(`قيمة غير مفهومة في حقل ${field || 'منطقي'} — جُعلت بالاتجاه الآمن، راجعها`);
+    }
+    return field && field.endsWith('active') ? false : true;
   }
   function str(value, max) {
     const text = value === null || value === undefined ? '' : String(value);
@@ -175,10 +189,10 @@
       // حتى يدخل المدير سعرًا صريحًا (نفس اتفاق الاستيراد).
       const sellPrice = moneyValue(data.sellPrice);
       p.ensure('sellPrice', sellPrice);
-      if (!has(data, 'sellPrice') || num(data.sellPrice) === null) p.set('needsPrice', true);
+      if (!has(data, 'sellPrice') || num(data.sellPrice) === null || num(data.sellPrice) < 0) p.set('needsPrice', true);
       else if (data.needsPrice === true && sellPrice > 0) p.set('needsPrice', false);
-      p.ensure('deleted', boolOr(data.deleted, false));
-      p.ensure('active', boolOr(data.active, true));
+      p.ensure('deleted', boolOr(data.deleted, false, unfixable, 'data.deleted'));
+      p.ensure('active', boolOr(data.active, true, unfixable, 'data.active'));
       p.ensure('category', str(data.category, 100));
       p.ensure('barcode', str(data.barcode, 64).trim());
       p.ensure('unit', str(data.unit, 30));
@@ -194,22 +208,22 @@
       }
       if (has(data, 'deletedAt') && num(data.deletedAt) === null) p.set('deletedAt', 0);
     },
-    categories(id, data, ctx, p) {
+    categories(id, data, ctx, p, unfixable) {
       p.ensure('name', str(data.name, 100).trim() || str(id, 100));
-      p.ensure('deleted', boolOr(data.deleted, false));
+      p.ensure('deleted', boolOr(data.deleted, false, unfixable, 'data.deleted'));
     },
-    suppliers(id, data, ctx, p) {
+    suppliers(id, data, ctx, p, unfixable) {
       p.ensure('name', str(data.name, 200).trim() || 'مورد');
-      p.ensure('deleted', boolOr(data.deleted, false));
+      p.ensure('deleted', boolOr(data.deleted, false, unfixable, 'data.deleted'));
       if (has(data, 'phone')) p.set('phone', str(data.phone, 30));
       if (has(data, 'address')) p.set('address', str(data.address, 300));
     },
-    productCosts(id, data, ctx, p) {
+    productCosts(id, data, ctx, p, unfixable) {
       p.ensure('buyPrice', moneyValue(data.buyPrice));
       if (has(data, 'recipeCost')) p.set('recipeCost', moneyValue(data.recipeCost));
       if (has(data, 'updatedBy')) p.set('updatedBy', str(data.updatedBy, 128));
     },
-    customers(id, data, ctx, p) {
+    customers(id, data, ctx, p, unfixable) {
       p.ensure('name', str(data.name, 100).trim());
       p.ensure('phone', String(id));
       p.ensure('address', str(data.address, 300));
@@ -220,14 +234,18 @@
       p.ensure('lastSaleId', str(data.lastSaleId, 128));
       p.ensure('createdBy', str(data.createdBy, 128));
       p.ensure('updatedBy', str(data.updatedBy, 128) || str(ctx.adminUid, 128));
-      const createdMs = tsMillis(data.createdAt) || tsMillis(data.lastOrderAt)
-        || tsMillis(data.date) || ctx.now;
+      const knownCreatedMs = tsMillis(data.createdAt) || tsMillis(data.lastOrderAt)
+        || tsMillis(data.date);
+      const createdMs = knownCreatedMs || ctx.now;
+      if (!knownCreatedMs && !has(data, 'createdAt')) {
+        unfixable.push('عميل بلا تاريخ إنشاء — خُتم بتاريخ التطبيع لأن القواعد تشترطه');
+      }
       if (!has(data, 'createdAt') || tsMillis(data.createdAt) === 0) p.set('createdAt', createdMs);
       const updatedMs = tsMillis(data.updatedAt) || createdMs;
       if (!has(data, 'updatedAt') || tsMillis(data.updatedAt) === 0) p.set('updatedAt', updatedMs);
       if (has(data, 'lastOrderAt') && data.lastOrderAt !== null
         && tsMillis(data.lastOrderAt) === 0) p.set('lastOrderAt', null);
-      if (has(data, 'deleted')) p.set('deleted', boolOr(data.deleted, false));
+      if (has(data, 'deleted')) p.set('deleted', boolOr(data.deleted, false, unfixable, 'data.deleted'));
     },
     users(id, data, ctx, p, unfixable) {
       const username = str(data.username, 100).trim();
@@ -240,8 +258,8 @@
         p.set('role', 'cashier');
         unfixable.push('دور غير معروف جُعل «كاشير» — ارفعه من شاشة المستخدمين إن كان مديرًا');
       }
-      p.ensure('active', boolOr(data.active, true));
-      p.ensure('deleted', boolOr(data.deleted, false));
+      p.ensure('active', boolOr(data.active, true, unfixable, 'data.active'));
+      p.ensure('deleted', boolOr(data.deleted, false, unfixable, 'data.deleted'));
       if (has(data, 'authEmail') && typeof data.authEmail !== 'string') p.set('authEmail', DELETE_FIELD);
       if (has(data, 'activeShiftId') && data.activeShiftId !== null
         && typeof data.activeShiftId !== 'string') p.set('activeShiftId', null);
@@ -250,11 +268,17 @@
       if (has(data, 'password')) p.set('password', DELETE_FIELD);
       if (has(data, 'passwordHash')) p.set('passwordHash', DELETE_FIELD);
     },
-    shifts(id, data, ctx, p) {
+    shifts(id, data, ctx, p, unfixable) {
+      const shiftNoRaw = num(data.shiftNo);
       const shiftNo = countValue(data.shiftNo);
-      p.ensure('shiftNo', shiftNo >= 1 ? shiftNo : ctx.nextShiftNo());
-      p.ensure('status', data.status === 'open' || data.status === 'closed'
-        ? data.status : (tsMillis(data.closedAt) ? 'closed' : 'open'));
+      if (shiftNoRaw !== null && !Number.isInteger(shiftNoRaw)) {
+        unfixable.push('رقم وردية كسري — تُرك كما هو');
+      } else p.ensure('shiftNo', shiftNo >= 1 ? shiftNo : ctx.nextShiftNo());
+      if (data.status === 'open' || data.status === 'closed') p.ensure('status', data.status);
+      else if (has(data, 'status') && data.status !== '') {
+        p.ensure('status', 'closed');
+        unfixable.push('حالة وردية غير معروفة — جُعلت مغلقة بالاتجاه الآمن، راجعها');
+      } else p.ensure('status', tsMillis(data.closedAt) ? 'closed' : 'open');
       const openedMs = tsMillis(data.openedAt) || tsMillis(data.date)
         || tsMillis(data.createdAt) || tsMillis(data.closedAt);
       if (typeof data.openedAt !== 'number' || !Number.isFinite(data.openedAt)) {
@@ -263,7 +287,7 @@
       p.ensure('openedById', str(data.openedById, 128));
       if (has(data, 'openedByName')) p.set('openedByName', str(data.openedByName, 100));
       p.ensure('openingCash', moneyValue(data.openingCash));
-      p.ensure('deleted', boolOr(data.deleted, false));
+      p.ensure('deleted', boolOr(data.deleted, false, unfixable, 'data.deleted'));
       ['totalSales', 'cashSales', 'cardSales', 'walletSales', 'deliveryFees']
         .forEach(field => p.ensure(field, moneyValue(data[field])));
       p.ensure('salesCount', countValue(data.salesCount));
@@ -285,8 +309,11 @@
       }
     },
     sales(id, data, ctx, p, unfixable) {
+      const invoiceNoRaw = num(data.invoiceNo);
       const invoiceNo = countValue(data.invoiceNo);
-      if (invoiceNo >= 1) p.ensure('invoiceNo', invoiceNo);
+      if (invoiceNoRaw !== null && !Number.isInteger(invoiceNoRaw)) {
+        unfixable.push('رقم فاتورة كسري — تُرك كما هو حتى لا يتكرر رقم آخر');
+      } else if (invoiceNo >= 1) p.ensure('invoiceNo', invoiceNo);
       else unfixable.push('فاتورة بلا رقم صالح — تُركت كما هي');
       p.ensure('cashierId', str(data.cashierId, 128));
       const items = normalizeSaleItems(data.items);
@@ -312,7 +339,7 @@
         p.set('paymentParts', data.paymentParts.map(part => (part && typeof part === 'object'
           ? { method: str(part.method, 20), amount: moneyValue(part.amount) } : part)));
       }
-      p.ensure('returned', boolOr(data.returned, false));
+      p.ensure('returned', boolOr(data.returned, false, unfixable, 'data.returned'));
       // التاريخان وجهان لحقيقة واحدة: يُكمل أحدهما من الآخر، ولا
       // يُختم أيٌّ منهما بتاريخ اليوم أبدًا.
       const dateMs = tsMillis(data.date) || tsMillis(data.createdAt);
@@ -342,14 +369,14 @@
       if (has(data, 'customerName')) p.set('customerName', str(data.customerName, 100));
       if (has(data, 'customerPhone')) p.set('customerPhone', str(data.customerPhone, 15));
       if (has(data, 'customerAddress')) p.set('customerAddress', str(data.customerAddress, 300));
-      if (has(data, 'deleted')) p.set('deleted', boolOr(data.deleted, false));
+      if (has(data, 'deleted')) p.set('deleted', boolOr(data.deleted, false, unfixable, 'data.deleted'));
     },
     expenses(id, data, ctx, p, unfixable) {
       const amount = num(data.amount);
       if (amount === null) p.ensure('amount', 0);
       else if (amount < 0) unfixable.push('مصروف بمبلغ سالب — تُرك كما هو');
       else p.ensure('amount', roundCents(amount));
-      p.ensure('deleted', boolOr(data.deleted, false));
+      p.ensure('deleted', boolOr(data.deleted, false, unfixable, 'data.deleted'));
       if (has(data, 'title')) p.set('title', str(data.title, 200));
       if (has(data, 'category')) p.set('category', str(data.category, 100));
       if (has(data, 'note')) p.set('note', str(data.note, 500));
@@ -358,7 +385,7 @@
       else if (!dateMs) unfixable.push('مصروف بلا تاريخ — تُرك بلا تاريخ');
     },
     parkedOrders(id, data, ctx, p, unfixable) {
-      p.ensure('deleted', boolOr(data.deleted, false));
+      p.ensure('deleted', boolOr(data.deleted, false, unfixable, 'data.deleted'));
       p.ensure('createdById', str(data.createdById, 128));
       const items = normalizeSaleItems(data.items);
       if (items === null) { p.set('items', []); unfixable.push('طلب معلق بلا سطور — فُرّغت سطوره'); }
@@ -386,15 +413,22 @@
           return out;
         }));
       }
-      p.ensure('status', ['draft', 'sent', 'partial', 'received'].includes(data.status)
-        ? data.status : 'draft');
+      if (['draft', 'sent', 'partial', 'received'].includes(data.status)) p.ensure('status', data.status);
+      else if (has(data, 'status') && data.status !== '') {
+        p.ensure('status', 'received');
+        unfixable.push('حالة أمر شراء غير معروفة — جُعلت مستلمة حتى لا يُستلم مرتين، راجعها');
+      } else p.ensure('status', 'draft');
       p.ensure('totalCost', moneyValue(data.totalCost));
-      p.ensure('deleted', boolOr(data.deleted, false));
+      p.ensure('deleted', boolOr(data.deleted, false, unfixable, 'data.deleted'));
       const dateMs = tsMillis(data.date) || tsMillis(data.createdAt);
       if (dateMs && typeof data.date !== 'number') p.set('date', dateMs);
     },
     stockCounts(id, data, ctx, p, unfixable) {
-      p.ensure('status', data.status === 'confirmed' ? 'confirmed' : 'draft');
+      if (data.status === 'confirmed' || data.status === 'draft') p.ensure('status', data.status);
+      else if (has(data, 'status') && data.status !== '') {
+        p.ensure('status', 'confirmed');
+        unfixable.push('حالة جلسة جرد غير معروفة — جُعلت مؤكدة حتى لا تُسوّى مرتين، راجعها');
+      } else p.ensure('status', 'draft');
       if (!Array.isArray(data.lines) || data.lines.length === 0) {
         unfixable.push('جلسة جرد بلا سطور — تُركت كما هي');
       } else {
@@ -411,11 +445,11 @@
           return out;
         }));
       }
-      p.ensure('deleted', boolOr(data.deleted, false));
+      p.ensure('deleted', boolOr(data.deleted, false, unfixable, 'data.deleted'));
       const dateMs = tsMillis(data.date) || tsMillis(data.createdAt);
       if (dateMs && typeof data.date !== 'number') p.set('date', dateMs);
     },
-    invoiceCounters(id, data, ctx, p) {
+    invoiceCounters(id, data, ctx, p, unfixable) {
       if (id === 'main') {
         // العدّاد لا يرجع أبدًا: إن كان خلف أعلى فاتورة موجودة
         // رُفع فوقها حتى لا تتكرر أرقام الفواتير.

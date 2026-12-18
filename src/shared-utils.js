@@ -774,7 +774,7 @@
       .reduce((sum, s) => sum + paymentCashAmount(s), 0);
     const shiftExpenses = (Array.isArray(expenses) ? expenses : [])
       .filter(e => e.deleted !== true && Number(e.date || 0) >= openedAt && Number(e.date || 0) <= closedAt)
-      .reduce((sum, e) => sum + Number(e.amount || 0), 0);
+      .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
     // رسوم التوصيل في الوردية: من فواتيرها غير المرتجعة،
     // للعرض في ملخص الوردية (النقد نفسه محسوب من أجزاء الدفع أعلاه،
     // والرسوم داخلة في الإجمالي فلا تُضاف للنقد مرة ثانية).
@@ -789,7 +789,8 @@
     return {
       cashSales: roundMoney(cashSales),
       shiftExpenses: roundMoney(shiftExpenses),
-      expectedCash: roundMoney(Math.max(0, Number(shift.openingCash || 0) + cashSales - shiftExpenses)),
+      // السالب يظهر كما هو: قصّه لصفر كان يخفي عجز الدرج.
+      expectedCash: roundMoney((Number(shift.openingCash) || 0) + cashSales - shiftExpenses),
       unassignedCount: unassigned.length,
       unassignedTotal: roundMoney(unassigned.reduce((sum, sale) => sum + (Number(sale.total) || 0), 0)),
       unassignedCash: roundMoney(unassigned.reduce((sum, sale) => sum + paymentCashAmount(sale), 0)),
@@ -866,11 +867,17 @@
       (Array.isArray(sale.items) ? sale.items : []).forEach(item => {
         const name = String((item && (item.name || item.nameSnapshot)) || '').trim();
         if (!name) return;
-        soldMap.set(name, (soldMap.get(name) || 0) + (Number(item.qty) || 0));
+        const entry = soldMap.get(name) || { qty: 0, revenue: 0 };
+        const qty = Number(item.qty) || 0;
+        entry.qty += qty;
+        // سعر قديم نصي/مفقود لا يكسر الإيراد: يُحسب صفرًا أو بقيمته.
+        entry.revenue += qty * (Number(item.price ?? item.unitPrice) || 0)
+          - (Number(item.discount ?? item.lineDiscount) || 0);
+        soldMap.set(name, entry);
       });
     });
     const topItems = [...soldMap.entries()]
-      .map(([name, qty]) => ({ name, qty }))
+      .map(([name, entry]) => ({ name, qty: entry.qty, revenue: roundMoney(entry.revenue) }))
       .sort((a, b) => b.qty - a.qty || a.name.localeCompare(b.name, 'ar'))
       .slice(0, 5);
 
@@ -906,6 +913,14 @@
       shift: openShift ? {
         ...openShift,
         openedAtMs: overviewTimestamp(openShift.openedAt),
+        // مبيعات الوردية حيًا من فواتيرها لا من عدّادات مخزنة قديمة
+        // قد تبقى صفرًا في الوضع المحلي/التجريبي أو خاطئة النوع.
+        salesCount: visibleSales.filter(sale => !sale.returned && sale.shiftId != null
+          && String(sale.shiftId) === String(openShift.id ?? '')).length,
+        salesTotal: roundMoney(visibleSales
+          .filter(sale => !sale.returned && sale.shiftId != null
+            && String(sale.shiftId) === String(openShift.id ?? ''))
+          .reduce((sum, sale) => sum + (Number(sale.total) || 0), 0)),
         expectedCash: shiftCash.expectedCash,
         cashSales: shiftCash.cashSales,
         shiftExpenses: shiftCash.shiftExpenses,
@@ -2190,14 +2205,24 @@
     const queueItems = (Array.isArray(data.queueItems) ? data.queueItems : []).filter(Boolean);
     const queuePending = queueItems.filter(item => item.status === 'pending' || item.status === 'syncing');
     const queueFailed = queueItems.filter(item => item.status === 'failed');
+    const queueUnknown = queueItems.filter(item =>
+      !['pending', 'syncing', 'failed'].includes(item.status));
     const queueOldest = [...queuePending, ...queueFailed]
       .reduce((oldest, item) => Math.min(oldest, Number(item.createdAt) || Infinity), Infinity);
     const queueAge = Number.isFinite(queueOldest) ? `، أقدمها ${healthAgeLabel(queueOldest, nowMs)}` : '';
-    if (queueFailed.length) {
+    if (data.queueReadFailed) {
+      add('queue', 'عمليات دون اتصال', 'warn',
+        'تعذرت قراءة طابور المزامنة على هذا الجهاز — لا نعرف إن كانت هناك عمليات معلقة',
+        'حدّث الصفحة؛ إن استمرت المشكلة راجع سجل الأخطاء بالأسفل');
+    } else if (queueFailed.length) {
       const reason = sanitizeHealthMessage((queueFailed.find(item => item.lastError) || {}).lastError);
       add('queue', 'عمليات دون اتصال', 'bad',
         `${queueFailed.length} عملية فشلت ولم تصل للسحابة${queuePending.length ? ` و${queuePending.length} بانتظار المزامنة` : ''}${queueAge}${reason ? ` · آخر سبب: ${reason}` : ''}`,
         'افتح مركز المزامنة من الإعدادات، راجع السبب، ثم أعد المحاولة');
+    } else if (queueUnknown.length) {
+      add('queue', 'عمليات دون اتصال', 'warn',
+        `${queueUnknown.length} عملية بحالة غير معروفة في طابور المزامنة`,
+        'افتح مركز المزامنة من الإعدادات وراجعها');
     } else if (queuePending.length) {
       add('queue', 'عمليات دون اتصال', 'warn',
         `${queuePending.length} عملية بانتظار المزامنة ولم تصل للسحابة بعد${queueAge}`,
@@ -2285,11 +2310,11 @@
     }
 
     if (isAdmin) {
-      const activeProducts = (Array.isArray(data.products) ? data.products : [])
-        .filter(product => product && product.deleted !== true && product.active !== false);
-      const outOfStock = activeProducts.filter(product => (Number(product.qty) || 0) <= 0);
-      const lowStock = activeProducts.filter(product =>
-        (Number(product.qty) || 0) > 0 && (Number(product.qty) || 0) <= (Number(product.minQty) || 0));
+      // نفس حساب المتابعة/التقارير: صنف بوصفة يُقاس بحصص مكوناته
+      // لا بكميته هو (صفر غالبًا فكان يظهر نافدًا دائمًا).
+      const lowAll = lowStockProducts(data.products);
+      const outOfStock = lowAll.filter(product => product.servings <= 0);
+      const lowStock = lowAll.filter(product => product.servings > 0);
       const names = list => list.slice(0, 5).map(product => String(product.name || '')).filter(Boolean).join('، ');
       if (outOfStock.length) {
         add('stock', 'المخزون', 'bad',
@@ -2321,18 +2346,18 @@
 
     const sw = data.sw;
     if (!sw || !sw.supported) {
-      add('sw', 'نسخة التطبيق (Service Worker)', 'warn',
+      add('sw', 'نسخة التطبيق والتحديثات', 'warn',
         'غير مدعوم في هذا المتصفح — العمل دون إنترنت والتحديث التلقائي محدودان',
         'استخدم متصفحًا حديثًا مثل Chrome');
     } else if (sw.waiting) {
-      add('sw', 'نسخة التطبيق (Service Worker)', 'warn',
+      add('sw', 'نسخة التطبيق والتحديثات', 'warn',
         'يوجد تحديث جديد بانتظار التفعيل',
         'حدّث الصفحة لتفعيل أحدث نسخة');
     } else if (sw.active) {
-      add('sw', 'نسخة التطبيق (Service Worker)', 'ok',
+      add('sw', 'نسخة التطبيق والتحديثات', 'ok',
         `يعمل${sw.cacheVersion ? ` · إصدار الكاش ${sw.cacheVersion}` : ''}`);
     } else {
-      add('sw', 'نسخة التطبيق (Service Worker)', 'warn',
+      add('sw', 'نسخة التطبيق والتحديثات', 'warn',
         'مسجّل لكنه لم يُفعَّل بعد',
         'حدّث الصفحة مرة واحدة');
     }

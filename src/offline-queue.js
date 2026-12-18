@@ -23,7 +23,13 @@
           store.createIndex('createdAt', 'createdAt', { unique: false });
         }
       };
-      request.onsuccess = () => resolve(request.result);
+      request.onsuccess = () => {
+        const db = request.result;
+        // تبويب آخر يرقّي الإصدار: أغلق اتصالنا بدل منع الترقية للأبد.
+        db.onversionchange = () => { db.close(); dbPromise = null; };
+        resolve(db);
+      };
+      request.onblocked = () => { dbPromise = null; reject(new Error('indexeddb-blocked')); };
       request.onerror = () => { dbPromise = null; reject(request.error || new Error('indexeddb-open-failed')); };
     });
     return dbPromise;
@@ -53,6 +59,7 @@
       tx.objectStore(OUTBOX).put(record);
       tx.oncomplete = () => resolve(record);
       tx.onerror = () => reject(tx.error || new Error('indexeddb-write-failed'));
+      tx.onabort = () => reject(tx.error || new Error('indexeddb-write-aborted'));
     }));
   }
 
@@ -64,6 +71,7 @@
       records.forEach(record => store.put(record));
       tx.oncomplete = () => resolve(records.length);
       tx.onerror = () => reject(tx.error || new Error('indexeddb-bulk-write-failed'));
+      tx.onabort = () => reject(tx.error || new Error('indexeddb-bulk-write-aborted'));
     }));
   }
 
@@ -72,7 +80,7 @@
       if (!payload || !payload.clientOperationId) throw new Error('invalid-payload');
       // get() يستخدم مفتاح objectStore مباشرة؛ لا نقرأ الطابور كله لكل فاتورة.
       const existing = await getRecord(payload.clientOperationId);
-      if (existing) return existing;
+      if (existing) return { ...existing, duplicate: true };
       return put({
         clientOperationId: payload.clientOperationId,
         type: 'SALE',
@@ -88,7 +96,7 @@
     pending() {
       const now = Date.now();
       return allRecords().then(items => items
-        .filter(item => item.status === 'pending' && Number(item.nextAttemptAt || 0) <= now)
+        .filter(item => item.status === 'pending' && Number(item.attempts || 0) < MAX_ATTEMPTS && Number(item.nextAttemptAt || 0) <= now)
         .sort((a, b) => Number(a.createdAt || 0) - Number(b.createdAt || 0)));
     },
     count() { return allRecords().then(items => items.length); },
@@ -104,6 +112,7 @@
         tx.objectStore(OUTBOX).delete(clientOperationId);
         tx.oncomplete = () => resolve(true);
         tx.onerror = () => reject(tx.error || new Error('indexeddb-delete-failed'));
+        tx.onabort = () => reject(tx.error || new Error('indexeddb-delete-aborted'));
       });
     },
     async canRetry(clientOperationId) {

@@ -1831,7 +1831,7 @@
     const uid = currentUid();
     if (!uid) throw new Error('يجب تسجيل الدخول أولًا');
     const shiftId = String(shift.id || createId());
-    return db().runTransaction(async tx => {
+    const record = await db().runTransaction(async tx => {
       const userRef = collection('users').doc(uid);
       const counterRef = collection('invoiceCounters').doc('shift');
       const userSnap = await tx.get(userRef);
@@ -1875,17 +1875,20 @@
         updatedAt: now
       }, { merge: true });
       tx.update(userRef, { activeShiftId: shiftId });
-      const snapshot = lastWritten.get('shifts') || new Map();
-      snapshot.set(shiftId, fingerprint(entryFor('shifts', record, 0).data));
-      lastWritten.set('shifts', snapshot);
       return record;
     });
+    // اللقطة بعد نجاح المعاملة فقط: داخلها قد تُعاد أو تفشل فيظن
+    // الحفظ التالي أن الكتابة تمت ويتخطى التغيير بصمت.
+    const snapshot = lastWritten.get('shifts') || new Map();
+    snapshot.set(shiftId, fingerprint(entryFor('shifts', record, 0).data));
+    lastWritten.set('shifts', snapshot);
+    return record;
   }
 
   async function closeShift(shiftId, patch) {
     const uid = currentUid();
     if (!uid) throw new Error('يجب تسجيل الدخول أولًا');
-    return db().runTransaction(async tx => {
+    const closed = await db().runTransaction(async tx => {
       const userRef = collection('users').doc(uid);
       const shiftRef = collection('shifts').doc(String(shiftId));
       const userSnap = await tx.get(userRef);
@@ -1907,16 +1910,29 @@
         cashDifference: roundCents(closingCash - expectedCash),
         updatedAt: serverTimestamp()
       };
+      // مدير يغلق وردية كاشير: مؤشر المالك يُخلى أيضًا وإلا بقي
+      // الكاشير ممنوعًا من فتح وردية جديدة.
+      const ownerId = String(shift.openedById || '');
+      let ownerRef = null;
+      let ownerSnap = null;
+      if (ownerId && ownerId !== uid) {
+        ownerRef = collection('users').doc(ownerId);
+        ownerSnap = await tx.get(ownerRef);
+      }
       tx.update(shiftRef, updated);
       if (String(userSnap.data().activeShiftId || '') === String(shiftId)) {
         tx.update(userRef, { activeShiftId: null });
       }
-      const closed = { id: String(shiftId), ...shift, ...updated };
-      const snapshot = lastWritten.get('shifts') || new Map();
-      snapshot.set(String(shiftId), fingerprint(entryFor('shifts', closed, 0).data));
-      lastWritten.set('shifts', snapshot);
-      return closed;
+      if (ownerRef && ownerSnap && ownerSnap.exists
+          && String(ownerSnap.data().activeShiftId || '') === String(shiftId)) {
+        tx.update(ownerRef, { activeShiftId: null });
+      }
+      return { id: String(shiftId), ...shift, ...updated };
     });
+    const snapshot = lastWritten.get('shifts') || new Map();
+    snapshot.set(String(shiftId), fingerprint(entryFor('shifts', closed, 0).data));
+    lastWritten.set('shifts', snapshot);
+    return closed;
   }
 
   function reviveBackupValue(value) {
@@ -3093,7 +3109,8 @@
         for (const [productId, qty] of restockById) {
           const productRef = collection('products').doc(productId);
           const productSnap = await tx.get(productRef);
-          if (!productSnap.exists) {
+          if (!productSnap.exists || productSnap.data().deleted === true) {
+            // محذوف ناعمًا كالمحذوف نهائيًا: لا يُحييه الاسترجاع.
             // صنف حُذف نهائيًا بعد البيع (deleteProduct حذف فعلي):
             // الاسترجاع يتم — المال يُرد والوردية والعميل يُعكسان —
             // ويُسجَّل المنتج المفقود في التدقيق بدل منع استرجاع
@@ -3164,14 +3181,19 @@
         if (shiftRef && shiftSnap && shiftSnap.exists && shiftSnap.data().status === 'open') {
           const shift = shiftSnap.data();
           const returnedAmounts = storedPaymentAmounts(sale);
+          // نفس أساس البيع والقواعد: رقمي وإلا صفر، وعدّاد صحيح
+          // غير سالب وإلا صفر — numberOrZero كان يخالف القاعدة
+          // لوردية قديمة بمجاميع نصية فيُرفض الاسترجاع كله.
+          const moneyBase = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
+          const countBase = (value) => (Number.isInteger(value) && value >= 0 ? value : 0);
           tx.update(shiftRef, {
-            totalSales: roundCents(numberOrZero(shift.totalSales) - numberOrZero(sale.total)),
-            cashSales: roundCents(numberOrZero(shift.cashSales) - returnedAmounts['نقدي']),
-            cardSales: roundCents(numberOrZero(shift.cardSales)
+            totalSales: roundCents(moneyBase(shift.totalSales) - numberOrZero(sale.total)),
+            cashSales: roundCents(moneyBase(shift.cashSales) - returnedAmounts['نقدي']),
+            cardSales: roundCents(moneyBase(shift.cardSales)
               - (returnedAmounts['بطاقة'] + returnedAmounts['محفظة'])),
-            walletSales: roundCents(numberOrZero(shift.walletSales) - returnedAmounts['محفظة']),
-            deliveryFees: roundCents(numberOrZero(shift.deliveryFees) - numberOrZero(sale.deliveryFee)),
-            salesCount: Math.max(0, Math.floor(numberOrZero(shift.salesCount)) - 1),
+            walletSales: roundCents(moneyBase(shift.walletSales) - returnedAmounts['محفظة']),
+            deliveryFees: roundCents(moneyBase(shift.deliveryFees) - numberOrZero(sale.deliveryFee)),
+            salesCount: Math.max(0, countBase(shift.salesCount) - 1),
             deleted: false, // شفاء وردية قديمة بلا deleted (القواعد تشترطه)
             lastSaleId: saleRef.id,
             updatedAt: now

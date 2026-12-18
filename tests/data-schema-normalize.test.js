@@ -103,7 +103,7 @@ assert.equal(byId('purchaseOrders', 'po1').totalCost, 500);
 
 // الحقول الناقصة تُكمل بالافتراضي الموثق.
 assert.equal(byId('products', 'p1').deleted, false);
-assert.equal(byId('products', 'p1').active, true);
+assert.equal(byId('products', 'p1').active, false, 'قيمة منطقية مجهولة تذهب للاتجاه الآمن لا تنقلب نشطًا');
 assert.equal(byId('products', 'p2').name, 'صنف بدون اسم');
 assert.equal(byId('products', 'p2').needsPrice, true, 'بلا سعر لا يُباع مجانًا');
 assert.deepEqual(byId('products', 'p2').recipe, [{ productId: 'p1', qty: 1 }], 'وصفة مدمجة التكرار');
@@ -121,7 +121,7 @@ assert.equal(byId('shifts', 's1').salesCount, 3);
 assert.ok(!('loyaltyPointsEarned' in byId('shifts', 's1')), 'وردية بلا عدّاد نقاط مكتسبة تبقى بدونه');
 assert.ok(!('loyaltyPointsRedeemed' in byId('shifts', 's1')), 'وردية بلا عدّاد نقاط مستبدلة تبقى بدونه');
 assert.ok(byId('shifts', 's1').shiftNo > 6, 'رقم وردية ناقص يُسند فوق أعلى موجود');
-assert.equal(byId('shifts', 's3').status, 'open');
+assert.equal(byId('shifts', 's3').status, 'closed', 'حالة وردية مجهولة تُغلق بالاتجاه الآمن وتُبلَّغ');
 assert.equal(byId('sales', 'a1').returned, false);
 assert.equal(byId('sales', 'a1').createdAt, 1700000000000, 'createdAt يُكمل من date لا من اليوم');
 assert.equal(byId('sales', 'a2').date, 1700003000000, 'date يُكمل من createdAt');
@@ -224,7 +224,7 @@ assert.match(repo, /normalizeAllRecords\s*\n?\s*\}\);/, 'مصدَّرة من ا�
 assert.match(repo, /schemaVersion: global\.MatgarSchema\.SCHEMA_VERSION/, 'ختم إصدار المخطط');
 assert.match(repo, /withDefaults\(schemaName/, 'إنشاء/حفظ يمر بالمخطط في entryFor');
 assert.match(indexHtml, /src\/data-schema\.js/, 'وحدة المخطط محملة في الصفحة');
-assert.match(sw, /matgar-elashry-shell-v53/);
+assert.match(sw, /matgar-elashry-shell-v54/);
 assert.match(sw, /data-schema\.js/, 'وحدة المخطط في كاش العمل دون إنترنت');
 assert.ok(fs.existsSync(path.join(root, 'docs/DATA-SCHEMA.md')), 'توثيق المخطط موجود');
 

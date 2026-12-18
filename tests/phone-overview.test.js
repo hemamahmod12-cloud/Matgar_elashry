@@ -16,7 +16,7 @@ const nowMs = at(17, 12);
 const sales = [
   { id: 's3', invoiceNo: 4, date: at(17, 11, 45), cashierId: 'cashier1', shiftId: 'sh2', total: 999, paymentMethod: 'نقدي', returned: true, kitchenStatus: 'ready', items: [{ name: 'مرتجع', qty: 99 }] },
   { id: 's1', invoiceNo: 3, date: at(17, 11, 30), cashierId: 'cashier1', shiftId: 'sh2', total: 100, paymentMethod: 'نقدي', returned: false, kitchenStatus: 'new', items: [{ name: 'كابتشينو', qty: 2 }, { nameSnapshot: 'شاي', qty: 1 }] },
-  { id: 's2', invoiceNo: 2, date: at(17, 10), cashierId: 'cashier2', shiftId: 'sh1', total: 300, paymentMethod: 'بطاقة', returned: false, kitchenStatus: 'preparing', items: [{ name: 'كابتشينو', qty: 3 }, { name: 'برجر', qty: 5 }] },
+  { id: 's2', invoiceNo: 2, date: at(17, 10), cashierId: 'cashier2', shiftId: 'sh1', total: 300, paymentMethod: 'بطاقة', returned: false, kitchenStatus: 'preparing', items: [{ name: 'كابتشينو', qty: 3 }, { name: 'برجر', qty: 5, revenue: 0 }] },
   { id: 's4', invoiceNo: 1, date: at(16, 18), cashierId: 'cashier1', shiftId: 'old', total: 200, paymentMethod: 'نقدي', returned: false, kitchenStatus: 'ready', items: [{ name: 'كابتشينو', qty: 10 }] },
   { id: 's5', invoiceNo: 0, date: at(15, 9), cashierId: 'cashier2', shiftId: 'old', total: 50, paymentMethod: 'محفظة', returned: false, kitchenStatus: 'ready', items: [{ name: 'عصير', qty: 1 }] }
 ];
@@ -49,9 +49,9 @@ test('المدير: مبيعات اليوم وأمس والأكثر طلبًا �
   assert.equal(summary.today.yesterdayTotal, 200);
   assert.equal(summary.today.changePercent, 100);
   assert.deepEqual(plain(summary.topItems), [
-    { name: 'برجر', qty: 5 },
-    { name: 'كابتشينو', qty: 5 },
-    { name: 'شاي', qty: 1 }
+    { name: 'برجر', qty: 5, revenue: 0 },
+    { name: 'كابتشينو', qty: 5, revenue: 0 },
+    { name: 'شاي', qty: 1, revenue: 0 }
   ]);
   assert.deepEqual(plain(summary.latestSales.map(sale => sale.invoiceNo)), [4, 3, 2, 1, 0]);
   assert.equal(summary.latestSales[0].returned, true);

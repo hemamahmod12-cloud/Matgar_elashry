@@ -237,6 +237,7 @@ nav.tabbar button.active::before{content:"";position:absolute;top:-7px;inset-inl
 .trend-bars{height:150px;display:flex;align-items:end;gap:8px;margin-top:14px;padding-top:10px;border-bottom:1px solid var(--line-soft)}
 .trend-bar{position:relative;flex:1;min-width:10px;max-width:44px;margin-inline:auto;border-radius:7px 7px 3px 3px;background:color-mix(in srgb,var(--accent) 34%,var(--surface-2))}
 .trend-bar span{position:absolute;top:100%;inset-inline-start:50%;transform:translateX(50%);margin-top:5px;color:var(--muted);font-size:12px;white-space:nowrap}
+.trend-bar b{position:absolute;bottom:100%;inset-inline-start:50%;transform:translateX(50%);margin-bottom:3px;color:var(--muted);font-size:12px;font-weight:600;white-space:nowrap}
 .pay-list{display:grid;gap:10px}
 .pay-row{display:grid;grid-template-columns:72px minmax(0,1fr) auto;align-items:center;gap:9px;font-size:13px}
 .pay-track{height:9px;overflow:hidden;border-radius:var(--radius-pill);background:var(--surface-2)}
@@ -260,6 +261,7 @@ nav.tabbar button.active::before{content:"";position:absolute;top:-7px;inset-inl
 .pill-ok{background:var(--accent-soft);color:var(--good)}
 .pill-warn{background:var(--warn-soft);color:var(--warn)}
 .pill-bad{background:var(--bad-soft);color:var(--bad)}
+.pill-info{background:var(--surface-2);color:var(--muted)}
 input,select,textarea{width:100%;min-height:46px;padding:10px 13px;border:1px solid var(--line);border-radius:var(--radius-md);background:var(--surface);color:var(--ink);transition:border-color .16s ease,box-shadow .16s ease}
 textarea{min-height:76px;resize:vertical}
 input::placeholder,textarea::placeholder{color:var(--faint)}
@@ -377,6 +379,8 @@ label{display:block;margin-bottom:6px;color:var(--muted);font-size:13px;font-wei
 .menu-option span{display:flex;justify-content:space-between;gap:16px;flex:1}
 .receipt{font-family:inherit}
 .receipt .rline{display:flex;justify-content:space-between;gap:14px;padding:5px 0;font-size:13.5px}
+.rline{display:flex;justify-content:space-between;gap:14px;padding:5px 0;font-size:13.5px}
+.rgroup{margin:10px 0 2px;color:var(--muted);font-size:12px;font-weight:700}
 .receipt .rline.tot{margin-top:8px;padding-top:10px;border-top:1.5px dashed var(--line);color:var(--accent-strong);font-size:16.5px;font-weight:700}
 
 /* ===== النوافذ والتنبيهات ===== */

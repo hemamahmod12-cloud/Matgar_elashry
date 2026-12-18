@@ -56,7 +56,8 @@
   }
 
   function calculateSale({ lines = [], discount = 0, taxRate = 0, paymentMethod = 'نقدي', received = 0, walletBalance = 0, paymentParts = null, cashReceived = null, deliveryFee = 0 } = {}) {
-    const subtotal = lines.reduce((sum, line) => {
+    const subtotal = (Array.isArray(lines) ? lines : []).reduce((sum, line) => {
+      if (!line || typeof line !== 'object') return sum;
       const price = toNonNegativeNumber(line.price);
       const quantity = toNonNegativeNumber(line.qty);
       const lineDiscount = Math.min(toNonNegativeNumber(line.discount), price * quantity);
@@ -67,7 +68,7 @@
     const safeDiscount = roundCents(Math.min(toNonNegativeNumber(discount), roundedSubtotal));
     const afterDiscount = roundCents(roundedSubtotal - safeDiscount);
     const taxable = afterDiscount;
-    const safeTaxRate = toNonNegativeNumber(taxRate);
+    const safeTaxRate = Math.min(100, toNonNegativeNumber(taxRate));
     const tax = roundCents(taxable * (safeTaxRate / 100));
     const safeDeliveryFee = roundCents(toNonNegativeNumber(deliveryFee));
     const total = roundCents(taxable + tax + safeDeliveryFee);
@@ -153,6 +154,16 @@
       return true;
     }
 
+    // جزء وحيد حاضر يجب أن يطابق الطريقة والإجمالي — تجاهله كان
+    // يقبل دفعًا بمحفظة 1 على فاتورة نقدي 100.
+    if (Array.isArray(payment.paymentParts) && payment.paymentParts.length === 1) {
+      const { parts, invalid } = normalizePaymentParts(payment.paymentParts);
+      if (invalid || parts.length !== 1
+          || parts[0].method !== payment.paymentMethod
+          || cents(parts[0].amount) !== cents(total)) {
+        throw new Error('invalid-payment-parts');
+      }
+    }
     const { paymentMethod, received } = payment;
     if (!PAYMENT_METHODS.includes(paymentMethod)) {
       throw new Error('invalid-payment-method');

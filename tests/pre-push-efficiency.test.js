@@ -452,7 +452,7 @@ test('كفاءة: بحث صنف وعميل (منيو 1000، عملاء 500)', ()
   record('بناء فهرس بحث الأصناف rebuildProductIndex', 'منيو 1000 صنف',
     indexMeasured, 50);
 
-  const lateProduct = products[MENU_SIZE - 1];
+  const lateProduct = products[MENU_SIZE - 2]; // الأخير مخفي (active:false) وبحث البيع يستبعده الآن
   const lateCustomer = customers[CUSTOMER_COUNT - 1];
   let productHits = null;
   let customerHits = null;

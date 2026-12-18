@@ -1,4 +1,4 @@
-const CACHE_NAME = 'matgar-elashry-shell-v53';
+const CACHE_NAME = 'matgar-elashry-shell-v54';
 const CACHE_PREFIX = 'matgar-elashry-shell-';
 // نواة لا تعمل المنصة بدونها: فشل تخزين أيٍّ منها يُفشل التثبيت كله
 // فيبقى الـ SW القديم خادمًا بدل نسخة نصف مخزنة تفتح مكسورة أوفلاين.
@@ -9,7 +9,13 @@ const CORE_SHELL = [
   './src/cashier.js',
   './src/shared-utils.js',
   './src/data-schema.js',
-  './src/collections-repository.js'
+  './src/collections-repository.js',
+  './src/store-repository.js',
+  './src/performance-metrics.js',
+  './src/sale-calculator.js',
+  './src/offline-queue.js',
+  './src/offline-status.js',
+  './src/thermal-print.js'
 ];
 const SAME_ORIGIN_SHELL = [
   './',
@@ -27,12 +33,6 @@ const SAME_ORIGIN_SHELL = [
   './assets/fonts/ibm-plex-sans-arabic-500-arabic.woff2',
   './assets/fonts/ibm-plex-sans-arabic-600-arabic.woff2',
   './assets/fonts/ibm-plex-sans-arabic-700-arabic.woff2',
-  './src/performance-metrics.js',
-  './src/sale-calculator.js',
-  './src/store-repository.js',
-  './src/offline-queue.js',
-  './src/offline-status.js',
-  './src/thermal-print.js',
   './src/demo-store.js'
 ];
 // سكربتات Firebase بإصدار ثابت في الرابط: تُخزَّن مسبقًا وتُقدَّم من
@@ -46,7 +46,7 @@ const THIRD_PARTY_SHELL = [
 const NAVIGATION_TIMEOUT_MS = 4000;
 
 async function cacheRequest(cache, url, options) {
-  const response = await fetch(url, options);
+  const response = await fetch(url, { cache: 'reload', ...(options || {}) });
   if (!response.ok && response.type !== 'opaque') {
     throw new Error(`precache failed: ${url} (${response.status})`);
   }
@@ -59,10 +59,12 @@ self.addEventListener('install', event => {
     // النواة أولًا وبفشل صريح؛ الباقي أفضل جهد حتى لا يمنع خط أو
     // أيقونة تعذّرا تثبيت منصة تعمل.
     await Promise.all(CORE_SHELL.map(url => cacheRequest(cache, url)));
-    await Promise.allSettled([
+    const settled = await Promise.allSettled([
       ...SAME_ORIGIN_SHELL.map(url => cacheRequest(cache, url)),
       ...THIRD_PARTY_SHELL.map(url => cacheRequest(cache, url, { mode: 'no-cors' }))
     ]);
+    settled.filter(result => result.status === 'rejected')
+      .forEach(result => console.warn('precache skipped:', result.reason));
     await self.skipWaiting();
   })());
 });
@@ -82,6 +84,9 @@ self.addEventListener('activate', event => {
 self.addEventListener('sync', event => {
   if (event.tag !== 'matgar-offline-sync') return;
   event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clients => {
+    // بلا نافذة مفتوحة لا تُستهلك المزامنة صامتًا: الرفض يجعل
+    // المتصفح يعيد المحاولة لاحقًا بدل ضياع الفاتورة حتى الفتح.
+    if (!clients.length) throw new Error('no-client-for-offline-sync');
     clients.forEach(client => client.postMessage({ type: 'matgar-offline-sync' }));
   }));
 });
@@ -101,7 +106,7 @@ self.addEventListener('fetch', event => {
         if (response.ok) await cache.put(request, response.clone());
         return response;
       });
-      const cached = await caches.match(request) || await caches.match('./index.html');
+      const cached = await cache.match(request) || await cache.match('./index.html');
       if (!cached) return network;
       let timer;
       const timeout = new Promise(resolve => { timer = setTimeout(() => resolve(cached), NAVIGATION_TIMEOUT_MS); });
@@ -121,12 +126,12 @@ self.addEventListener('fetch', event => {
   // والشبكة عند الغياب مع التخزين للمرة التالية.
   if (url.hostname === 'www.gstatic.com' && url.pathname.startsWith('/firebasejs/')) {
     event.respondWith((async () => {
-      const cached = await caches.match(request, { ignoreSearch: true });
+      const cache = await caches.open(CACHE_NAME);
+      const cached = await cache.match(request, { ignoreSearch: true });
       if (cached) return cached;
       const response = await fetch(request);
       if (response.ok || response.type === 'opaque') {
-        const cache = await caches.open(CACHE_NAME);
-        cache.put(request, response.clone());
+        event.waitUntil(cache.put(request, response.clone()));
       }
       return response;
     })());
@@ -146,12 +151,15 @@ self.addEventListener('fetch', event => {
       const response = await fetch(request);
       if (response.ok && url.origin === self.location.origin) {
         const cache = await caches.open(CACHE_NAME);
-        cache.put(request, response.clone());
+        event.waitUntil(cache.put(request, response.clone()));
       }
       return response;
     } catch (_) {
-      const cached = await caches.match(request);
-      return cached || caches.match('./index.html');
+      const cache = await caches.open(CACHE_NAME);
+      const cached = await cache.match(request);
+      // بديل HTML للتنقل فقط — إرجاعه لطلب JS/CSS كان يحوّل الخطأ
+      // لخطأ تحليل غامض بدل فشل صريح.
+      return cached || new Response('', { status: 504, statusText: 'offline' });
     }
   })());
 });

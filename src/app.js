@@ -87,13 +87,20 @@ function rebuildProductIndex(){
   products.forEach(product => {
     if(!product || !product.id) return;
     byId.set(String(product.id), product);
-    if(!product.deleted && product.active !== false) active.push(product);
+    // أنواع قديمة نصية: deleted:"false" ليس محذوفًا، وactive:"false"/0 مخفي.
+    const isDeleted = product.deleted === true || product.deleted === 'true' || product.deleted === 1;
+    const isHidden = product.active === false || product.active === 'false' || product.active === 0;
+    if(!isDeleted && !isHidden) active.push(product);
   });
   productIndex = { source: products, all: products, active, byId,
     names: products.map(product => ({ product, name: String(product.name || '').toLowerCase(), barcode: MatgarUtils.normalizeBarcode(product.barcode).toLowerCase(), barcodeKey: MatgarUtils.barcodeKey(product.barcode) })) };
 }
 function invalidateProductIndex(){ productIndex.source = null; rebuildProductIndex(); }
-function searchProducts(term, limit, includeDeleted = false){
+function searchProducts(term, limit, options = false){
+  // options: true قديمًا = includeDeleted، أو {includeDeleted, includeHidden}.
+  // الافتراضي للبيع: لا محذوف ولا مخفي — البحث كان يبيع المخفي.
+  const includeDeleted = options === true || options?.includeDeleted === true;
+  const includeHidden = options?.includeHidden === true;
   rebuildProductIndex();
   const normalized = String(term || '').trim().toLowerCase();
   const normalizedBarcode = MatgarUtils.normalizeBarcode(term).toLowerCase();
@@ -101,7 +108,10 @@ function searchProducts(term, limit, includeDeleted = false){
   if(!normalized) return limit ? productIndex.active.slice(0, limit) : productIndex.active.slice();
   const result = [];
   for(const entry of productIndex.names){
-    if((includeDeleted || !entry.product.deleted) && (entry.name.includes(normalized) || entry.barcode.includes(normalizedBarcode) || (termBarcodeKey && entry.barcodeKey === termBarcodeKey))){
+    const p = entry.product;
+    const isDeleted = p.deleted === true || p.deleted === 'true' || p.deleted === 1;
+    const isHidden = p.active === false || p.active === 'false' || p.active === 0;
+    if((includeDeleted || !isDeleted) && (includeHidden || !isHidden) && (entry.name.includes(normalized) || entry.barcode.includes(normalizedBarcode) || (termBarcodeKey && entry.barcodeKey === termBarcodeKey))){
       result.push(entry.product);
       if(limit && result.length >= limit) break;
     }
@@ -1219,7 +1229,7 @@ function uid(){ return Date.now().toString(36) + Math.random().toString(36).slic
     function saleItemPrice(i){ return Number((i && (i.price ?? i.unitPrice)) ?? 0); }
     function saleItemLabel(i){
       const base = saleItemName(i);
-      const detail = [i && i.size, (i && Array.isArray(i.modifiers) ? i.modifiers : []).map(m => m.name).filter(Boolean).join(' + ')].filter(Boolean).join(' · ');
+      const detail = [i && i.size, (i && Array.isArray(i.modifiers) ? i.modifiers : []).map(m => m && m.name).filter(Boolean).join(' + ')].filter(Boolean).join(' · ');
       return detail ? `${base} · ${detail}` : base;
     }
     function safeLogoSrc(){ return MatgarUtils.safeImageDataUrl(state.settings.logoDataUrl); }
@@ -1274,7 +1284,7 @@ function ensureXlsx(){
     script.onload = () => typeof XLSX !== 'undefined' ? resolve(XLSX) : reject(new Error('xlsx-global-missing'));
     script.onerror = () => reject(new Error('xlsx-load-failed'));
     document.head.appendChild(script);
-  });
+  }).catch(error => { xlsxLoadPromise = null; throw error; });
   return xlsxLoadPromise;
 }
 async function exportProductsCsv(){
@@ -1345,6 +1355,7 @@ async function importProductsCsv(e){
     document.getElementById('importReportCloseBtn')?.addEventListener('click', closeModal);
   }
   const reader = new FileReader();
+  reader.onerror = () => { toast('تعذرت قراءة ملف الاستيراد — جرّب ملفًا آخر'); e.target.value = ''; };
   reader.onload = async () => {
     const bytes = new Uint8Array(reader.result);
     let text = '';
@@ -1516,10 +1527,13 @@ function findDeletedProduct(id){
 }
 function renderProdMgmt(){
   const term = prodSearchTerm.trim().toLowerCase();
-  const pool = showingTrash ? trashProducts() : activeProducts();
+  // الإدارة ترى المخفي أيضًا (خامة/صنف موقوف) مع شارة — وإلا استحال
+  // تعديله أو إظهاره. الكاشير وحده لا يرى المخفي ولا يبيعه.
+  const pool = showingTrash ? trashProducts()
+    : state.products.filter(product => product && !(product.deleted === true || product.deleted === 'true' || product.deleted === 1));
   const list = !term ? pool : showingTrash
     ? pool.filter(product => String(product.name || '').toLowerCase().includes(term) || MatgarUtils.normalizeBarcode(product.barcode).toLowerCase().includes(MatgarUtils.normalizeBarcode(term).toLowerCase()) || (MatgarUtils.barcodeKey(term) && MatgarUtils.barcodeKey(product.barcode) === MatgarUtils.barcodeKey(term)))
-    : searchProducts(term);
+    : searchProducts(term, 0, { includeHidden: true });
   const wrap = document.getElementById('prodMgmtList');
   const moreWrap = document.getElementById('prodLoadMoreWrap');
   document.getElementById('prodMgmtTitle').textContent = showingTrash ? 'المحذوفات' : 'المنيو';
@@ -1529,10 +1543,11 @@ function renderProdMgmt(){
   const shown = list.slice(0, prodRenderLimit);
   const cardHtml = p => {
     const dExp = daysToExpiry(p.expiryDate);
-    let expBadge = '';
+    let expBadge = (!showingTrash && (p.active === false || p.active === 'false' || p.active === 0))
+      ? '<span class="pill pill-info">مخفي عن البيع</span>' : '';
     if(!showingTrash && dExp !== null){
-      if(dExp < 0) expBadge = '<span class="pill pill-bad">منتهي الصلاحية</span>';
-      else if(dExp <= 7) expBadge = `<span class="pill pill-warn">صلاحية ${dExp} يوم</span>`;
+      if(dExp < 0) expBadge += '<span class="pill pill-bad">منتهي الصلاحية</span>';
+      else if(dExp <= 7) expBadge += `<span class="pill pill-warn">صلاحية ${dExp} يوم</span>`;
     }
     const initial = esc(String(p.name || 'م').trim().charAt(0) || 'م');
     return `
@@ -1590,12 +1605,14 @@ document.getElementById('prodMgmtList').addEventListener('click', async e => {
     const p = findDeletedProduct(restoreBtn.getAttribute('data-restore'));
     if(!p) return;
     restoreBtn.disabled = true; restoreBtn.textContent = 'جاري الاسترجاع...';
+    const restoredQty = Number(p.qty);
+    const restoredPrice = Number(p.sellPrice);
     const restored = { ...p, deleted:false,
-      qty: typeof p.qty === 'number' && Number.isFinite(p.qty) ? p.qty : 0,
-      sellPrice: typeof p.sellPrice === 'number' && Number.isFinite(p.sellPrice) ? p.sellPrice : 0,
-      // سعر مفقود أصلًا لا يُشفى بصفر صامت فيُباع مجانًا — يُعلَّم
-      // حتى يحدد المدير سعره، والكاشير يمنع إضافته للسلة حتى then.
-      needsPrice: !(typeof p.sellPrice === 'number' && Number.isFinite(p.sellPrice)),
+      qty: Number.isFinite(restoredQty) ? restoredQty : 0,
+      sellPrice: Number.isFinite(restoredPrice) ? restoredPrice : 0,
+      // سعر مفقود/غير رقمي أصلًا لا يُشفى بصفر صامت فيُباع مجانًا —
+      // يُعلَّم حتى يحدد المدير سعره، والكاشير يمنع إضافته للسلة.
+      needsPrice: !(p.sellPrice != null && p.sellPrice !== '' && Number.isFinite(restoredPrice)),
       name: String(p.name || 'صنف').slice(0, 200) };
     delete restored.deletedAt;
     const previousProducts = state.products;
@@ -1727,8 +1744,8 @@ function openProductForm(p, overrides){
       <div class="field"><label for="f_sell">سعر البيع</label><input id="f_sell" type="number" inputmode="decimal" value="${v.sellPrice}"></div>
     </div>
     <div class="field-row">
-      <div class="field"><label for="f_qty">الكمية الحالية</label><input id="f_qty" type="number" inputmode="numeric" value="${v.qty}" ${editing?'disabled':''}></div>
-      <div class="field"><label for="f_min">حد التنبيه الأدنى</label><input id="f_min" type="number" inputmode="numeric" value="${v.minQty}"></div>
+      <div class="field"><label for="f_qty">الكمية الحالية</label><input id="f_qty" type="number" inputmode="decimal" step="any" value="${v.qty}" ${editing?'disabled':''}></div>
+      <div class="field"><label for="f_min">حد التنبيه الأدنى</label><input id="f_min" type="number" inputmode="decimal" step="any" value="${v.minQty}"></div>
     </div>
     ${editing?'<div class="muted" style="margin:-4px 0 10px;">لتعديل الكمية استخدم "تسجيل حركة مخزون" من تبويب المخزون.</div>':''}
     <div class="field"><label for="f_unit">وحدة القياس</label>
@@ -1851,19 +1868,28 @@ function openProductForm(p, overrides){
     }
   });
   document.getElementById('saveProdBtn').addEventListener('click', async () => {
+    const saveBtnEarly = document.getElementById('saveProdBtn');
+    if(saveBtnEarly.disabled) return; // ضغطتان لا تنشئان صنفين
+    saveBtnEarly.disabled = true;
     const errEl = document.getElementById('prodFormError');
     errEl.style.display = 'none';
+    const failSave = message => {
+      if(message){ errEl.textContent = message; errEl.style.display = 'block'; }
+      saveBtnEarly.disabled = false;
+    };
     const name = document.getElementById('f_name').value.trim();
-    if(!name){ errEl.textContent = 'اكتب اسم الصنف'; errEl.style.display = 'block'; return; }
+    if(!name){ failSave('اكتب اسم الصنف'); return; }
     // تحقق من صحة الأرقام: مفيش أسعار أو كميات سالبة، ومفيش قيم غير رقمية تتسرب
     const buyPrice = Math.max(0, parseFloat(document.getElementById('f_buy').value) || 0);
     const sellPrice = Math.max(0, parseFloat(document.getElementById('f_sell').value) || 0);
-    const minQty = Math.max(0, parseInt(document.getElementById('f_min').value) || 0);
+    const minQty = Math.max(0, parseFloat(document.getElementById('f_min').value) || 0);
     const recipe = MatgarUtils.normalizeRecipe(readRecipeRows(), editing ? p.id : null);
     const recipeCost = MatgarUtils.recipeUnitCost(recipe, state.productCosts);
     const effectiveCost = recipe.length ? recipeCost : buyPrice;
-    if(sellPrice > 0 && sellPrice < effectiveCost){
-      if(!confirm('سعر البيع أقل من تكلفة الصنف — هيبقى بيع بخسارة، متأكد عايز تكمل؟')) return;
+    if(sellPrice <= 0){
+      if(!confirm('سعر البيع صفر — الصنف هيتباع مجانًا. متأكد عايز تكمل؟')){ failSave(''); return; }
+    } else if(sellPrice < effectiveCost){
+      if(!confirm('سعر البيع أقل من تكلفة الصنف — هيبقى بيع بخسارة، متأكد عايز تكمل؟')){ failSave(''); return; }
     }
     const data = {
       name,
@@ -1888,8 +1914,7 @@ function openProductForm(p, overrides){
       data.sizes = parseMenuJson(document.getElementById('f_sizes').value, 'الأحجام');
       data.modifiers = parseMenuJson(document.getElementById('f_modifiers').value, 'الإضافات');
     } catch(error) {
-      errEl.textContent = error.message;
-      errEl.style.display = 'block';
+      failSave(error.message);
       return;
     }
     // منع تكرار الاسم أو الباركود: صنف نشط آخر بنفس الاسم أو الباركود
@@ -1901,12 +1926,12 @@ function openProductForm(p, overrides){
       errEl.textContent = trashed
         ? (String(dup.field).startsWith('name') ? 'اسم الصنف ده موجود في سلة المحذوفات — استرجعه من هناك بدل إضافته من جديد.' : 'الباركود ده موجود في سلة المحذوفات — استرجع الصنف من هناك بدل إضافته من جديد.')
         : (dup.field === 'name' ? 'اسم الصنف ده موجود بالفعل — غيّر الاسم أو عدّل الصنف الموجود.' : 'الباركود ده مستخدم في صنف آخر — استخدم باركود مختلف.');
-      errEl.style.display = 'block';
+      failSave(errEl.textContent);
       return;
     }
     if(data.supplier && !state.suppliers.includes(data.supplier)){
       state.suppliers.push(data.supplier);
-      await save('suppliers');
+      if(!await save('suppliers')) toast('تم حفظ الصنف لكن تعذر حفظ المورد في القائمة');
     }
     const saveBtn = document.getElementById('saveProdBtn');
     saveBtn.disabled = true; saveBtn.textContent = 'جاري الحفظ...';
@@ -1930,12 +1955,16 @@ function openProductForm(p, overrides){
       saveBtn.textContent = editing ? 'حفظ التعديلات' : 'إضافة الصنف';
       return;
     }
-    const originalProduct = editing ? { ...p } : null;
+    // الاشتراك اللحظي قد استبدل كائنات الحالة أثناء فتح النموذج:
+    // الدمج في الكائن الحالي بالمعرّف لا في مرجع قديم يضيع بصمت.
+    const currentProduct = editing
+      ? (state.products.find(item => String(item.id) === String(p.id)) || p) : null;
+    const originalProduct = editing ? { ...currentProduct } : null;
     if(editing){
-      Object.assign(p, data);
-      logAudit('تعديل منتج', 'products', { name: p.name, id: p.id });
+      Object.assign(currentProduct, data);
+      logAudit('تعديل منتج', 'products', { name: currentProduct.name, id: currentProduct.id });
     } else {
-      data.openingQty = Math.max(0, parseInt(document.getElementById('f_qty').value) || 0);
+      data.openingQty = Math.max(0, parseFloat(document.getElementById('f_qty').value) || 0);
       // في السحابة حركة الرصيد الافتتاحي هي التي ترفع الكمية؛ حفظها
       // أولًا ثم الحركة كان سيضاعفها. محليًا لا معاملة فتبقى كما هي.
       data.qty = (db && storageMode === 'firebase') ? 0 : data.openingQty;
@@ -1946,7 +1975,7 @@ function openProductForm(p, overrides){
     delete data.openingQty;
     const productsSaved = await save('products');
     if(!productsSaved){
-      if(editing && originalProduct) Object.assign(p, originalProduct);
+      if(editing && originalProduct) Object.assign(currentProduct, originalProduct);
       else {
         state.products = state.products.filter(item => item.id !== data.id);
         state.moves = state.moves.filter(move => move.productId !== data.id || move.reason !== 'رصيد افتتاحي');
@@ -2125,7 +2154,7 @@ document.getElementById('openMoveBtn').addEventListener('click', () => {
     closeModal();
     document.getElementById('openMoveBtn').click();
     setTimeout(() => {
-      const match = activeProducts().find(p => MatgarUtils.barcodeKey(p.barcode) && MatgarUtils.barcodeKey(p.barcode) === MatgarUtils.barcodeKey(value));
+      const match = state.products.filter(p => p && p.deleted !== true).find(p => MatgarUtils.barcodeKey(p.barcode) && MatgarUtils.barcodeKey(p.barcode) === MatgarUtils.barcodeKey(value));
       const nextSearch = document.getElementById('m_prod_search');
       const nextId = document.getElementById('m_prod_id');
       const nextResults = document.getElementById('m_prod_results');
@@ -2140,13 +2169,19 @@ document.getElementById('openMoveBtn').addEventListener('click', () => {
   function renderMoveResults(term){
     const t = term.trim().toLowerCase();
     if(!t){ resultsWrap.innerHTML = ''; return; }
-    const matches = searchProducts(t, 20);
+    const matches = searchProducts(t, 20, { includeHidden: true });
     resultsWrap.innerHTML = matches.map(p => `
       <div class="prod-item" data-pick="${p.id}" tabindex="0" role="button" aria-label="اختيار ${esc(p.name)}" style="padding:8px 10px;">
         <div><div class="name" style="font-size:13px;">${esc(p.name)}</div><div class="sub">متاح: ${p.qty} ${esc(p.unit||'')}</div></div>
       </div>
     `).join('') || '<div class="empty" style="padding:10px;">لا يوجد نتائج</div>';
   }
+  searchInput.addEventListener('input', () => {
+    // تعديل نص البحث بعد اختيار صنف يلغي الاختيار — وإلا سُجّلت
+    // الحركة لصنف آخر غير المعروض في الخانة.
+    document.getElementById('m_prod_id').value = '';
+    summaryWrap.style.display = 'none'; recentWrap.style.display = 'none';
+  });
   searchInput.addEventListener('input', debounce(() => renderMoveResults(searchInput.value), 120));
   resultsWrap.addEventListener('keydown', e => {
     const pick = e.target.closest('[data-pick]');
@@ -2179,7 +2214,7 @@ document.getElementById('openMoveBtn').addEventListener('click', () => {
     const val = Math.round((parseFloat(document.getElementById('m_qty').value) || 0) * 1000000) / 1000000;
     const reason = document.getElementById('m_reason').value.trim();
     if(!productId){ toast('اختر منتج من نتائج البحث'); return; }
-    if(isNaN(val) || val < 0){ toast('أدخل كمية صحيحة'); return; }
+    if(isNaN(val) || val < 0 || (type !== 'adjust' && val === 0)){ toast('أدخل كمية أكبر من صفر'); return; }
     moveSaving = true;
     const btn = document.getElementById('saveMoveBtn');
     if(btn){ btn.disabled = true; btn.textContent = 'جاري الحفظ...'; }
@@ -2199,7 +2234,7 @@ document.getElementById('openMoveBtn').addEventListener('click', () => {
           if(!prodSnap.exists) throw new Error('product-not-found');
           const p = prodSnap.data();
           productName = p.name;
-          const liveQty = Number(p.qty || 0);
+          const liveQty = Number(p.qty) || 0;
           if(type === 'in'){ newQty = liveQty + val; moveQty = val; moveType = 'in'; }
           else if(type === 'out'){
             if(val > liveQty) throw new Error('insufficient-stock:' + liveQty);
@@ -2244,7 +2279,7 @@ document.getElementById('openMoveBtn').addEventListener('click', () => {
           p.qty = val;
         }
         state.moves.unshift({ id: uid(), date: Date.now(), productId:p.id, productName:p.name, type, qty: moveQty, reason: reason || (type==='adjust'?'تسوية جرد':'') });
-        await save('products'); await save('moves');
+        if(!await save('products') || !await save('moves')) throw new Error('local-save-failed');
       }
       logAudit('حركة مخزون', 'moves', { productName, type, qty: val, reason });
       closeModal();
@@ -2704,14 +2739,14 @@ function reportRangeLabel(){
 }
 function renderReports(){
   const start = rangeStart();
-  const sales = state.sales.filter(s => Number(s.date || 0) >= start);
-  const activeSales = sales.filter(s => !s.returned);
-  const revenue = activeSales.reduce((s,x)=>s+Number(x.total || 0),0);
+  const sales = (state.sales || []).filter(s => s && (Number(s.date) || 0) >= start && (Number(s.date) || 0) <= Date.now() + 300000);
+  const activeSales = sales.filter(s => !(s.returned === true || s.returned === 'true' || s.returned === 1));
+  const revenue = activeSales.reduce((s,x)=>s+(Number(x.total) || 0),0);
   const profit = activeSales.reduce((s,x)=> {
-    const itemsProfit = (Array.isArray(x.items) ? x.items : []).reduce((s2,i)=> s2 + (Number(i.price || i.unitPrice || 0)-MatgarUtils.saleItemUnitCost(i, state.productCosts))*Number(i.qty || 0) - Number(i.discount || i.lineDiscount || 0), 0);
-    return s + itemsProfit - Number(x.discount || 0) - Number(x.loyaltyDiscount || 0) + Number(x.deliveryFee || 0);
+    const itemsProfit = (Array.isArray(x.items) ? x.items : []).reduce((s2,i)=> s2 + ( (Number(i.price ?? i.unitPrice) || 0)-MatgarUtils.saleItemUnitCost(i, state.productCosts))*(Number(i.qty) || 0) - (Number(i.discount ?? i.lineDiscount) || 0), 0);
+    return s + itemsProfit - (Number(x.discount) || 0) - (Number(x.loyaltyDiscount) || 0) + (Number(x.deliveryFee) || 0);
   }, 0);
-  const periodExpenses = (state.expenses||[]).filter(ex => ex.deleted !== true && Number(ex.date || 0) >= start).reduce((s,e)=>s+Number(e.amount || 0),0);
+  const periodExpenses = (state.expenses||[]).filter(ex => ex.deleted !== true && Number(ex.date || 0) >= start).reduce((s,e)=>s+(Number(e.amount) || 0),0);
   const netProfit = profit - periodExpenses;
   document.getElementById('statGrid').innerHTML = `
     <div class="stat-box"><div class="v num">${activeSales.length}</div><div class="l">عدد الفواتير</div></div>
@@ -2723,13 +2758,14 @@ function renderReports(){
   `;
   const currentShift = currentOpenShift();
   const shiftSummary = document.getElementById('shiftSummary');
+  const currentShiftSales = currentShift ? shiftSales(currentShift) : [];
   if(shiftSummary) shiftSummary.innerHTML = currentShift
-    ? `<div class="row between"><div><div class="h2" style="margin:0;">الوردية الحالية #${currentShift.shiftNo}</div><div class="muted">بدأت ${fmtDateShort(currentShift.openedAt)} · ${currentShift.salesCount||0} فاتورة</div></div><strong class="num" style="color:var(--primary);">${money(currentShift.totalSales||0)}</strong></div>`
+    ? `<div class="row between"><div><div class="h2" style="margin:0;">الوردية الحالية #${currentShift.shiftNo}</div><div class="muted">بدأت ${fmtDateShort(currentShift.openedAt)} · ${currentShiftSales.length} فاتورة</div></div><strong class="num" style="color:var(--primary);">${money(currentShiftSales.reduce((n,x)=>n+(Number(x.total)||0),0))}</strong></div>`
     : `<div class="row between"><div><div class="h2" style="margin:0;">لا توجد وردية مفتوحة</div><div class="muted">افتح وردية من الزر أعلى الصفحة لتتبع النقد والمبيعات.</div></div><button class="btn btn-outline btn-sm" id="openShiftReportBtn">فتح وردية</button></div>`;
   // الزر داخل قالب يُعاد رسمه كل مرة — نربطه بعد الرسم (مثل زر الوردية في الشريط العلوي).
   document.getElementById('openShiftReportBtn')?.addEventListener('click', openShiftManager);
   const periodLabel = document.getElementById('reportPeriodLabel');
-  if(periodLabel) periodLabel.textContent = `ملخص ${reportRangeLabel()}${!isHistoryCompleteFromMs(start) ? ' · بيانات جزئية (اضغط الفترة لجلب الباقي)' : ''} · آخر تحديث ${fmtDateShort(Date.now())}`;
+  if(periodLabel) periodLabel.textContent = `ملخص ${reportRangeLabel()}${!isHistoryCompleteFromMs(start) ? ' · بيانات جزئية — اضغط شريحة الفترة بالأعلى لجلب باقي الفترة' : ''} · آخر تحديث ${fmtDateShort(Date.now())}`;
   const lowCount = MatgarUtils.lowStockProducts(state.products).length;
   const averageTicket = activeSales.length ? revenue / activeSales.length : 0;
   // توزيع طرق الدفع ينسب كل جزء من الفاتورة المقسّمة لطريقته.
@@ -2744,7 +2780,9 @@ function renderReports(){
     day.setHours(0, 0, 0, 0);
     day.setDate(day.getDate() - (6 - index));
     const next = day.getTime() + 24 * 3600 * 1000;
-    const total = activeSales.filter(s => s.date >= day.getTime() && s.date < next).reduce((sum, s) => sum + Number(s.total || 0), 0);
+    // الاتجاه آخر 7 أيام دائمًا من كل المبيعات المحمّلة، لا من شريحة
+    // الفترة — وإلا صار عمود اليوم وحده عند اختيار «اليوم».
+    const total = (state.sales || []).filter(s => !s.returned && Number(s.date || 0) >= day.getTime() && Number(s.date || 0) < next).reduce((sum, s) => sum + (Number(s.total) || 0), 0);
     return { label: day.toLocaleDateString('ar-EG', { weekday:'short' }), total };
   });
   const maxTrend = Math.max(1, ...trendDays.map(day => day.total));
@@ -2755,8 +2793,8 @@ function renderReports(){
   if(insights) insights.innerHTML = `
     <div class="insight-card">
       <div class="insight-title">اتجاه المبيعات · آخر 7 أيام</div>
-      <div class="row between"><div><div class="insight-kpi num">${money(revenue)}</div><div class="insight-caption">إجمالي الفترة المحددة</div></div><div class="pill pill-ok">متوسط الفاتورة ${money(averageTicket)}</div></div>
-      <div class="trend-bars">${trendDays.map(day => `<div class="trend-bar" style="height:${Math.max(8, Math.round(day.total / maxTrend * 100))}%;" title="${esc(day.label)}: ${money(day.total)}"><span>${esc(day.label)}</span></div>`).join('')}</div>
+      <div class="row between"><div><div class="insight-kpi num">${money(revenue)}</div><div class="insight-caption">إجمالي الفترة المحددة بالشريحة بالأعلى</div></div><div class="pill pill-ok">متوسط الفاتورة ${money(averageTicket)}</div></div>
+      <div class="trend-bars">${trendDays.map(day => `<div class="trend-bar" style="height:${Math.max(8, Math.round(day.total / maxTrend * 100))}%;" title="${esc(day.label)}: ${money(day.total)}"><b class="num">${Math.round(day.total)}</b><span>${esc(day.label)}</span></div>`).join('')}</div>
     </div>
     <div class="insight-card">
       <div class="insight-title">التوصيل في الفترة</div>
@@ -2773,11 +2811,17 @@ function renderReports(){
   `;
   renderExpensesList();
   const soldMap = {};
-  activeSales.forEach(s => (Array.isArray(s.items) ? s.items : []).forEach(i => { soldMap[saleItemName(i)] = (soldMap[saleItemName(i)]||0) + (Number(i.qty) || 0); }));
-  const top = Object.entries(soldMap).sort((a,b)=>b[1]-a[1]).slice(0,5);
-  document.getElementById('topProducts').innerHTML = top.length ? top.map(([name,qty]) => `
+  activeSales.forEach(s => (Array.isArray(s.items) ? s.items : []).forEach(i => {
+    const name = saleItemName(i);
+    const entry = soldMap[name] || (soldMap[name] = { qty: 0, revenue: 0 });
+    const qty = Number(i.qty) || 0;
+    entry.qty += qty;
+    entry.revenue += qty * (Number(i.price ?? i.unitPrice) || 0) - (Number(i.discount ?? i.lineDiscount) || 0);
+  }));
+  const top = Object.entries(soldMap).sort((a,b)=>b[1].qty-a[1].qty).slice(0,5);
+  document.getElementById('topProducts').innerHTML = top.length ? top.map(([name,entry]) => `
     <div class="row between" style="padding:5px 0; border-bottom:1px solid var(--line-soft); font-size:13.5px;">
-      <span>${esc(name)}</span><span class="num" style="font-weight:700;">${qty}</span>
+      <span>${esc(name)}</span><span class="num" style="font-weight:700;">${entry.qty} · ${money(entry.revenue)}</span>
     </div>
   `).join('') : '<div class="empty">لا توجد مبيعات في هذه الفترة.</div>';
 
@@ -2786,7 +2830,7 @@ function renderReports(){
     <div class="row between" style="padding:5px 0; border-bottom:1px solid var(--line-soft); font-size:13.5px;">
       <span>${esc(p.name)}</span><span class="num">${p.servings} ${p.hasRecipe ? 'حصة' : esc(p.unit)} ${p.servings <= 0 ? '<span class="pill pill-bad">نافد</span>' : '<span class="pill pill-warn">منخفض</span>'}</span>
     </div>
-  `).join('') : '<div class="empty">لا توجد نواقص حاليًا.</div>';
+  `).join('') + (low.some(p => p.hasRecipe) ? '<div class="muted" style="margin-top:6px;font-size:12px;">حصة = كمية المكونات تكفي لعمل صنف واحد.</div>' : '') : '<div class="empty">لا توجد نواقص حاليًا.</div>';
 
   const wrapHist = document.getElementById('salesHistory');
   const recentSales = sales.slice(0, salesHistoryLimit);
@@ -2815,17 +2859,17 @@ async function exportReportsCsv(){
     toast('أُلغي تصدير التقرير لأن بيانات الفترة غير مكتملة');
     return;
   }
-  const sales = state.sales.filter(s => Number(s.date || 0) >= start);
-  const activeSales = sales.filter(s => !s.returned);
-  const revenue = activeSales.reduce((s,x)=>s+Number(x.total || 0),0);
+  const sales = (state.sales || []).filter(s => s && (Number(s.date) || 0) >= start && (Number(s.date) || 0) <= Date.now() + 300000);
+  const activeSales = sales.filter(s => !(s.returned === true || s.returned === 'true' || s.returned === 1));
+  const revenue = activeSales.reduce((s,x)=>s+(Number(x.total) || 0),0);
   const profit = activeSales.reduce((s,x)=> {
-    const itemsProfit = (Array.isArray(x.items) ? x.items : []).reduce((s2,i)=> s2 + (Number(i.price || i.unitPrice || 0)-MatgarUtils.saleItemUnitCost(i, state.productCosts))*Number(i.qty || 0) - Number(i.discount || i.lineDiscount || 0), 0);
-    return s + itemsProfit - Number(x.discount || 0) - Number(x.loyaltyDiscount || 0) + Number(x.deliveryFee || 0);
+    const itemsProfit = (Array.isArray(x.items) ? x.items : []).reduce((s2,i)=> s2 + ( (Number(i.price ?? i.unitPrice) || 0)-MatgarUtils.saleItemUnitCost(i, state.productCosts))*(Number(i.qty) || 0) - (Number(i.discount ?? i.lineDiscount) || 0), 0);
+    return s + itemsProfit - (Number(x.discount) || 0) - (Number(x.loyaltyDiscount) || 0) + (Number(x.deliveryFee) || 0);
   }, 0);
   const periodExpenses = (state.expenses||[]).filter(ex => ex.deleted !== true && Number(ex.date || 0) >= start);
-  const expensesTotal = periodExpenses.reduce((s,e)=>s+Number(e.amount || 0),0);
+  const expensesTotal = periodExpenses.reduce((s,e)=>s+(Number(e.amount) || 0),0);
   const soldMap = {};
-  activeSales.forEach(s => (s.items||[]).forEach(i => { soldMap[saleItemName(i)] = (soldMap[saleItemName(i)]||0) + Number(i.qty || 0); }));
+  activeSales.forEach(s => (Array.isArray(s.items) ? s.items : []).forEach(i => { if(i) soldMap[saleItemName(i)] = (soldMap[saleItemName(i)]||0) + (Number(i.qty) || 0); }));
   const top = Object.entries(soldMap).sort((a,b)=>b[1]-a[1]).slice(0, 10);
   const header = cells => cells.map(v => ({ v, style: 'header' }));
   const bytes = MatgarUtils.buildStyledXlsx([
@@ -2886,7 +2930,12 @@ async function exportReportsCsv(){
   downloadXlsxFile(bytes, `تقرير-العشري-${currentRange}-${new Date().toISOString().slice(0,10)}.xlsx`);
   toast(`تم تنزيل تقرير ${reportRangeLabel()} (${sales.length} فاتورة)`);
 }
-document.getElementById('exportReportBtn')?.addEventListener('click', exportReportsCsv);
+document.getElementById('exportReportBtn')?.addEventListener('click', () => {
+  exportReportsCsv().catch(error => {
+    console.error('تعذر تصدير التقرير:', error);
+    toast('تعذر تصدير التقرير — راجع البيانات وحاول مرة أخرى');
+  });
+});
 document.getElementById('whatsappDailyBtn')?.addEventListener('click', openWhatsappDailySummary);
 document.getElementById('openCustomersBtn')?.addEventListener('click', () => selectView('customers'));
 
@@ -3059,7 +3108,7 @@ function renderPeriodReport() {
       <div class="period-daily">
         ${report.daily.map(day => `
           <div class="period-list-row">
-            <span>${esc(day.dateKey)}</span>
+            <span>${esc((() => { const d = new Date(`${day.dateKey}T12:00:00`); return Number.isNaN(d.getTime()) ? day.dateKey : `${d.toLocaleDateString('ar-EG', { weekday: 'long' })} ${day.dateKey}`; })())}</span>
             <span class="muted">${day.invoiceCount} فاتورة${day.returnsCount ? ` · ${day.returnsCount} مرتجعة` : ''}</span>
             <strong class="num">إيراد ${money(day.revenue)} · صافي ${money(day.net)}</strong>
           </div>`).join('')}
@@ -3411,10 +3460,10 @@ function renderKitchen(){
   if(!wrap) return;
   // الأحدث أولًا قبل الحد: طلبات اليوم لا تختفي خلف تراكم قديم غير مسلّم
   // (كان أول 40 بترتيب القائمة يخفي طلبات اليوم تمامًا).
-  const pending = (state.sales||[])
+  const pendingAll = (state.sales||[])
     .filter(s => !s.returned && s.kitchenStatus !== 'served' && Array.isArray(s.items))
-    .sort((a,b) => Number(b.date || 0) - Number(a.date || 0))
-    .slice(0,40);
+    .sort((a,b) => Number(b.date || 0) - Number(a.date || 0));
+  const pending = pendingAll.slice(0,40);
   if(!pending.length){ wrap.innerHTML = '<div class="empty">لا توجد طلبات معلقة في المطبخ الآن.</div>'; renderDeliveryBoard(); return; }
   const groups = {};
   pending.forEach(s => (s.items||[]).forEach(item => {
@@ -3423,7 +3472,9 @@ function renderKitchen(){
     (groups[station] ||= []).push({sale:s,item});
   }));
   renderDeliveryBoard();
-  wrap.innerHTML = Object.entries(groups).map(([station, entries]) => `
+  wrap.innerHTML = (pendingAll.length > pending.length
+    ? `<div class="muted" style="margin-bottom:8px;">يُعرض أحدث ${pending.length} طلبًا من ${pendingAll.length} معلقًا — سلّم الأحدث لتظهر الأقدم.</div>` : '')
+    + Object.entries(groups).map(([station, entries]) => `
     <div class="insight-card" data-kitchen-station="${esc(station)}">
       <div class="row between" style="margin-bottom:10px;"><div class="h2" style="margin:0;">${esc(kitchenStationLabel(station))}</div><span class="pill pill-warn">${entries.length} صنف</span></div>
       ${entries.map(({sale,item}) => { const meta=KITCHEN_STATUS[sale.kitchenStatus||'new']||KITCHEN_STATUS.new; return `<div class="card" style="margin-bottom:8px;padding:10px;border-right:4px solid var(--primary);">
@@ -3506,16 +3557,18 @@ const DELIVERY_STATUS = {
 function renderDeliveryBoard(){
   const wrap = document.getElementById('deliveryBoard');
   if(!wrap) return;
-  const orders = (state.sales || [])
+  const ordersAll = (state.sales || [])
     .filter(s => !s.returned && (s.restaurantOrder?.orderType === 'delivery' || s.deliveryStatus)
       && s.deliveryStatus !== 'delivered')
-    .sort((a, b) => Number(a.date || 0) - Number(b.date || 0))
-    .slice(0, 60);
+    .sort((a, b) => Number(a.date || 0) - Number(b.date || 0));
+  const orders = ordersAll.slice(0, 60);
   if(!orders.length){
     wrap.innerHTML = '<div class="empty">لا توجد طلبات توصيل مفتوحة الآن.</div>';
     return;
   }
-  wrap.innerHTML = orders.map(sale => {
+  wrap.innerHTML = (ordersAll.length > orders.length
+    ? `<div class="muted" style="margin-bottom:8px;">يُعرض أقدم ${orders.length} طلب توصيل من ${ordersAll.length} مفتوحًا.</div>` : '')
+    + orders.map(sale => {
     const meta = DELIVERY_STATUS[sale.deliveryStatus || 'new'] || DELIVERY_STATUS.new;
     return `<div class="card" style="margin-bottom:8px;padding:12px;border-right:4px solid var(--accent);">
       <div class="row between"><b>طلب توصيل #${esc(sale.invoiceNo)}</b><span class="pill ${sale.deliveryStatus === 'on_way' ? 'pill-warn' : 'pill-ok'}">${esc(meta.label)}</span></div>
@@ -3525,7 +3578,7 @@ function renderDeliveryBoard(){
       <div class="row between" style="margin-top:6px;"><span class="muted">رسوم التوصيل ${money(sale.deliveryFee || 0)}</span><strong class="num">${money(sale.total)}</strong></div>
       <div class="row" style="gap:8px;margin-top:8px;">
         ${meta.next ? `<button class="btn btn-primary btn-sm" data-delivery-next="${esc(sale.id)}" type="button">${esc(meta.nextLabel)}</button>` : ''}
-        <button class="btn btn-outline btn-sm" data-delivery-print="${esc(sale.id)}" type="button">🖨️ تذكرة التوصيل</button>
+        <button class="btn btn-outline btn-sm" data-delivery-print="${esc(sale.id)}" type="button">🖨️ طباعة إيصال التوصيل</button>
       </div>
     </div>`;
   }).join('');
@@ -3855,8 +3908,6 @@ function renderOverview(){
   const kitchen = summary.kitchen;
   const lowStockNames = summary.lowStock.slice(0, 6);
   wrap.innerHTML = `
-    ${weeklyBackupBannerHtml()}
-    ${monthlySummaryBannerHtml()}
     <section class="overview-hero card" aria-label="مبيعات اليوم">
       <div class="overview-eyebrow">${summary.isAdmin ? 'مبيعات اليوم' : 'مبيعاتك اليوم'}</div>
       <div class="overview-total num">${money(summary.today.total)}</div>
@@ -3868,6 +3919,8 @@ function renderOverview(){
         <div><strong class="num">${money(summary.today.average)}</strong><span>متوسط الفاتورة</span></div>
       </div>
     </section>
+    ${weeklyBackupBannerHtml()}
+    ${monthlySummaryBannerHtml()}
 
     <div class="overview-grid">
       <section class="overview-card card" aria-label="الوردية المفتوحة">
@@ -3877,6 +3930,8 @@ function renderOverview(){
           <div class="overview-lines">
             <div><span>بدأت</span><strong>${esc(fmtDateShort(shift.openedAtMs))}</strong></div>
             ${shift.openedByName ? `<div><span>فتحها</span><strong>${esc(shift.openedByName)}</strong></div>` : ''}
+            <div><span>مبيعات الوردية</span><strong class="num">${money(shift.salesTotal)}</strong></div>
+            <div><span>عدد فواتير الوردية</span><strong class="num">${shift.salesCount}</strong></div>
             <div><span>النقد المتوقع الآن</span><strong class="num">${money(shift.expectedCash)}</strong></div>
             ${shift.openShiftCount > 1 ? `<div><span>ورديات مفتوحة أخرى</span><strong class="num">${shift.openShiftCount - 1}</strong></div>` : ''}
           </div>` : '<p class="overview-empty">لا توجد وردية مفتوحة الآن.</p>'}
@@ -3915,7 +3970,7 @@ function renderOverview(){
         <div class="overview-card-head"><h2>الأكثر طلبًا اليوم</h2></div>
         ${summary.topItems.length ? `<div class="overview-list">
           ${summary.topItems.map((item, index) => `
-            <div class="overview-list-row"><span><b class="overview-rank num">${index + 1}</b>${esc(item.name)}</span><strong class="num">${item.qty}</strong></div>`).join('')}
+            <div class="overview-list-row"><span><b class="overview-rank num">${index + 1}</b>${esc(item.name)}</span><strong class="num">${item.qty} · ${money(item.revenue)}</strong></div>`).join('')}
         </div>` : '<p class="overview-empty">لا توجد مبيعات اليوم بعد.</p>'}
       </section>
 
@@ -4605,8 +4660,10 @@ function updateShiftBadge(){
   if(!badge) return;
   const shift = currentOpenShift();
   badge.classList.toggle('open', !!shift);
-  badge.textContent = shift ? `وردية #${shift.shiftNo} · ${money(shift.totalSales||0)}` : 'وردية غير مفتوحة';
-  badge.title = shift ? 'إدارة الوردية الحالية' : 'فتح وردية جديدة';
+  badge.textContent = shift ? `وردية #${shift.shiftNo}` : 'وردية غير مفتوحة';
+  badge.title = shift
+    ? `إدارة الوردية الحالية · مبيعاتها ${money(shiftSales(shift).reduce((n,x)=>n+(Number(x.total)||0),0))}`
+    : 'فتح وردية جديدة';
 }
 function shiftSales(shift){ return (state.sales||[]).filter(s => s.shiftId === shift.id && !s.returned); }
 function openShiftManager(){
@@ -4621,22 +4678,39 @@ function openShiftManager(){
       const openShiftBtn = document.getElementById('openShiftBtn');
       if(openShiftBtn.disabled) return;
       openShiftBtn.disabled = true;
+      // بلا إنترنت فتح الوردية السحابي ينتظر للأبد — نرفض فورًا برسالة
+      // صريحة (مثل الإغلاق). الوضع التجريبي/المحلي لا يحتاج اتصالًا.
+      if(!demoMode && COLLECTIONS_BACKEND_ENABLED && !navigator.onLine){
+        openShiftBtn.disabled = false;
+        toast('لا يوجد اتصال بالإنترنت — افتح الوردية بعد عودة الاتصال');
+        return;
+      }
+      const originalOpenText = openShiftBtn.textContent;
+      openShiftBtn.textContent = 'جارٍ فتح الوردية…';
       const openingCash = Math.max(0, Number(document.getElementById('shiftOpeningCash').value) || 0);
       const draft = { id:uid(), shiftNo: (state.shifts||[]).length + 1, status:'open', openedAt:Date.now(), openedById:currentUser?.id||'', openedByName:currentUser?.name||'', openingCash, openingNote:document.getElementById('shiftOpeningNote').value.trim(), totalSales:0, cashSales:0, cardSales:0, walletSales:0, salesCount:0 };
       try{
         const shift = (!demoMode && COLLECTIONS_BACKEND_ENABLED)
-          ? await MatgarCollections.openShift(draft)
+          ? await MatgarUtils.withTimeout(MatgarCollections.openShift(draft),
+              MatgarUtils.OPERATION_TIMEOUT_MS, 'انتهت مهلة فتح الوردية')
           : draft;
         if(demoMode || !COLLECTIONS_BACKEND_ENABLED){
+          const previousShifts = state.shifts;
           state.shifts = [shift, ...(state.shifts||[])];
-          if(!await save('shifts')) throw new Error('تعذر حفظ الوردية');
+          if(!await save('shifts')){
+            state.shifts = previousShifts; // لا وردية مفتوحة في الذاكرة فقط
+            throw new Error('تعذر حفظ الوردية');
+          }
         } else {
           state.shifts = [shift, ...(state.shifts||[]).filter(item => item.id !== shift.id)];
         }
         closeModal(); updateShiftBadge(); toast(`تم فتح الوردية #${shift.shiftNo}`);
       }catch(e){
         openShiftBtn.disabled = false;
-        toast('تعذر فتح الوردية — ' + (e.message || 'تحقق من الاتصال'));
+        openShiftBtn.textContent = originalOpenText;
+        toast(e && e.code === 'operation-timeout'
+          ? 'انتهت مهلة فتح الوردية — قد تكون فُتحت بالفعل؛ أعد فتح إدارة الوردية للتحقق قبل إعادة المحاولة'
+          : 'تعذر فتح الوردية — ' + (e.message || 'تحقق من الاتصال'));
       }
     });
     return;
@@ -4652,16 +4726,42 @@ function openShiftManager(){
   const walletSales = sales.reduce((n,s)=>n+MatgarUtils.paymentAmountOf(s,'محفظة'),0);
   const expectedCash = shiftCash.expectedCash;
   openModal(`<div class="modal-title">الوردية #${shift.shiftNo}</div>
-    <div class="card" style="margin-bottom:12px;"><div class="rline"><span>بدأت</span><b>${fmtDateShort(shift.openedAt)}</b></div><div class="rline"><span>عدد الفواتير</span><b>${sales.length}</b></div><div class="rline"><span>إجمالي المبيعات</span><b>${money(sales.reduce((n,s)=>n+Number(s.total||0),0))}</b></div><div class="rline"><span>نقدي (في الدرج)</span><b>${money(cashSales)}</b></div><div class="rline"><span>بطاقة</span><b>${money(cardSales)}</b></div><div class="rline"><span>محفظة</span><b>${money(walletSales)}</b></div><div class="rline"><span>رسوم توصيل (${sales.filter(s=>s.restaurantOrder?.orderType==='delivery'||s.deliveryStatus).length} طلب)</span><b>${money(sales.reduce((n,s)=>n+Number(s.deliveryFee||0),0))}</b></div><div class="rline"><span>مصروفات الوردية</span><b>-${money(shiftCash.shiftExpenses)}</b></div><div class="rline"><span>النقد المتوقع</span><b>${money(expectedCash)}</b></div>${shiftCash.unassignedCount ? `<div class="rline" style="color:var(--danger)"><span>فواتير قديمة بلا وردية في نفس الفترة (غير محسوبة هنا)</span><b>${shiftCash.unassignedCount} فاتورة - ${money(shiftCash.unassignedTotal)}</b></div>` : ''}</div>
+    <div class="card" style="margin-bottom:12px;">
+      <div class="rline"><span>بدأت</span><b>${fmtDateShort(shift.openedAt)}</b></div>
+      <div class="rgroup">المبيعات</div>
+      <div class="rline"><span>عدد الفواتير</span><b>${sales.length}</b></div>
+      <div class="rline"><span>إجمالي المبيعات</span><b>${money(sales.reduce((n,s)=>n+(Number(s.total)||0),0))}</b></div>
+      <div class="rline"><span>نقدي (في الدرج)</span><b>${money(cashSales)}</b></div>
+      <div class="rline"><span>بطاقة</span><b>${money(cardSales)}</b></div>
+      <div class="rline"><span>محفظة</span><b>${money(walletSales)}</b></div>
+      <div class="rline"><span>رسوم توصيل (${sales.filter(s=>s.restaurantOrder?.orderType==='delivery'||s.deliveryStatus).length} طلب · ضمن الإجمالي)</span><b>${money(sales.reduce((n,s)=>n+(Number(s.deliveryFee)||0),0))}</b></div>
+      <div class="rgroup">الدرج</div>
+      <div class="rline"><span>الرصيد الافتتاحي</span><b>${money(Number(shift.openingCash)||0)}</b></div>
+      <div class="rline"><span>+ نقدي المبيعات</span><b>${money(cashSales)}</b></div>
+      <div class="rline"><span>− مصروفات الوردية</span><b>-${money(shiftCash.shiftExpenses)}</b></div>
+      <div class="rline"><span>النقد المتوقع</span><b>${money(expectedCash)}</b></div>
+      ${shiftCash.unassignedCount ? `<div class="rline" style="color:var(--danger)"><span>فواتير قديمة بلا وردية في نفس الفترة (غير محسوبة هنا)</span><b>${shiftCash.unassignedCount} فاتورة - ${money(shiftCash.unassignedTotal)}</b></div>` : ''}
+    </div>
     <div class="field"><label for="shiftClosingCash">النقد الفعلي عند الإغلاق</label><input id="shiftClosingCash" type="number" inputmode="decimal" value="${expectedCash}"></div>
+    <div class="rline" id="shiftCashDiffLine"><span>الفارق عن المتوقع</span><b class="num" id="shiftCashDiff">${money(0)}</b></div>
     <button class="btn btn-danger btn-block" id="closeShiftBtn">إغلاق الوردية وطباعة ملخصها</button>`);
+  // الفارق حي أثناء عدّ الدرج، قبل تأكيد الإغلاق — لا بعده في الطباعة.
+  const closingCashInput = document.getElementById('shiftClosingCash');
+  const cashDiffEl = document.getElementById('shiftCashDiff');
+  const updateCashDiff = () => {
+    const diff = (Number(closingCashInput.value) || 0) - expectedCash;
+    cashDiffEl.textContent = money(diff);
+    cashDiffEl.style.color = Math.abs(diff) < 0.005 ? 'var(--good)' : 'var(--danger)';
+  };
+  closingCashInput.addEventListener('input', updateCashDiff);
+  updateCashDiff();
   document.getElementById('closeShiftBtn').addEventListener('click', async () => {
     const closeShiftBtn = document.getElementById('closeShiftBtn');
     if(closeShiftBtn.disabled) return;
     closeShiftBtn.disabled = true;
     // بلا إنترنت معاملة الإغلاق تنتظر للأبد — نرفض فورًا برسالة صريحة
     // بدل زر معطل بلا استجابة (هذا ما علّق الإغلاق حيًا).
-    if(!navigator.onLine){
+    if(!demoMode && COLLECTIONS_BACKEND_ENABLED && !navigator.onLine){
       closeShiftBtn.disabled = false;
       toast('لا يوجد اتصال بالإنترنت — أغلق الوردية بعد عودة الاتصال');
       return;
@@ -4681,8 +4781,12 @@ function openShiftManager(){
           Object.assign(shift, closed);
           return closed;
         }
+        const previousShift = { ...shift };
         shift.status = 'closed'; shift.closedAt = Date.now(); shift.closingCash = closingCash; shift.expectedCash = expectedCash; shift.cashDifference = closingCash - expectedCash;
-        if(!await save('shifts')) throw new Error('تعذر حفظ إغلاق الوردية');
+        if(!await save('shifts')){
+          Object.assign(shift, previousShift); // تبقى مفتوحة وقابلة لإعادة المحاولة
+          throw new Error('تعذر حفظ إغلاق الوردية');
+        }
         return shift;
       })(), MatgarUtils.OPERATION_TIMEOUT_MS, 'انتهت مهلة إغلاق الوردية');
       closeModal(); updateShiftBadge(); printShift(closedShift, sales); toast('تم إغلاق الوردية وحفظ ملخصها');
@@ -4702,7 +4806,7 @@ function printShift(shift, sales){
   const shiftCash = MatgarUtils.shiftCashSummary(shift, sales, state.expenses);
   const cardSales = sales.reduce((n,s)=>n+MatgarUtils.paymentAmountOf(s,'بطاقة'),0);
   const walletSales = sales.reduce((n,s)=>n+MatgarUtils.paymentAmountOf(s,'محفظة'),0);
-  popup.document.write(`<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>ملخص الوردية #${esc(shift.shiftNo)}</title><style>body{font-family:Arial;margin:18px;color:#111}.line{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:8px 0}h2{text-align:center}</style><h2>${esc(state.settings.storeName||'مطعم وكافيه العشري')}</h2><h3>ملخص الوردية #${esc(shift.shiftNo)}${demoMode ? ' — وضع تجريبي' : ''}</h3><div class="line"><span>الكاشير</span><b>${esc(shift.openedByName)}</b></div><div class="line"><span>عدد الفواتير</span><b>${sales.length}</b></div><div class="line"><span>إجمالي المبيعات</span><b>${money(total)}</b></div><div class="line"><span>نقدي (في الدرج)</span><b>${money(shiftCash.cashSales)}</b></div><div class="line"><span>بطاقة</span><b>${money(cardSales)}</b></div><div class="line"><span>محفظة</span><b>${money(walletSales)}</b></div><div class="line"><span>رسوم توصيل</span><b>${money(sales.reduce((n,s)=>n+Number(s.deliveryFee||0),0))}</b></div><div class="line"><span>مصروفات الوردية</span><b>-${money(shiftCash.shiftExpenses)}</b></div><div class="line"><span>النقد المتوقع</span><b>${money(shiftCash.expectedCash)}</b></div><div class="line"><span>النقد الفعلي</span><b>${money(shift.closingCash)}</b></div><div class="line"><span>الفارق</span><b>${money(shift.cashDifference)}</b></div><script>onload=()=>{print();onafterprint=()=>close()}<\/script>`); popup.document.close();
+  popup.document.write(`<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>ملخص الوردية #${esc(shift.shiftNo)}</title><style>body{font-family:Arial;margin:18px;color:#111}.line{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:8px 0}h2{text-align:center}</style><h2>${esc(state.settings.storeName||'مطعم وكافيه العشري')}</h2><h3>ملخص الوردية #${esc(shift.shiftNo)}${demoMode ? ' — وضع تجريبي' : ''}</h3><div class="line"><span>الكاشير</span><b>${esc(shift.openedByName)}</b></div><div class="line"><span>عدد الفواتير</span><b>${sales.length}</b></div><div class="line"><span>إجمالي المبيعات</span><b>${money(total)}</b></div><div class="line"><span>نقدي (في الدرج)</span><b>${money(shiftCash.cashSales)}</b></div><div class="line"><span>بطاقة</span><b>${money(cardSales)}</b></div><div class="line"><span>محفظة</span><b>${money(walletSales)}</b></div><div class="line"><span>رسوم توصيل (ضمن الإجمالي)</span><b>${money(sales.reduce((n,s)=>n+(Number(s.deliveryFee)||0),0))}</b></div><div class="line"><span>الرصيد الافتتاحي</span><b>${money(Number(shift.openingCash)||0)}</b></div><div class="line"><span>مصروفات الوردية</span><b>-${money(shiftCash.shiftExpenses)}</b></div><div class="line"><span>النقد المتوقع</span><b>${money(shiftCash.expectedCash)}</b></div><div class="line"><span>النقد الفعلي</span><b>${money(shift.closingCash)}</b></div><div class="line"><span>الفارق</span><b>${money(shift.cashDifference)}</b></div><script>onload=()=>{print();onafterprint=()=>close()}<\/script>`); popup.document.close();
 }
 document.getElementById('shiftBadge').addEventListener('click', openShiftManager);
 
@@ -4926,8 +5030,10 @@ async function getSystemHealthSnapshot(recordPerf = true){
   if(recordPerf) perfStart('healthCheck');
   const isAdmin = currentUser && currentUser.role === 'admin';
   const queue = window.MatgarOfflineQueue;
+  let queueReadFailed = false;
   const queueItems = (!demoMode && queue) ? await queue.list().catch(error => {
     recordHealthError('قراءة طابور المزامنة', error);
+    queueReadFailed = true;
     return [];
   }) : [];
   const estimate = navigator.storage?.estimate ? await navigator.storage.estimate().catch(() => ({})) : {};
@@ -4946,6 +5052,7 @@ async function getSystemHealthSnapshot(recordPerf = true){
     lastSyncAt: demoMode ? 0 : lastCloudSyncAt(),
     lastSyncLatencyMs: healthPingLatencyMs,
     queueItems,
+    queueReadFailed,
     backup: (!demoMode && isAdmin) ? weeklyBackupState() : null,
     shifts: state.shifts,
     sales: state.sales,
@@ -4983,7 +5090,7 @@ const HEALTH_STATUS_META = {
   ok:   { icon:'✓', label:'سليم', pill:'pill-ok' },
   warn: { icon:'⚠', label:'يحتاج متابعة', pill:'pill-warn' },
   bad:  { icon:'✗', label:'مشكلة', pill:'pill-bad' },
-  info: { icon:'ℹ', label:'معلومة', pill:'pill-warn' }
+  info: { icon:'ℹ', label:'معلومة', pill:'pill-info' }
 };
 async function openSystemHealth(){
   openModal('<div class="modal-title">لوحة صحة النظام</div><div id="healthPanel" class="stack"><div class="empty">جاري الفحص...</div></div>');
@@ -4994,7 +5101,10 @@ async function openSystemHealth(){
   const overallText = h.health.overall === 'ok'
     ? 'النظام سليم — كل الفحوص ناجحة'
     : `يوجد ${h.health.badCount ? `${h.health.badCount} مشكلة` : ''}${h.health.badCount && h.health.warnCount ? ' و' : ''}${h.health.warnCount ? `${h.health.warnCount} تحذير` : ''} — راجع التفاصيل بالأسفل`;
-  const checkRows = h.health.checks.map(check => {
+  const healthRank = { bad: 0, warn: 1, info: 2, ok: 3 };
+  const checkRows = [...h.health.checks]
+    .sort((a, b) => (healthRank[a.status] ?? 2) - (healthRank[b.status] ?? 2))
+    .map(check => {
     const meta = HEALTH_STATUS_META[check.status] || HEALTH_STATUS_META.info;
     return `<div class="health-check health-${check.status}">
       <span class="health-icon" aria-hidden="true">${meta.icon}</span>
@@ -5009,7 +5119,7 @@ async function openSystemHealth(){
   const perfRows = Object.entries(h.perf.durations || {})
     .filter(([_name, v]) => Number(v.samples || 0) > 0)
     .slice(-4)
-    .map(([name,v]) => `<div class="rline"><span>${esc(perfLabels[name] || name)}</span><b>${Number(v.lastMs || 0).toFixed(1)} ms</b><span class="muted">متوسط ${Number(v.averageMs || 0).toFixed(1)} · ${Number(v.samples || 0)} قياس</span></div>`).join('');
+    .map(([name,v]) => `<div class="rline"><span>${esc(perfLabels[name] || name)}</span><b>${Number(v.lastMs || 0).toFixed(1)} م.ث</b><span class="muted">متوسط ${Number(v.averageMs || 0).toFixed(1)} · ${Number(v.samples || 0)} قياس</span></div>`).join('');
   // سجل الأخطاء للمدير فقط؛ الكاشير يرى عدّاد الفحص وحده دون التفاصيل.
   // خطأ قبل آخر مزامنة ناجحة ولم يتكرر بعدها يُوسم «قديم» صراحة حتى
   // لا يظنه المدير مشكلة قائمة بعد إصلاح سببها (permission-denied).
@@ -5023,7 +5133,14 @@ async function openSystemHealth(){
         <b>${esc(item.source)}${stale ? ' <span class="pill">قديم — قبل آخر مزامنة ناجحة</span>' : ''}</b>
         <span class="muted">${esc(new Date(Number(item.lastAt || item.at) || Date.now()).toLocaleString('ar-EG'))}${Number(item.count) > 1 ? ` · تكرر ${Number(item.count)} مرة` : ''}</span>
       </div>
-      <div class="health-error-message">${esc(item.message)}</div>
+      <div class="health-error-message">${esc((() => {
+        const m = String(item.message || '');
+        if (/permission-denied/i.test(m)) return 'مشكلة صلاحية — حسابك لا يملك إذن هذه العملية، راجع دور الحساب أو قواعد البيانات.';
+        if (/unavailable|network|offline|failed to fetch/i.test(m)) return 'مشكلة اتصال — تعذر الوصول للسحابة وقتها، تحقق من الإنترنت.';
+        if (/quota|resource-exhausted/i.test(m)) return 'حصة القراءة/الكتابة اليومية للخطة المجانية استُهلكت — تتجدد غدًا.';
+        if (/timeout|deadline/i.test(m)) return 'انتهت مهلة العملية — قد تكون تمت على الخادم، تحقق قبل إعادة المحاولة.';
+        return 'خطأ تقني مسجل — التفاصيل بالأسفل كما وردت.';
+      })())}<br><span class="muted">${esc(item.message)}</span></div>
     </div>`;
   }).join('') : '';
   const staleNote = h.isAdmin && freshness.stale.length

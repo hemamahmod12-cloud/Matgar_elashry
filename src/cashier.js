@@ -18,7 +18,14 @@ function readRestaurantOrder(){
   };
 }
 function restoreRestaurantOrder(meta){
-  restaurantOrder = Object.assign({orderType:'dine_in', reference:'', note:''}, meta || {});
+  const clean = (meta && typeof meta === 'object') ? meta : {};
+  restaurantOrder = {
+    orderType: MatgarUtils.normalizeOrderType(clean.orderType || 'dine_in'),
+    reference: String(clean.reference || ''), note: String(clean.note || ''),
+    customerName: String(clean.customerName || ''), customerPhone: String(clean.customerPhone || ''),
+    customerAddress: String(clean.customerAddress || ''),
+    deliveryFee: Math.max(0, Number(clean.deliveryFee) || 0)
+  };
   const type = document.getElementById('orderType');
   const ref = document.getElementById('orderReference');
   const note = document.getElementById('orderNote');
@@ -159,8 +166,19 @@ function applyTableChoice(prefix, tableName){
 // منتقي الطاولات: يفتح من خانة الطاولة نفسها. «بدون طاولة» حالة
 // صريحة (طلب صالة بلا طاولة محددة)، لا فراغ صامت. من نافذة الدفع
 // يعود إليها بعد الاختيار حتى لا يضيع ما كُتب فيها.
+function capturePayDraft(){
+  payModalDraft = {
+    discount: document.getElementById('discountInput')?.value || '0',
+    method: document.getElementById('paymentMethod')?.value || 'نقدي',
+    cashReceived: document.getElementById('cashReceived')?.value || '',
+    walletBalance: document.getElementById('walletBalance')?.value || '',
+    splitCash: document.getElementById('splitCashAmount')?.value || '',
+    splitCard: document.getElementById('splitCardAmount')?.value || '',
+    splitWallet: document.getElementById('splitWalletAmount')?.value || ''
+  };
+}
 function openTablePicker(prefix){
-  if(prefix === 'pay') savePayFieldsToMain();
+  if(prefix === 'pay'){ capturePayDraft(); savePayFieldsToMain(); }
   const options = MatgarUtils.tablePickerOptions(state.sales);
   openModal(`
     <div class="modal-title">اختيار طاولة</div>
@@ -318,12 +336,20 @@ function stockDeductionsForCart(cartLines){
   });
   return totals;
 }
+function cleanMenuOptions(value){
+  return (Array.isArray(value) ? value : [])
+    .filter(item => item && typeof item === 'object' && String(item.name || '').trim())
+    .map(item => ({ ...item, name: String(item.name), price: Math.max(0, Number(item.price) || 0) }));
+}
 function addConfiguredLine(p, options){
+  if(!p || p.deleted === true || p.deleted === 'true' || p.active === false || p.active === 'false' || p.active === 0){
+    toast('هذا الصنف مخفي عن البيع أو محذوف'); return;
+  }
   // صنف معلَّم بلا سعر (استيراد/استرجاع بصفر): لا يُضاف للسلة
   // حتى يحدد المدير سعره، بدل بيعه مجانًا بصمت.
   if(p.needsPrice){ toast('سعر الصنف غير محدد — حدد سعره من إدارة المنتجات أولًا'); return; }
   const size = options?.size || null;
-  const modifiers = Array.isArray(options?.modifiers) ? options.modifiers : [];
+  const modifiers = cleanMenuOptions(options?.modifiers);
   const extra = modifiers.reduce((sum, item) => sum + Number(item.price || 0), 0);
   const price = Math.max(0, Number(size?.price ?? p.sellPrice ?? 0) + extra);
   const suffix = [size?.name, modifiers.map(m => m.name).join(' + ')].filter(Boolean).join(' · ');
@@ -339,8 +365,8 @@ function addConfiguredLine(p, options){
   scheduleCartRender();
 }
 function openMenuOptions(p){
-  const sizes = Array.isArray(p.sizes) ? p.sizes : [];
-  const modifiers = Array.isArray(p.modifiers) ? p.modifiers : [];
+  const sizes = cleanMenuOptions(p.sizes);
+  const modifiers = cleanMenuOptions(p.modifiers);
   openModal(`
     <div class="modal-title">تخصيص الطلب · ${esc(p.name)}</div>
     ${sizes.length ? `<div class="field"><label>اختيار الحجم</label><div class="menu-option-list">${sizes.map((s,i)=>`<label class="menu-option"><input type="radio" name="menuSize" value="${i}" ${i===0?'checked':''}><span>${esc(s.name)} <b>${money(s.price)}</b></span></label>`).join('')}</div></div>` : ''}
@@ -357,7 +383,7 @@ function openMenuOptions(p){
 }
 function addToCart(p){
   if(availableServingsFor(p) <= 0){ toast('هذا الصنف غير متوفر بالمخزون'); return; }
-  if((p.sizes?.length || p.modifiers?.length)) return openMenuOptions(p);
+  if(cleanMenuOptions(p.sizes).length || cleanMenuOptions(p.modifiers).length) return openMenuOptions(p);
   addConfiguredLine(p, {});
 }
 function changeCartQty(lineKey, delta){
@@ -365,7 +391,7 @@ function changeCartQty(lineKey, delta){
   if(!line && cart.some(c => c.productId === String(lineKey))) line = cart.find(c => c.productId === String(lineKey));
   if(!line) return;
   const p = findProduct(line.productId);
-  const next = line.qty + delta;
+  const next = (Number(line.qty) || 0) + delta;
   if(next <= 0){ cart = cart.filter(c => cartLineKey(c) !== String(lineKey)); scheduleCartRender(); return; }
   const lineFactor = Number(line.factor) > 0 ? Number(line.factor) : 1;
   const otherQty = cart.filter(c => c !== line && String(c.productId) === String(line.productId))
@@ -385,7 +411,7 @@ function removeCartLine(lineKey){
   cart = cart.filter(c => cartLineKey(c) !== String(lineKey));
   scheduleCartRender();
 }
-function lineTotal(c){ return Math.max(0, c.price*c.qty - (c.discount||0)); }
+function lineTotal(c){ return Math.max(0, (Number(c.price)||0)*(Number(c.qty)||0) - (Number(c.discount)||0)); }
 // إجمالي سطر فاتورة محفوظة بعد خصم السطر نفسه (سعر الوحدة قد يكون في
 // price أو unitPrice للفواتير القديمة). سطور الإيصال كانت تعرض
 // السعر × الكمية وتتجاهل خصم السطر فلا تجمع للإجمالي.
@@ -531,7 +557,7 @@ function posTileHtml(p){
         <span class="product-category">${esc(p.category || 'عام')}</span>
       </span>
       <span class="product-tile-name">${esc(p.name)}</span>
-      <span class="menu-meta">${p.type==='drink' ? '<span class="menu-badge">مشروب</span>' : p.type==='dessert' ? '<span class="menu-badge">حلوى</span>' : '<span class="menu-badge">وجبة</span>'}${p.sizes?.length ? `<span class="menu-badge">${p.sizes.length} أحجام</span>` : ''}${p.modifiers?.length ? `<span class="menu-badge">${p.modifiers.length} إضافات</span>` : ''}${p.preparationTime ? `<span class="menu-badge">${p.preparationTime} د</span>` : ''}</span>
+      <span class="menu-meta">${p.type==='drink' ? '<span class="menu-badge">مشروب</span>' : p.type==='dessert' ? '<span class="menu-badge">حلوى</span>' : '<span class="menu-badge">وجبة</span>'}${cleanMenuOptions(p.sizes).length ? `<span class="menu-badge">${cleanMenuOptions(p.sizes).length} أحجام</span>` : ''}${cleanMenuOptions(p.modifiers).length ? `<span class="menu-badge">${cleanMenuOptions(p.modifiers).length} إضافات</span>` : ''}${p.preparationTime ? `<span class="menu-badge">${p.preparationTime} د</span>` : ''}</span>
       <span class="product-tile-footer">
         <span class="product-stock ${low ? 'is-low' : ''}">${qty > 0 ? `متاح ${qty} ${MatgarUtils.hasRecipe(p) ? 'حصة' : esc(p.unit || '')}` : 'نفد المخزون'}</span>
         <strong class="product-price num">${money(p.sellPrice)}</strong>
@@ -647,23 +673,27 @@ document.getElementById('view-cashier').addEventListener('change', (e) => {
 function renderParkedSection(){
   const wrap = document.getElementById('parkedSection');
   if(!wrap) return;
-  if(state.parked.filter(o => o.deleted !== true).length === 0){ wrap.innerHTML = ''; return; }
+  const parkedList = (Array.isArray(state.parked) ? state.parked : [])
+    .filter(o => o && typeof o === 'object' && o.deleted !== true);
+  if(parkedList.length === 0){ wrap.innerHTML = ''; return; }
   wrap.innerHTML = `
     <div class="card" style="margin-bottom:10px;">
-      <div class="h2">فواتير معلّقة (${state.parked.filter(o => o.deleted !== true).length})</div>
+      <div class="h2">فواتير معلّقة (${parkedList.length})</div>
       ${state.parkedOrdersTruncated ? '<div class="muted" style="margin-bottom:6px;">يوجد فواتير معلّقة أقدم غير محمّلة (يُعرض أحدث 200 فقط).</div>' : ''}
-      ${state.parked.filter(o => o.deleted !== true).map(o => `
+      ${parkedList.map(o => {
+        const items = (Array.isArray(o.items) ? o.items : []).filter(i => i && typeof i === 'object');
+        return `
         <div class="row between" style="padding:6px 0; border-bottom:1px solid var(--line-soft);">
           <div>
-            <div style="font-weight:700; font-size:13.5px;">${esc(o.name)}</div>
-            <div class="muted">${o.items.length} صنف · ${money(o.items.reduce((s,i)=>s+i.price*i.qty,0))} · ${fmtDateShort(o.date)}</div>
+            <div style="font-weight:700; font-size:13.5px;">${esc(o.name || 'طلب معلّق')}</div>
+            <div class="muted">${items.length} صنف · ${money(items.reduce((sum,i)=>sum+(Number(i.price)||0)*(Number(i.qty)||0)-(Number(i.discount)||0),0))} · ${fmtDateShort(o.date)}</div>
           </div>
           <div class="row">
-            <button class="btn btn-primary btn-sm" data-resume="${o.id}">استرجاع</button>
-            <button class="btn btn-danger btn-sm" data-dropparked="${o.id}">حذف</button>
+            <button class="btn btn-primary btn-sm" data-resume="${esc(o.id)}">استرجاع</button>
+            <button class="btn btn-danger btn-sm" data-dropparked="${esc(o.id)}">حذف</button>
           </div>
-        </div>
-      `).join('')}
+        </div>`;
+      }).join('')}
     </div>
   `;
 }
@@ -672,13 +702,16 @@ document.getElementById('parkedSection').addEventListener('click', async e => {
   const drop = e.target.closest('[data-dropparked]');
   if(resume){
     const id = resume.getAttribute('data-resume');
-    const order = state.parked.find(o => o.id === id);
-    if(!order) return;
+    const order = (state.parked || []).find(o => o && String(o.id) === String(id));
+    if(!order){ toast('الفاتورة المعلّقة غير موجودة — حدّث الشاشة'); return; }
+    const orderItems = (Array.isArray(order.items) ? order.items : [])
+      .filter(i => i && typeof i === 'object' && i.productId != null);
+    if(!orderItems.length){ toast('الفاتورة المعلّقة بلا أصناف صالحة'); return; }
     if(cart.length && !confirm('في سلة حالية مفتوحة، هل تريد استبدالها بالفاتورة المعلّقة؟')) return;
     // التجميع عبر السطور: نفس الصنف بحجمين قد يجتاز كل سطر وحده
     // ويتجاوز المتاح بمجموعه (مع معامل الحجم)، فالفحص على المجموع.
     const neededByProduct = new Map();
-    order.items.forEach(i => {
+    orderItems.forEach(i => {
       const key = String(i.productId);
       const group = neededByProduct.get(key) || { name: i.baseName || i.name, qty: 0 };
       group.qty += (Number(i.qty) || 0) * (Number(i.factor) > 0 ? Number(i.factor) : 1);
@@ -692,12 +725,30 @@ document.getElementById('parkedSection').addEventListener('click', async e => {
       toast('تنبيه: الكمية المتاحة قلّت لبعض الأصناف من ساعة ما اتعلّقت الفاتورة — راجع السلة قبل الدفع');
     }
     const previousCart = cart;
-    cart = order.items.map(i => { const line = {...i}; delete line.buyPrice; return line; });
+    const previousOrder = { ...restaurantOrder };
+    const seenKeys = new Set();
+    cart = orderItems.map((i, index) => {
+      const line = { ...i };
+      delete line.buyPrice;
+      // تطبيع سطور قديمة: كمية/سعر/خصم نصية أرقامًا، ومفتاح فريد لكل سطر
+      // حتى لا تتشارك أحجام مختلفة مفتاحًا واحدًا في الحذف والإنقاص.
+      line.qty = Math.max(0, Number(i.qty) || 0);
+      line.price = Math.max(0, Number(i.price ?? i.unitPrice) || 0);
+      line.discount = Math.max(0, Number(i.discount ?? i.lineDiscount) || 0);
+      line.factor = Number(i.factor) > 0 ? Number(i.factor) : 1;
+      line.modifiers = cleanMenuOptions(i.modifiers);
+      let key = String(i.lineKey || `${i.productId}::${i.size || ''}::${line.modifiers.map(m => m.name).join('|')}`);
+      if(seenKeys.has(key)) key = `${key}::${index}`;
+      seenKeys.add(key);
+      line.lineKey = key;
+      return line;
+    }).filter(line => line.qty > 0);
     restoreRestaurantOrder(order.restaurantOrder);
     order.deleted = true;
     if(!await save('parked')){
       order.deleted = false;
       cart = previousCart;
+      restoreRestaurantOrder(previousOrder);
       toast('تعذر استرجاع الفاتورة المعلّقة — لم تُمس السلة الحالية');
       return;
     }
@@ -706,7 +757,7 @@ document.getElementById('parkedSection').addEventListener('click', async e => {
   }
   if(drop){
     if(!confirm('حذف هذه الفاتورة المعلّقة نهائيًا؟')) return;
-    const order = state.parked.find(o => o.id === drop.getAttribute('data-dropparked'));
+    const order = (state.parked || []).find(o => o && String(o.id) === String(drop.getAttribute('data-dropparked')));
     if(order) order.deleted = true;
     if(order && !await save('parked')){
       order.deleted = false;
@@ -824,6 +875,9 @@ document.getElementById('scanBarcodeBtn').addEventListener('click', () => openBa
 }));
 document.addEventListener('keydown', e => {
   if(!currentUser) return;
+  const cashierVisible = document.getElementById('view-cashier')?.classList.contains('active');
+  const modalOpen = document.getElementById('modalBack')?.classList.contains('open');
+  if((e.key === 'F2' || e.key === 'F4' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k')) && (!cashierVisible || modalOpen)) return;
   if(e.key === 'F2' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k')){ e.preventDefault(); document.getElementById('posSearch')?.focus(); document.getElementById('posSearch')?.select(); return; }
   if(e.key === 'F4'){ e.preventDefault(); document.getElementById('scanBarcodeBtn')?.click(); return; }
   if(e.key === 'Escape' && document.getElementById('modalBack').classList.contains('open')){ closeModal(); return; }
@@ -987,6 +1041,7 @@ function receiptTotalsLines(sale, lineClass){
   return lines.join('');
 }
 
+let payModalDraft = null;
 function renderPayModal(){
   const subtotal = cartTotal();
   // بيانات الطلب والعميل كما هي في شاشة الكاشير قبل فتح النافذة —
@@ -1059,7 +1114,7 @@ function renderPayModal(){
       <div class="rline" style="margin-bottom:10px;"><span>المتبقي من الإجمالي</span><strong class="num" id="splitRemaining">${money(subtotal)}</strong></div>
     </div>
     <div class="field">
-      <label id="cashReceivedLabel">المبلغ المستلم من العميل</label>
+      <label id="cashReceivedLabel" for="cashReceived">المبلغ المستلم من العميل</label>
       <input type="number" inputmode="decimal" id="cashReceived" placeholder="0.00">
     </div>
     <div class="field" id="walletBalanceField" style="display:none;">
@@ -1073,6 +1128,17 @@ function renderPayModal(){
     <button class="btn btn-primary btn-block" id="confirmSaleBtn">تأكيد البيع وطباعة الفاتورة</button>
   `);
   document.getElementById('payOrderType').value = orderBefore.orderType;
+  if(payModalDraft){
+    const draft = payModalDraft; payModalDraft = null;
+    document.getElementById('discountInput').value = draft.discount;
+    document.getElementById('paymentMethod').value = draft.method;
+    document.getElementById('cashReceived').value = draft.cashReceived;
+    document.getElementById('walletBalance').value = draft.walletBalance;
+    document.getElementById('splitCashAmount').value = draft.splitCash;
+    document.getElementById('splitCardAmount').value = draft.splitCard;
+    document.getElementById('splitWalletAmount').value = draft.splitWallet;
+    document.getElementById('paymentMethod').dispatchEvent?.(new Event('change'));
+  }
   syncDeliveryFeeField('pay');
   syncReferenceField('pay');
   document.getElementById('payOrderReference').addEventListener('click', () => {
@@ -1143,8 +1209,9 @@ modalBody.addEventListener('click', (e) => {
 });
 function reopenPayModalIfCartNotEmpty(){
   if(cart.length === 0){ closeModal(); return; }
-  // حفظ بيانات العميل والتوصيل المكتوبة قبل إعادة فتح
-  // النافذة بتعديل كمية، حتى لا تضيع من الكاشير.
+  // حفظ بيانات العميل والتوصيل والدفع المكتوبة قبل إعادة فتح
+  // النافذة بتعديل كمية/طاولة، حتى لا يتصفر الخصم والمستلم والتقسيم.
+  capturePayDraft();
   savePayFieldsToMain();
   document.getElementById('payBtn').click();
 }
