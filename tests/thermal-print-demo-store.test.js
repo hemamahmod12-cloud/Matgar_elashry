@@ -58,7 +58,7 @@ const richSale = {
   loyaltyPointsRedeemed: 10, loyaltyPointsEarned: 42, loyaltyBalanceAfter: 57
 };
 
-test('إيصال 80مم: عرض صحيح ومحتوى كامل (خصم/نقاط/ضريبة/توصيل/تقسيم/باقي/عميل/ولاء)', () => {
+test('إيصال تاريخي 80مم: عرض صحيح ومحتوى كامل (خصم نقاط تاريخي/ضريبة/توصيل/تقسيم/باقي/عميل)', () => {
   const html = MatgarPrint.receiptDocument(richSale, {
     settings: { printPaperWidth: 80 }, storeName: 'مطعم وكافيه العشري',
     currency: 'ج.م', logoSrc: 'icon-192.png'
@@ -70,7 +70,7 @@ test('إيصال 80مم: عرض صحيح ومحتوى كامل (خصم/نقاط/
   for (const text of [
     'مطعم وكافيه العشري', 'فاتورة رقم #1234', 'الكاشير: سارة',
     'برجر لحم كلاسيك', '390.00 ج.م', 'الإجمالي الفرعي', '455.00 ج.م',
-    'الخصم', 'خصم استبدال النقاط', 'الضريبة', 'رسوم التوصيل',
+    'الخصم', 'خصم نقاط تاريخي', 'الضريبة', 'رسوم التوصيل',
     'الإجمالي', '460.00 ج.م', 'تقسيم', 'نقدي', '260.00 ج.م',
     'بطاقة', '200.00 ج.م', 'النقدي المستلم', '300.00 ج.م',
     'الباقي', '40.00 ج.م', 'طلب توصيل'.replace('طلب ', ''),
@@ -170,7 +170,7 @@ test('الواجهة: إعادة طباعة من السجل، تذكرة من ا
 
 /* ---------- بيانات المتجر التجريبي ---------- */
 
-test('بيانات تجريبية متسقة: فواتير وأجزاء ونقاط ووردية ومطبخ وتوصيل', () => {
+test('بيانات تجريبية متسقة: فواتير وأجزاء وعملاء بلا نقاط ووردية ومطبخ وتوصيل', () => {
   const demo = MatgarDemo.buildDemo(Date.now());
   const { state, customers } = demo;
   assert.equal(demo.user.role, 'admin');
@@ -181,8 +181,11 @@ test('بيانات تجريبية متسقة: فواتير وأجزاء ونقا
     const itemsTotal = sale.items.reduce((sum, i) => sum + i.qty * i.price, 0);
     assert.equal(Math.round(itemsTotal * 100), Math.round(sale.subtotal * 100),
       `فرعي فاتورة ${sale.invoiceNo}`);
-    const expected = sale.subtotal - sale.discount - sale.loyaltyDiscount
-      + sale.tax + sale.deliveryFee;
+    assert.equal('loyaltyDiscount' in sale, false, `خصم نقاط في فاتورة تجريبية ${sale.invoiceNo}`);
+    assert.equal('loyaltyPointsEarned' in sale, false);
+    assert.equal('loyaltyPointsRedeemed' in sale, false);
+    assert.equal('loyaltyBalanceAfter' in sale, false);
+    const expected = sale.subtotal - sale.discount + sale.tax + sale.deliveryFee;
     assert.equal(Math.round(expected * 100), Math.round(sale.total * 100),
       `إجمالي فاتورة ${sale.invoiceNo}`);
     const parts = sale.paymentParts.reduce((sum, p) => sum + p.amount, 0);
@@ -194,10 +197,7 @@ test('بيانات تجريبية متسقة: فواتير وأجزاء ونقا
     assert.equal(customer.ordersCount, own.length, customer.name);
     assert.equal(Math.round(customer.totalSpent * 100),
       Math.round(own.reduce((sum, s) => sum + s.total, 0) * 100), customer.name);
-    const points = own.reduce((sum, s) => sum
-      + s.loyaltyPointsEarned - s.loyaltyPointsRedeemed, 0);
-    assert.equal(customer.points, points, `نقاط ${customer.name}`);
-    assert.ok(customer.points > 0);
+    assert.equal('points' in customer, false, `حقل نقاط في عميل تجريبي ${customer.name}`);
   }
   const shift = state.shifts[0];
   assert.equal(shift.status, 'open');
@@ -327,7 +327,7 @@ test('المتجر التجريبي للمدير فقط: لا دخول من شا
 test('تحميل الملفين الجديدين وكاش SW v38 يشملهما', () => {
   assert.ok(index.includes('src/thermal-print.js'));
   assert.ok(index.includes('src/demo-store.js'));
-  assert.ok(sw.includes('matgar-elashry-shell-v52'));
+  assert.ok(sw.includes('matgar-elashry-shell-v53'));
   assert.ok(sw.includes('./src/thermal-print.js'));
   assert.ok(sw.includes('./src/demo-store.js'));
 });

@@ -1,7 +1,7 @@
 /* فواتير محاكاة كاملة قبل الرفع — 11 سيناريو من البداية للنهاية على
    بيانات قديمة ناقصة الحقول (صنف/وردية/مستخدم/عميل بلا deleted/active
    وبلا مجاميع وردية)، عبر واجهات المنطق الفعلية:
-   MatgarSales.calculateSale/validatePayment/validateLoyalty (حاسبة
+   MatgarSales.calculateSale/validatePayment (حاسبة
    الكاشير) ← MatgarCollections.createSaleRequest/processSaleRequest/
    processReturnRequest/writeState/updateSaleKitchenStatus/
    updateDeliveryStatus (معاملة البيع على Firestore وهمي بنفس نمط
@@ -184,9 +184,10 @@ function seedStore() {
       shiftNo: 7, status: 'open', openedAt: Date.now() - 3600e3,
       openedById: 'owner1', openedByName: 'صاحب المحل', openingCash: 200
     },
-    // عميل قديم: بلا updatedAt/ordersCount/totalSpent/createdAt.
+    // عميل قديم: بلا updatedAt/ordersCount/totalSpent/createdAt،
+    // ونقاطه التاريخية 40 تبقى كما هي بلا حذف أو تغيير.
     [`stores/main/customers/${PHONE}`]: {
-      name: 'أحمد', phone: PHONE, address: 'شارع الجمهورية 12', points: 0
+      name: 'أحمد', phone: PHONE, address: 'شارع الجمهورية 12', points: 40
     }
   };
 }
@@ -199,12 +200,12 @@ test('11 فاتورة محاكاة كاملة على بيانات قديمة ن�
   const stock = { burger: 20, fries: 20, coffee: 20, cake: 20, juice: 20 };
   const shiftExp = {
     totalSales: 0, cashSales: 0, cardSales: 0, walletSales: 0,
-    salesCount: 0, deliveryFees: 0, loyaltyPointsEarned: 0, loyaltyPointsRedeemed: 0
+    salesCount: 0, deliveryFees: 0
   };
   const reportExp = {
     revenue: 0, invoiceCount: 0, returnsCount: 0, returnsTotal: 0,
     taxTotal: 0, discountTotal: 0, deliveryFees: 0, deliveryCount: 0,
-    loyaltyEarned: 0, loyaltyRedeemed: 0, loyaltyDiscountTotal: 0,
+    loyaltyDiscountTotal: 0,
     payments: { 'نقدي': 0, 'بطاقة': 0, 'محفظة': 0 }
   };
   const soldSales = []; // مستندات الفواتير كما حُفظت (للتقرير/الوردية/الطاولات)
@@ -219,6 +220,8 @@ test('11 فاتورة محاكاة كاملة على بيانات قديمة ن�
       eq(`${label} وردية.${key}`, cents(shift[key]), cents(shiftExp[key]));
     }
     eq(`${label} وردية.deleted شُفي`, shift.deleted, false);
+    eq(`${label} وردية بلا عدّاد نقاط مكتسبة`, shift.loyaltyPointsEarned, undefined);
+    eq(`${label} وردية بلا عدّاد نقاط مستبدلة`, shift.loyaltyPointsRedeemed, undefined);
     const cash = utils.shiftCashSummary(
       { ...shift, id: 'shift-legacy' }, soldSales, [], Date.now());
     eq(`${label} نقد متوقع بالدرج (200 افتتاح + نقدي)`,
@@ -239,8 +242,10 @@ test('11 فاتورة محاكاة كاملة على بيانات قديمة ن�
     eq(`${label} تقرير خصومات`, cents(report.totals.discountTotal), cents(reportExp.discountTotal));
     eq(`${label} تقرير رسوم توصيل`, cents(report.totals.deliveryFees), cents(reportExp.deliveryFees));
     eq(`${label} تقرير عدد توصيل`, report.totals.deliveryCount, reportExp.deliveryCount);
-    eq(`${label} تقرير نقاط مكتسبة`, report.totals.loyaltyEarned, reportExp.loyaltyEarned);
-    eq(`${label} تقرير نقاط مستبدلة`, report.totals.loyaltyRedeemed, reportExp.loyaltyRedeemed);
+    eq(`${label} تقرير بلا عدد نقاط مكتسبة`, report.totals.loyaltyEarned, undefined);
+    eq(`${label} تقرير بلا عدد نقاط مستبدلة`, report.totals.loyaltyRedeemed, undefined);
+    eq(`${label} تقرير خصم نقاط تاريخي`, cents(report.totals.loyaltyDiscountTotal),
+      cents(reportExp.loyaltyDiscountTotal));
     for (const method of Object.keys(reportExp.payments)) {
       const row = report.payments.find(p => p.method === method);
       eq(`${label} تقرير دفع ${method}`, cents(row ? row.total : 0), cents(reportExp.payments[method]));
@@ -262,7 +267,7 @@ test('11 فاتورة محاكاة كاملة على بيانات قديمة ن�
     const lines = spec.items.map(item => ({
       price: PRICES[item.productId], qty: item.qty, discount: item.lineDiscount || 0
     }));
-    const payment = calc.calculateSale({
+    let payment = calc.calculateSale({
       lines,
       discount: spec.discount || 0,
       taxRate: spec.taxRate || 0,
@@ -271,14 +276,28 @@ test('11 فاتورة محاكاة كاملة على بيانات قديمة ن�
       walletBalance: spec.walletBalance || 0,
       paymentParts: spec.paymentParts || null,
       cashReceived: spec.cashReceived ?? null,
-      deliveryFee: spec.deliveryFee || 0,
-      loyaltyRedeemPoints: spec.redeem || 0,
-      loyaltyPointValue: 1, loyaltyMaxPercent: 25, loyaltyEarnPerAmount: 10
+      deliveryFee: spec.deliveryFee || 0
     });
+    if (spec.legacyRedeem) {
+      // طلب مدفوع قبل إلغاء النقاط: إجماليه التاريخي بعد خصم
+      // النقاط كما دُفع، والحاسبة الجديدة لا تصنع الخصم بنفسها.
+      const total = Math.round((payment.total - spec.legacyRedeem) * 100) / 100;
+      payment = {
+        ...payment, total,
+        paymentParts: [{ method: 'نقدي', amount: total }],
+        cashReceived: spec.received, received: spec.received,
+        change: Math.round((spec.received - total) * 100) / 100,
+        loyaltyDiscount: spec.legacyRedeem,
+        loyaltyPointsRedeemed: spec.legacyRedeem
+      };
+    }
     eq(`${label} حساب إجمالي`, cents(payment.total), cents(spec.expectTotal));
     eq(`${label} حساب باقي`, cents(payment.change), cents(spec.expectChange || 0));
     eq(`${label} تحقق دفع`, calc.validatePayment(payment), true);
-    if (spec.redeem) eq(`${label} تحقق ولاء`, calc.validateLoyalty(payment, spec.loyaltyBalance), true);
+    if (!spec.legacyRedeem) {
+      eq(`${label} حساب بلا خصم نقاط`, payment.loyaltyDiscount, undefined);
+      eq(`${label} حساب بلا كسب نقاط`, payment.loyaltyPointsEarned, undefined);
+    }
 
     const payload = {
       cashierId: 'owner1', cashierName: 'صاحب المحل', shiftId: 'shift-legacy',
@@ -293,7 +312,7 @@ test('11 فاتورة محاكاة كاملة على بيانات قديمة ن�
       restaurantOrder: spec.order,
       customer: spec.customer || { name: '', phone: '', address: '' },
       deliveryFee: payment.deliveryFee,
-      loyaltyRedeemPoints: spec.redeem || 0,
+      ...(spec.legacyRedeem ? { loyaltyRedeemPoints: spec.legacyRedeem } : {}),
       ...(spec.offlineSnapshot ? { offlineSnapshot: spec.offlineSnapshot } : {})
     };
     await repo.createSaleRequest(payload, spec.opId);
@@ -312,6 +331,15 @@ test('11 فاتورة محاكاة كاملة على بيانات قديمة ن�
     eq(`${label} مستند طريقة دفع`, sale.paymentMethod, payment.paymentMethod);
     eq(`${label} معادلة مستلم−إجمالي=باقي`,
       cents(sale.received - sale.total), cents(sale.change));
+    if (spec.legacyRedeem) {
+      eq(`${label} مستند خصم نقاط تاريخي`, cents(sale.loyaltyDiscount), cents(spec.legacyRedeem));
+      eq(`${label} مستند نقاط مستبدلة تاريخية`, sale.loyaltyPointsRedeemed, spec.legacyRedeem);
+    } else {
+      eq(`${label} مستند بلا خصم نقاط`, sale.loyaltyDiscount, undefined);
+      eq(`${label} مستند بلا نقاط مستبدلة`, sale.loyaltyPointsRedeemed, undefined);
+    }
+    eq(`${label} مستند بلا كسب نقاط`, sale.loyaltyPointsEarned, undefined);
+    eq(`${label} مستند بلا رصيد نقاط`, sale.loyaltyBalanceAfter, undefined);
 
     // 2) المخزون.
     spec.items.forEach(item => { stock[item.productId] -= item.qty; });
@@ -329,16 +357,12 @@ test('11 فاتورة محاكاة كاملة على بيانات قديمة ن�
     shiftExp.walletSales += partOf('محفظة');
     shiftExp.salesCount += 1;
     shiftExp.deliveryFees += sale.deliveryFee || 0;
-    shiftExp.loyaltyPointsEarned += sale.loyaltyPointsEarned || 0;
-    shiftExp.loyaltyPointsRedeemed += sale.loyaltyPointsRedeemed || 0;
     reportExp.revenue += sale.total;
     reportExp.invoiceCount += 1;
     reportExp.taxTotal += sale.tax || 0;
     reportExp.discountTotal += sale.discount || 0;
     reportExp.deliveryFees += sale.deliveryFee || 0;
     if (sale.restaurantOrder.orderType === 'delivery') reportExp.deliveryCount += 1;
-    reportExp.loyaltyEarned += sale.loyaltyPointsEarned || 0;
-    reportExp.loyaltyRedeemed += sale.loyaltyPointsRedeemed || 0;
     reportExp.loyaltyDiscountTotal += sale.loyaltyDiscount || 0;
     payment.paymentParts.forEach(part => { reportExp.payments[part.method] += part.amount; });
     soldSales.push(sale);
@@ -399,7 +423,7 @@ test('11 فاتورة محاكاة كاملة على بيانات قديمة ن�
   });
 
   /* 3) توصيل برسوم وعنوان: 95×2 = 190 + رسوم 25 = 215، مستلم 250،
-     باقي 35. العميل القديم يكسب 19 نقطة (190/10) وتُشفى حقوله. */
+     باقي 35. نقاط العميل التاريخية 40 تبقى كما هي وتُشفى حقوله. */
   const delivery = await sell('3 توصيل', {
     opId: 'op-e2e-03',
     items: [{ productId: 'burger', qty: 2 }],
@@ -409,10 +433,11 @@ test('11 فاتورة محاكاة كاملة على بيانات قديمة ن�
     expectKitchenLabel: 'توصيل',
     kitchenIncludes: ['توصيل', 'أحمد', 'شارع الجمهورية 12', 'ملاحظة: بدون بصل'],
     receiptIncludes: ['رسوم التوصيل', '25.00 ج.م', 'نوع الطلب', 'توصيل',
-      'العنوان', 'شارع الجمهورية 12', 'نقاط مكتسبة', '19 نقطة', 'رصيد نقاطك']
+      'العنوان', 'شارع الجمهورية 12'],
+    receiptExcludes: ['نقاط مكتسبة', 'رصيد نقاطك', 'خصم نقاط تاريخي']
   });
   eq('3 حالة توصيل ابتدائية', delivery.sale.deliveryStatus, 'new');
-  eq('3 نقاط عميل بعد الكسب', fake.get('customers', PHONE).points, 19);
+  eq('3 نقاط عميل تاريخية بلا تغيير', fake.get('customers', PHONE).points, 40);
   eq('3 طلبات عميل', fake.get('customers', PHONE).ordersCount, 1);
   eq('3 إجمالي إنفاق عميل', cents(fake.get('customers', PHONE).totalSpent), cents(215));
   await repo.updateDeliveryStatus(delivery.sale.id, 'on_way');
@@ -537,31 +562,32 @@ test('11 فاتورة محاكاة كاملة على بيانات قديمة ن�
     ...fake.get('settings', 'main'), taxRate: 0
   }), true);
 
-  /* 8) ولاء كسب واستبدال: أحمد رصيده 19؛ قهوة 60×3 = 180، استبدال
-     15 نقطة (−15، ضمن سقف 25٪ = 45) فيدفع 165 ويكسب 16،
-     الرصيد 19 − 15 + 16 = 20. */
-  const loyalty = await sell('8 ولاء', {
+  /* 8) طلب تاريخي مدفوع قبل إلغاء النقاط: قهوة 60×3 = 180، خصم
+     نقاط 15 كما دُفع فيبقى الإجمالي 165، بلا كسب وبلا تغيير
+     نقاط العميل التاريخية 40. */
+  const loyalty = await sell('8 طلب تاريخي بخصم نقاط', {
     opId: 'op-e2e-08',
     items: [{ productId: 'coffee', qty: 3 }],
-    received: 165, redeem: 15, loyaltyBalance: 19,
+    received: 165, legacyRedeem: 15,
     expectTotal: 165, expectChange: 0,
     order: { orderType: 'takeaway', reference: '', note: '' },
     customer: { name: 'أحمد', phone: PHONE, address: 'شارع الجمهورية 12' },
     expectKitchenLabel: 'سفري',
     kitchenIncludes: ['سفري'],
-    receiptIncludes: ['خصم استبدال النقاط', '-15.00 ج.م', 'نقاط مستبدلة',
-      '15 نقطة', 'نقاط مكتسبة', '16 نقطة', 'رصيد نقاطك', '20 نقطة']
+    receiptIncludes: ['خصم نقاط تاريخي', '-15.00 ج.م', 'نقاط مستبدلة', '15 نقطة'],
+    receiptExcludes: ['نقاط مكتسبة', 'رصيد نقاطك']
   });
-  eq('8 خصم نقاط مستند', cents(loyalty.sale.loyaltyDiscount), cents(15));
-  eq('8 رصيد نقاط بعد', loyalty.sale.loyaltyBalanceAfter, 20);
-  eq('8 نقاط عميل محفوظة', fake.get('customers', PHONE).points, 20);
+  eq('8 خصم نقاط تاريخي مستند', cents(loyalty.sale.loyaltyDiscount), cents(15));
+  eq('8 بلا رصيد نقاط بعد', loyalty.sale.loyaltyBalanceAfter, undefined);
+  eq('8 نقاط عميل تاريخية بلا تغيير', fake.get('customers', PHONE).points, 40);
   eq('8 طلبات عميل', fake.get('customers', PHONE).ordersCount, 2);
-  // استبدال فوق السقف يُرفض في الحاسبة قبل أي كتابة.
-  const overLimit = calc.calculateSale({
+  // حاسبة البيع الجديد تتجاهل أي حقول استبدال قديمة تمامًا.
+  const ignored = calc.calculateSale({
     lines: [{ price: 180, qty: 1 }], loyaltyRedeemPoints: 46,
     loyaltyPointValue: 1, loyaltyMaxPercent: 25, loyaltyEarnPerAmount: 10
   });
-  assert.throws(() => calc.validateLoyalty(overLimit, 100), /loyalty-over-limit/);
+  eq('8 حاسبة جديدة بلا خصم نقاط', ignored.total, 180);
+  eq('8 لا دالة تحقق ولاء', calc.validateLoyalty, undefined);
 
   /* 9) استرجاع كامل لفاتورة 6 (سفري بطاقة 91): المخزون يرجع،
      الوردية والتقرير ينعكسان، وإعادة الاسترجاع مرفوضة. */
@@ -610,7 +636,7 @@ test('11 فاتورة محاكاة كاملة على بيانات قديمة ن�
         { productId: 'juice', name: 'عصير مانجو', price: PRICES.juice, qty: 1 },
         { productId: 'cake', name: 'تشيز كيك', price: PRICES.cake, qty: 1 }
       ],
-      restaurantOrder: { orderType: 'dine_in', reference: 'طاولة 5', note: '', loyaltyRedeemPoints: 0 },
+      restaurantOrder: { orderType: 'dine_in', reference: 'طاولة 5', note: '', loyaltyRedeemPoints: 15 },
       deleted: false, createdById: 'owner1', createdByName: 'صاحب المحل'
     };
     const salesBefore = fake.all('sales').length;

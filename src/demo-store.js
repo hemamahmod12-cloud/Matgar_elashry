@@ -1,12 +1,11 @@
 /* ===== المتجر التجريبي =====
    بيانات عرض واقعية تُبنى في الذاكرة فقط عند دخول «المتجر التجريبي»:
    منيو كافيه/مطعم، مبيعات اليوم والأيام الماضية، وردية مفتوحة،
-   طلبات مطبخ وتوصيل، عملاء بنقاط ولاء، مصروفات وأمر شراء وجرد.
+   طلبات مطبخ وتوصيل، عملاء، مصروفات وأمر شراء وجرد.
    لا قراءة ولا كتابة Firestore هنا إطلاقًا — هذا الملف يبني كائنات
    عادية فقط، والخروج يرميها كلها. الأرقام متسقة بالحساب: إجمالي
    كل فاتورة = الأصناف − الخصومات + الضريبة + التوصيل، وأجزاء
-   الدفع مجموعها الإجمالي، ونقاط العميل = مكتسب − مستبدل من فواتيره،
-   ومجاميع الوردية من فواتيرها نفسها. */
+   الدفع مجموعها الإجمالي، ومجاميع العميل والوردية من فواتيرهما. */
 (function (global) {
   'use strict';
 
@@ -75,7 +74,7 @@
       { id: 'demo-p-water', productId: 'demo-p-water', buyPrice: 6 }
     ];
 
-    /* ---------- العملاء (النقاط تُشتق من فواتيرهم بالأسفل) ---------- */
+    /* ---------- العملاء (مجاميعهم تُشتق من فواتيرهم بالأسفل) ---------- */
     const customerSeeds = [
       { id: '01012345678', phone: '01012345678', name: 'أحمد محمود', address: 'شارع الجمهورية، عمارة 12، الدور الثالث' },
       { id: '01123456789', phone: '01123456789', name: 'منى الشاذلي', address: 'حي الجامعة، بجوار صيدلية النور' },
@@ -89,8 +88,7 @@
       openedAt: now - 5 * HOUR, openedById: admin.id, openedByName: admin.name,
       openingCash: 500, openingNote: 'وردية تجريبية',
       totalSales: 0, cashSales: 0, cardSales: 0, walletSales: 0,
-      salesCount: 0, deliveryFees: 0,
-      loyaltyPointsEarned: 0, loyaltyPointsRedeemed: 0
+      salesCount: 0, deliveryFees: 0
     };
 
     /* ---------- المبيعات: باني واحد يضمن اتساق كل فاتورة ---------- */
@@ -108,9 +106,8 @@
       });
       const subtotal = round2(items.reduce((sum, i) => sum + i.qty * i.price, 0));
       const discount = round2(spec.discount || 0);
-      const loyaltyDiscount = round2(spec.loyaltyDiscount || 0);
       const deliveryFee = round2(spec.deliveryFee || 0);
-      const total = round2(subtotal - discount - loyaltyDiscount + deliveryFee);
+      const total = round2(subtotal - discount + deliveryFee);
       // أجزاء الدفع: إما محددة بمبالغ مجموعها الإجمالي، أو طريقة واحدة.
       const paymentParts = spec.parts
         ? spec.parts.map(([method, amount]) => ({ method, amount: round2(amount) }))
@@ -123,8 +120,6 @@
       const received = round2(total - cashPart + cashReceived);
       const customer = spec.customer
         ? customerSeeds.find(c => c.id === spec.customer) : null;
-      const earned = customer
-        ? Math.floor(Math.max(0, subtotal - discount - loyaltyDiscount) / 10) : 0;
       return {
         id: 'demo-sale-' + invoiceNo, invoiceNo,
         date: spec.at, items, subtotal, discount, tax: 0, total,
@@ -150,11 +145,7 @@
         customerId: customer ? customer.id : null,
         customerName: customer ? customer.name : '',
         customerPhone: customer ? customer.phone : '',
-        customerAddress: customer ? customer.address : '',
-        loyaltyDiscount,
-        loyaltyPointsRedeemed: spec.loyaltyRedeemed || 0,
-        loyaltyPointsEarned: earned,
-        loyaltyBalanceAfter: null // يُحسب بعد ترتيب فواتير العميل
+        customerAddress: customer ? customer.address : ''
       };
     }
 
@@ -169,7 +160,7 @@
       // اليوم داخل الوردية المفتوحة
       makeSale({ at: now - 4 * HOUR, shift: true, orderType: 'dine_in', reference: 'طاولة 5', customer: '01012345678', items: [['demo-p-latte', 2], ['demo-p-cheesecake', 1]], cashReceived: 250 }),
       makeSale({ at: now - 3 * HOUR, shift: true, orderType: 'dine_in', reference: 'طاولة 1', items: [['demo-p-burger', 1], ['demo-p-fries', 1], ['demo-p-icedlatte', 1]], discount: 10, cashReceived: 300 }),
-      makeSale({ at: now - 2 * HOUR, shift: true, orderType: 'delivery', deliveryFee: 20, deliveryStatus: 'delivered', customer: '01123456789', items: [['demo-p-chicken', 1], ['demo-p-fries', 1], ['demo-p-orange', 1]], loyaltyRedeemed: 10, loyaltyDiscount: 10, cashReceived: 250 }),
+      makeSale({ at: now - 2 * HOUR, shift: true, orderType: 'delivery', deliveryFee: 20, deliveryStatus: 'delivered', customer: '01123456789', items: [['demo-p-chicken', 1], ['demo-p-fries', 1], ['demo-p-orange', 1]], cashReceived: 250 }),
       makeSale({ at: now - 70 * 60 * 1000, shift: true, orderType: 'takeaway', method: 'بطاقة', items: [['demo-p-icedlatte', 2], ['demo-p-brownie', 1]] }),
       // طلبات ما تزال في المطبخ/التوصيل الآن
       makeSale({ at: now - 25 * 60 * 1000, shift: true, orderType: 'dine_in', reference: 'طاولة 4', note: 'البرجر بدون بصل، البطاطس حارة', kitchen: 'preparing', customer: '01234567890', items: [['demo-p-burger', 2], ['demo-p-fries', 2], ['demo-p-water', 2]], cashReceived: 500 }),
@@ -177,18 +168,12 @@
       makeSale({ at: now - 5 * 60 * 1000, shift: true, orderType: 'dine_in', reference: 'طاولة 6', note: 'اللاتيه بحليب شوفان', kitchen: 'new', items: [['demo-p-latte', 1], ['demo-p-cheesecake', 1]], method: 'بطاقة' })
     ].sort((a, b) => b.date - a.date);
 
-    /* ---------- نقاط العملاء ومجاميعهم من فواتيرهم نفسها ---------- */
+    /* ---------- مجاميع العملاء من فواتيرهم نفسها ---------- */
     const customers = customerSeeds.map(seed => {
       const own = sales.filter(s => s.customerId === seed.id && !s.returned)
         .sort((a, b) => a.date - b.date);
-      let balance = 0;
-      own.forEach(sale => {
-        balance = Math.max(0, balance - sale.loyaltyPointsRedeemed
-          + sale.loyaltyPointsEarned);
-        sale.loyaltyBalanceAfter = balance;
-      });
       return {
-        ...seed, points: balance, ordersCount: own.length,
+        ...seed, ordersCount: own.length,
         totalSpent: round2(own.reduce((sum, s) => sum + s.total, 0)),
         lastOrderAt: own.length ? own[own.length - 1].date : null
       };
@@ -205,10 +190,6 @@
     shift.walletSales = partSum('محفظة');
     shift.salesCount = shiftSales.length;
     shift.deliveryFees = round2(shiftSales.reduce((sum, s) => sum + s.deliveryFee, 0));
-    shift.loyaltyPointsEarned = shiftSales
-      .reduce((sum, s) => sum + s.loyaltyPointsEarned, 0);
-    shift.loyaltyPointsRedeemed = shiftSales
-      .reduce((sum, s) => sum + s.loyaltyPointsRedeemed, 0);
 
     /* ---------- حركات مخزون ومصروفات وطلب معلّق ---------- */
     const moves = [
@@ -255,8 +236,7 @@
       invoiceCounter: invoiceNo + 1, startupNotice: '',
       contactPhone: '01000000000', contactWhatsapp: '', ownerWhatsapp: '',
       contactAddress: 'شارع تجريبي، بجوار الميدان', welcomeLanguage: 'ar',
-      deliveryFee: 20, loyaltyEnabled: true, loyaltyEarnPerAmount: 10,
-      loyaltyPointValue: 1, loyaltyMaxPercent: 25, loyaltyRedeemRole: 'cashier',
+      deliveryFee: 20,
       printPaperWidth: 80, printAutoReceipt: false, printAutoKitchen: false
     };
 

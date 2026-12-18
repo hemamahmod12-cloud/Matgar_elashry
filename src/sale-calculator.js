@@ -5,13 +5,10 @@
    العميل، والباقي = المسلَّم − جزء النقدي. received المحفوظة تاريخيًا
    = الإجمالي + الباقي، فتبقى معادلة «المستلم − الإجمالي = الباقي»
    صحيحة في الفواتير الأحادية والمقسّمة معًا.
-   ترتيب الحساب (التوصيل والولاء): الإجمالي الفرعي بعد خصومات السطور
-   − خصم الفاتورة اليدوي − خصم استبدال النقاط = الخاضع للضريبة،
-   + الضريبة + رسوم التوصيل = الإجمالي. أي: رسوم التوصيل لا تخضع
-   للضريبة ولا للخصم اليدوي ولا لاستبدال النقاط، وخصم النقاط يقلل
-   الخاضع للضريبة، وسقف خصم النقاط نسبة من (الفرعي − الخصم اليدوي).
-   النقاط المكتسبة على (الفرعي − الخصم اليدوي − خصم النقاط) فقط،
-   بلا ضريبة وبلا رسوم توصيل. */
+   ترتيب الحساب: الإجمالي الفرعي بعد خصومات السطور − خصم الفاتورة
+   اليدوي = الخاضع للضريبة، + الضريبة + رسوم التوصيل = الإجمالي.
+   رسوم التوصيل لا تخضع للضريبة ولا للخصم اليدوي. خصم نقاط في
+   فاتورة تاريخية لا يُعاد حسابه هنا؛ يبقى مبلغًا مقروءًا كما حُفظ. */
 (function (global) {
   'use strict';
 
@@ -58,7 +55,7 @@
     return part ? part.amount : 0;
   }
 
-  function calculateSale({ lines = [], discount = 0, taxRate = 0, paymentMethod = 'نقدي', received = 0, walletBalance = 0, paymentParts = null, cashReceived = null, deliveryFee = 0, loyaltyRedeemPoints = 0, loyaltyPointValue = 0, loyaltyMaxPercent = 100, loyaltyEarnPerAmount = 0 } = {}) {
+  function calculateSale({ lines = [], discount = 0, taxRate = 0, paymentMethod = 'نقدي', received = 0, walletBalance = 0, paymentParts = null, cashReceived = null, deliveryFee = 0 } = {}) {
     const subtotal = lines.reduce((sum, line) => {
       const price = toNonNegativeNumber(line.price);
       const quantity = toNonNegativeNumber(line.qty);
@@ -69,34 +66,13 @@
     const roundedSubtotal = roundCents(subtotal);
     const safeDiscount = roundCents(Math.min(toNonNegativeNumber(discount), roundedSubtotal));
     const afterDiscount = roundCents(roundedSubtotal - safeDiscount);
-    // استبدال النقاط: نقاط صحيحة فقط، وقيمتها لا تتجاوز قيمة الأصناف
-    // بعد الخصم اليدوي. تجاوز سقف النسبة يُعلَّم loyaltyOverLimit
-    // ليرفضه التأكيد صراحة بدل تقليص صامت يغيّر ما اتفق عليه العميل.
-    const redeemPoints = Math.max(0, Math.floor(toNonNegativeNumber(loyaltyRedeemPoints)));
-    const pointValue = toNonNegativeNumber(loyaltyPointValue);
-    const maxPercent = Math.min(100, toNonNegativeNumber(loyaltyMaxPercent));
-    const loyaltyMaxDiscount = roundCents(afterDiscount * maxPercent / 100);
-    const loyaltyDiscount = roundCents(Math.min(redeemPoints * pointValue, afterDiscount));
-    const loyaltyOverLimit = cents(redeemPoints * pointValue) > cents(loyaltyMaxDiscount);
-    const taxable = roundCents(afterDiscount - loyaltyDiscount);
+    const taxable = afterDiscount;
     const safeTaxRate = toNonNegativeNumber(taxRate);
     const tax = roundCents(taxable * (safeTaxRate / 100));
     const safeDeliveryFee = roundCents(toNonNegativeNumber(deliveryFee));
     const total = roundCents(taxable + tax + safeDeliveryFee);
-    // الكسب: نقطة كاملة لكل مبلغ كامل من قيمة الأصناف المدفوعة فعليًا.
-    const earnPerCents = cents(loyaltyEarnPerAmount);
-    const loyaltyPointsEarned = earnPerCents > 0
-      ? Math.floor(cents(taxable) / earnPerCents)
-      : 0;
     const safeWalletBalance = toNonNegativeNumber(walletBalance);
-    const extras = {
-      deliveryFee: safeDeliveryFee,
-      loyaltyDiscount,
-      loyaltyPointsRedeemed: redeemPoints,
-      loyaltyPointsEarned,
-      loyaltyMaxDiscount,
-      loyaltyOverLimit
-    };
+    const extras = { deliveryFee: safeDeliveryFee };
 
     if (Array.isArray(paymentParts)) {
       const { parts, invalid } = normalizePaymentParts(paymentParts);
@@ -190,19 +166,7 @@
     return true;
   }
 
-  // تحقق الاستبدال قبل البيع: رصيد كافٍ، ضمن سقف النسبة، ونقاط صحيحة.
-  // الحسم النهائي داخل معاملة البيع على رصيد العميل الفعلي لحظتها.
-  function validateLoyalty(payment = {}, balance = 0) {
-    const redeemed = Math.max(0, Math.floor(toNonNegativeNumber(payment.loyaltyPointsRedeemed)));
-    if (redeemed === 0) return true;
-    if (payment.loyaltyOverLimit) throw new Error('loyalty-over-limit');
-    if (redeemed > Math.max(0, Math.floor(toNonNegativeNumber(balance)))) {
-      throw new Error('loyalty-insufficient-balance');
-    }
-    return true;
-  }
-
   global.MatgarSales = Object.freeze({
-    calculateSale, validatePayment, validateLoyalty, normalizePaymentParts, PAYMENT_METHODS, SPLIT_METHOD
+    calculateSale, validatePayment, normalizePaymentParts, PAYMENT_METHODS, SPLIT_METHOD
   });
 }(window));

@@ -213,7 +213,8 @@
       p.ensure('name', str(data.name, 100).trim());
       p.ensure('phone', String(id));
       p.ensure('address', str(data.address, 300));
-      p.ensure('points', Math.min(1000000000, countValue(data.points)));
+      // نقاط تاريخية إن وُجدت تُحفظ كما هي بنوع سليم، ولا تُنشأ لعميل جديد.
+      if (has(data, 'points')) p.set('points', Math.min(1000000000, countValue(data.points)));
       p.ensure('ordersCount', countValue(data.ordersCount));
       p.ensure('totalSpent', moneyValue(data.totalSpent));
       p.ensure('lastSaleId', str(data.lastSaleId, 128));
@@ -265,8 +266,11 @@
       p.ensure('deleted', boolOr(data.deleted, false));
       ['totalSales', 'cashSales', 'cardSales', 'walletSales', 'deliveryFees']
         .forEach(field => p.ensure(field, moneyValue(data[field])));
-      ['salesCount', 'loyaltyPointsEarned', 'loyaltyPointsRedeemed']
-        .forEach(field => p.ensure(field, countValue(data[field])));
+      p.ensure('salesCount', countValue(data.salesCount));
+      // عدّادا نقاط تاريخيان إن وُجدا يُحفظان، ولا يُنشآن لوردية جديدة.
+      ['loyaltyPointsEarned', 'loyaltyPointsRedeemed'].forEach(field => {
+        if (has(data, field)) p.set(field, countValue(data[field]));
+      });
       p.ensure('lastSaleId', str(data.lastSaleId, 128));
       // نقد الإغلاق وفارقه قد يكونان سالبين شرعًا (فارق الدرج) —
       // النوع يُظبط والقيمة لا تُمس.

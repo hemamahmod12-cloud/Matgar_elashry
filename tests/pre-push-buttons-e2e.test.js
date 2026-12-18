@@ -470,7 +470,7 @@ test('أزرار عامة قبل الدخول: لغة/اتصال/كلمة مرو
 });
 
 /* ================= مسارات نقية خلف الأزرار ================= */
-test('حساب البيع خلف زر تأكيد البيع: تقسيم/توصيل/ولاء/ضريبة وأخطاء صريحة', () => {
+test('حساب البيع خلف زر تأكيد البيع: تقسيم/توصيل/ضريبة بلا نقاط وأخطاء صريحة', () => {
   const S = p.window.MatgarSales;
   const sale = S.calculateSale({
     lines: [{ price: 100, qty: 2, discount: 10 }, { price: 50, qty: 1 }],
@@ -481,12 +481,13 @@ test('حساب البيع خلف زر تأكيد البيع: تقسيم/توصي
     paymentParts: [{ method: 'نقدي', amount: 100 }, { method: 'بطاقة', amount: 152 }],
     cashReceived: 150
   });
-  // فرعي 240 − خصم 20 − نقاط 10 = 210 خاضع؛ ضريبة 21؛ +توصيل 30 = 261؟ لا:
-  // الأجزاء يجب أن تساوي الإجمالي — نتحقق من الحساب نفسه لا من تخميننا.
+  // فرعي 240 − خصم 20 = 220 خاضع؛ ضريبة 22؛ +توصيل 30 = 272.
+  // حقول نقاط قديمة في المدخلات لا تغيّر الحساب ولا تظهر في النتيجة.
   assert.equal(sale.subtotal, 240);
-  assert.equal(sale.loyaltyDiscount, 10);
-  assert.equal(sale.tax, 21);
-  assert.equal(sale.total, 261);
+  assert.equal('loyaltyDiscount' in sale, false);
+  assert.equal('loyaltyPointsEarned' in sale, false);
+  assert.equal(sale.tax, 22);
+  assert.equal(sale.total, 272);
   assert.throws(() => S.validatePayment(sale), /payment-parts-mismatch/);
   const ok = S.calculateSale({
     lines: [{ price: 100, qty: 1 }], paymentMethod: 'تقسيم',
@@ -497,8 +498,7 @@ test('حساب البيع خلف زر تأكيد البيع: تقسيم/توصي
   assert.equal(ok.change, 10, 'الباقي من النقدي فقط');
   assert.throws(() => S.validatePayment({ ...ok, cashReceived: 30 }), /insufficient-payment/);
   assert.throws(() => S.validatePayment({ paymentMethod: 'نقدي', total: 100, received: 90 }), /insufficient-payment/);
-  assert.throws(() => S.validateLoyalty({ loyaltyPointsRedeemed: 50 }, 20), /loyalty-insufficient-balance/);
-  assert.throws(() => S.validateLoyalty({ loyaltyPointsRedeemed: 5, loyaltyOverLimit: true }, 100), /loyalty-over-limit/);
+  assert.equal(S.validateLoyalty, undefined);
 });
 
 test('أقسام المنيو النقية: نوع أولًا ثم فئة قديمة، وترتيب ثابت', () => {
@@ -558,7 +558,7 @@ test('طابور الأوفلاين خلف أزرار المزامنة: إدرا
   assert.equal(await Q.count(), 0);
 });
 
-test('بيانات التجريبي متسقة حسابيًا (فواتير/وردية/نقاط)', () => {
+test('بيانات التجريبي متسقة حسابيًا (فواتير/وردية/عملاء بلا نقاط)', () => {
   const demo = p.window.MatgarDemo.buildDemo(Date.now());
   const U = p.window.MatgarUtils;
   assert.ok(demo.state.products.length >= 15 && demo.state.sales.length >= 10);
@@ -569,7 +569,9 @@ test('بيانات التجريبي متسقة حسابيًا (فواتير/ور
   }
   const shift = demo.state.shifts.find(s => s.status === 'open');
   assert.ok(shift, 'لا وردية مفتوحة في التجريبي');
-  assert.ok(demo.customers.every(c => Number(c.points) >= 0));
+  assert.ok(demo.customers.every(c => !('points' in c)));
+  assert.ok(demo.state.sales.every(s => !('loyaltyDiscount' in s)
+    && !('loyaltyPointsEarned' in s) && !('loyaltyPointsRedeemed' in s)));
 });
 
 test('عيب مثبت: حلويات التجريبي نوعها food فلا يظهر تبويب الحلويات', () => {

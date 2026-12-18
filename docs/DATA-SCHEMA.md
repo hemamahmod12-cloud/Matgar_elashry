@@ -54,10 +54,13 @@
 
 ### customers — العملاء
 المعرّف هو رقم الهاتف المطبَّع و`phone` يساويه دائمًا · `name`
-نص ≤100 · `address` نص ≤300 · `points`/`ordersCount` عدد صحيح
-≥0 · `totalSpent` مبلغ · `lastSaleId` نص · `createdBy`/
-`updatedBy` نص · `createdAt`/`updatedAt` Timestamp (يُكملان من
+نص ≤100 · `address` نص ≤300 · `ordersCount` عدد صحيح ≥0 ·
+`totalSpent` مبلغ · `lastSaleId` نص · `createdBy`/`updatedBy`
+نص · `createdAt`/`updatedAt` Timestamp (يُكملان من
 `lastOrderAt`/`date` إن غابا) · `lastOrderAt` Timestamp أو null.
+نقاط الولاء ملغاة: العميل الجديد يُنشأ **بلا** `points`، و`points`
+التاريخية إن وُجدت على عميل قديم تبقى كما هي بلا حذف ولا تغيير
+ولا عرض (التطبيع يظبط نوعها فقط إن وُجدت).
 
 ### users — المستخدمون
 `name`/`username` نص 1–100 (يُكمل أحدهما من الآخر) · `role`
@@ -72,10 +75,12 @@
 `status` `open`/`closed` · `openedAt` رقم ms · `openedById` نص ·
 `openingCash` مبلغ · `deleted` منطقي (false) · المجاميع
 `totalSales`/`cashSales`/`cardSales`/`walletSales`/`deliveryFees`
-مبالغ · `salesCount`/`loyaltyPointsEarned`/`loyaltyPointsRedeemed`
-أعداد صحيحة · `lastSaleId` نص · `closingCash`/`expectedCash`/
+مبالغ · `salesCount` عدد صحيح · `lastSaleId` نص ·
+`closingCash`/`expectedCash`/
 `cashDifference` أرقام (الفارق قد يكون سالبًا شرعًا — قيمته لا
-تُمس) · `closedAt` رقم ms إن وُجد.
+تُمس) · `closedAt` رقم ms إن وُجد. عدّادا نقاط الوردية
+`loyaltyPointsEarned`/`loyaltyPointsRedeemed` تاريخيان فقط إن
+وُجدا على وردية قديمة: لا يُنشآن ولا يُحدَّثان ولا يُعرضان.
 
 ### sales — الفواتير
 `invoiceNo` عدد صحيح ≥1 · `cashierId` نص · `items` قائمة سطور
@@ -84,9 +89,18 @@
 محفظة/تقسيم · `paymentParts` قائمة `{method, amount}` ·
 `returned` منطقي (false) · `date` رقم ms و`createdAt` Timestamp
 (يُكمل أحدهما من الآخر) · `shiftId` نص أو null ·
-`deliveryFee`/`loyaltyDiscount` مبالغ، ونقاط الولاء أعداد صحيحة،
-إن وُجدت · `customerId` نص 8–15 أو null · `customerName` ≤100 ·
-`customerPhone` ≤15 · `customerAddress` ≤300.
+`deliveryFee` مبلغ إن وُجد · `customerId` نص 8–15 أو null ·
+`customerName` ≤100 ·
+`customerPhone` ≤15 · `customerAddress` ≤300. الفاتورة الجديدة
+لا تحمل أي حقل نقاط؛ فاتورة تاريخية قد تحمل `loyaltyDiscount`
+(مبلغ داخل إجماليها يبقى مقروءًا ويُخصم من الهامش) و
+`loyaltyPointsRedeemed`/`loyaltyPointsEarned`/`loyaltyBalanceAfter`
+(أعداد صحيحة تظهر عند إعادة طباعتها كما كانت فقط). طلب بيع
+تاريخي مدفوع قبل الإلغاء قد يُكمل بكتابة `loyaltyDiscount` و
+`loyaltyPointsRedeemed` فقط، بنفس إجماليه، بلا كسب وبلا تغيير
+رصيد العميل. مفاتيح إعدادات النقاط القديمة في `settings/main`
+(`loyaltyEnabled` وأخواتها) تُتجاهل وتُحذف عند حفظ الإعدادات
+أو الاستعادة أو التطبيع، عدا قراءتها للتحقق من طلب تاريخي قائم.
 `kitchenStatus`/`deliveryStatus` الغائبتان على فاتورة تاريخية
 **تبقيان غائبتين** (إضافتهما «جديد» تغرق المطبخ بطلبات قديمة)؛
 الحاضرة بقيمة مجهولة تُغلق (`served`/`delivered`).

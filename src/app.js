@@ -9,8 +9,16 @@ import { cart, toast, openModal, closeModal, renderPosChips, renderPosList, rend
 const KEYS = { products:'products', sales:'sales', moves:'moves', categories:'categories', settings:'settings', users:'users', suppliers:'suppliers', parked:'parked', expenses:'expenses', shifts:'shifts', productCosts:'productCosts', purchaseOrders:'purchaseOrders', stockCounts:'stockCounts' };
 // productCosts/purchaseOrders/stockCounts للمدير فقط: الكاشير يستلمها
 // فارغة دائمًا ولا يقرأها من Firestore (القواعد تمنعها عنه).
-let state = { products: [], deletedProducts: [], sales: [], moves: [], categories: [], settings: { storeName: 'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, loyaltyEnabled:true, loyaltyEarnPerAmount:10, loyaltyPointValue:1, loyaltyMaxPercent:25, loyaltyRedeemRole:'cashier', printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false }, users: [], suppliers: [], parked: [], expenses: [], shifts: [], productCosts: [], purchaseOrders: [], stockCounts: [], purchaseOrdersTruncated: false, stockCountsTruncated: false, parkedOrdersTruncated: false };
+let state = { products: [], deletedProducts: [], sales: [], moves: [], categories: [], settings: { storeName: 'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false }, users: [], suppliers: [], parked: [], expenses: [], shifts: [], productCosts: [], purchaseOrders: [], stockCounts: [], purchaseOrdersTruncated: false, stockCountsTruncated: false, parkedOrdersTruncated: false };
 window.MatgarAppState = state;
+// مفاتيح نقاط الولاء في إعدادات تاريخية لا تدخل حالة التطبيق ولا
+// تُعاد كتابتها؛ حفظ الإعدادات التالي يحذفها من المستند نفسه.
+function stripLoyaltySettings(settings){
+  const clean = { ...(settings || {}) };
+  ['loyaltyEnabled','loyaltyEarnPerAmount','loyaltyPointValue','loyaltyMaxPercent','loyaltyRedeemRole']
+    .forEach(key => delete clean[key]);
+  return clean;
+}
 // يتحول إلى true فقط بعد اكتمال الترحيل واختبار Cloud Functions والـ Collections الجديدة.
 const COLLECTIONS_BACKEND_ENABLED = true;
 let storageOK = true;
@@ -533,7 +541,7 @@ async function loadAll(){
       state.sales = next.sales || [];
       state.moves = next.moves || [];
       state.categories = next.categories?.length ? next.categories : ['وجبات','مشروبات ساخنة','مشروبات باردة','حلويات','إضافات'];
-      state.settings = Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, loyaltyEnabled:true, loyaltyEarnPerAmount:10, loyaltyPointValue:1, loyaltyMaxPercent:25, loyaltyRedeemRole:'cashier', printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false }, next.settings || {});
+      state.settings = Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false }, stripLoyaltySettings(next.settings));
       state.users = next.users || [];
       state.suppliers = next.suppliers || [];
       state.parked = next.parked || [];
@@ -565,7 +573,7 @@ async function loadAll(){
     state.sales       = s  ? JSON.parse(s)  : [];
     state.moves       = m  ? JSON.parse(m)  : [];
     state.categories = c  ? JSON.parse(c)  : ['وجبات','مشروبات ساخنة','مشروبات باردة','حلويات','إضافات'];
-    state.settings   = st ? Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, loyaltyEnabled:true, loyaltyEarnPerAmount:10, loyaltyPointValue:1, loyaltyMaxPercent:25, loyaltyRedeemRole:'cashier', printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false }, JSON.parse(st)) : { storeName: 'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, loyaltyEnabled:true, loyaltyEarnPerAmount:10, loyaltyPointValue:1, loyaltyMaxPercent:25, loyaltyRedeemRole:'cashier', printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false };
+    state.settings   = st ? Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false }, stripLoyaltySettings(JSON.parse(st))) : { storeName: 'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false };
     state.users       = u  ? JSON.parse(u)  : [];
     state.suppliers   = sup ? JSON.parse(sup) : [];
     state.parked       = pk ? JSON.parse(pk) : [];
@@ -816,7 +824,7 @@ function startRealtimeSync(){
       let parsed;
       try{ parsed = JSON.parse(raw); }catch(e){ return; }
       state[stateKey] = stateKey === 'settings'
-        ? Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, loyaltyEnabled:true, loyaltyEarnPerAmount:10, loyaltyPointValue:1, loyaltyMaxPercent:25, loyaltyRedeemRole:'cashier', printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false }, parsed)
+        ? Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false }, stripLoyaltySettings(parsed))
         : parsed;
       if(stateKey === 'settings') renderStartupNotice();
       const modalOpen = document.getElementById('modalBack').classList.contains('open');
@@ -2751,11 +2759,10 @@ function renderReports(){
       <div class="trend-bars">${trendDays.map(day => `<div class="trend-bar" style="height:${Math.max(8, Math.round(day.total / maxTrend * 100))}%;" title="${esc(day.label)}: ${money(day.total)}"><span>${esc(day.label)}</span></div>`).join('')}</div>
     </div>
     <div class="insight-card">
-      <div class="insight-title">التوصيل والولاء في الفترة</div>
+      <div class="insight-title">التوصيل في الفترة</div>
       <div class="pay-list">
         <div class="pay-row"><span>طلبات توصيل</span><strong class="num">${activeSales.filter(s => s.restaurantOrder?.orderType === 'delivery' || s.deliveryStatus).length} طلب · رسوم ${money(activeSales.reduce((n,s)=>n+Number(s.deliveryFee||0),0))}</strong></div>
-        <div class="pay-row"><span>نقاط مكتسبة</span><strong class="num">${activeSales.reduce((n,s)=>n+Number(s.loyaltyPointsEarned||0),0)} نقطة</strong></div>
-        <div class="pay-row"><span>نقاط مستبدلة</span><strong class="num">${activeSales.reduce((n,s)=>n+Number(s.loyaltyPointsRedeemed||0),0)} نقطة · خصم ${money(activeSales.reduce((n,s)=>n+Number(s.loyaltyDiscount||0),0))}</strong></div>
+        ${activeSales.some(s => Number(s.loyaltyDiscount) > 0) ? `<div class="pay-row"><span>خصم نقاط تاريخي</span><strong class="num">${money(activeSales.reduce((n,s)=>n+Number(s.loyaltyDiscount||0),0))}</strong></div>` : ''}
       </div>
       <hr class="line">
       <div class="insight-title">توزيع طرق الدفع</div>
@@ -2836,8 +2843,7 @@ async function exportReportsCsv(){
         [{ v: 'المصروفات', style: 'label' }, { v: expensesTotal, style: 'money' }],
         [{ v: 'صافي الربح', style: 'labelBold' }, { v: profit - expensesTotal, style: 'moneyTotal' }],
         [{ v: 'رسوم التوصيل', style: 'label' }, { v: activeSales.reduce((n,s)=>n+Number(s.deliveryFee||0),0), style: 'money' }],
-        [{ v: 'نقاط مكتسبة', style: 'label' }, { v: activeSales.reduce((n,s)=>n+Number(s.loyaltyPointsEarned||0),0), style: 'int' }],
-        [{ v: 'نقاط مستبدلة', style: 'label' }, { v: activeSales.reduce((n,s)=>n+Number(s.loyaltyPointsRedeemed||0),0), style: 'int' }],
+        [{ v: 'خصم نقاط تاريخي', style: 'label' }, { v: activeSales.reduce((n,s)=>n+Number(s.loyaltyDiscount||0),0), style: 'money' }],
         [],
         [{ v: 'الأكثر طلبًا', style: 'section', span: 2 }],
         header(['الصنف', 'الكمية المباعة']),
@@ -3016,7 +3022,7 @@ function renderPeriodReport() {
       <div class="stat-box"><div class="v num">${totals.returnsCount}</div><div class="l">مرتجعات · ${money(totals.returnsTotal)}</div></div>
       <div class="stat-box"><div class="v num">${money(totals.discountTotal)}</div><div class="l">إجمالي الخصومات</div></div>
       <div class="stat-box"><div class="v num">${money(totals.deliveryFees || 0)}</div><div class="l">رسوم التوصيل · ${totals.deliveryCount || 0} طلب</div></div>
-      <div class="stat-box"><div class="v num">${totals.loyaltyEarned || 0}</div><div class="l">نقاط مكتسبة · مستبدلة ${totals.loyaltyRedeemed || 0} بخصم ${money(totals.loyaltyDiscountTotal || 0)}</div></div>
+      ${totals.loyaltyDiscountTotal > 0 ? `<div class="stat-box"><div class="v num">${money(totals.loyaltyDiscountTotal)}</div><div class="l">خصم نقاط تاريخي</div></div>` : ''}
     </div>
     ${totals.unknownCostItems ? `<div class="period-note">⚠️ ${totals.unknownCostItems} سطر بيع بلا تكلفة معروفة — هامش الربح وصافي الربح تقديريان حتى تُدخل تكلفة هذه الأصناف.</div>` : ''}
     <div class="period-compare">${comparisonPartial ? '⚠️ مقارنة جزئية: الفترة السابقة غير مكتملة التحميل.' : esc(formatChangePercent(report.comparison.revenueChangePercent)) + ` · الإيرادات السابقة ${money(report.comparison.previous.revenue)} · صافي الفترة السابقة ${money(report.comparison.previous.net)}`}</div>
@@ -3316,7 +3322,7 @@ function openSaleDetail(saleId){
             items: (Array.isArray(s.items) ? s.items : []).map(item => ({ productId: item.productId, qty: item.qty }))
           }, `return_${s.id}`);
           await MatgarCollections.processReturnRequest(requestId);
-          customersLoadedAt = 0; // نقاط العميل تغيرت، لا تعرض رصيدًا قديمًا
+          customersLoadedAt = 0; // مجاميع العميل تغيرت، لا تعرض نسخة قديمة
           // تحديث محلي فوري بدل إعادة تحميل المتجر كله بعد كل استرجاع:
           // الفاتورة مرتجعة، الكميات رجعت، وحركات الدخول ظاهرة في
           // المخزون. اشتراك المنتجات/المبيعات يؤكد نفس الحالة من الخادم.
@@ -3579,7 +3585,6 @@ function customerRowHtml(customer){
       <div class="muted" style="font-size:12.5px;">${esc(customer.address || 'بلا عنوان')} · طلبات: ${esc(customer.ordersCount || 0)} · مشتريات: ${money(customer.totalSpent || 0)}</div>
     </div>
     <div class="row" style="gap:8px;align-items:center;">
-      <span class="pill pill-ok">${esc(customer.points || 0)} نقطة</span>
       <button class="btn btn-outline btn-sm" data-customer-open="${esc(customer.id)}" type="button">سجل الطلبات</button>
       <button class="btn btn-ghost btn-sm" data-customer-edit="${esc(customer.id)}" type="button">تعديل</button>
       <button class="btn btn-danger btn-sm" data-customer-delete="${esc(customer.id)}" type="button">حذف</button>
@@ -3631,7 +3636,7 @@ function openCustomerForm(customer){
     <div class="field"><label for="cu_name">اسم العميل</label><input id="cu_name" value="${esc(customer?.name || '')}"></div>
     <div class="field"><label for="cu_phone">رقم التليفون (مفتاح العميل)</label><input id="cu_phone" type="tel" inputmode="tel" value="${esc(customer?.phone || customer?.id || '')}" ${isEdit ? 'disabled' : ''}></div>
     <div class="field"><label for="cu_address">العنوان</label><input id="cu_address" value="${esc(customer?.address || '')}"></div>
-    ${isEdit ? `<div class="muted" style="margin-bottom:10px;">النقاط الحالية: ${esc(customer.points || 0)} · الطلبات: ${esc(customer.ordersCount || 0)} — النقاط تتغير بالبيع والاسترجاع فقط.</div>` : ''}
+    ${isEdit ? `<div class="muted" style="margin-bottom:10px;">الطلبات: ${esc(customer.ordersCount || 0)} · إجمالي المشتريات: ${money(customer.totalSpent || 0)}</div>` : ''}
     <button class="btn btn-primary btn-block" id="saveCustomerBtn" type="button">حفظ العميل</button>
   `);
   document.getElementById('saveCustomerBtn').addEventListener('click', async () => {
@@ -3647,7 +3652,7 @@ function openCustomerForm(customer){
         const phone = MatgarUtils.normalizeCustomerPhone(profile.phone);
         const existing = demoCustomers.find(c => c.id === phone);
         if(existing) Object.assign(existing, { name: profile.name, address: profile.address });
-        else demoCustomers.unshift({ id: phone, phone, name: profile.name, address: profile.address, points: 0, ordersCount: 0, totalSpent: 0 });
+        else demoCustomers.unshift({ id: phone, phone, name: profile.name, address: profile.address, ordersCount: 0, totalSpent: 0 });
       } else {
         await MatgarCollections.saveCustomer(profile);
       }
@@ -3667,7 +3672,7 @@ async function openCustomerHistory(customerId){
       || await MatgarCollections.getCustomerByPhone(customerId).catch(() => null);
   openModal(`
     <div class="modal-title">${esc(customer?.name || 'عميل')} · <span class="num">${esc(customer?.phone || customerId)}</span></div>
-    <div class="muted" style="margin-bottom:10px;">${esc(customer?.address || 'بلا عنوان')} · النقاط: ${esc(customer?.points || 0)} · الطلبات: ${esc(customer?.ordersCount || 0)} · إجمالي المشتريات: ${money(customer?.totalSpent || 0)}</div>
+    <div class="muted" style="margin-bottom:10px;">${esc(customer?.address || 'بلا عنوان')} · الطلبات: ${esc(customer?.ordersCount || 0)} · إجمالي المشتريات: ${money(customer?.totalSpent || 0)}</div>
     <div id="customerHistoryList"><div class="empty">جارٍ تحميل طلبات العميل...</div></div>
   `);
   try{
@@ -3680,7 +3685,7 @@ async function openCustomerHistory(customerId){
       <div class="row between" style="padding:7px 0;border-bottom:1px solid var(--line-soft);font-size:13px;">
         <div>
           <div style="font-weight:700;">فاتورة #${esc(sale.invoiceNo ?? '—')} ${sale.returned ? '<span class="pill pill-bad">مرتجعة</span>' : ''} ${sale.deliveryStatus ? `<span class="pill">${esc(DELIVERY_STATUS[sale.deliveryStatus]?.label || sale.deliveryStatus)}</span>` : ''}</div>
-          <div class="muted">${fmtDateShort(sale.date)} · كسب ${esc(sale.loyaltyPointsEarned || 0)} نقطة · استبدل ${esc(sale.loyaltyPointsRedeemed || 0)}${Number(sale.deliveryFee) > 0 ? ` · توصيل ${money(sale.deliveryFee)}` : ''}</div>
+          <div class="muted">${fmtDateShort(sale.date)}${Number(sale.loyaltyDiscount) > 0 ? ` · خصم نقاط تاريخي ${money(sale.loyaltyDiscount)}` : ''}${Number(sale.deliveryFee) > 0 ? ` · توصيل ${money(sale.deliveryFee)}` : ''}</div>
         </div>
         <strong class="num">${money(sale.total)}</strong>
       </div>`).join('')
@@ -3698,16 +3703,15 @@ document.getElementById('exportCustomersBtn')?.addEventListener('click', async (
     const list = await loadCustomers(true);
     const bytes = MatgarUtils.buildStyledXlsx([{
       name: 'العملاء', landscape: true, freezeRows: 2, printTitleRows: 2,
-      colWidths: [26, 18, 40, 14, 14, 18],
+      colWidths: [26, 18, 40, 14, 18],
       rows: [
-        [{ v: `عملاء ${state.settings.storeName || 'مطعم وكافيه العشري'}`, style: 'title', span: 6 }],
-        ['الاسم', 'التليفون', 'العنوان', 'النقاط', 'عدد الطلبات', 'إجمالي المشتريات']
+        [{ v: `عملاء ${state.settings.storeName || 'مطعم وكافيه العشري'}`, style: 'title', span: 5 }],
+        ['الاسم', 'التليفون', 'العنوان', 'عدد الطلبات', 'إجمالي المشتريات']
           .map(v => ({ v, style: 'header' })),
         ...list.map(c => [
           { v: c.name || '', style: 'label' },
           { v: c.phone || c.id, style: 'center' },
           { v: c.address || '', style: 'text' },
-          { v: Number(c.points || 0), style: 'int' },
           { v: Number(c.ordersCount || 0), style: 'int' },
           { v: Number(c.totalSpent || 0), style: 'money' }
         ])
@@ -3732,12 +3736,12 @@ document.getElementById('customersList')?.addEventListener('click', async e => {
   if(deleteBtn){
     const id = deleteBtn.getAttribute('data-customer-delete');
     const customer = (demoMode ? demoCustomers : customersCache).find(c => c.id === id);
-    if(!confirm(`حذف العميل ${customer?.name || id} ونقاطه (${customer?.points || 0}) نهائيًا؟ فواتيره القديمة تبقى كما هي.`)) return;
+    if(!confirm(`حذف العميل ${customer?.name || id} نهائيًا؟ فواتيره القديمة تبقى كما هي.`)) return;
     try{
       if(demoMode) demoCustomers = demoCustomers.filter(c => c.id !== id);
       else await MatgarCollections.deleteCustomer(id);
       customersCache = customersCache.filter(c => c.id !== id);
-      logAudit('حذف عميل', 'customers', { phone: id, points: customer?.points || 0 });
+      logAudit('حذف عميل', 'customers', { phone: id });
       toast('تم حذف العميل');
       renderCustomers();
     }catch(err){
@@ -3952,7 +3956,7 @@ const PAGE_CONTEXT = {
   kitchen: ['شاشة المطبخ KDS','متابعة الطلبات ومحطات التحضير'],
   tables: ['إدارة الطاولات','متابعة إشغال طاولات الصالة'],
   reports: ['تحليلات المطعم والكافيه','قراءة أداء المطعم والمبيعات'],
-  customers: ['العملاء ونقاط الولاء','بحث بالتليفون وسجل طلبات ونقاط كل عميل']
+  customers: ['العملاء','بحث بالتليفون وسجل طلبات كل عميل']
 };
 function updatePageContext(view){
   const context = PAGE_CONTEXT[view] || PAGE_CONTEXT.cashier;
@@ -4648,7 +4652,7 @@ function openShiftManager(){
   const walletSales = sales.reduce((n,s)=>n+MatgarUtils.paymentAmountOf(s,'محفظة'),0);
   const expectedCash = shiftCash.expectedCash;
   openModal(`<div class="modal-title">الوردية #${shift.shiftNo}</div>
-    <div class="card" style="margin-bottom:12px;"><div class="rline"><span>بدأت</span><b>${fmtDateShort(shift.openedAt)}</b></div><div class="rline"><span>عدد الفواتير</span><b>${sales.length}</b></div><div class="rline"><span>إجمالي المبيعات</span><b>${money(sales.reduce((n,s)=>n+Number(s.total||0),0))}</b></div><div class="rline"><span>نقدي (في الدرج)</span><b>${money(cashSales)}</b></div><div class="rline"><span>بطاقة</span><b>${money(cardSales)}</b></div><div class="rline"><span>محفظة</span><b>${money(walletSales)}</b></div><div class="rline"><span>رسوم توصيل (${sales.filter(s=>s.restaurantOrder?.orderType==='delivery'||s.deliveryStatus).length} طلب)</span><b>${money(sales.reduce((n,s)=>n+Number(s.deliveryFee||0),0))}</b></div><div class="rline"><span>نقاط ولاء</span><b>كسب ${sales.reduce((n,s)=>n+Number(s.loyaltyPointsEarned||0),0)} · استبدال ${sales.reduce((n,s)=>n+Number(s.loyaltyPointsRedeemed||0),0)}</b></div><div class="rline"><span>مصروفات الوردية</span><b>-${money(shiftCash.shiftExpenses)}</b></div><div class="rline"><span>النقد المتوقع</span><b>${money(expectedCash)}</b></div>${shiftCash.unassignedCount ? `<div class="rline" style="color:var(--danger)"><span>فواتير قديمة بلا وردية في نفس الفترة (غير محسوبة هنا)</span><b>${shiftCash.unassignedCount} فاتورة - ${money(shiftCash.unassignedTotal)}</b></div>` : ''}</div>
+    <div class="card" style="margin-bottom:12px;"><div class="rline"><span>بدأت</span><b>${fmtDateShort(shift.openedAt)}</b></div><div class="rline"><span>عدد الفواتير</span><b>${sales.length}</b></div><div class="rline"><span>إجمالي المبيعات</span><b>${money(sales.reduce((n,s)=>n+Number(s.total||0),0))}</b></div><div class="rline"><span>نقدي (في الدرج)</span><b>${money(cashSales)}</b></div><div class="rline"><span>بطاقة</span><b>${money(cardSales)}</b></div><div class="rline"><span>محفظة</span><b>${money(walletSales)}</b></div><div class="rline"><span>رسوم توصيل (${sales.filter(s=>s.restaurantOrder?.orderType==='delivery'||s.deliveryStatus).length} طلب)</span><b>${money(sales.reduce((n,s)=>n+Number(s.deliveryFee||0),0))}</b></div><div class="rline"><span>مصروفات الوردية</span><b>-${money(shiftCash.shiftExpenses)}</b></div><div class="rline"><span>النقد المتوقع</span><b>${money(expectedCash)}</b></div>${shiftCash.unassignedCount ? `<div class="rline" style="color:var(--danger)"><span>فواتير قديمة بلا وردية في نفس الفترة (غير محسوبة هنا)</span><b>${shiftCash.unassignedCount} فاتورة - ${money(shiftCash.unassignedTotal)}</b></div>` : ''}</div>
     <div class="field"><label for="shiftClosingCash">النقد الفعلي عند الإغلاق</label><input id="shiftClosingCash" type="number" inputmode="decimal" value="${expectedCash}"></div>
     <button class="btn btn-danger btn-block" id="closeShiftBtn">إغلاق الوردية وطباعة ملخصها</button>`);
   document.getElementById('closeShiftBtn').addEventListener('click', async () => {
@@ -4698,7 +4702,7 @@ function printShift(shift, sales){
   const shiftCash = MatgarUtils.shiftCashSummary(shift, sales, state.expenses);
   const cardSales = sales.reduce((n,s)=>n+MatgarUtils.paymentAmountOf(s,'بطاقة'),0);
   const walletSales = sales.reduce((n,s)=>n+MatgarUtils.paymentAmountOf(s,'محفظة'),0);
-  popup.document.write(`<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>ملخص الوردية #${esc(shift.shiftNo)}</title><style>body{font-family:Arial;margin:18px;color:#111}.line{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:8px 0}h2{text-align:center}</style><h2>${esc(state.settings.storeName||'مطعم وكافيه العشري')}</h2><h3>ملخص الوردية #${esc(shift.shiftNo)}${demoMode ? ' — وضع تجريبي' : ''}</h3><div class="line"><span>الكاشير</span><b>${esc(shift.openedByName)}</b></div><div class="line"><span>عدد الفواتير</span><b>${sales.length}</b></div><div class="line"><span>إجمالي المبيعات</span><b>${money(total)}</b></div><div class="line"><span>نقدي (في الدرج)</span><b>${money(shiftCash.cashSales)}</b></div><div class="line"><span>بطاقة</span><b>${money(cardSales)}</b></div><div class="line"><span>محفظة</span><b>${money(walletSales)}</b></div><div class="line"><span>رسوم توصيل</span><b>${money(sales.reduce((n,s)=>n+Number(s.deliveryFee||0),0))}</b></div><div class="line"><span>نقاط ولاء (كسب/استبدال)</span><b>${sales.reduce((n,s)=>n+Number(s.loyaltyPointsEarned||0),0)} / ${sales.reduce((n,s)=>n+Number(s.loyaltyPointsRedeemed||0),0)}</b></div><div class="line"><span>مصروفات الوردية</span><b>-${money(shiftCash.shiftExpenses)}</b></div><div class="line"><span>النقد المتوقع</span><b>${money(shiftCash.expectedCash)}</b></div><div class="line"><span>النقد الفعلي</span><b>${money(shift.closingCash)}</b></div><div class="line"><span>الفارق</span><b>${money(shift.cashDifference)}</b></div><script>onload=()=>{print();onafterprint=()=>close()}<\/script>`); popup.document.close();
+  popup.document.write(`<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>ملخص الوردية #${esc(shift.shiftNo)}</title><style>body{font-family:Arial;margin:18px;color:#111}.line{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:8px 0}h2{text-align:center}</style><h2>${esc(state.settings.storeName||'مطعم وكافيه العشري')}</h2><h3>ملخص الوردية #${esc(shift.shiftNo)}${demoMode ? ' — وضع تجريبي' : ''}</h3><div class="line"><span>الكاشير</span><b>${esc(shift.openedByName)}</b></div><div class="line"><span>عدد الفواتير</span><b>${sales.length}</b></div><div class="line"><span>إجمالي المبيعات</span><b>${money(total)}</b></div><div class="line"><span>نقدي (في الدرج)</span><b>${money(shiftCash.cashSales)}</b></div><div class="line"><span>بطاقة</span><b>${money(cardSales)}</b></div><div class="line"><span>محفظة</span><b>${money(walletSales)}</b></div><div class="line"><span>رسوم توصيل</span><b>${money(sales.reduce((n,s)=>n+Number(s.deliveryFee||0),0))}</b></div><div class="line"><span>مصروفات الوردية</span><b>-${money(shiftCash.shiftExpenses)}</b></div><div class="line"><span>النقد المتوقع</span><b>${money(shiftCash.expectedCash)}</b></div><div class="line"><span>النقد الفعلي</span><b>${money(shift.closingCash)}</b></div><div class="line"><span>الفارق</span><b>${money(shift.cashDifference)}</b></div><script>onload=()=>{print();onafterprint=()=>close()}<\/script>`); popup.document.close();
 }
 document.getElementById('shiftBadge').addEventListener('click', openShiftManager);
 
@@ -5180,21 +5184,10 @@ function openSettings(){
       <div class="field"><label for="s_tax">نسبة الضريبة %</label><input id="s_tax" type="number" inputmode="decimal" value="${state.settings.taxRate||0}"></div>
       <div class="field"><label for="s_currency">رمز العملة</label><input id="s_currency" value="${esc(state.settings.currency||'ج.م')}"></div>
     </div>
-    <div class="h2" style="margin:14px 0 8px;">التوصيل ونقاط الولاء</div>
-    <div class="muted" style="font-size:12px;margin-bottom:10px;line-height:1.7;">رسوم التوصيل تُضاف بعد الضريبة ولا تخضع لها ولا للخصم. العميل يكسب نقطة لكل مبلغ من قيمة الأصناف بعد الخصومات، ويستبدلها خصمًا قبل الضريبة بحد أقصى من قيمة الأصناف.</div>
-    <div class="field-row">
-      <div class="field"><label for="s_deliveryFee">رسوم التوصيل الافتراضية</label><input id="s_deliveryFee" type="number" inputmode="decimal" min="0" value="${esc(MatgarUtils.deliveryLoyaltySettings(state.settings).deliveryFee)}"></div>
-      <div class="field"><label for="s_loyaltyEnabled">تفعيل نقاط الولاء</label><select id="s_loyaltyEnabled"><option value="1" ${MatgarUtils.deliveryLoyaltySettings(state.settings).loyaltyEnabled ? 'selected' : ''}>مفعّلة</option><option value="0" ${MatgarUtils.deliveryLoyaltySettings(state.settings).loyaltyEnabled ? '' : 'selected'}>غير مفعّلة</option></select></div>
-    </div>
-    <div class="field-row">
-      <div class="field"><label for="s_loyaltyEarnPer">نقطة لكل مبلغ (جنيه)</label><input id="s_loyaltyEarnPer" type="number" inputmode="decimal" min="0" value="${esc(MatgarUtils.deliveryLoyaltySettings(state.settings).loyaltyEarnPerAmount)}"></div>
-      <div class="field"><label for="s_loyaltyPointValue">قيمة النقطة عند الاستبدال (جنيه)</label><input id="s_loyaltyPointValue" type="number" inputmode="decimal" min="0" value="${esc(MatgarUtils.deliveryLoyaltySettings(state.settings).loyaltyPointValue)}"></div>
-    </div>
-    <div class="field-row">
-      <div class="field"><label for="s_loyaltyMaxPercent">حد أقصى لخصم النقاط ٪ من الأصناف</label><input id="s_loyaltyMaxPercent" type="number" inputmode="decimal" min="0" max="100" value="${esc(MatgarUtils.deliveryLoyaltySettings(state.settings).loyaltyMaxPercent)}"></div>
-      <div class="field"><label for="s_loyaltyRedeemRole">من يستبدل النقاط؟</label><select id="s_loyaltyRedeemRole"><option value="cashier" ${MatgarUtils.deliveryLoyaltySettings(state.settings).loyaltyRedeemRole === 'cashier' ? 'selected' : ''}>الكاشير والمدير</option><option value="admin" ${MatgarUtils.deliveryLoyaltySettings(state.settings).loyaltyRedeemRole === 'admin' ? 'selected' : ''}>المدير فقط</option></select></div>
-    </div>
-    <button class="btn btn-outline btn-block" id="openCustomersSettingsBtn" type="button" style="margin-bottom:12px;">👥 فتح شاشة العملاء ونقاط الولاء</button>
+    <div class="h2" style="margin:14px 0 8px;">التوصيل</div>
+    <div class="muted" style="font-size:12px;margin-bottom:10px;line-height:1.7;">رسوم التوصيل تُضاف بعد الضريبة ولا تخضع لها ولا للخصم.</div>
+    <div class="field"><label for="s_deliveryFee">رسوم التوصيل الافتراضية</label><input id="s_deliveryFee" type="number" inputmode="decimal" min="0" value="${esc(MatgarUtils.deliverySettings(state.settings).deliveryFee)}"></div>
+    <button class="btn btn-outline btn-block" id="openCustomersSettingsBtn" type="button" style="margin-bottom:12px;">👥 فتح شاشة العملاء</button>
     <div class="h2" style="margin:14px 0 8px;">الطابعة الحرارية</div>
     <div class="muted" style="font-size:12px;margin-bottom:10px;line-height:1.7;">إيصال العميل وتذكرة المطبخ بعرض ورق الطابعة الحرارية (58 أو 80مم) عبر طباعة المتصفح. بصراحة: سيظهر حوار طباعة المتصفح وتختار منه الطابعة بنفسك — لا توجد طباعة صامتة مضمونة من صفحة ويب، ولا QR على الإيصال حاليًا حتى لا نضيف مكتبة ثقيلة. الطباعة التلقائية تفتح نافذة الطباعة بعد البيع/عند إرسال الطلب للمطبخ، وقد يحجبها المتصفح إن لم تسمح بالنوافذ المنبثقة لهذا الموقع — وإن فعّلت الإيصال والتذكرة معًا قد يحجب الثانية، فاطبعها يدويًا من زرها.</div>
     <div class="field-row">
@@ -5433,15 +5426,10 @@ function openSettings(){
       state.settings.contactAddress = document.getElementById('s_address')?.value.trim().slice(0, 160) || '';
       state.settings.taxRate = Math.min(100, Math.max(0, parseFloat(document.getElementById('s_tax').value) || 0));
       state.settings.currency = document.getElementById('s_currency').value.trim() || 'ج.م';
-      const deliveryLoyalty = MatgarUtils.deliveryLoyaltySettings({
-        deliveryFee: parseFloat(document.getElementById('s_deliveryFee')?.value),
-        loyaltyEnabled: document.getElementById('s_loyaltyEnabled')?.value !== '0',
-        loyaltyEarnPerAmount: parseFloat(document.getElementById('s_loyaltyEarnPer')?.value),
-        loyaltyPointValue: parseFloat(document.getElementById('s_loyaltyPointValue')?.value),
-        loyaltyMaxPercent: parseFloat(document.getElementById('s_loyaltyMaxPercent')?.value),
-        loyaltyRedeemRole: document.getElementById('s_loyaltyRedeemRole')?.value
-      });
-      Object.assign(state.settings, deliveryLoyalty);
+      Object.assign(state.settings, MatgarUtils.deliverySettings({
+        deliveryFee: parseFloat(document.getElementById('s_deliveryFee')?.value)
+      }));
+      state.settings = stripLoyaltySettings(state.settings);
       Object.assign(state.settings, MatgarPrint.normalizeSettings({
         printPaperWidth: parseInt(document.getElementById('s_printPaperWidth')?.value, 10),
         printAutoReceipt: document.getElementById('s_printAutoReceipt')?.value === '1',
@@ -6041,7 +6029,7 @@ function importBackup(e){
       state.sales = data.sales;
       state.moves = data.moves;
       state.categories = Array.isArray(data.categories) ? data.categories : state.categories;
-      state.settings = { ...state.settings, ...(data.settings || {}) };
+      state.settings = stripLoyaltySettings({ ...state.settings, ...(data.settings || {}) });
       state.suppliers = Array.isArray(data.suppliers) ? data.suppliers : [];
       state.parked = Array.isArray(data.parked) ? data.parked : [];
       state.expenses = Array.isArray(data.expenses) ? data.expenses : [];

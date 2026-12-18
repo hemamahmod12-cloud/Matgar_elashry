@@ -357,9 +357,9 @@ test('كفاءة: تحميل حالة 3000 فاتورة (سقف الواجهة،
     measured, 2000);
 });
 
-/* ---------------- 2) حساب بيع واحد: سلة + تقسيم + ولاء ---------------- */
+/* ---------------- 2) حساب بيع واحد: سلة + تقسيم ---------------- */
 
-test('كفاءة: حساب بيع واحد (24 صنفًا، تقسيم دفع، ولاء، توصيل)', () => {
+test('كفاءة: حساب بيع واحد (24 صنفًا، تقسيم دفع، توصيل)', () => {
   const lines = Array.from({ length: 24 }, (_, i) => ({
     productId: products[i * 41].id,
     price: products[i * 41].sellPrice,
@@ -368,8 +368,7 @@ test('كفاءة: حساب بيع واحد (24 صنفًا، تقسيم دفع، 
   }));
   const base = {
     lines, discount: 30, taxRate: 14, deliveryFee: 25,
-    loyaltyRedeemPoints: 200, loyaltyPointValue: 0.5,
-    loyaltyMaxPercent: 50, loyaltyEarnPerAmount: 50, walletBalance: 10000
+    walletBalance: 10000
   };
   // أجزاء التقسيم تُشتق من الإجمالي الحقيقي حتى يطابق مجموعها بالقرش.
   const probe = MatgarSales.calculateSale(base);
@@ -387,13 +386,12 @@ test('كفاءة: حساب بيع واحد (24 صنفًا، تقسيم دفع، 
   const measured = measureSync(() => {
     sale = MatgarSales.calculateSale(input);
     MatgarSales.validatePayment(sale);
-    MatgarSales.validateLoyalty(sale, 5000);
   }, { samples: 21, batch: 200, warmup: 3 });
   assert.equal(sale.paymentMethod, 'تقسيم');
   assert.equal(sale.partsRemaining, 0);
-  assert.equal(sale.loyaltyDiscount, 100);
-  assert.ok(sale.loyaltyPointsEarned > 0 && sale.change === 100);
-  record('حساب بيع واحد calculateSale+validate', 'سلة 24 صنفًا + تقسيم ثلاثي + ولاء',
+  assert.equal('loyaltyDiscount' in sale, false);
+  assert.equal(sale.change, 100);
+  record('حساب بيع واحد calculateSale+validate', 'سلة 24 صنفًا + تقسيم ثلاثي',
     measured, 5);
 });
 
@@ -504,7 +502,7 @@ test('كفاءة: تجميع أقسام المنيو أكل/مشروبات/حل�
 
 /* ---------------- 6) توليد إيصال حراري ---------------- */
 
-test('كفاءة: توليد إيصال حراري 80مم (24 صنفًا، تقسيم وولاء وتوصيل)', () => {
+test('كفاءة: توليد إيصال حراري تاريخي 80مم (24 صنفًا، تقسيم وخصم نقاط وتوصيل)', () => {
   const items = Array.from({ length: 24 }, (_, i) => ({
     name: products[i * 41].name, qty: (i % 3) + 1,
     price: products[i * 41].sellPrice, discount: i % 5 === 0 ? 5 : 0
@@ -541,7 +539,7 @@ test('كفاءة: توليد إيصال حراري 80مم (24 صنفًا، تق�
   }, { samples: 21, batch: 20, warmup: 2 });
   assert.ok(html.includes('فاتورة رقم #1001') && html.includes('تقسيم'));
   assert.ok(html.length > 2000, `إيصال قصير على غير المتوقع: ${html.length} حرفًا`);
-  record('إيصال حراري receiptDocument', '24 صنفًا، 80مم، تقسيم+ولاء+توصيل',
+  record('إيصال حراري receiptDocument', '24 صنفًا، 80مم، تقسيم+خصم تاريخي+توصيل',
     measured, 50);
 });
 

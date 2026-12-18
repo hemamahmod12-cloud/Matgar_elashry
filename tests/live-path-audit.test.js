@@ -186,9 +186,11 @@ test('القواعد: كل قراءة حقل قد يغيب محروسة بـ in 
   assert.match(rules, /\(\('returned' in sale\) && sale\.returned == true\) \? -1 : 1/, 'إشارة الاسترجاع في مجاميع الوردية');
   assert.match(rules, /\('cashierId' in sale\) && sale\.cashierId == request\.auth\.uid/, 'صاحب الفاتورة في مجاميع الوردية');
   assert.match(rules, /\('shiftId' in sale\) && sale\.shiftId == shiftId/, 'وردية الفاتورة في مجاميع الوردية');
-  assert.match(rules, /\('customerId' in customerSaleAfter\(storeId\)\)/, 'عميل الفاتورة في تحديث النقاط');
-  assert.match(rules, /\('loyaltyBalanceAfter' in customerSaleAfter\(storeId\)\)/, 'رصيد ما بعد البيع');
-  assert.match(rules, /\('loyaltyBalanceAfterReturn' in customerSaleAfter\(storeId\)\)/, 'رصيد ما بعد الاسترجاع');
+  assert.match(rules, /\('customerId' in customerSaleAfter\(storeId\)\)/, 'عميل الفاتورة في تحديث العميل');
+  assert.match(rules, /function validCustomerCreate\(data, customerId\)/, 'إنشاء عميل بلا اشتراط نقاط');
+  assert.match(rules, /function customerPointsAfterSale\(sale\)/, 'نقاط تاريخية لا تتغير بعد البيع');
+  assert.match(rules, /function customerPointsAfterReturn\(sale\)/, 'نقاط تاريخية لا تتغير بعد الاسترجاع');
+  assert.doesNotMatch(rules, /hasAll\(\['name', 'phone', 'address', 'points'/, 'points ليست حقلًا إلزاميًا');
   assert.match(rules, /getAfter\(docRef\(storeId, 'sales', request\.resource\.data\.lastSaleId\)\)\.data\.invoiceNo \+ 1/, 'عدّاد الفواتير يُتحقق منه بعد المعاملة لا من قيمته القديمة');
   assert.match(rules, /\('nextShiftNo' in resource\.data\)/, 'عدّاد الورديات');
   assert.match(rules, /\('initialized' in request\.resource\.data\)/, 'إنشاء bootstrap');
@@ -197,12 +199,11 @@ test('القواعد: كل قراءة حقل قد يغيب محروسة بـ in 
 });
 
 /* ---------- حسابات البيع الكاملة بأرقام معروفة ---------- */
-test('البيع الكامل: مقاسات/إضافات/خصم سطر وفاتورة/ضريبة/تقسيم/توصيل/ولاء', () => {
+test('البيع الكامل: مقاسات/إضافات/خصم سطر وفاتورة/ضريبة/تقسيم/توصيل بلا نقاط', () => {
   // سطران: 2×70 − خصم سطر 10 = 130، و1×45 = 45 → فرعي 175.
-  // خصم فاتورة 20 → 155. استبدال 30 نقطة × 1ج = 30 (سقف 25% من 155
-  // = 38.75 فمسموح) → خاضع 125. ضريبة 14% = 17.5. توصيل 15.
-  // الإجمالي 157.5. كسب: 12500 قرش / 1000 = 12 نقطة.
-  // تقسيم: نقدي 100 + بطاقة 57.5 = 157.5؛ مسلَّم نقدي 120 → باقي 20.
+  // خصم فاتورة 20 → خاضع 155. ضريبة 14% = 21.7. توصيل 15.
+  // الإجمالي 191.7. حقول نقاط قديمة في المدخلات تُتجاهل تمامًا.
+  // تقسيم: نقدي 130 + بطاقة 61.7 = 191.7؛ مسلَّم نقدي 150 → باقي 20.
   const payment = MatgarSales.calculateSale({
     lines: [
       { price: 70, qty: 2, discount: 10 },
@@ -216,33 +217,31 @@ test('البيع الكامل: مقاسات/إضافات/خصم سطر وفات�
     loyaltyMaxPercent: 25,
     loyaltyEarnPerAmount: 10,
     paymentParts: [
-      { method: 'نقدي', amount: 100 },
-      { method: 'بطاقة', amount: 57.5 }
+      { method: 'نقدي', amount: 130 },
+      { method: 'بطاقة', amount: 61.7 }
     ],
-    cashReceived: 120
+    cashReceived: 150
   });
   assert.equal(payment.subtotal, 175);
   assert.equal(payment.discount, 20);
-  assert.equal(payment.loyaltyDiscount, 30);
-  assert.equal(payment.loyaltyOverLimit, false);
-  assert.equal(payment.tax, 17.5);
-  assert.equal(payment.total, 157.5);
-  assert.equal(payment.loyaltyPointsEarned, 12);
-  assert.equal(payment.loyaltyPointsRedeemed, 30);
+  assert.equal('loyaltyDiscount' in payment, false);
+  assert.equal('loyaltyPointsEarned' in payment, false);
+  assert.equal('loyaltyPointsRedeemed' in payment, false);
+  assert.equal(payment.tax, 21.7);
+  assert.equal(payment.total, 191.7);
   assert.equal(payment.paymentMethod, 'تقسيم');
-  assert.equal(payment.partsTotal, 157.5);
+  assert.equal(payment.partsTotal, 191.7);
   assert.equal(payment.partsRemaining, 0);
   assert.equal(payment.change, 20);
-  assert.equal(payment.received, 177.5);
-  // معادلة القواعد نفسها: الفرعي − الخصم − خصم النقاط + الضريبة + التوصيل
-  assert.equal(175 - 20 - 30 + 17.5 + 15, payment.total);
+  assert.equal(payment.received, 211.7);
+  // معادلة البيع الجديد: الفرعي − الخصم + الضريبة + التوصيل.
+  assert.equal(175 - 20 + 21.7 + 15, payment.total);
   assert.equal(MatgarSales.validatePayment(payment), true);
-  assert.equal(MatgarSales.validateLoyalty(payment, 50), true);
-  assert.throws(() => MatgarSales.validateLoyalty(payment, 20), /loyalty-insufficient-balance/);
+  assert.equal(MatgarSales.validateLoyalty, undefined);
   // تقسيم ناقص بقرش يُرفض صراحة
   assert.throws(() => MatgarSales.validatePayment({
     ...payment,
-    paymentParts: [{ method: 'نقدي', amount: 100 }, { method: 'بطاقة', amount: 57.49 }]
+    paymentParts: [{ method: 'نقدي', amount: 130 }, { method: 'بطاقة', amount: 61.69 }]
   }), /payment-parts-mismatch/);
 });
 

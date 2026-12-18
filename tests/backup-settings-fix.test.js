@@ -46,7 +46,7 @@ const backup = {
   parked: [],
   expenses: [{ id: 'e1', date: Date.UTC(2026, 11, 16, 13), amount: 80, category: 'خامات', note: 'بن' }],
   shifts: [{ id: 'sh1', openedAt: Date.UTC(2026, 11, 16, 9), closedAt: Date.UTC(2026, 11, 16, 22), openedByName: 'أحمد', openingCash: 500, closingCash: 980, status: 'closed' }],
-  customers: [{ id: 'c1', name: 'محمد', phone: '01011111111', loyaltyPoints: 12, totalSpent: 450 }]
+  customers: [{ id: 'c1', name: 'محمد', phone: '01011111111', ordersCount: 3, totalSpent: 450 }]
 };
 
 // --- 1) أوراق النسخة الاحتياطية ---
@@ -71,7 +71,8 @@ assert.match(zipText, /<pane ySplit="2"/); // تجميد العناوين
 assert.match(zipText, /0C6F5A/); // عناوين ملونة بهوية المنصة
 assert.match(zipText, /<v>500<\/v>/); // إجمالي الإيرادات 300+200 رقم لا نص
 assert.match(zipText, /<v>150<\/v>/); // سعر بيع رقم
-assert.match(zipText, /<v>12<\/v>/); // نقاط عميل رقم
+assert.match(zipText, /<v>450<\/v>/); // إجمالي إنفاق العميل رقم
+assert.doesNotMatch(zipText, /نقاط الولاء|loyaltyPoints/); // لا عمود نقاط بعد الإلغاء
 assert.match(zipText, /كابتشينو/);
 assert.match(zipText, /1001/); // رقم فاتورة
 assert.match(zipText, /01000000000/); // تليفون الإعدادات
@@ -149,6 +150,6 @@ assert.match(app, /نسخة الكاش/);
 assert.match(app, /function refreshAppVersion\(\)/);
 assert.match(app, /registration\.update\(\)/);
 assert.match(app, /نسختك أحدث نسخة متاحة/);
-assert.match(sw, /matgar-elashry-shell-v52/);
+assert.match(sw, /matgar-elashry-shell-v53/);
 assert.doesNotMatch(sw, /matgar-elashry-shell-v43/);
 assert.match(app, /refreshAppVersionBtn.*refreshAppVersion/s);

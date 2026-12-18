@@ -1,5 +1,5 @@
 /* المسار 2 — التقارير والبيانات: محاكاة بأرقام معروفة للتقارير
-   والاستيراد/التصدير والولاء والشراء والجرد وحذف المنيو والمتابعة
+   والاستيراد/التصدير وخصم النقاط التاريخي والشراء والجرد وحذف المنيو والمتابعة
    والتجريبي، وفحص مصدري لقواعد الحقول الغائبة (لا محاكي قواعد هنا). */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -165,26 +165,39 @@ test('تنبيه مخزون: صنف بوصفة بحصصه وخامة مخفية 
   assert.deepEqual(plain(summary.lowStock), []);
 });
 
-/* ---------- ولاء: حد الاستبدال والكسب ---------- */
-test('ولاء: استبدال عند الحد يمر وفوقه يُرفض، والكسب على الخاضع للضريبة', () => {
-  const lines = [{ qty: 1, price: 100 }];
-  const atLimit = Sales.calculateSale({
-    lines, paymentMethod: 'نقدي', received: 100,
+/* ---------- إلغاء النقاط: بيع جديد بلا كسب/استبدال، وخصم تاريخي في الهامش ---------- */
+test('بيع جديد يتجاهل حقول نقاط قديمة، وتقرير فاتورة تاريخية يخصم خصمها من الهامش', () => {
+  const payment = Sales.calculateSale({
+    lines: [{ qty: 1, price: 100 }], paymentMethod: 'نقدي', received: 100,
     loyaltyRedeemPoints: 25, loyaltyPointValue: 1, loyaltyMaxPercent: 25,
     loyaltyEarnPerAmount: 10
   });
-  assert.equal(atLimit.loyaltyDiscount, 25);
-  assert.equal(atLimit.loyaltyOverLimit, false);
-  assert.equal(atLimit.loyaltyPointsEarned, 7); // floor(75/10)
-  assert.doesNotThrow(() => Sales.validateLoyalty(atLimit, 25));
-  const over = Sales.calculateSale({
-    lines, paymentMethod: 'نقدي', received: 100,
-    loyaltyRedeemPoints: 26, loyaltyPointValue: 1, loyaltyMaxPercent: 25,
-    loyaltyEarnPerAmount: 10
+  assert.equal(payment.total, 100);
+  assert.equal('loyaltyDiscount' in payment, false);
+  assert.equal('loyaltyPointsEarned' in payment, false);
+  assert.equal('loyaltyPointsRedeemed' in payment, false);
+  assert.equal(Sales.validateLoyalty, undefined);
+
+  const day = new Date(2026, 11, 17, 12).getTime();
+  const report = U.storePeriodReport({
+    sales: [{
+      id: 'legacy-loyalty', date: day, total: 90, subtotal: 100,
+      discount: 0, tax: 0, deliveryFee: 0, loyaltyDiscount: 10,
+      loyaltyPointsEarned: 9, loyaltyPointsRedeemed: 10,
+      paymentMethod: 'نقدي', returned: false,
+      items: [{ productId: 'a', name: 'قهوة', qty: 1, price: 100, buyPrice: 40 }]
+    }],
+    expenses: [], shifts: [], products: [],
+    startMs: new Date(2026, 11, 17).getTime(),
+    endMs: new Date(2026, 11, 18).getTime()
   });
-  assert.equal(over.loyaltyOverLimit, true);
-  assert.throws(() => Sales.validateLoyalty(over, 100), /loyalty-over-limit/);
-  assert.throws(() => Sales.validateLoyalty(atLimit, 24), /loyalty-insufficient-balance/);
+  assert.equal(report.totals.loyaltyDiscountTotal, 10);
+  assert.equal(report.totals.margin, 50); // هامش أصناف 60 − خصم نقاط تاريخي 10
+  assert.equal('loyaltyEarned' in report.totals, false);
+  assert.equal('loyaltyRedeemed' in report.totals, false);
+  const rows = U.periodReportCsvRows(report, {});
+  assert.ok(rows.some(row => row[0] === 'خصم نقاط تاريخي' && row[1] === 10));
+  assert.ok(!rows.some(row => row[0] === 'نقاط ولاء مكتسبة' || row[0] === 'نقاط ولاء مستبدلة'));
 });
 
 /* ---------- شراء: استلام جزئي/كامل وسطور مكررة ---------- */

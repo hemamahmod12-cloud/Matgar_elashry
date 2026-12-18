@@ -293,10 +293,12 @@ service cloud.firestore {
               && math.abs(data.change
                   - (data.paymentMethod == 'نقدي' ? data.received - data.total : 0)) <= 0.011))
         && data.returned == false
-        // التوصيل والولاء والعميل: حقول اختيارية لعميل قديم أثناء
-        // التحديث، وإن وُجدت فأنواعها وحدودها صارمة ومعادلة
-        // الإجمالي تربطها: الفرعي − الخصم − خصم النقاط + الضريبة
-        // + رسوم التوصيل = الإجمالي، فلا رسوم ولا خصم نقاط مخفي.
+        // التوصيل والعميل وخصم نقاط تاريخي: حقول اختيارية، وإن
+        // وُجدت فأنواعها وحدودها صارمة ومعادلة الإجمالي تربطها:
+        // الفرعي − الخصم − خصم النقاط التاريخي + الضريبة + رسوم
+        // التوصيل = الإجمالي، فلا رسوم ولا خصم مخفي. حقول كسب/
+        // رصيد نقاط لا يكتبها بيع جديد؛ بقاؤها هنا تسامح مع عميل
+        // قديم مفتوح أثناء التحديث وفاتورة تاريخية فقط.
         && (!('deliveryFee' in data) || money(data.deliveryFee))
         && (!('loyaltyDiscount' in data)
             || (money(data.loyaltyDiscount) && data.loyaltyDiscount <= data.subtotal))
@@ -395,9 +397,10 @@ service cloud.firestore {
         && (!('paymentParts' in data)
             || (money(data.total) && validPaymentParts(data)
                 && (!('cashReceived' in data) || money(data.cashReceived))))
-        // عميل/توصيل/استبدال في الطلب: بنية صارمة من لحظة الإنشاء،
-        // والتوصيل بلا اسم وتليفون وعنوان لا يدخل أصلًا. الحسم
-        // الحسابي (رصيد النقاط والسقف والرسوم) في معاملة البيع.
+        // عميل/توصيل في الطلب: بنية صارمة من لحظة الإنشاء،
+        // والتوصيل بلا اسم وتليفون وعنوان لا يدخل أصلًا.
+        // loyaltyRedeemPoints لا يرسله بيع جديد؛ إن وُجد فهو طلب
+        // تاريخي مدفوع قبل إلغاء النقاط، وحسمه في معاملة البيع.
         && (!('deliveryFee' in data) || money(data.deliveryFee))
         && (!('loyaltyRedeemPoints' in data)
             || (data.loyaltyRedeemPoints is int && data.loyaltyRedeemPoints >= 0))
@@ -449,35 +452,84 @@ service cloud.firestore {
             || math.abs((request.resource.data.deliveryFees
                   - (('deliveryFees' in resource.data) && resource.data.deliveryFees is number ? resource.data.deliveryFees : 0))
                 - sign * ('deliveryFee' in sale ? sale.deliveryFee : 0)) <= 0.011)
+        // عدّادا نقاط تاريخيان: البيع الجديد لا يغيّرهما (فرق صفر)،
+        // وعميل قديم أثناء التحديث قد يغيّرهما بنصيب فاتورته فقط.
         && (!('loyaltyPointsEarned' in request.resource.data)
             || request.resource.data.loyaltyPointsEarned
                 - (('loyaltyPointsEarned' in resource.data) && resource.data.loyaltyPointsEarned is int && resource.data.loyaltyPointsEarned >= 0 ? resource.data.loyaltyPointsEarned : 0)
-              == sign * ('loyaltyPointsEarned' in sale ? sale.loyaltyPointsEarned : 0))
+              == 0
+            || request.resource.data.loyaltyPointsEarned
+                - (('loyaltyPointsEarned' in resource.data) && resource.data.loyaltyPointsEarned is int && resource.data.loyaltyPointsEarned >= 0 ? resource.data.loyaltyPointsEarned : 0)
+              == sign * (('loyaltyPointsEarned' in sale) && sale.loyaltyPointsEarned is int ? sale.loyaltyPointsEarned : 0))
         && (!('loyaltyPointsRedeemed' in request.resource.data)
             || request.resource.data.loyaltyPointsRedeemed
                 - (('loyaltyPointsRedeemed' in resource.data) && resource.data.loyaltyPointsRedeemed is int && resource.data.loyaltyPointsRedeemed >= 0 ? resource.data.loyaltyPointsRedeemed : 0)
-              == sign * ('loyaltyPointsRedeemed' in sale ? sale.loyaltyPointsRedeemed : 0));
+              == 0
+            || request.resource.data.loyaltyPointsRedeemed
+                - (('loyaltyPointsRedeemed' in resource.data) && resource.data.loyaltyPointsRedeemed is int && resource.data.loyaltyPointsRedeemed >= 0 ? resource.data.loyaltyPointsRedeemed : 0)
+              == sign * (('loyaltyPointsRedeemed' in sale) && sale.loyaltyPointsRedeemed is int ? sale.loyaltyPointsRedeemed : 0));
     }
 
-    // عميل: المعرّف هو التليفون المطبّع. النقاط وعدد الطلبات
-    // وإجمالي المشتريات لا تتغير بيد الكاشير إلا داخل معاملة بيع أو
-    // استرجاع مرتبطة بفاتورة تحمل نفس العميل والرصيد الناتج — فلا
-    // تزوير نقاط ولا رسوم من خارج فاتورة. المدير يدير الملف
-    // والاستعادة والحذف والتصدير (قائمة) وحده.
+    // عميل: المعرّف هو التليفون المطبّع. عدد الطلبات وإجمالي
+    // المشتريات لا يتغيران بيد الكاشير إلا داخل معاملة بيع أو
+    // استرجاع مرتبطة بفاتورة تحمل نفس العميل. نقاط تاريخية على
+    // مستند قديم تبقى كما هي: لا تُشترط، ولا تُنشأ لعميل جديد،
+    // ولا تتغير ببيع/استرجاع جديد (تسامح فقط مع عميل قديم مفتوح
+    // أثناء التحديث يكتب رصيد فاتورته، ومع استعادة المدير).
+    // المدير يدير الملف والاستعادة والحذف والتصدير (قائمة) وحده.
     function validCustomer(data, customerId) {
-      return data.keys().hasAll(['name', 'phone', 'address', 'points',
+      return data.keys().hasAll(['name', 'phone', 'address',
               'ordersCount', 'totalSpent', 'lastSaleId', 'createdAt',
               'createdBy', 'updatedAt', 'updatedBy'])
         && data.name is string && data.name.size() <= 100
         && data.phone == customerId
         && data.address is string && data.address.size() <= 300
-        && data.points is int && data.points >= 0 && data.points <= 1000000000
         && data.ordersCount is int && data.ordersCount >= 0
         && money(data.totalSpent)
         && data.lastSaleId is string
         && data.createdBy is string && data.updatedBy is string
         && (!('lastOrderAt' in data) || data.lastOrderAt == null
             || data.lastOrderAt is timestamp);
+    }
+    function validCustomerCreate(data, customerId) {
+      return validCustomer(data, customerId)
+        && (!('points' in data)
+            || (data.points is int && data.points >= 0
+                && data.points <= 1000000000));
+    }
+    function validCustomerUpdate(data, customerId) {
+      return validCustomer(data, customerId)
+        && (!('points' in data)
+            // قيمة تاريخية خاطئة النوع تبقى كما هي بلا تغيير، فلا
+            // يموت بيع/تعديل شرعي بسببها؛ التطبيع يصلحها لاحقًا.
+            || (('points' in resource.data)
+                && data.points == resource.data.points)
+            || (data.points is int && data.points >= 0
+                && data.points <= 1000000000));
+    }
+    // نقاط العميل بعد بيع/استرجاع: بلا تغيير (الجديد)، أو رصيد
+    // فاتورة عميل قديم أثناء التحديث، أو صفر مبدئي إن غابت أصلًا.
+    function customerPointsAfterSale(sale) {
+      return (('points' in resource.data)
+          && request.resource.data.points == resource.data.points)
+        || (!('points' in resource.data)
+            && (!('points' in request.resource.data)
+                || request.resource.data.points == 0
+                || (('loyaltyBalanceAfter' in sale)
+                    && request.resource.data.points == sale.loyaltyBalanceAfter)))
+        || (('loyaltyBalanceAfter' in sale)
+            && ('points' in request.resource.data)
+            && request.resource.data.points == sale.loyaltyBalanceAfter);
+    }
+    function customerPointsAfterReturn(sale) {
+      return (('points' in resource.data)
+          && request.resource.data.points == resource.data.points)
+        || (!('points' in resource.data)
+            && (!('points' in request.resource.data)
+                || request.resource.data.points == 0))
+        || (('loyaltyBalanceAfterReturn' in sale)
+            && ('points' in request.resource.data)
+            && request.resource.data.points == sale.loyaltyBalanceAfterReturn);
     }
     function customerSaleAfter(storeId) {
       return getAfter(docRef(storeId, 'sales', request.resource.data.lastSaleId)).data;
@@ -489,8 +541,10 @@ service cloud.firestore {
         && customerSaleAfter(storeId).customerId == customerId
         && customerSaleAfter(storeId).cashierId == request.auth.uid
         && customerSaleAfter(storeId).returned == false
-        && ('loyaltyBalanceAfter' in customerSaleAfter(storeId))
-        && request.resource.data.points == customerSaleAfter(storeId).loyaltyBalanceAfter
+        && (!('points' in request.resource.data)
+            || (('loyaltyBalanceAfter' in customerSaleAfter(storeId))
+                && request.resource.data.points
+                    == customerSaleAfter(storeId).loyaltyBalanceAfter))
         && request.resource.data.ordersCount == 1
         && math.abs(request.resource.data.totalSpent
             - customerSaleAfter(storeId).total) <= 0.011;
@@ -504,8 +558,7 @@ service cloud.firestore {
         && ('returned' in customerSaleAfter(storeId))
         && (
           (customerSaleAfter(storeId).returned == false
-            && ('loyaltyBalanceAfter' in customerSaleAfter(storeId))
-            && request.resource.data.points == customerSaleAfter(storeId).loyaltyBalanceAfter
+            && customerPointsAfterSale(customerSaleAfter(storeId))
             && request.resource.data.ordersCount
                 == (('ordersCount' in resource.data) && resource.data.ordersCount is int && resource.data.ordersCount >= 0
                     ? resource.data.ordersCount : 0) + 1
@@ -513,9 +566,7 @@ service cloud.firestore {
                 - ((('totalSpent' in resource.data) && resource.data.totalSpent is number && resource.data.totalSpent >= 0
                     ? resource.data.totalSpent : 0) + customerSaleAfter(storeId).total)) <= 0.011)
           || (customerSaleAfter(storeId).returned == true
-            && ('loyaltyBalanceAfterReturn' in customerSaleAfter(storeId))
-            && request.resource.data.points
-                == customerSaleAfter(storeId).loyaltyBalanceAfterReturn
+            && customerPointsAfterReturn(customerSaleAfter(storeId))
             && request.resource.data.ordersCount
                 == ((('ordersCount' in resource.data) && resource.data.ordersCount is int
                     && resource.data.ordersCount > 0) ? resource.data.ordersCount - 1 : 0)
@@ -902,14 +953,15 @@ service cloud.firestore {
         // والحذف للمدير فقط، فلا قراءة جماعية مفتوحة للكاشير.
         allow get: if isStaff(storeId);
         allow list: if isAdmin(storeId);
-        allow create: if validCustomer(request.resource.data, customerId)
+        allow create: if validCustomerCreate(request.resource.data, customerId)
           && (
             // المدير: إضافة واستعادة نسخة (المنشئ الأصلي قد يختلف).
             isAdmin(storeId)
             || (isStaff(storeId)
               && request.resource.data.createdBy == request.auth.uid
               && request.resource.data.updatedBy == request.auth.uid
-              && request.resource.data.points == 0
+              && (!('points' in request.resource.data)
+                  || request.resource.data.points == 0)
               && request.resource.data.ordersCount == 0
               && request.resource.data.totalSpent == 0
               && request.resource.data.lastSaleId == '')
@@ -918,21 +970,25 @@ service cloud.firestore {
               && request.resource.data.updatedBy == request.auth.uid
               && customerCreatedBySale(storeId, customerId))
           );
-        allow update: if validCustomer(request.resource.data, customerId)
+        allow update: if validCustomerUpdate(request.resource.data, customerId)
           && (!('phone' in resource.data) || request.resource.data.phone == resource.data.phone)
           && (
             // المدير: تعديل واستعادة (المنشئ الأصلي قد يختلف).
             isAdmin(storeId)
-            // تعديل ملف فقط: الاسم والعنوان، النقاط لا تُمس.
+            // تعديل ملف فقط: الاسم والعنوان، ونقاط تاريخية لا تُمس.
             || (isStaff(storeId)
               && changedOnly(['name', 'phone', 'address', 'points', 'ordersCount',
                   'totalSpent', 'lastSaleId', 'createdAt', 'createdBy',
                   'updatedAt', 'updatedBy'])
               && request.resource.data.updatedBy == request.auth.uid
-              && (!('points' in resource.data) || request.resource.data.points == resource.data.points)
+              && ((('points' in resource.data)
+                    && request.resource.data.points == resource.data.points)
+                  || (!('points' in resource.data)
+                      && (!('points' in request.resource.data)
+                          || request.resource.data.points == 0)))
               && (!('ordersCount' in resource.data) || request.resource.data.ordersCount == resource.data.ordersCount)
               && (!('totalSpent' in resource.data) || request.resource.data.totalSpent == resource.data.totalSpent))
-            // تحديث نقاط/طلبات داخل معاملة بيع أو استرجاع مرتبطة.
+            // تحديث طلبات داخل معاملة بيع أو استرجاع مرتبطة.
             || (isStaff(storeId)
               && changedOnly(['name', 'phone', 'address', 'points',
                   'ordersCount', 'totalSpent', 'lastOrderAt', 'lastSaleId',

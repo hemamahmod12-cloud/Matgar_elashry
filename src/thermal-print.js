@@ -164,7 +164,7 @@
     let totals = line('الإجمالي الفرعي', money(sale.subtotal ?? sale.total, currency));
     if (num(sale.discount) > 0) totals += line('الخصم', '-' + money(sale.discount, currency));
     if (num(sale.loyaltyDiscount) > 0) {
-      totals += line('خصم استبدال النقاط', '-' + money(sale.loyaltyDiscount, currency));
+      totals += line('خصم نقاط تاريخي', '-' + money(sale.loyaltyDiscount, currency));
     }
     if (num(sale.tax) > 0) totals += line('الضريبة', money(sale.tax, currency));
     if (num(sale.deliveryFee) > 0) totals += line('رسوم التوصيل', money(sale.deliveryFee, currency));
@@ -187,7 +187,7 @@
     }
     payment += line('الباقي', money(sale.change, currency));
 
-    // العميل والتوصيل والولاء إن وجدت.
+    // العميل والتوصيل، وسطور نقاط فاتورة تاريخية إن وُجدت أصلًا.
     let customer = '';
     if (isDelivery(sale)) customer += textLine('نوع الطلب', 'توصيل');
     else if (sale.restaurantOrder?.reference) {

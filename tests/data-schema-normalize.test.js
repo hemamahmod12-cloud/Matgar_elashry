@@ -23,7 +23,8 @@ const legacy = {
   productCosts: [{ id: 'p1', buyPrice: '8.25' }],
   customers: [
     { id: '01001234567', name: 'ع'.repeat(150), points: '12.9', ordersCount: 3.7, totalSpent: '500.25' },
-    { id: '01009998877', name: 'سارة', phone: 'wrong', address: 'العنوان', points: -5, ordersCount: 2, totalSpent: 100, lastSaleId: 'a1', createdBy: 'u1', updatedBy: 'u1', createdAt: { seconds: 1700000000 }, updatedAt: { seconds: 1700001000 } }
+    { id: '01009998877', name: 'سارة', phone: 'wrong', address: 'العنوان', points: -5, ordersCount: 2, totalSpent: 100, lastSaleId: 'a1', createdBy: 'u1', updatedBy: 'u1', createdAt: { seconds: 1700000000 }, updatedAt: { seconds: 1700001000 } },
+    { id: '01007776655', name: 'عميل بلا نقاط', ordersCount: 1, totalSpent: 50 }
   ],
   users: [
     { id: 'admin1', username: 'manager1', role: 'admin', passwordHash: 'x' },
@@ -113,8 +114,12 @@ assert.ok(!('passwordHash' in byId('users', 'admin1')), 'هاش قديم يُح�
 assert.equal(byId('users', 'u2').role, 'cashier', 'دور مجهول = أقل صلاحية');
 assert.equal(byId('users', 'u3').active, false, 'الإيقاف الصريح يبقى');
 assert.equal(byId('customers', '01009998877').phone, '01009998877', 'الهاتف يساوي المعرّف');
-assert.equal(byId('customers', '01001234567').points, 12, 'عدّاد كسري يُقرّب لأسفل');
+assert.equal(byId('customers', '01001234567').points, 12, 'نقاط تاريخية كسرية تُقرّب لأسفل');
+assert.equal(byId('customers', '01009998877').points, 0, 'نقاط تاريخية سالبة تُظبط ولا تُحذف');
+assert.ok(!('points' in byId('customers', '01007776655')), 'عميل بلا نقاط يبقى بلا حقل نقاط');
 assert.equal(byId('shifts', 's1').salesCount, 3);
+assert.ok(!('loyaltyPointsEarned' in byId('shifts', 's1')), 'وردية بلا عدّاد نقاط مكتسبة تبقى بدونه');
+assert.ok(!('loyaltyPointsRedeemed' in byId('shifts', 's1')), 'وردية بلا عدّاد نقاط مستبدلة تبقى بدونه');
 assert.ok(byId('shifts', 's1').shiftNo > 6, 'رقم وردية ناقص يُسند فوق أعلى موجود');
 assert.equal(byId('shifts', 's3').status, 'open');
 assert.equal(byId('sales', 'a1').returned, false);
@@ -156,11 +161,11 @@ const validUser = d => ['name', 'username', 'role', 'active'].every(k => k in d)
   && typeof d.username === 'string' && d.username.length > 0 && d.username.length <= 100
   && ['admin', 'cashier'].includes(d.role) && typeof d.active === 'boolean';
 normalized.users.forEach(d => assert.ok(validUser(d), `مستخدم ${d.id} يمر بـ validUser`));
-const validCustomer = (d, id) => ['name', 'phone', 'address', 'points', 'ordersCount',
+const validCustomer = (d, id) => ['name', 'phone', 'address', 'ordersCount',
   'totalSpent', 'lastSaleId', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'].every(k => k in d)
   && typeof d.name === 'string' && d.name.length <= 100 && d.phone === id
   && typeof d.address === 'string' && d.address.length <= 300
-  && Number.isInteger(d.points) && d.points >= 0
+  && (!('points' in d) || (Number.isInteger(d.points) && d.points >= 0))
   && Number.isInteger(d.ordersCount) && d.ordersCount >= 0
   && money(d.totalSpent) && typeof d.lastSaleId === 'string'
   && typeof d.createdBy === 'string' && typeof d.updatedBy === 'string';
@@ -192,6 +197,12 @@ assert.equal(newProduct.deleted, false);
 assert.equal(newProduct.active, true);
 const newUser = Schema.withDefaults('users', { id: 'new2', username: 'ahmed', role: 'cashier' });
 assert.ok(validUser(newUser));
+const newCustomer = Schema.withDefaults('customers', { id: '01000000000', name: 'جديد' });
+assert.ok(validCustomer(newCustomer, '01000000000'));
+assert.ok(!('points' in newCustomer), 'عميل جديد بلا حقل نقاط');
+const newShift = Schema.withDefaults('shifts', { id: 'new-shift', openedById: 'u1' });
+assert.ok(!('loyaltyPointsEarned' in newShift), 'وردية جديدة بلا عدّاد نقاط مكتسبة');
+assert.ok(!('loyaltyPointsRedeemed' in newShift), 'وردية جديدة بلا عدّاد نقاط مستبدلة');
 
 // بيع/إغلاق/تقارير على البيانات المطبَّعة: مجاميع الوردية أرقام
 // قابلة للجمع، وإجمالي الفواتير محفوظ كما كان.
@@ -213,7 +224,7 @@ assert.match(repo, /normalizeAllRecords\s*\n?\s*\}\);/, 'مصدَّرة من ا�
 assert.match(repo, /schemaVersion: global\.MatgarSchema\.SCHEMA_VERSION/, 'ختم إصدار المخطط');
 assert.match(repo, /withDefaults\(schemaName/, 'إنشاء/حفظ يمر بالمخطط في entryFor');
 assert.match(indexHtml, /src\/data-schema\.js/, 'وحدة المخطط محملة في الصفحة');
-assert.match(sw, /matgar-elashry-shell-v52/);
+assert.match(sw, /matgar-elashry-shell-v53/);
 assert.match(sw, /data-schema\.js/, 'وحدة المخطط في كاش العمل دون إنترنت');
 assert.ok(fs.existsSync(path.join(root, 'docs/DATA-SCHEMA.md')), 'توثيق المخطط موجود');
 

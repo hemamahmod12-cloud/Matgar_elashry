@@ -1,8 +1,8 @@
-/* اختبارات التوصيل والعملاء والولاء + إصلاح شاشة الدخول:
-   ترتيب الحساب (خصم يدوي ← خصم نقاط ← ضريبة ← + رسوم توصيل)،
-   بحث عميل بالتليفون، كسب واستبدال ضمن الحد ورفض فوق الرصيد/الحد،
-   استرجاع يعكس بأمان، أوفلاين بلا ازدواج، وصلاحيات القواعد.
-   معاملة البيع/الاسترجاع محاكاة بمستودع وهمي (لا محاكي قواعد). */
+/* اختبارات التوصيل والعملاء بعد إلغاء نقاط الولاء + إصلاح شاشة
+   الدخول: ترتيب الحساب (خصم يدوي ← ضريبة ← + رسوم توصيل)، بحث
+   عميل بالتليفون، إكمال طلب تاريخي مدفوع بخصم نقاط بنفس إجماليه
+   بلا كسب وبلا تغيير رصيد، استرجاع فاتورة تاريخية، أوفلاين بلا
+   ازدواج، وصلاحيات القواعد. محاكاة بمستودع وهمي (لا محاكي قواعد). */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -21,9 +21,10 @@ const { MatgarUtils, MatgarSales } = context.window;
 
 /* ---------- حاسبة البيع: ترتيب الحساب ---------- */
 
-test('توصيل برسوم: الإجمالي = أصناف − خصم − نقاط + ضريبة + رسوم، والرسوم بلا ضريبة', () => {
-  // أصناف 200، خصم يدوي 20، استبدال 10 نقاط × 1 = 10، ضريبة 10٪
-  // على 170 = 17، رسوم توصيل 30 بلا ضريبة ولا خصم: الإجمالي 217.
+test('توصيل برسوم: الإجمالي = أصناف − خصم + ضريبة + رسوم، والرسوم بلا ضريبة', () => {
+  // أصناف 200، خصم يدوي 20، ضريبة 10٪ على 180 = 18، رسوم توصيل
+  // 30 بلا ضريبة ولا خصم: الإجمالي 228. حقول نقاط قديمة في
+  // المدخلات تُتجاهل تمامًا ولا تظهر في النتيجة.
   const payment = MatgarSales.calculateSale({
     lines: [{ price: 200, qty: 1 }],
     discount: 20, taxRate: 10,
@@ -31,53 +32,41 @@ test('توصيل برسوم: الإجمالي = أصناف − خصم − نقا
     loyaltyRedeemPoints: 10, loyaltyPointValue: 1, loyaltyMaxPercent: 25,
     loyaltyEarnPerAmount: 10,
     paymentMethod: 'تقسيم',
-    paymentParts: [{ method: 'نقدي', amount: 117 }, { method: 'بطاقة', amount: 100 }],
+    paymentParts: [{ method: 'نقدي', amount: 128 }, { method: 'بطاقة', amount: 100 }],
     cashReceived: 150
   });
-  assert.equal(payment.loyaltyDiscount, 10);
-  assert.equal(payment.tax, 17);
+  assert.equal(payment.tax, 18);
   assert.equal(payment.deliveryFee, 30);
-  assert.equal(payment.total, 217);
-  assert.equal(payment.change, 33); // الباقي من النقدي فقط كما كان
-  assert.equal(payment.loyaltyPointsEarned, 17); // على 170 فقط، بلا ضريبة ولا رسوم
+  assert.equal(payment.total, 228);
+  assert.equal(payment.change, 22); // الباقي من النقدي فقط كما كان
+  assert.equal('loyaltyDiscount' in payment, false);
+  assert.equal('loyaltyPointsEarned' in payment, false);
+  assert.equal('loyaltyPointsRedeemed' in payment, false);
   assert.equal(MatgarSales.validatePayment(payment), true);
-  assert.equal(MatgarSales.validateLoyalty(payment, 10), true);
 });
 
-test('استبدال فوق الرصيد أو فوق سقف النسبة مرفوض', () => {
-  const base = {
+test('لا كسب ولا استبدال في حاسبة البيع بعد إلغاء النقاط', () => {
+  const payment = MatgarSales.calculateSale({
     lines: [{ price: 100, qty: 1 }],
-    loyaltyPointValue: 1, loyaltyMaxPercent: 25, loyaltyEarnPerAmount: 10
-  };
-  const within = MatgarSales.calculateSale({ ...base, loyaltyRedeemPoints: 25 });
-  assert.equal(within.loyaltyDiscount, 25);
-  assert.equal(within.total, 75);
-  assert.equal(MatgarSales.validateLoyalty(within, 25), true);
-  assert.throws(() => MatgarSales.validateLoyalty(within, 24),
-    /loyalty-insufficient-balance/);
-  const over = MatgarSales.calculateSale({ ...base, loyaltyRedeemPoints: 26 });
-  assert.equal(over.loyaltyOverLimit, true);
-  assert.throws(() => MatgarSales.validateLoyalty(over, 100),
-    /loyalty-over-limit/);
+    loyaltyRedeemPoints: 25, loyaltyPointValue: 1,
+    loyaltyMaxPercent: 25, loyaltyEarnPerAmount: 10
+  });
+  assert.equal(payment.total, 100);
+  assert.equal(MatgarSales.validateLoyalty, undefined);
 });
 
-test('تطبيع تليفون العميل وإعدادات التوصيل/الولاء الافتراضية', () => {
+test('تطبيع تليفون العميل وإعدادات التوصيل الافتراضية', () => {
   assert.equal(MatgarUtils.normalizeCustomerPhone('0100 000-0000'), '01000000000');
   assert.equal(MatgarUtils.normalizeCustomerPhone('+20 100 000 0000'), '01000000000');
   assert.equal(MatgarUtils.normalizeCustomerPhone('00201000000000'), '01000000000');
   assert.equal(MatgarUtils.normalizeCustomerPhone('٠١٠٠٠٠٠٠٠٠٠'), '01000000000');
   assert.equal(MatgarUtils.normalizeCustomerPhone('123'), '');
   assert.equal(MatgarUtils.normalizeCustomerPhone('abc'), '');
-  assert.deepEqual(plain(MatgarUtils.deliveryLoyaltySettings({})), {
-    deliveryFee: 0, loyaltyEnabled: true, loyaltyEarnPerAmount: 10,
-    loyaltyPointValue: 1, loyaltyMaxPercent: 25, loyaltyRedeemRole: 'cashier'
+  assert.deepEqual(plain(MatgarUtils.deliverySettings({})), { deliveryFee: 0 });
+  const clamped = MatgarUtils.deliverySettings({
+    deliveryFee: -5, loyaltyEnabled: true, loyaltyPointValue: 1
   });
-  const clamped = MatgarUtils.deliveryLoyaltySettings({
-    deliveryFee: -5, loyaltyMaxPercent: 500, loyaltyRedeemRole: 'admin'
-  });
-  assert.equal(clamped.deliveryFee, 0);
-  assert.equal(clamped.loyaltyMaxPercent, 100);
-  assert.equal(clamped.loyaltyRedeemRole, 'admin');
+  assert.deepEqual(plain(clamped), { deliveryFee: 0 });
 });
 
 /* ---------- معاملة البيع والاسترجاع (محاكاة) ---------- */
@@ -230,34 +219,40 @@ test('بحث عميل بالتليفون بأي صيغة، وحفظ ملفه ل�
 
   const created = await repo.saveCustomer({ name: 'سارة', phone: '01122223333', address: '' });
   assert.equal(created.existed, false);
-  assert.equal(fake.get('customers', '01122223333').points, 0);
+  assert.equal('points' in fake.get('customers', '01122223333'), false);
 });
 
-test('بيع توصيل: رسوم في الإجمالي، كسب واستبدال، عميل ووردية محدّثان، وحالة توصيل تتقدم', async () => {
+test('طلب توصيل تاريخي بخصم نقاط يُكمل بنفس إجماليه بلا كسب وبلا تغيير رصيد', async () => {
   const fake = makeFakeFirestore(seedStore());
   const repo = loadRepository(fake);
-  // 200 أصناف − 10 نقاط + 30 رسوم = 220، كسب على 190 = 19 نقطة.
+  // طلب قائم من قبل الإلغاء: 200 أصناف − 10 خصم نقاط + 30 رسوم
+  // = 220 كما دُفع، بلا كسب جديد وبلا تغيير رصيد العميل.
   await repo.createSaleRequest(deliveryRequest(), 'op-delivery');
   const result = await repo.processSaleRequest('op-delivery');
-  assert.equal(result.loyaltyPointsEarned, 19);
-  assert.equal(result.loyaltyBalanceAfter, 49); // 40 − 10 + 19
+  assert.equal(result.loyaltyDiscount, 10);
+  assert.equal(result.loyaltyPointsRedeemed, 10);
+  assert.equal('loyaltyPointsEarned' in result, false);
+  assert.equal('loyaltyBalanceAfter' in result, false);
   const sale = fake.get('sales', result.saleId);
   assert.equal(sale.total, 220);
   assert.equal(sale.deliveryFee, 30);
   assert.equal(sale.deliveryStatus, 'new');
   assert.equal(sale.customerId, PHONE);
   assert.equal(sale.loyaltyDiscount, 10);
+  assert.equal(sale.loyaltyPointsRedeemed, 10);
+  assert.equal('loyaltyPointsEarned' in sale, false);
+  assert.equal('loyaltyBalanceAfter' in sale, false);
   assert.equal(sale.change, 30);
   const customer = fake.get('customers', PHONE);
-  assert.equal(customer.points, 49);
+  assert.equal(customer.points, 40); // تاريخية كما هي، لا تُحذف ولا تتغير
   assert.equal(customer.ordersCount, 4);
   assert.equal(customer.totalSpent, 720);
   const shift = fake.get('shifts', 'shift1');
   assert.equal(shift.totalSales, 220);
   assert.equal(shift.cashSales, 220);
   assert.equal(shift.deliveryFees, 30);
-  assert.equal(shift.loyaltyPointsEarned, 19);
-  assert.equal(shift.loyaltyPointsRedeemed, 10);
+  assert.equal('loyaltyPointsEarned' in shift, false);
+  assert.equal('loyaltyPointsRedeemed' in shift, false);
 
   await repo.updateDeliveryStatus(result.saleId, 'on_way');
   assert.equal(fake.get('sales', result.saleId).deliveryStatus, 'on_way');
@@ -272,7 +267,7 @@ test('بيع توصيل: رسوم في الإجمالي، كسب واستبدا�
   assert.equal(history[0].invoiceNo, sale.invoiceNo);
 });
 
-test('استبدال فوق الرصيد أو فوق الحد أو بلا بيانات توصيل: مرفوض بلا كتابة', async () => {
+test('طلب تاريخي فوق الرصيد أو فوق الحد أو بلا بيانات توصيل: مرفوض بلا كتابة', async () => {
   const fake = makeFakeFirestore(seedStore());
   const repo = loadRepository(fake);
   // فوق الرصيد (40): استبدال 41، الإجمالي محسوب على خصمه.
@@ -281,7 +276,7 @@ test('استبدال فوق الرصيد أو فوق الحد أو بلا بيا
     paymentParts: [{ method: 'نقدي', amount: 189 }], cashReceived: 189, received: 189
   }), 'op-over-balance');
   await assert.rejects(() => repo.processSaleRequest('op-over-balance'),
-    /رصيد نقاط العميل لا يكفي/);
+    /رصيد نقاط العميل لا يكفي لإكمال الطلب التاريخي/);
   assert.equal(fake.get('sales', 'op-over-balance'), undefined);
   assert.equal(fake.get('customers', PHONE).points, 40);
 
@@ -296,7 +291,7 @@ test('استبدال فوق الرصيد أو فوق الحد أو بلا بيا
     paymentParts: [{ method: 'نقدي', amount: 179 }], cashReceived: 179, received: 179
   }), 'op-over-limit');
   await assert.rejects(() => repo2.processSaleRequest('op-over-limit'),
-    /الحد الأقصى/);
+    /حده الأقصى/);
   assert.equal(fake2.get('customers', PHONE).points, 500);
 
   // توصيل بلا عنوان لا يدخل.
@@ -307,7 +302,7 @@ test('استبدال فوق الرصيد أو فوق الحد أو بلا بيا
     /طلب التوصيل يحتاج/);
 });
 
-test('استبدال للمدير فقط حسب الإعداد: الكاشير مرفوض', async () => {
+test('إكمال طلب تاريخي للمدير فقط حسب إعداداته: الكاشير مرفوض', async () => {
   const fake = makeFakeFirestore(seedStore({ loyaltyRedeemRole: 'admin' }));
   const repo = loadRepository(fake);
   await repo.createSaleRequest(deliveryRequest(), 'op-admin-only');
@@ -316,20 +311,20 @@ test('استبدال للمدير فقط حسب الإعداد: الكاشير �
   assert.equal(fake.get('customers', PHONE).points, 40);
 });
 
-test('استرجاع يعكس الكسب والاستبدال والرسوم، ولا رصيد سالب أبدًا', async () => {
+test('استرجاع فاتورة تاريخية يعكس المال والرسوم وطلبات العميل، ونقاطه كما هي', async () => {
   const fake = makeFakeFirestore(seedStore());
   const repo = loadRepository(fake);
   await repo.createSaleRequest(deliveryRequest(), 'op-return');
   const result = await repo.processSaleRequest('op-return');
-  assert.equal(fake.get('customers', PHONE).points, 49);
+  assert.equal(fake.get('customers', PHONE).points, 40);
 
   await repo.createReturnRequest({
     cashierId: 'cashier1', saleId: result.saleId,
     items: [{ productId: 'p1', qty: 2 }]
   }, 'ret-delivery');
   const returned = await repo.processReturnRequest('ret-delivery');
-  assert.equal(returned.loyaltyBalanceAfterReturn, 40); // 49 − 19 + 10
-  assert.equal(returned.loyaltyReversalShortfall, 0);
+  assert.equal('loyaltyBalanceAfterReturn' in returned, false);
+  assert.equal('loyaltyReversalShortfall' in returned, false);
   const customer = fake.get('customers', PHONE);
   assert.equal(customer.points, 40);
   assert.equal(customer.ordersCount, 3);
@@ -337,10 +332,10 @@ test('استرجاع يعكس الكسب والاستبدال والرسوم، �
   const shift = fake.get('shifts', 'shift1');
   assert.equal(shift.totalSales, 0);
   assert.equal(shift.deliveryFees, 0);
-  assert.equal(shift.loyaltyPointsEarned, 0);
-  assert.equal(shift.loyaltyPointsRedeemed, 0);
+  assert.equal('loyaltyPointsEarned' in shift, false);
+  assert.equal('loyaltyPointsRedeemed' in shift, false);
 
-  // عميل صرف المكتسب أصلًا ثم استرجع: الرصيد يقف عند صفر والعجز مسجل.
+  // فاتورة تاريخية بكسب نقاط: الاسترجاع يتم ونقاط العميل لا تتغير.
   const seed2 = seedStore();
   seed2[`stores/main/customers/${PHONE}`].points = 3;
   seed2['stores/main/sales/sale-spent'] = {
@@ -359,12 +354,11 @@ test('استرجاع يعكس الكسب والاستبدال والرسوم، �
     items: [{ productId: 'p1', qty: 2 }]
   }, 'ret-spent');
   const returned2 = await repo2.processReturnRequest('ret-spent');
-  assert.equal(returned2.loyaltyBalanceAfterReturn, 0);
-  assert.equal(returned2.loyaltyReversalShortfall, 17);
-  assert.equal(fake2.get('customers', PHONE).points, 0);
+  assert.equal(returned2.status, 'completed');
+  assert.equal(fake2.get('customers', PHONE).points, 3);
 });
 
-test('أوفلاين: لقطة عميل ورسوم وكسب تُرحَّل مرة واحدة بلا ازدواج عند إعادة المحاولة', async () => {
+test('أوفلاين قديم بلقطة نقاط: يُرحَّل مرة واحدة بلا كسب وبلا ازدواج', async () => {
   const fake = makeFakeFirestore(seedStore());
   const repo = loadRepository(fake);
   const payload = deliveryRequest({
@@ -381,19 +375,18 @@ test('أوفلاين: لقطة عميل ورسوم وكسب تُرحَّل مر�
   });
   await repo.createSaleRequest(payload, 'op-offline');
   const first = await repo.processSaleRequest('op-offline');
-  assert.equal(first.loyaltyPointsEarned, 20);
-  assert.equal(fake.get('customers', PHONE).points, 60);
-  // إعادة مزامنة بنفس معرّف العملية: لا فاتورة ثانية ولا كسب ثانٍ.
+  assert.equal('loyaltyPointsEarned' in first, false);
+  assert.equal(fake.get('customers', PHONE).points, 40);
+  // إعادة مزامنة بنفس معرّف العملية: لا فاتورة ثانية ولا تغيير ثانٍ.
   await repo.createSaleRequest(payload, 'op-offline');
   const second = await repo.processSaleRequest('op-offline');
   assert.equal(second.saleId, first.saleId);
-  assert.equal(second.loyaltyBalanceAfter, 60);
-  assert.equal(fake.get('customers', PHONE).points, 60);
+  assert.equal(fake.get('customers', PHONE).points, 40);
   assert.equal(fake.get('customers', PHONE).ordersCount, 4);
   assert.equal(fake.get('shifts', 'shift1').totalSales, 230);
 });
 
-test('عميل جديد يُنشأ داخل معاملة أول بيع ويكسب نقاطه', async () => {
+test('عميل جديد يُنشأ داخل معاملة أول بيع وبلا حقل نقاط', async () => {
   const fake = makeFakeFirestore(seedStore());
   const repo = loadRepository(fake);
   await repo.createSaleRequest(deliveryRequest({
@@ -402,16 +395,16 @@ test('عميل جديد يُنشأ داخل معاملة أول بيع ويكس�
     paymentParts: [{ method: 'نقدي', amount: 230 }], cashReceived: 230, received: 230
   }), 'op-new-customer');
   const result = await repo.processSaleRequest('op-new-customer');
-  assert.equal(result.loyaltyBalanceAfter, 20);
+  assert.equal('loyaltyBalanceAfter' in result, false);
   const customer = fake.get('customers', '01122223333');
   assert.equal(customer.name, 'منى');
-  assert.equal(customer.points, 20);
+  assert.equal('points' in customer, false);
   assert.equal(customer.ordersCount, 1);
 });
 
 /* ---------- التقارير ---------- */
 
-test('تقرير الفترة: رسوم توصيل ونقاط مكتسبة ومستبدلة، والهامش يخصم النقاط ويضيف الرسوم', () => {
+test('تقرير الفترة: رسوم توصيل وخصم نقاط تاريخي في الهامش، بلا أعداد نقاط', () => {
   const day = new Date(2026, 11, 17, 12).getTime();
   const report = MatgarUtils.storePeriodReport({
     sales: [{
@@ -429,29 +422,32 @@ test('تقرير الفترة: رسوم توصيل ونقاط مكتسبة وم�
   assert.equal(report.totals.revenue, 220);
   assert.equal(report.totals.deliveryFees, 30);
   assert.equal(report.totals.deliveryCount, 1);
-  assert.equal(report.totals.loyaltyEarned, 19);
-  assert.equal(report.totals.loyaltyRedeemed, 10);
+  assert.equal('loyaltyEarned' in report.totals, false);
+  assert.equal('loyaltyRedeemed' in report.totals, false);
   assert.equal(report.totals.loyaltyDiscountTotal, 10);
-  assert.equal(report.totals.margin, 140); // 120 هامش أصناف − 10 نقاط + 30 رسوم
+  assert.equal(report.totals.margin, 140); // 120 هامش أصناف − 10 خصم تاريخي + 30 رسوم
   const rows = MatgarUtils.periodReportCsvRows(report, {});
   assert.ok(rows.some(row => row[0] === 'رسوم التوصيل' && row[1] === 30));
-  assert.ok(rows.some(row => row[0] === 'نقاط ولاء مكتسبة' && row[1] === 19));
+  assert.ok(rows.some(row => row[0] === 'خصم نقاط تاريخي' && row[1] === 10));
+  assert.ok(!rows.some(row => row[0] === 'نقاط ولاء مكتسبة'));
 });
 
 /* ---------- القواعد والواجهة (فحص مصدر — لا محاكي قواعد) ---------- */
 
-test('قواعد العملاء: قائمة وحذف وتصدير للمدير، ونقاط بفاتورة مرتبطة فقط', () => {
+test('قواعد العملاء: قائمة وحذف للمدير، ونقاط تاريخية لا تُشترط ولا تتغير', () => {
   const rules = read('firestore.rules');
   assert.match(rules, /match \/customers\/\{customerId\}/);
   assert.match(rules, /allow get: if isStaff\(storeId\);\s*\n\s*allow list: if isAdmin\(storeId\);/);
   assert.match(rules, /allow delete: if isAdmin\(storeId\);\s*\n\s*\}\s*\n\s*match \/auditLog/);
   assert.match(rules, /function customerUpdatedBySale\(storeId, customerId\)/);
-  assert.match(rules, /customerSaleAfter\(storeId\)\.loyaltyBalanceAfter/);
+  assert.match(rules, /function validCustomerCreate\(data, customerId\)/);
+  assert.match(rules, /function customerPointsAfterSale\(sale\)/);
+  assert.doesNotMatch(rules, /hasAll\(\['name', 'phone', 'address', 'points'/);
   assert.match(rules, /resource\.data\.deliveryStatus == 'new'\s*\n\s*&& request\.resource\.data\.deliveryStatus == 'on_way'/);
   assert.match(rules, /data\.total - \(data\.subtotal - data\.discount/);
 });
 
-test('الواجهة: بحث عميل وحقول توصيل واستبدال وشاشة عملاء ولوحة توصيل وإعدادات مدير', () => {
+test('الواجهة: بحث عميل وحقول توصيل وشاشة عملاء ولوحة توصيل، بلا واجهة نقاط', () => {
   const cashier = read('src/cashier.js');
   const app = read('src/app.js');
   const index = read('index.html');
@@ -460,12 +456,16 @@ test('الواجهة: بحث عميل وحقول توصيل واستبدال و�
   assert.match(index, /id="deliveryFee"/);
   assert.match(index, /id="view-customers"/);
   assert.match(index, /id="deliveryBoard"/);
-  assert.match(cashier, /id="payLoyaltyRedeem"/);
+  assert.doesNotMatch(cashier, /id="payLoyaltyRedeem"/);
   assert.match(cashier, /id="payDeliveryFee"/);
   assert.match(cashier, /receiptCustomerLines/);
   assert.match(app, /id="s_deliveryFee"/);
-  assert.match(app, /id="s_loyaltyEarnPer"/);
-  assert.match(app, /id="s_loyaltyRedeemRole"/);
+  assert.doesNotMatch(app, /id="s_loyaltyEarnPer"/);
+  assert.doesNotMatch(app, /id="s_loyaltyRedeemRole"/);
+  assert.doesNotMatch(index, /نقاط الولاء/);
+  // بصمة عملية البيع تبقي مفتاح التوافق صفرًا حتى لا تتكرر فاتورة
+  // بدأت قبل التحديث ونجحت على الخادم دون وصول ردها.
+  assert.match(cashier, /loyaltyPointsRedeemed: Number\(payment\.loyaltyPointsRedeemed \|\| 0\)/);
   assert.match(app, /function renderCustomers\(\)/);
   assert.match(app, /function renderDeliveryBoard\(\)/);
 });

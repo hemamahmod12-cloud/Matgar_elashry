@@ -265,7 +265,7 @@
         <div class="muted" id="orderTypeHint" style="margin-top:6px;font-size:12.5px;">يأكل في المطعم — اضغط خانة الطاولة لاختيار طاولة</div>
         <div class="muted" id="orderReferenceHint" style="margin-top:2px;font-size:12.5px;">بدون طاولة — اضغط لاختيار طاولة</div>
         <div class="field" style="margin:8px 0 0;"><label for="orderNote">ملاحظات الطلب</label><input id="orderNote" placeholder="بدون بصل، إضافات، ملاحظات للمطبخ..."></div>
-        <!-- العميل والتوصيل: البحث بالتليفون يملأ البيانات والنقاط، والتوصيل يحتاج الاسم والتليفون والعنوان -->
+        <!-- العميل والتوصيل: البحث بالتليفون يملأ البيانات، والتوصيل يحتاج الاسم والتليفون والعنوان -->
         <div class="row" style="gap:8px;align-items:end;margin-top:8px;">
           <div class="field" style="flex:1;margin:0;"><label for="customerPhone" id="customerPhoneLabel">تليفون العميل (اختياري)</label><input id="customerPhone" type="tel" inputmode="tel" placeholder="مثال: 01000000000"></div>
           <button class="btn btn-outline btn-sm" id="customerSearchBtn" type="button" style="flex:0 0 auto;min-height:46px;">بحث</button>
@@ -276,7 +276,7 @@
           <div class="field" id="deliveryFeeField" style="flex:0 0 130px;margin:0;display:none;"><label for="deliveryFee">رسوم التوصيل</label><input id="deliveryFee" type="number" inputmode="decimal" min="0" placeholder="0.00"></div>
         </div>
         <div class="field" style="margin:8px 0 0;"><label for="customerAddress">عنوان العميل (للتوصيل)</label><input id="customerAddress" placeholder="الشارع، رقم العمارة، علامة مميزة..."></div>
-        <div class="muted" id="customerInfo" style="margin-top:6px;font-size:12.5px;">ابحث بالتليفون لعرض نقاط العميل، أو اكتب بياناته وسيُحفظ مع أول طلب.</div>
+        <div class="muted" id="customerInfo" style="margin-top:6px;font-size:12.5px;">ابحث بالتليفون لعرض بيانات العميل، أو اكتب بياناته وسيُحفظ مع أول طلب.</div>
       </div>
       <div id="parkedSection"></div>
       <div id="posList" class="product-grid pos-product-grid"></div>
@@ -348,7 +348,7 @@
 
     <!-- ===== CUSTOMERS VIEW (admin) ===== -->
     <section class="view" id="view-customers">
-      <div class="page-head"><div><h1>العملاء ونقاط الولاء</h1><p>ابحث بالتليفون أو الاسم، وراجع طلبات كل عميل ونقاطه</p></div><div class="page-mark">👥</div></div>
+      <div class="page-head"><div><h1>العملاء</h1><p>ابحث بالتليفون أو الاسم، وراجع طلبات كل عميل</p></div><div class="page-mark">👥</div></div>
       <div class="search-wrap" style="display:flex;gap:8px;align-items:center;">
         <div style="position:relative;flex:1;">
           <input id="customersSearch" placeholder="ابحث بالتليفون أو الاسم">
@@ -416,7 +416,7 @@
       <div class="row" style="margin-bottom:12px;gap:8px;flex-wrap:wrap;align-items:center;">
         <button class="btn btn-outline btn-sm" id="exportReportBtn">⬇ تصدير تقرير الفترة (Excel)</button>
         <button class="btn btn-primary btn-sm" id="whatsappDailyBtn" type="button">ملخص اليوم واتساب + Excel</button>
-        <button class="btn btn-outline btn-sm" id="openCustomersBtn" type="button">👥 العملاء ونقاط الولاء</button>
+        <button class="btn btn-outline btn-sm" id="openCustomersBtn" type="button">👥 العملاء</button>
         <span class="muted" style="font-size:12px;">رابط واتساب نص فقط ولا يحمل ملفًا: يُنزَّل ملف Excel بالملخص ثم يُفتح واتساب بالنص — أرفق الملف من المحادثة، أو يُشارك مباشرة حيث يدعم جهازك مشاركة الملفات.</span>
       </div>
       <div class="stat-grid" id="statGrid"></div>

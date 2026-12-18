@@ -721,7 +721,7 @@
       sales: sortByDateDesc(sales),
       moves: sortByDateDesc(movesHistory.items),
       categories: categories.filter(item => item.deleted !== true).map(item => String(item.name || '')).filter(Boolean),
-      settings: settings.exists ? settings.data() : {},
+      settings: settings.exists ? stripLoyaltySettings(settings.data()) : {},
       // أي مستخدم قديم من غير حقل active يُعامل كنشط (active: true) — الحقل ده
       // إلزامي عند السيرفر (assertActiveStaff)، والمستخدمون المهاجرون من storeData
       // اتنقلوا من غيره. قيمة false الصريحة محفوظة زي ما هي (إيقاف متعمَّد).
@@ -763,9 +763,12 @@
 
   async function writeState(name, value) {
     if (name === 'settings') {
-      const data = value && typeof value === 'object' ? value : {};
-      const removed = global.MatgarUtils && global.MatgarUtils.settingsRemovedKeys
-        ? global.MatgarUtils.settingsRemovedKeys(lastSettingsKeys, data) : [];
+      const data = stripLoyaltySettings(value && typeof value === 'object' ? value : {});
+      const removed = [...new Set([
+        ...(global.MatgarUtils && global.MatgarUtils.settingsRemovedKeys
+          ? global.MatgarUtils.settingsRemovedKeys(lastSettingsKeys, data) : []),
+        ...LOYALTY_SETTING_KEYS
+      ])];
       const ref = collection('settings').doc('main');
       if (removed.length && global.firebase && global.firebase.firestore
         && global.firebase.firestore.FieldValue) {
@@ -1459,11 +1462,19 @@
     return true;
   }
 
-/* ===== العملاء والتوصيل والولاء =====
+  const LOYALTY_SETTING_KEYS = ['loyaltyEnabled', 'loyaltyEarnPerAmount',
+    'loyaltyPointValue', 'loyaltyMaxPercent', 'loyaltyRedeemRole'];
+  function stripLoyaltySettings(settings) {
+    const clean = { ...(settings || {}) };
+    LOYALTY_SETTING_KEYS.forEach(key => delete clean[key]);
+    return clean;
+  }
+
+  /* ===== العملاء والتوصيل =====
      مفتاح العميل رقم تليفونه المطبّع وهو معرّف مستنده: البحث قراءة
-     مستند واحد، والقائمة الكاملة للمدير فقط وبسقف صريح. النقاط لا
-     تُكتب إلا داخل معاملة بيع/استرجاع مرتبطة بفاتورة (القواعد تفرض
-     ذلك)؛ هنا إدارة الملف الشخصي فقط: اسم/تليفون/عنوان. */
+     مستند واحد، والقائمة الكاملة للمدير فقط وبسقف صريح. نقاط
+     تاريخية على مستند عميل قديم تُحفظ كما هي ولا تُعرض ولا تتغير؛
+     هنا إدارة الملف الشخصي فقط: اسم/تليفون/عنوان. */
   function customerPhoneKey(value) {
     let text = String(value || '').trim()
       .replace(/[٠-٩]/g, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
@@ -1484,9 +1495,10 @@
     };
   }
 
-  // إعدادات التوصيل/الولاء من مستند الإعدادات بحدود صريحة — نفس
-  // الافتراضيات في MatgarUtils.deliveryLoyaltySettings للواجهة.
-  function loyaltySettingsFrom(settings) {
+  // إعدادات نقاط تاريخية بحدود صريحة، لاستعمال واحد فقط: إكمال
+  // طلب بيع مدفوع قبل إلغاء النقاط بنفس خصمه وإجماليه والتحقق من
+  // رصيده وسقفه كما كان. لا بيع جديد يقرأها ولا يكسب/يستبدل بها.
+  function legacyLoyaltySettingsFrom(settings) {
     const s = settings || {};
     const clamp = (value, fallback, min, max) => {
       const number = Number(value);
@@ -1495,7 +1507,6 @@
     return {
       deliveryFee: roundCents(clamp(s.deliveryFee, 0, 0, 100000)),
       loyaltyEnabled: s.loyaltyEnabled !== false,
-      loyaltyEarnPerAmount: clamp(s.loyaltyEarnPerAmount, 10, 0, 1000000),
       loyaltyPointValue: clamp(s.loyaltyPointValue, 1, 0, 100000),
       loyaltyMaxPercent: clamp(s.loyaltyMaxPercent, 25, 0, 100),
       loyaltyRedeemRole: s.loyaltyRedeemRole === 'admin' ? 'admin' : 'cashier'
@@ -1516,7 +1527,8 @@
     if (data.phone !== phone) patch.phone = phone;
     if (typeof data.address !== 'string') patch.address = '';
     else if (data.address.length > 300) patch.address = data.address.slice(0, 300);
-    if (!Number.isInteger(data.points) || data.points < 0) patch.points = Math.max(0, Math.floor(numberOrZero(data.points)));
+    // points تاريخية لا تُمس هنا إطلاقًا (ولا تُنشأ إن غابت):
+    // التطبيع الشامل وحده يصلح نوعها إن كان خاطئًا.
     if (!Number.isInteger(data.ordersCount) || data.ordersCount < 0) patch.ordersCount = Math.max(0, Math.floor(numberOrZero(data.ordersCount)));
     if (!(typeof data.totalSpent === 'number' && Number.isFinite(data.totalSpent) && data.totalSpent >= 0)) patch.totalSpent = Math.max(0, roundCents(numberOrZero(data.totalSpent)));
     if (typeof data.lastSaleId !== 'string') patch.lastSaleId = '';
@@ -1533,7 +1545,7 @@
   }
 
   // إضافة/تعديل ملف عميل في معاملة: موجود يحدّث الاسم/العنوان فقط
-  // (النقاط وعدد الطلبات لا تُمس)، وجديد يبدأ بصفر نقاط وطلبات.
+  // (عدد الطلبات لا يُمس)، وجديد يبدأ بصفر طلبات وبلا حقل نقاط.
   async function saveCustomer(profile) {
     const uid = currentUid();
     if (!uid) throw new Error('يجب تسجيل الدخول أولًا');
@@ -1560,7 +1572,6 @@
         name: clean.name,
         phone: clean.phone,
         address: clean.address,
-        points: 0,
         ordersCount: 0,
         totalSpent: 0,
         lastOrderAt: null,
@@ -2092,7 +2103,9 @@
         doc.name = String(doc.name || '').slice(0, 100);
         doc.phone = key;
         doc.address = String(doc.address || '').slice(0, 300);
-        doc.points = Math.max(0, Math.floor(numberOrZero(doc.points)));
+        if (Object.prototype.hasOwnProperty.call(doc, 'points')) {
+          doc.points = Math.min(1000000000, Math.max(0, Math.floor(numberOrZero(doc.points))));
+        }
         doc.ordersCount = Math.max(0, Math.floor(numberOrZero(doc.ordersCount)));
         doc.totalSpent = roundCents(Math.max(0, numberOrZero(doc.totalSpent)));
         doc.lastSaleId = String(doc.lastSaleId || '');
@@ -2201,11 +2214,18 @@
     };
     await commitOps(writeOps);
     await commitOps(deleteOps);
-    const settings = { ...(data.settings || {}) };
+    const settings = stripLoyaltySettings(data.settings || {});
     delete settings.invoiceCounter;
     settings.taxRate = Math.min(100, Math.max(0, numberOrZero(settings.taxRate)));
     const settingsBatch = db().batch();
-    settingsBatch.set(collection('settings').doc('main'), reviveBackupValue(settings), { merge: true });
+    const settingsPatch = reviveBackupValue(settings);
+    if (global.firebase && global.firebase.firestore
+        && global.firebase.firestore.FieldValue) {
+      LOYALTY_SETTING_KEYS.forEach(key => {
+        settingsPatch[key] = global.firebase.firestore.FieldValue.delete();
+      });
+    }
+    settingsBatch.set(collection('settings').doc('main'), settingsPatch, { merge: true });
     settingsBatch.set(counterRef, { nextInvoiceNo, updatedAt: serverTimestamp() }, { merge: true });
     await settingsBatch.commit();
 
@@ -2521,10 +2541,15 @@
             status: 'completed', saleId: saleRequest.saleId, invoiceNo: saleRequest.invoiceNo,
             customerId: saleRequest.customerId || null,
             deliveryFee: numberOrZero(saleRequest.deliveryFee),
-            loyaltyPointsEarned: Math.max(0, Math.floor(numberOrZero(saleRequest.loyaltyPointsEarned))),
-            loyaltyPointsRedeemed: Math.max(0, Math.floor(numberOrZero(saleRequest.loyaltyPointsRedeemed))),
-            loyaltyDiscount: roundCents(saleRequest.loyaltyDiscount),
-            loyaltyBalanceAfter: saleRequest.loyaltyBalanceAfter ?? null
+            ...(numberOrZero(saleRequest.loyaltyDiscount) > 0
+              ? { loyaltyDiscount: roundCents(saleRequest.loyaltyDiscount) } : {}),
+            ...(numberOrZero(saleRequest.loyaltyPointsRedeemed) > 0
+              ? { loyaltyPointsRedeemed: Math.floor(numberOrZero(saleRequest.loyaltyPointsRedeemed)) } : {}),
+            ...(numberOrZero(saleRequest.loyaltyPointsEarned) > 0
+              ? { loyaltyPointsEarned: Math.floor(numberOrZero(saleRequest.loyaltyPointsEarned)) } : {}),
+            ...(saleRequest.loyaltyBalanceAfter !== undefined
+                && saleRequest.loyaltyBalanceAfter !== null
+              ? { loyaltyBalanceAfter: saleRequest.loyaltyBalanceAfter } : {})
           };
         }
         if (saleRequest.status !== 'pending') throw new Error('حالة طلب البيع غير صالحة');
@@ -2555,15 +2580,14 @@
           throw new Error('افتح وردية أولًا قبل البيع');
         }
         // العميل والتوصيل: بيانات العميل تصل مع الطلب، ومستنده يُقرأ
-        // هنا داخل المعاملة حتى تُحسم النقاط على رصيده الفعلي لحظة
-        // البيع، ويُكتب تحديثه مع الفاتورة في نفس المعاملة.
+        // هنا داخل المعاملة ويُكتب تحديث طلباته مع الفاتورة نفسها.
         const rawOrderEarly = saleRequest.restaurantOrder && typeof saleRequest.restaurantOrder === 'object'
           ? saleRequest.restaurantOrder : {};
         const isDelivery = rawOrderEarly.orderType === 'delivery';
         const customerProfile = cleanCustomerProfile(saleRequest.customer);
         // طلب الصالة: الاسم ورقم الهاتف اختياريان تمامًا بأمر صاحب
         // المنصة — هاتف مكتوب ناقص/غير صالح لا يمنع حفظ الفاتورة،
-        // يُعامل كعميل غير معروف (بلا مستند عميل وبلا كسب نقاط).
+        // يُعامل كعميل غير معروف (بلا مستند عميل).
         // التوصيل وحده يشترط هاتفًا صالحًا مع الاسم والعنوان أسفل،
         // والاستلام يشترط اسم المستلم فقط.
         if (isDelivery && (!customerProfile.name || !customerProfile.phone || !customerProfile.address)) {
@@ -2574,10 +2598,13 @@
         if (rawOrderEarly.orderType === 'pickup' && !customerProfile.name) {
           throw new Error('طلب الاستلام يحتاج اسم المستلم');
         }
-        const loyaltyRedeemPoints = Math.max(0,
+        // استبدال في طلب قائم يعني فاتورة اتُّفق عليها ودُفعت قبل
+        // إلغاء النقاط: تُكمل بنفس الخصم أسفل، بلا كسب وبلا تغيير
+        // رصيد. طلب جديد من الواجهة لا يحمل الحقل أصلًا.
+        const legacyRedeemPoints = Math.max(0,
           Math.floor(numberOrZero(saleRequest.loyaltyRedeemPoints)));
-        if (loyaltyRedeemPoints > 0 && !customerProfile.phone) {
-          throw new Error('استبدال النقاط يحتاج عميلًا معروفًا بالتليفون');
+        if (legacyRedeemPoints > 0 && !customerProfile.phone) {
+          throw new Error('طلب تاريخي بخصم نقاط يحتاج عميلًا معروفًا بالتليفون');
         }
         let customerRef = null;
         let customerSnap = null;
@@ -2736,14 +2763,10 @@
         const taxRate = offlineSnapshot
           ? Math.min(100, Math.max(0, numberOrZero(offlineSnapshot.taxRate)))
           : Math.min(100, Math.max(0, numberOrZero(settings.taxRate)));
-        // ترتيب الحساب: الفرعي − الخصم اليدوي − خصم النقاط = الخاضع
-        // للضريبة، + الضريبة + رسوم التوصيل = الإجمالي. الرسوم لا
-        // تخضع للضريبة ولا للخصم ولا للنقاط، والكسب على قيمة
-        // الأصناف المدفوعة فقط. أوفلاين: إعدادات لحظة البيع مجمدة
-        // في اللقطة حتى لا تتغير فاتورة مدفوعة عند المزامنة.
-        const loyalty = loyaltySettingsFrom(
-          offlineSnapshot && offlineSnapshot.loyaltySettings
-            ? offlineSnapshot.loyaltySettings : settings);
+        // ترتيب الحساب: الفرعي − الخصم اليدوي − خصم نقاط تاريخي
+        // (إن وُجد في طلب مدفوع قبل الإلغاء) = الخاضع للضريبة،
+        // + الضريبة + رسوم التوصيل = الإجمالي. الرسوم لا تخضع
+        // للضريبة ولا للخصم.
         if (numberOrZero(saleRequest.deliveryFee) < 0) {
           throw new Error('رسوم التوصيل غير صالحة');
         }
@@ -2754,31 +2777,28 @@
         const customerBalance = customerSnap && customerSnap.exists
           ? Math.max(0, Math.floor(numberOrZero(customerSnap.data().points)))
           : 0;
-        if (loyaltyRedeemPoints > 0) {
-          if (!loyalty.loyaltyEnabled) throw new Error('برنامج الولاء غير مفعّل');
-          if (loyalty.loyaltyRedeemRole === 'admin' && actor.role !== 'admin') {
-            throw new Error('استبدال نقاط الولاء للمدير فقط');
+        let legacyLoyaltyDiscount = 0;
+        if (legacyRedeemPoints > 0) {
+          const legacy = legacyLoyaltySettingsFrom(
+            offlineSnapshot && offlineSnapshot.loyaltySettings
+              ? offlineSnapshot.loyaltySettings : settings);
+          if (!legacy.loyaltyEnabled) throw new Error('طلب تاريخي بخصم نقاط غير مفعّل في إعداداته');
+          if (legacy.loyaltyRedeemRole === 'admin' && actor.role !== 'admin') {
+            throw new Error('إكمال طلب تاريخي بخصم نقاط للمدير فقط');
           }
-          if (loyaltyRedeemPoints > customerBalance) {
-            throw new Error('رصيد نقاط العميل لا يكفي للاستبدال');
+          if (legacyRedeemPoints > customerBalance) {
+            throw new Error('رصيد نقاط العميل لا يكفي لإكمال الطلب التاريخي');
           }
-          if (centsOf(loyaltyRedeemPoints * loyalty.loyaltyPointValue)
-              > centsOf(afterDiscount * loyalty.loyaltyMaxPercent / 100)) {
-            throw new Error('استبدال النقاط يتجاوز الحد الأقصى المسموح من الفاتورة');
+          if (centsOf(legacyRedeemPoints * legacy.loyaltyPointValue)
+              > centsOf(afterDiscount * legacy.loyaltyMaxPercent / 100)) {
+            throw new Error('خصم النقاط في الطلب التاريخي يتجاوز حده الأقصى');
           }
+          legacyLoyaltyDiscount = roundCents(Math.min(
+            legacyRedeemPoints * legacy.loyaltyPointValue, afterDiscount));
         }
-        const loyaltyDiscount = roundCents(Math.min(
-          loyaltyRedeemPoints * loyalty.loyaltyPointValue, afterDiscount));
-        const taxable = roundCents(afterDiscount - loyaltyDiscount);
+        const taxable = roundCents(afterDiscount - legacyLoyaltyDiscount);
         const tax = roundCents(taxable * taxRate / 100);
         const total = roundCents(taxable + tax + deliveryFee);
-        const loyaltyPointsEarned = loyalty.loyaltyEnabled && customerProfile.phone
-          && centsOf(loyalty.loyaltyEarnPerAmount) > 0
-          ? Math.floor(centsOf(taxable) / centsOf(loyalty.loyaltyEarnPerAmount))
-          : 0;
-        const loyaltyBalanceAfter = customerProfile.phone
-          ? customerBalance - loyaltyRedeemPoints + loyaltyPointsEarned
-          : null;
         if (Math.abs(numberOrZero(saleRequest.total) - total) > MONEY_EPSILON) {
           throw new Error('إجمالي الطلب لا يطابق الأسعار الحالية');
         }
@@ -2823,10 +2843,10 @@
           })),
           subtotal,
           discount,
-          loyaltyDiscount,
-          loyaltyPointsRedeemed: loyaltyRedeemPoints,
-          loyaltyPointsEarned,
-          loyaltyBalanceAfter,
+          ...(legacyRedeemPoints > 0 ? {
+            loyaltyDiscount: legacyLoyaltyDiscount,
+            loyaltyPointsRedeemed: legacyRedeemPoints
+          } : {}),
           deliveryFee,
           deliveryStatus: isDelivery ? 'new' : null,
           customerId: customerProfile.phone || null,
@@ -2849,9 +2869,9 @@
 
         tx.set(saleRef, sale);
         tx.set(counterRef, { nextInvoiceNo: invoiceNo + 1, lastSaleId: saleRef.id, lastCashierId: uid, updatedAt: now }, { merge: true });
-        // تحديث العميل في نفس المعاملة: نقاطه وطلباته لا تتغير إلا
-        // مع فاتورة حقيقية، وإعادة المحاولة ترجع المكتمل أعلاه فلا
-        // ازدواج في الكسب أو الاستبدال أبدًا.
+        // تحديث العميل في نفس المعاملة: طلباته لا تتغير إلا مع
+        // فاتورة حقيقية، وإعادة المحاولة ترجع المكتمل أعلاه فلا
+        // ازدواج أبدًا. نقاط تاريخية لا تُكتب ولا تتغير.
         if (customerRef) {
           const existingCustomer = customerSnap.exists ? customerSnap.data() : null;
           const customerPatch = {
@@ -2860,7 +2880,6 @@
             name: (customerProfile.name || String(existingCustomer?.name || '')).slice(0, 100),
             phone: customerProfile.phone,
             address: (customerProfile.address || String(existingCustomer?.address || '')).slice(0, 300),
-            points: loyaltyBalanceAfter,
             // أساسا العدّادين كما تقرأهما القواعد من المستند القديم
             // (customerUpdatedBySale): صحيح غير سالب وإلا صفر، رقمي
             // غير سالب وإلا صفر — حسابهما من numberOrZero كان يكتب
@@ -2903,8 +2922,6 @@
             cardSales: roundCents(moneyBase(shift.cardSales) + payment.nonCashAmount),
             walletSales: roundCents(moneyBase(shift.walletSales) + payment.walletAmount),
             deliveryFees: roundCents(moneyBase(shift.deliveryFees) + deliveryFee),
-            loyaltyPointsEarned: countBase(shift.loyaltyPointsEarned) + loyaltyPointsEarned,
-            loyaltyPointsRedeemed: countBase(shift.loyaltyPointsRedeemed) + loyaltyRedeemPoints,
             salesCount: countBase(shift.salesCount) + 1,
             deleted: false, // شفاء وردية قديمة بلا deleted (القواعد تشترطه)
             lastSaleId: saleRef.id,
@@ -2939,10 +2956,10 @@
           status: 'completed', saleId: saleRef.id, invoiceNo, completedAt: now,
           customerId: customerProfile.phone || null,
           deliveryFee,
-          loyaltyPointsEarned,
-          loyaltyPointsRedeemed: loyaltyRedeemPoints,
-          loyaltyDiscount,
-          loyaltyBalanceAfter
+          ...(legacyRedeemPoints > 0 ? {
+            loyaltyPointsRedeemed: legacyRedeemPoints,
+            loyaltyDiscount: legacyLoyaltyDiscount
+          } : {})
         });
         tx.set(collection('auditLog').doc(`${saleRef.id}_sale`), {
           action: 'بيع فاتورة',
@@ -2952,15 +2969,17 @@
           total,
           byUserId: uid,
           byUserName: String(actor.name || saleRequest.cashierName || ''),
-          details: { invoiceNo, total, shiftId: sale.shiftId, deliveryFee, customerId: sale.customerId, loyaltyPointsEarned, loyaltyPointsRedeemed: loyaltyRedeemPoints, loyaltyDiscount },
+          details: { invoiceNo, total, shiftId: sale.shiftId, deliveryFee, customerId: sale.customerId, ...(legacyRedeemPoints > 0 ? { loyaltyPointsRedeemed: legacyRedeemPoints, loyaltyDiscount: legacyLoyaltyDiscount } : {}) },
           createdAt: now
         });
 
         return {
           status: 'completed', saleId: saleRef.id, invoiceNo,
           customerId: customerProfile.phone || null, deliveryFee,
-          loyaltyPointsEarned, loyaltyPointsRedeemed: loyaltyRedeemPoints,
-          loyaltyDiscount, loyaltyBalanceAfter
+          ...(legacyRedeemPoints > 0 ? {
+            loyaltyPointsRedeemed: legacyRedeemPoints,
+            loyaltyDiscount: legacyLoyaltyDiscount
+          } : {})
         };
       });
     } catch (err) {
@@ -3085,29 +3104,15 @@
           }
           restocks.push({ ref: productRef, product: productSnap.data(), qty });
         }
-        // عكس نقاط الولاء بأمان: يُخصم المكتسب ويُعاد المستبدل،
-        // ولا ينزل الرصيد تحت الصفر أبدًا — إن كان العميل صرف
-        // المكتسب أصلًا يُسجَّل العجز صراحة في الفاتورة والتدقيق
-        // بدل رصيد سالب أو منع استرجاع بضاعة حقيقي.
+        // استرجاع فاتورة تاريخية فيها نقاط: المال والمخزون وطلبات
+        // العميل تُعكس، ونقاطه التاريخية تبقى كما هي بلا تغيير —
+        // النقاط ملغاة فلا عكس ولا إعادة لها.
         const returnCustomerId = customerPhoneKey(sale.customerId || sale.customerPhone);
-        const returnEarned = Math.max(0, Math.floor(numberOrZero(sale.loyaltyPointsEarned)));
-        const returnRedeemed = Math.max(0, Math.floor(numberOrZero(sale.loyaltyPointsRedeemed)));
         let returnCustomerRef = null;
         let returnCustomerSnap = null;
         if (returnCustomerId) {
           returnCustomerRef = collection('customers').doc(returnCustomerId);
           returnCustomerSnap = await tx.get(returnCustomerRef);
-        }
-        let loyaltyBalanceAfterReturn = null;
-        let loyaltyReversalShortfall = 0;
-        if (returnCustomerSnap && returnCustomerSnap.exists) {
-          const balance = Math.max(0, Math.floor(numberOrZero(returnCustomerSnap.data().points)));
-          const desired = balance - returnEarned + returnRedeemed;
-          loyaltyBalanceAfterReturn = Math.max(0, desired);
-          loyaltyReversalShortfall = loyaltyBalanceAfterReturn - desired;
-        } else if (returnCustomerId) {
-          // العميل حُذف بعد البيع: الاسترجاع يتم، ولا نقاط تُعاد لملف غير موجود.
-          loyaltyReversalShortfall = Math.max(0, returnEarned - returnRedeemed);
         }
         restocks.forEach(restock => {
           const moveId = `${saleRef.id}_return_${restock.ref.id}`;
@@ -3134,14 +3139,12 @@
 
         tx.update(saleRef, {
           returned: true, returnedAt: now, returnedBy: uid,
-          returnRequestId: String(requestId),
-          loyaltyBalanceAfterReturn, loyaltyReversalShortfall
+          returnRequestId: String(requestId)
         });
         if (returnCustomerRef && returnCustomerSnap && returnCustomerSnap.exists) {
           const customer = returnCustomerSnap.data();
           tx.update(returnCustomerRef, {
             ...customerBackfill(customer, returnCustomerId, now, uid),
-            points: loyaltyBalanceAfterReturn,
             // نفس أساس القواعد في فرع الاسترجاع من
             // customerUpdatedBySale: صحيح موجب وإلا صفر، ورقمي لا
             // يقل عن إجمالي الفاتورة وإلا صفر — حسابهما من
@@ -3168,8 +3171,6 @@
               - (returnedAmounts['بطاقة'] + returnedAmounts['محفظة'])),
             walletSales: roundCents(numberOrZero(shift.walletSales) - returnedAmounts['محفظة']),
             deliveryFees: roundCents(numberOrZero(shift.deliveryFees) - numberOrZero(sale.deliveryFee)),
-            loyaltyPointsEarned: Math.max(0, Math.floor(numberOrZero(shift.loyaltyPointsEarned)) - returnEarned),
-            loyaltyPointsRedeemed: Math.max(0, Math.floor(numberOrZero(shift.loyaltyPointsRedeemed)) - returnRedeemed),
             salesCount: Math.max(0, Math.floor(numberOrZero(shift.salesCount)) - 1),
             deleted: false, // شفاء وردية قديمة بلا deleted (القواعد تشترطه)
             lastSaleId: saleRef.id,
@@ -3184,10 +3185,10 @@
           invoiceNo: sale.invoiceNo,
           total: sale.total,
           byUserId: uid,
-          details: { invoiceNo: sale.invoiceNo, total: sale.total, customerId: returnCustomerId || null, loyaltyPointsEarned: returnEarned, loyaltyPointsRedeemed: returnRedeemed, loyaltyReversalShortfall, skippedRestockProductIds },
+          details: { invoiceNo: sale.invoiceNo, total: sale.total, customerId: returnCustomerId || null, skippedRestockProductIds },
           createdAt: now
         });
-        return { status: 'completed', saleId: saleRef.id, loyaltyBalanceAfterReturn, loyaltyReversalShortfall };
+        return { status: 'completed', saleId: saleRef.id };
       });
     } catch (err) {
       console.error('خطأ معالجة طلب الاسترجاع:', err);
@@ -3365,10 +3366,18 @@
       written += slice.length;
     }
     // ختم إصدار المخطط على الإعدادات: دليل أن السجل موحد، ومتى.
-    await withTimeout(collection('settings').doc('main').set({
+    const schemaStamp = {
       schemaVersion: global.MatgarSchema.SCHEMA_VERSION,
       recordsNormalizedAt: Date.now()
-    }, { merge: true }), 30000, 'انتهت مهلة ختم إصدار المخطط');
+    };
+    if (global.firebase && global.firebase.firestore
+        && global.firebase.firestore.FieldValue) {
+      LOYALTY_SETTING_KEYS.forEach(key => {
+        schemaStamp[key] = global.firebase.firestore.FieldValue.delete();
+      });
+    }
+    await withTimeout(collection('settings').doc('main').set(
+      schemaStamp, { merge: true }), 30000, 'انتهت مهلة ختم إصدار المخطط');
     try {
       await collection('auditLog').add({
         byUserId: uid,

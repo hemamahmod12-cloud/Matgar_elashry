@@ -32,23 +32,20 @@ function restoreRestaurantOrder(meta){
   });
   const feeEl = document.getElementById('deliveryFee');
   if(feeEl) feeEl.value = restaurantOrder.deliveryFee ?? '';
-  pendingRedeemPoints = Math.max(0, Math.floor(Number(restaurantOrder.loyaltyRedeemPoints) || 0));
+  // طلب معلّق قديم قد يحمل استبدال نقاط؛ لم يُدفع بعد، فيُتجاهل بعد إلغاء النقاط.
+  delete restaurantOrder.loyaltyRedeemPoints;
   selectedCustomer = null;
   showCustomerInfo(restaurantOrder.customerPhone
-    ? 'ابحث بالتليفون لعرض نقاط العميل قبل الدفع.'
+    ? 'ابحث بالتليفون لعرض بيانات العميل قبل الدفع.'
     : customerInfoText(null));
   syncDeliveryFeeField('');
   syncReferenceField('');
 }
-/* ---------------- العميل والتوصيل والولاء في الكاشير ----------------
-   العميل المختار بالبحث بالتليفون يحمل رصيد نقاطه؛ الكسب تلقائي
-   عند البيع لعميل معروف بالتليفون، والاستبدال في نافذة الدفع فقط
-   وبعد البحث (حتى يُعرف الرصيد) وعلى الإنترنت فقط — أوفلاين يُحفظ
-   الكسب في اللقطة ويُرحَّل مرة واحدة عند المزامنة، ولا استبدال
-   أوفلاين حتى لا تتعطل فاتورة مدفوعة برصيد تغيّر قبل المزامنة. */
+/* ---------------- العميل والتوصيل في الكاشير ----------------
+   البحث بالتليفون يملأ الاسم والعنوان ويعرض طلبات العميل السابقة.
+   نقاط الولاء ملغاة: لا كسب ولا استبدال في أي بيع جديد. */
 let selectedCustomer = null;
-let pendingRedeemPoints = 0;
-function loyaltyCfg(){ return MatgarUtils.deliveryLoyaltySettings(state.settings); }
+function deliveryCfg(){ return MatgarUtils.deliverySettings(state.settings); }
 function customerFieldIds(prefix){
   return prefix === 'pay'
     ? { phone:'payCustomerPhone', name:'payCustomerName', address:'payCustomerAddress', fee:'payDeliveryFee', info:'payCustomerInfo' }
@@ -78,8 +75,8 @@ function fillCustomerFields(prefix, customer){
   set(ids.address, customer.address);
 }
 function customerInfoText(customer){
-  if(!customer) return 'ابحث بالتليفون لعرض نقاط العميل، أو اكتب بياناته وسيُحفظ مع أول طلب.';
-  return `${customer.name || customer.phone} · نقاط الولاء: ${Number(customer.points || 0)} · طلبات سابقة: ${Number(customer.ordersCount || 0)} · إجمالي مشترياته: ${money(customer.totalSpent || 0)}`;
+  if(!customer) return 'ابحث بالتليفون لعرض بيانات العميل، أو اكتب بياناته وسيُحفظ مع أول طلب.';
+  return `${customer.name || customer.phone} · طلبات سابقة: ${Number(customer.ordersCount || 0)} · إجمالي مشترياته: ${money(customer.totalSpent || 0)}`;
 }
 function showCustomerInfo(text){
   ['customerInfo', 'payCustomerInfo'].forEach(id => {
@@ -95,7 +92,7 @@ function syncDeliveryFeeField(prefix){
   if(wrap) wrap.style.display = isDelivery ? 'block' : 'none';
   const feeEl = document.getElementById(customerFieldIds(prefix).fee);
   if(isDelivery && feeEl && feeEl.value === ''){
-    feeEl.value = loyaltyCfg().deliveryFee;
+    feeEl.value = deliveryCfg().deliveryFee;
   }
 }
 // خانة الطاولة/العميل تتبع نوع الطلب: للصالة تُقرأ فقط وتُفتح منها
@@ -147,7 +144,6 @@ function savePayFieldsToMain(){
   if(refEl) refEl.value = document.getElementById('payOrderReference')?.value || '';
   const noteEl = document.getElementById('orderNote');
   if(noteEl) noteEl.value = document.getElementById('payOrderNote')?.value || '';
-  pendingRedeemPoints = Math.max(0, Math.floor(parseFloat(document.getElementById('payLoyaltyRedeem')?.value) || 0));
 }
 function applyTableChoice(prefix, tableName){
   const refIds = prefix === 'pay' ? ['payOrderReference', 'orderReference'] : ['orderReference', 'payOrderReference'];
@@ -204,14 +200,14 @@ async function searchCustomerByPhone(prefix){
       fillCustomerFields('', customer);
       fillCustomerFields('pay', customer);
       showCustomerInfo(customerInfoText(customer));
-      toast(`عميل تجريبي معروف: ${customer.name || customer.phone} — نقاطه ${Number(customer.points || 0)}`);
+      toast(`عميل تجريبي معروف: ${customer.name || customer.phone}`);
     } else {
       showCustomerInfo('عميل تجريبي جديد بهذا الرقم — اكتب الاسم والعنوان وسيُحفظ في ذاكرة التجريبي مع أول طلب.');
       toast('لا يوجد عميل تجريبي بهذا الرقم بعد');
     }
     return customer;
   }
-  if(!navigator.onLine){ toast('البحث عن العميل يحتاج إنترنت — الكسب سيُحفظ مع البيع ويُرحَّل عند المزامنة'); return null; }
+  if(!navigator.onLine){ toast('البحث عن العميل يحتاج إنترنت — اكتب بياناته وستُحفظ مع البيع عند المزامنة'); return null; }
   try{
     const customer = await MatgarCollections.getCustomerByPhone(fields.phone);
     if(customer){
@@ -219,10 +215,10 @@ async function searchCustomerByPhone(prefix){
       fillCustomerFields('', customer);
       fillCustomerFields('pay', customer);
       showCustomerInfo(customerInfoText(customer));
-      toast(`عميل معروف: ${customer.name || customer.phone} — نقاطه ${Number(customer.points || 0)}`);
+      toast(`عميل معروف: ${customer.name || customer.phone}`);
     } else {
       selectedCustomer = null;
-      showCustomerInfo('عميل جديد بهذا الرقم — اكتب الاسم والعنوان وسيُحفظ مع أول طلب ويبدأ كسب النقاط.');
+      showCustomerInfo('عميل جديد بهذا الرقم — اكتب الاسم والعنوان وسيُحفظ مع أول طلب.');
       toast('لا يوجد عميل بهذا الرقم بعد');
     }
     return customer;
@@ -238,7 +234,7 @@ async function saveCustomerFromCashier(){
   if(isDemoMode()){
     const existing = demoCustomers.find(c => c.id === fields.phone);
     if(existing) Object.assign(existing, { name: fields.name, address: fields.address });
-    else demoCustomers.unshift({ id: fields.phone, phone: fields.phone, name: fields.name, address: fields.address, points: 0, ordersCount: 0, totalSpent: 0 });
+    else demoCustomers.unshift({ id: fields.phone, phone: fields.phone, name: fields.name, address: fields.address, ordersCount: 0, totalSpent: 0 });
     selectedCustomer = demoCustomers.find(c => c.id === fields.phone);
     showCustomerInfo(customerInfoText(selectedCustomer));
     toast(existing ? 'تم تحديث بيانات العميل التجريبي' : 'تم حفظ العميل التجريبي الجديد');
@@ -256,7 +252,6 @@ async function saveCustomerFromCashier(){
 }
 function clearCustomerAfterSale(){
   selectedCustomer = null;
-  pendingRedeemPoints = 0;
   fillCustomerFields('', { phone:'', name:'', address:'' });
   const feeEl = document.getElementById('deliveryFee');
   if(feeEl) feeEl.value = '';
@@ -730,7 +725,7 @@ document.getElementById('holdBtn').addEventListener('click', async () => {
   const holdBtn = document.getElementById('holdBtn');
   if(holdBtn.disabled) return;
   holdBtn.disabled = true;
-  const parkedOrder = { id: uid(), date: Date.now(), name: name.trim() || 'طلب معلّق', items: cart.map(c => ({...c})), restaurantOrder: { ...readRestaurantOrder(), loyaltyRedeemPoints: pendingRedeemPoints }, deleted: false, createdById: currentUser?.id || '', createdByName: currentUser?.name || '' };
+  const parkedOrder = { id: uid(), date: Date.now(), name: name.trim() || 'طلب معلّق', items: cart.map(c => ({...c})), restaurantOrder: readRestaurantOrder(), deleted: false, createdById: currentUser?.id || '', createdByName: currentUser?.name || '' };
   state.parked.push(parkedOrder);
   if(!await save('parked')){
     state.parked = state.parked.filter(item => item.id !== parkedOrder.id);
@@ -905,18 +900,13 @@ function readSplitPartsFromModal(){
 }
 function calculateModalPayment(lines){
   const method = document.getElementById('paymentMethod')?.value || 'نقدي';
-  const cfg = loyaltyCfg();
   const order = readRestaurantOrder();
   const base = {
     lines,
     discount: document.getElementById('discountInput')?.value || 0,
     taxRate: state.settings.taxRate || 0,
     walletBalance: document.getElementById('walletBalance')?.value,
-    deliveryFee: order.deliveryFee,
-    loyaltyRedeemPoints: parseFloat(document.getElementById('payLoyaltyRedeem')?.value) || 0,
-    loyaltyPointValue: cfg.loyaltyEnabled ? cfg.loyaltyPointValue : 0,
-    loyaltyMaxPercent: cfg.loyaltyMaxPercent,
-    loyaltyEarnPerAmount: cfg.loyaltyEnabled && order.customerPhone ? cfg.loyaltyEarnPerAmount : 0
+    deliveryFee: order.deliveryFee
   };
   if(method === 'تقسيم'){
     return MatgarSales.calculateSale({
@@ -940,8 +930,6 @@ function paymentErrorMessage(error){
   if(code === 'payment-parts-mismatch') return 'مجموع أجزاء الدفع لا يساوي إجمالي الفاتورة — عدّل الأجزاء حتى يكتمل المجموع';
   if(code === 'invalid-payment-parts') return 'تقسيم الدفع يحتاج جزأين على الأقل بمبالغ موجبة';
   if(code === 'invalid-payment-method') return 'طريقة الدفع غير صالحة';
-  if(code === 'loyalty-over-limit') return 'استبدال النقاط يتجاوز الحد الأقصى المسموح من الفاتورة';
-  if(code === 'loyalty-insufficient-balance') return 'رصيد نقاط العميل لا يكفي للاستبدال';
   return '';
 }
 // سطور الدفع في الإيصال المعروض والمطبوع: الأجزاء بمبالغها عند
@@ -965,9 +953,9 @@ function receiptPaymentLines(sale, lineClass){
   return lines.join('');
 }
 
-// سطور العميل والتوصيل والولاء في الإيصال المعروض والمطبوع وتذكرة
-// التوصيل: الاسم والتليفون والعنوان والرسوم، وما كسبه/استبدله
-// العميل ورصيده بعد الفاتورة. الأسماء والعناوين عبر esc() دائمًا.
+// سطور العميل والتوصيل في الإيصال المعروض والمطبوع وتذكرة التوصيل.
+// سطور النقاط تظهر فقط على فاتورة تاريخية تحملها أصلًا، فتبقى
+// إعادة طباعتها كما كانت؛ البيع الجديد لا يكتب أي حقل نقاط.
 function receiptCustomerLines(sale, lineClass){
   const lines = [];
   const isDelivery = sale.restaurantOrder?.orderType === 'delivery' || sale.deliveryStatus;
@@ -991,7 +979,7 @@ function receiptCustomerLines(sale, lineClass){
 function receiptTotalsLines(sale, lineClass){
   const lines = [];
   if(Number(sale.loyaltyDiscount) > 0){
-    lines.push(`<div class="${lineClass}"><span>خصم استبدال النقاط</span><span class="num">-${money(sale.loyaltyDiscount)}</span></div>`);
+    lines.push(`<div class="${lineClass}"><span>خصم نقاط تاريخي</span><span class="num">-${money(sale.loyaltyDiscount)}</span></div>`);
   }
   if(Number(sale.deliveryFee) > 0){
     lines.push(`<div class="${lineClass}"><span>رسوم التوصيل</span><span class="num">${money(sale.deliveryFee)}</span></div>`);
@@ -1004,9 +992,6 @@ function renderPayModal(){
   // بيانات الطلب والعميل كما هي في شاشة الكاشير قبل فتح النافذة —
   // قراءتها بعد فتح النافذة كانت تقرأ حقول النافذة الفارغة نفسها.
   const orderBefore = readRestaurantOrder();
-  const cfg = loyaltyCfg();
-  const redeemAllowed = cfg.loyaltyEnabled && (navigator.onLine || isDemoMode())
-    && (cfg.loyaltyRedeemRole !== 'admin' || currentUser?.role === 'admin');
   openModal(`
     <div class="modal-title">إتمام عملية البيع</div>
     <div class="card" style="margin-bottom:12px;">
@@ -1045,7 +1030,7 @@ function renderPayModal(){
     <div class="muted" id="payReferenceHint" style="font-size:12.5px;margin:0 0 8px;"></div>
     <div class="field"><label for="payOrderNote">ملاحظات الطلب</label><input id="payOrderNote" value="${esc(orderBefore.note)}"></div>
     <div class="card" style="margin-bottom:10px;padding:12px;">
-      <div class="h2" style="margin-top:0;">العميل والتوصيل والولاء</div>
+      <div class="h2" style="margin-top:0;">العميل والتوصيل</div>
       <div class="row" style="gap:8px;align-items:end;">
         <div class="field" style="flex:1;margin:0;"><label for="payCustomerPhone" id="payCustomerPhoneLabel">تليفون العميل (اختياري)</label><input id="payCustomerPhone" type="tel" inputmode="tel" value="${esc(orderBefore.customerPhone)}" placeholder="مثال: 01000000000"></div>
         <button class="btn btn-outline btn-sm" id="payCustomerSearchBtn" type="button" style="flex:0 0 auto;min-height:46px;">بحث</button>
@@ -1055,17 +1040,11 @@ function renderPayModal(){
         <div class="field" id="payDeliveryFeeField" style="display:none;"><label for="payDeliveryFee">رسوم التوصيل</label><input id="payDeliveryFee" type="number" inputmode="decimal" min="0" value="${esc(orderBefore.deliveryFee || '')}" placeholder="0.00"></div>
       </div>
       <div class="field"><label for="payCustomerAddress">عنوان العميل (للتوصيل)</label><input id="payCustomerAddress" value="${esc(orderBefore.customerAddress)}"></div>
-      <div class="muted" id="payCustomerInfo" style="font-size:12.5px;">${esc(selectedCustomer ? customerInfoText(selectedCustomer) : 'ابحث بالتليفون لعرض نقاط العميل قبل الاستبدال.')}</div>
-      <div class="field" style="margin:8px 0 0;">
-        <label>استبدال نقاط الولاء (نقطة = ${money(cfg.loyaltyPointValue)}، حد أقصى ${esc(cfg.loyaltyMaxPercent)}٪ من قيمة الأصناف)</label>
-        <input type="number" inputmode="numeric" id="payLoyaltyRedeem" min="0" step="1" value="${esc(pendingRedeemPoints || 0)}" ${redeemAllowed ? '' : 'disabled'}>
-        <div class="muted" style="font-size:12px;margin-top:4px;" id="payLoyaltyHint">${cfg.loyaltyEnabled ? (navigator.onLine ? (redeemAllowed ? 'الكسب تلقائي لعميل معروف بالتليفون، والاستبدال يُخصم قبل الضريبة.' : 'استبدال النقاط للمدير فقط حسب إعدادات المحل.') : 'الاستبدال يحتاج إنترنت؛ الكسب سيُحفظ مع البيع ويُرحَّل عند المزامنة.') : 'برنامج الولاء غير مفعّل من الإعدادات.'}</div>
-      </div>
+      <div class="muted" id="payCustomerInfo" style="font-size:12.5px;">${esc(selectedCustomer ? customerInfoText(selectedCustomer) : 'ابحث بالتليفون لعرض بيانات العميل.')}</div>
     </div>
     <div class="receipt card" style="margin-bottom:10px;">
       <div class="rline"><span>الإجمالي الفرعي</span><span class="num" id="sumSubtotal">${money(subtotal)}</span></div>
       <div class="rline"><span>الخصم</span><span class="num" id="sumDiscount">${money(0)}</span></div>
-      <div class="rline" id="sumLoyaltyRow" style="display:none;"><span>خصم استبدال النقاط</span><span class="num" id="sumLoyalty">${money(0)}</span></div>
       <div class="rline"><span>الضريبة (${state.settings.taxRate||0}%)</span><span class="num" id="sumTax">${money(0)}</span></div>
       <div class="rline" id="sumDeliveryRow" style="display:none;"><span>رسوم التوصيل</span><span class="num" id="sumDelivery">${money(0)}</span></div>
       <div class="rline tot"><span>الإجمالي المطلوب</span><span class="num" id="sumTotal">${money(subtotal)}</span></div>
@@ -1102,8 +1081,6 @@ function renderPayModal(){
       function recalc(){
       const payment = calculateModalPayment(cart);
         document.getElementById('sumDiscount').textContent = money(payment.discount);
-        document.getElementById('sumLoyalty').textContent = '-' + money(payment.loyaltyDiscount);
-        document.getElementById('sumLoyaltyRow').style.display = payment.loyaltyDiscount > 0 ? 'flex' : 'none';
         document.getElementById('sumDelivery').textContent = money(payment.deliveryFee);
         document.getElementById('sumDeliveryRow').style.display = payment.deliveryFee > 0 ? 'flex' : 'none';
         document.getElementById('sumTax').textContent = money(payment.tax);
@@ -1120,12 +1097,11 @@ function renderPayModal(){
   }
   document.getElementById('payOrderType').addEventListener('change', () => { syncDeliveryFeeField('pay'); syncReferenceField('pay'); recalc(); });
   document.getElementById('payDeliveryFee').addEventListener('input', recalc);
-  document.getElementById('payLoyaltyRedeem').addEventListener('input', recalc);
   document.getElementById('payCustomerPhone').addEventListener('input', e => {
     const phone = MatgarUtils.normalizeCustomerPhone(e.target.value);
     if(selectedCustomer && phone !== selectedCustomer.id){
       selectedCustomer = null;
-      showCustomerInfo('ابحث بالتليفون لعرض نقاط العميل قبل الاستبدال.');
+      showCustomerInfo('ابحث بالتليفون لعرض بيانات العميل.');
     }
     recalc();
   });
@@ -1167,7 +1143,7 @@ modalBody.addEventListener('click', (e) => {
 });
 function reopenPayModalIfCartNotEmpty(){
   if(cart.length === 0){ closeModal(); return; }
-  // حفظ بيانات العميل والتوصيل والاستبدال المكتوبة قبل إعادة فتح
+  // حفظ بيانات العميل والتوصيل المكتوبة قبل إعادة فتح
   // النافذة بتعديل كمية، حتى لا تضيع من الكاشير.
   savePayFieldsToMain();
   document.getElementById('payBtn').click();
@@ -1187,7 +1163,10 @@ function onlineSaleOperationId(payment, shiftId){
     received: payment.received,
     restaurantOrder,
     deliveryFee: payment.deliveryFee,
-    loyaltyPointsRedeemed: payment.loyaltyPointsRedeemed
+    // مفتاح توافق في البصمة فقط: حذفه يغيّر معرّف عملية بيع بدأ
+    // قبل التحديث، فتتكرر فاتورة نجحت ولم يصل ردها. قيمته صفر
+    // في البيع الجديد، ولا يعني كسبًا أو استبدالًا.
+    loyaltyPointsRedeemed: Number(payment.loyaltyPointsRedeemed || 0)
   });
   if(!pendingOnlineSaleOperation || pendingOnlineSaleOperation.fingerprint !== fingerprint){
     // المعرّف المعلق محفوظ محليًا: إعادة المحاولة بعد إعادة تحميل
@@ -1206,8 +1185,10 @@ async function confirmSaleViaCollections(payment, shiftId, payload){
   const offlineSnapshot = payload ? {
     soldAtMs: Number(payload.soldAtMs || payload.createdAt || Date.now()),
     taxRate: Number(payload.taxRate ?? state.settings.taxRate ?? 0),
-    // إعدادات الولاء مجمدة لحظة البيع الأوفلاين كما دُفعت الفاتورة.
-    loyaltySettings: payload.loyaltySettings || null,
+    // إعدادات نقاط تاريخية فقط لطلب قديم مدفوع بخصم نقاط قبل الإلغاء،
+    // حتى يُكمل بنفس إجماليه؛ البيع الجديد لا يحملها.
+    ...(Number(payload.loyaltyRedeemPoints) > 0 && payload.loyaltySettings
+      ? { loyaltySettings: payload.loyaltySettings } : {}),
     items: cart.map(line => ({
       productId: line.productId,
       qty: line.qty,
@@ -1252,7 +1233,10 @@ async function confirmSaleViaCollections(payment, shiftId, payload){
       address: restaurantOrder.customerAddress || ''
     },
     deliveryFee: Number(payment.deliveryFee || 0),
-    loyaltyRedeemPoints: Number(payment.loyaltyPointsRedeemed || 0),
+    // طلب تاريخي مدفوع قبل إلغاء النقاط فقط: يُمرَّر استبداله ليُكمل
+    // بنفس الخصم والإجمالي. البيع الجديد لا يرسل الحقل أصلًا.
+    ...(Number(payment.loyaltyPointsRedeemed) > 0
+      ? { loyaltyRedeemPoints: Number(payment.loyaltyPointsRedeemed) } : {}),
     offlineSnapshot,
     clientOperationId: operationId
     }, operationId);
@@ -1280,9 +1264,8 @@ async function confirmSaleViaCollections(payment, shiftId, payload){
   return result;
 }
 
-// تحقق العميل والتوصيل والاستبدال قبل أي حفظ — رسائل عربية واضحة،
-// والحسم النهائي للنقاط داخل معاملة البيع على الرصيد الفعلي.
-function validateCustomerAndLoyalty(orderMeta, payment, offline){
+// تحقق العميل والتوصيل قبل أي حفظ — رسائل عربية واضحة.
+function validateCustomer(orderMeta){
   const customer = {
     name: String(orderMeta.customerName || '').trim(),
     phone: MatgarUtils.normalizeCustomerPhone(orderMeta.customerPhone),
@@ -1291,8 +1274,7 @@ function validateCustomerAndLoyalty(orderMeta, payment, offline){
   const rawPhone = document.getElementById('payCustomerPhone')?.value.trim()
     || document.getElementById('customerPhone')?.value.trim() || '';
   // طلب الصالة: الاسم ورقم الهاتف اختياريان تمامًا — هاتف مكتوب
-  // ناقص لا يمنع حفظ الفاتورة، يُعامل كعميل غير معروف. الاستبدال
-  // وحده يحتاج عميلًا معروفًا بالتليفون (فحصه أسفل).
+  // ناقص لا يمنع حفظ الفاتورة، يُعامل كعميل غير معروف.
   if(rawPhone && !customer.phone && orderMeta.orderType !== 'dine_in'){
     throw new Error('رقم تليفون العميل غير صالح');
   }
@@ -1303,19 +1285,6 @@ function validateCustomerAndLoyalty(orderMeta, payment, offline){
   // يفرّقه عن السفري الفوري ويظهر على تذكرة المطبخ.
   if(orderMeta.orderType === 'pickup' && !customer.name){
     throw new Error('طلب الاستلام يحتاج اسم العميل المستلم — اكتب اسمه قبل تأكيد البيع');
-  }
-  const redeem = Math.max(0, Math.floor(Number(payment.loyaltyPointsRedeemed) || 0));
-  if(redeem > 0){
-    const cfg = loyaltyCfg();
-    if(offline) throw new Error('استبدال النقاط يحتاج إنترنت — صفّر الاستبدال أو انتظر عودة الاتصال، والكسب سيُحفظ مع البيع');
-    if(!cfg.loyaltyEnabled) throw new Error('برنامج الولاء غير مفعّل من الإعدادات');
-    if(cfg.loyaltyRedeemRole === 'admin' && currentUser?.role !== 'admin'){
-      throw new Error('استبدال نقاط الولاء للمدير فقط حسب إعدادات المحل');
-    }
-    if(!selectedCustomer || selectedCustomer.id !== customer.phone){
-      throw new Error('ابحث عن العميل بالتليفون أولًا لعرض رصيد نقاطه قبل الاستبدال');
-    }
-    MatgarSales.validateLoyalty(payment, selectedCustomer.points);
   }
   return customer;
 }
@@ -1328,20 +1297,21 @@ function saleCustomerFields(orderMeta, payment, result){
     customerName: String(orderMeta.customerName || ''),
     customerPhone: phone,
     customerAddress: String(orderMeta.customerAddress || ''),
-    loyaltyDiscount: Number(payment.loyaltyDiscount || 0),
-    loyaltyPointsRedeemed: Number(payment.loyaltyPointsRedeemed || 0),
-    loyaltyPointsEarned: Number(result?.loyaltyPointsEarned ?? payment.loyaltyPointsEarned ?? 0),
-    loyaltyBalanceAfter: result?.loyaltyBalanceAfter
-      ?? (phone && selectedCustomer?.id === phone
-        ? Math.max(0, Number(selectedCustomer.points || 0)
-            - Number(payment.loyaltyPointsRedeemed || 0)
-            + Number(payment.loyaltyPointsEarned || 0))
-        : null)
+    // فاتورة تاريخية مدفوعة قبل إلغاء النقاط فقط تحمل حقولها كما
+    // حُفظت؛ البيع الجديد لا يكتب أي حقل نقاط.
+    ...(Number(result?.loyaltyDiscount ?? payment.loyaltyDiscount) > 0
+      ? { loyaltyDiscount: Number(result?.loyaltyDiscount ?? payment.loyaltyDiscount) } : {}),
+    ...(Number(result?.loyaltyPointsRedeemed ?? payment.loyaltyPointsRedeemed) > 0
+      ? { loyaltyPointsRedeemed: Number(result?.loyaltyPointsRedeemed ?? payment.loyaltyPointsRedeemed) } : {}),
+    ...(Number(result?.loyaltyPointsEarned ?? payment.loyaltyPointsEarned) > 0
+      ? { loyaltyPointsEarned: Number(result?.loyaltyPointsEarned ?? payment.loyaltyPointsEarned) } : {}),
+    ...(result?.loyaltyBalanceAfter !== undefined && result?.loyaltyBalanceAfter !== null
+      ? { loyaltyBalanceAfter: result.loyaltyBalanceAfter } : {})
   };
 }
 
 /* ===== بيع المتجر التجريبي =====
-   نفس حسابات البيع الحقيقي (تقسيم/توصيل/ولاء/وصفات) لكن كل شيء
+   نفس حسابات البيع الحقيقي (تقسيم/توصيل/وصفات) لكن كل شيء
    في الذاكرة: لا Firestore ولا طابور أوفلاين ولا حفظ محلي. */
 async function confirmDemoSale(orderMeta, saleShiftId, silent){
   const confirmBtn = document.getElementById('confirmSaleBtn');
@@ -1351,7 +1321,7 @@ async function confirmDemoSale(orderMeta, saleShiftId, silent){
     const cartLines = cart.map(c => ({...c}));
     const payment = calculateModalPayment(cartLines);
     MatgarSales.validatePayment(payment);
-    validateCustomerAndLoyalty(orderMeta, payment, false);
+    validateCustomer(orderMeta);
     const deductions = stockDeductionsForCart(cartLines);
     const insufficient = [];
     deductions.forEach((group, productId) => {
@@ -1385,21 +1355,17 @@ async function confirmDemoSale(orderMeta, saleShiftId, silent){
         state.moves.unshift({ id: uid(), date: Date.now(), productId: product.id, productName: product.name, type: 'out', qty: group.qty, reason: 'بيع فاتورة #' + invoiceNo });
       }
     });
-    // عميل التجريبي: نقاطه وطلباته تتحدث في الذاكرة فقط.
+    // عميل التجريبي: طلباته تتحدث في الذاكرة فقط.
     if(sale.customerId){
       let customer = demoCustomers.find(c => c.id === sale.customerId);
       if(!customer){
-        customer = { id: sale.customerId, phone: sale.customerPhone, name: sale.customerName, address: sale.customerAddress, points: 0, ordersCount: 0, totalSpent: 0 };
+        customer = { id: sale.customerId, phone: sale.customerPhone, name: sale.customerName, address: sale.customerAddress, ordersCount: 0, totalSpent: 0 };
         demoCustomers.unshift(customer);
       }
       customer.name = sale.customerName || customer.name;
       customer.address = sale.customerAddress || customer.address;
-      customer.points = Math.max(0, Number(customer.points || 0)
-        - Number(sale.loyaltyPointsRedeemed || 0)
-        + Number(sale.loyaltyPointsEarned || 0));
       customer.ordersCount = Number(customer.ordersCount || 0) + 1;
       customer.totalSpent = Math.round((Number(customer.totalSpent || 0) + sale.total) * 100) / 100;
-      sale.loyaltyBalanceAfter = customer.points;
     }
     state.sales.unshift(sale);
     const shift = (state.shifts || []).find(item => item.id === saleShiftId);
@@ -1411,8 +1377,6 @@ async function confirmDemoSale(orderMeta, saleShiftId, silent){
         + MatgarUtils.paymentAmountOf(sale, 'بطاقة') + MatgarUtils.paymentAmountOf(sale, 'محفظة');
       shift.walletSales = Number(shift.walletSales || 0) + MatgarUtils.paymentAmountOf(sale, 'محفظة');
       shift.deliveryFees = Number(shift.deliveryFees || 0) + Number(sale.deliveryFee || 0);
-      shift.loyaltyPointsEarned = Number(shift.loyaltyPointsEarned || 0) + Number(sale.loyaltyPointsEarned || 0);
-      shift.loyaltyPointsRedeemed = Number(shift.loyaltyPointsRedeemed || 0) + Number(sale.loyaltyPointsRedeemed || 0);
       updateShiftBadge();
     }
     cart = [];
@@ -1453,7 +1417,7 @@ async function confirmSale(options = {}){
     const cartLines = cart.map(c => ({...c}));
     const payment = calculateModalPayment(cartLines);
     MatgarSales.validatePayment(payment);
-    const offlineCustomer = validateCustomerAndLoyalty(orderMeta, payment, true);
+    const offlineCustomer = validateCustomer(orderMeta);
     if(currentUser?.role !== 'admin' && (payment.discount > 0 || cartLines.some(line => Number(line.discount || 0) > 0))){
       toast('الخصم يحتاج صلاحية المدير');
       return null;
@@ -1477,14 +1441,10 @@ async function confirmSale(options = {}){
       walletBalance: payment.walletBalance,
       change: payment.change,
       restaurantOrder: orderMeta,
-      // لقطة العميل والتوصيل والولاء: تُرحَّل مرة واحدة عند المزامنة
-      // بمعرّف العملية نفسه، فلا ازدواج في الكسب مهما تكررت المحاولة.
+      // لقطة العميل والتوصيل: تُرحَّل مرة واحدة عند المزامنة
+      // بمعرّف العملية نفسه، فلا ازدواج مهما تكررت المحاولة.
       customer: offlineCustomer,
       deliveryFee: Number(payment.deliveryFee || 0),
-      loyaltyRedeemPoints: 0,
-      loyaltyDiscount: 0,
-      loyaltyPointsEarned: Number(payment.loyaltyPointsEarned || 0),
-      loyaltySettings: loyaltyCfg(),
       shiftId: saleShiftId,
       soldAtMs: Date.now(),
       taxRate: Number(state.settings.taxRate || 0)
@@ -1520,7 +1480,6 @@ async function confirmSale(options = {}){
       // بلا أجزاء تُقرأ بطريقتها الواحدة كما كانت.
       const payload = options.payload || {};
       const payloadParts = Array.isArray(payload.paymentParts) ? payload.paymentParts : null;
-      const frozenLoyalty = MatgarUtils.deliveryLoyaltySettings(payload.loyaltySettings || state.settings);
       const calculatedPayment = MatgarSales.calculateSale({
         lines: cartLines,
         discount: Number(payload.discount) || 0,
@@ -1530,12 +1489,7 @@ async function confirmSale(options = {}){
         cashReceived: payload.cashReceived,
         received: Number(payload.received) || 0,
         walletBalance: Number(payload.walletBalance) || 0,
-        deliveryFee: Number(payload.deliveryFee ?? orderMeta.deliveryFee) || 0,
-        loyaltyRedeemPoints: Number(payload.loyaltyRedeemPoints) || 0,
-        loyaltyPointValue: frozenLoyalty.loyaltyEnabled ? frozenLoyalty.loyaltyPointValue : 0,
-        loyaltyMaxPercent: frozenLoyalty.loyaltyMaxPercent,
-        loyaltyEarnPerAmount: frozenLoyalty.loyaltyEnabled && orderMeta.customerPhone
-          ? frozenLoyalty.loyaltyEarnPerAmount : 0
+        deliveryFee: Number(payload.deliveryFee ?? orderMeta.deliveryFee) || 0
       });
       const total = Number(payload.total ?? calculatedPayment.total);
       const cashPart = MatgarUtils.paymentCashAmount({
@@ -1561,9 +1515,12 @@ async function confirmSale(options = {}){
         change: Number(payload.change ?? calculatedPayment.change),
         walletBalance: Number(payload.walletBalance) || 0,
         deliveryFee: Number(payload.deliveryFee ?? calculatedPayment.deliveryFee) || 0,
-        loyaltyDiscount: Number(payload.loyaltyDiscount ?? calculatedPayment.loyaltyDiscount) || 0,
-        loyaltyPointsRedeemed: Number(payload.loyaltyRedeemPoints ?? calculatedPayment.loyaltyPointsRedeemed) || 0,
-        loyaltyPointsEarned: Number(payload.loyaltyPointsEarned ?? calculatedPayment.loyaltyPointsEarned) || 0
+        // فاتورة أوفلاين تاريخية مدفوعة بخصم نقاط قبل الإلغاء تبقى
+        // بإجماليها وخصمها كما دُفعت؛ كسب نقاط قديم لا يُرحَّل.
+        ...(Number(payload.loyaltyDiscount) > 0
+          ? { loyaltyDiscount: Number(payload.loyaltyDiscount) } : {}),
+        ...(Number(payload.loyaltyRedeemPoints) > 0
+          ? { loyaltyPointsRedeemed: Number(payload.loyaltyRedeemPoints) } : {})
       };
       payment.paymentMethod = payment.paymentParts.length > 1
         ? 'تقسيم'
@@ -1574,7 +1531,7 @@ async function confirmSale(options = {}){
     const paymentMethod = payment.paymentMethod;
     const received = payment.received;
     MatgarSales.validatePayment(payment);
-    if(!fromOfflineQueue) validateCustomerAndLoyalty(orderMeta, payment, false);
+    if(!fromOfflineQueue) validateCustomer(orderMeta);
     if(currentUser?.role !== 'admin' && (payment.discount > 0 || cartLines.some(line => Number(line.discount || 0) > 0))){
       throw new Error('الخصم يحتاج صلاحية المدير');
     }
@@ -1724,8 +1681,6 @@ async function confirmSale(options = {}){
           + MatgarUtils.paymentAmountOf(sale, 'بطاقة') + MatgarUtils.paymentAmountOf(sale, 'محفظة');
         shift.walletSales = Number(shift.walletSales||0) + MatgarUtils.paymentAmountOf(sale, 'محفظة');
         shift.deliveryFees = Number(shift.deliveryFees||0) + Number(sale.deliveryFee || 0);
-        shift.loyaltyPointsEarned = Number(shift.loyaltyPointsEarned||0) + Number(sale.loyaltyPointsEarned || 0);
-        shift.loyaltyPointsRedeemed = Number(shift.loyaltyPointsRedeemed||0) + Number(sale.loyaltyPointsRedeemed || 0);
         if(!COLLECTIONS_BACKEND_ENABLED) await save('shifts');
         updateShiftBadge();
       }
@@ -1846,7 +1801,7 @@ async function syncOfflineSales(manual = false){
         await window.MatgarOfflineQueue.remove(operation.clientOperationId);
         synced += 1;
       }catch(error){
-        const permanent = error && ['insufficient-stock','insufficient-payment','insufficient-wallet-balance','payment-parts-mismatch','invalid-payment-parts','رصيد نقاط العميل لا يكفي للاستبدال','استبدال النقاط يتجاوز الحد الأقصى المسموح من الفاتورة','طلب التوصيل يحتاج اسم العميل وتليفونه وعنوانه'].includes(error.message);
+        const permanent = error && ['insufficient-stock','insufficient-payment','insufficient-wallet-balance','payment-parts-mismatch','invalid-payment-parts','طلب التوصيل يحتاج اسم العميل وتليفونه وعنوانه','طلب تاريخي بخصم نقاط يحتاج عميلًا معروفًا بالتليفون','طلب تاريخي بخصم نقاط غير مفعّل في إعداداته','إكمال طلب تاريخي بخصم نقاط للمدير فقط','رصيد نقاط العميل لا يكفي لإكمال الطلب التاريخي','خصم النقاط في الطلب التاريخي يتجاوز حده الأقصى'].includes(error.message);
         const exhausted = attempt >= 5;
         const retryDelay = Math.min(60000, 2000 * (2 ** Math.max(0, attempt - 1)));
         recordHealthError('مزامنة فاتورة دون اتصال', error);

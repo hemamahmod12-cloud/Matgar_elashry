@@ -67,7 +67,7 @@
     return Math.round(num * 100) / 100;
   }
 
-  /* ===== العملاء والتوصيل والولاء =====
+  /* ===== العملاء والتوصيل =====
      مفتاح العميل هو رقم تليفونه المطبّع، وهو نفسه معرّف مستنده في
      Firestore: البحث بالتليفون قراءة مستند واحد، بلا قائمة عملاء
      مفتوحة للكاشير وبلا قراءات جماعية على حصة Spark. الصيغ المصرية
@@ -85,22 +85,16 @@
     return text;
   }
 
-  // إعدادات التوصيل والولاء بقيم افتراضية آمنة وحدود صريحة، من مصدر
-  // واحد للواجهة. المدير يعدّلها من الإعدادات؛ معاملة البيع تقرأها من
-  // مستند الإعدادات نفسه وتتحقق منها من جديد (لا تثق بالواجهة).
-  function deliveryLoyaltySettings(settings) {
+  // إعدادات التوصيل بقيم افتراضية آمنة وحدود صريحة، من مصدر واحد
+  // للواجهة. مفاتيح نقاط قديمة في مستند الإعدادات تُتجاهل تمامًا.
+  function deliverySettings(settings) {
     const s = settings || {};
     const clamp = (value, fallback, min, max) => {
       const number = Number(value);
       return Number.isFinite(number) ? Math.min(max, Math.max(min, number)) : fallback;
     };
     return {
-      deliveryFee: roundMoney(clamp(s.deliveryFee, 0, 0, 100000)),
-      loyaltyEnabled: s.loyaltyEnabled !== false,
-      loyaltyEarnPerAmount: clamp(s.loyaltyEarnPerAmount, 10, 0, 1000000),
-      loyaltyPointValue: clamp(s.loyaltyPointValue, 1, 0, 100000),
-      loyaltyMaxPercent: clamp(s.loyaltyMaxPercent, 25, 0, 100),
-      loyaltyRedeemRole: s.loyaltyRedeemRole === 'admin' ? 'admin' : 'cashier'
+      deliveryFee: roundMoney(clamp(s.deliveryFee, 0, 0, 100000))
     };
   }
 
@@ -781,7 +775,7 @@
     const shiftExpenses = (Array.isArray(expenses) ? expenses : [])
       .filter(e => e.deleted !== true && Number(e.date || 0) >= openedAt && Number(e.date || 0) <= closedAt)
       .reduce((sum, e) => sum + Number(e.amount || 0), 0);
-    // رسوم التوصيل ونقاط الولاء في الوردية: من فواتيرها غير المرتجعة،
+    // رسوم التوصيل في الوردية: من فواتيرها غير المرتجعة،
     // للعرض في ملخص الوردية (النقد نفسه محسوب من أجزاء الدفع أعلاه،
     // والرسوم داخلة في الإجمالي فلا تُضاف للنقد مرة ثانية).
     const ownSales = (Array.isArray(sales) ? sales : [])
@@ -800,9 +794,7 @@
       unassignedTotal: roundMoney(unassigned.reduce((sum, sale) => sum + (Number(sale.total) || 0), 0)),
       unassignedCash: roundMoney(unassigned.reduce((sum, sale) => sum + paymentCashAmount(sale), 0)),
       deliveryFees: roundMoney(ownSales.reduce((sum, sale) => sum + (Number(sale.deliveryFee) || 0), 0)),
-      deliveryCount: ownSales.filter(sale => sale.restaurantOrder?.orderType === 'delivery' || sale.deliveryStatus).length,
-      loyaltyPointsEarned: ownSales.reduce((sum, sale) => sum + (Number(sale.loyaltyPointsEarned) || 0), 0),
-      loyaltyPointsRedeemed: ownSales.reduce((sum, sale) => sum + (Number(sale.loyaltyPointsRedeemed) || 0), 0)
+      deliveryCount: ownSales.filter(sale => sale.restaurantOrder?.orderType === 'delivery' || sale.deliveryStatus).length
     };
   }
 
@@ -1001,7 +993,7 @@
         }
         return costValueOf(data.productCosts, item.productId) > 0;
       };
-      let deliveryFees = 0, deliveryCount = 0, loyaltyEarned = 0, loyaltyRedeemed = 0, loyaltyDiscountTotal = 0;
+      let deliveryFees = 0, deliveryCount = 0, loyaltyDiscountTotal = 0;
       for (const sale of allSales) {
         if (!inPeriod(sale._reportTime, from, to)) continue;
         if (sale.returned) {
@@ -1026,15 +1018,13 @@
           // الشاشة والشيت بدل تقديمه كرقم مؤكد.
           if (!costKnown(item)) unknownCostItems += 1;
         }
-        // الهامش: خصم النقاط تكلفة على المحل، ورسوم التوصيل إيراد بلا
+        // الهامش: خصم نقاط تاريخي تكلفة على المحل، ورسوم التوصيل إيراد بلا
         // تكلفة صنف (أجر التوصيل مصروف منفصل إن وُجد).
         margin += itemsMargin - (Number(sale.discount) || 0)
           - (Number(sale.loyaltyDiscount) || 0) + (Number(sale.deliveryFee) || 0);
         discountTotal += (Number(sale.discount) || 0) + itemsDiscount;
         deliveryFees += Number(sale.deliveryFee) || 0;
         if (sale.restaurantOrder?.orderType === 'delivery' || sale.deliveryStatus) deliveryCount += 1;
-        loyaltyEarned += Number(sale.loyaltyPointsEarned) || 0;
-        loyaltyRedeemed += Number(sale.loyaltyPointsRedeemed) || 0;
         loyaltyDiscountTotal += Number(sale.loyaltyDiscount) || 0;
       }
       let expensesTotal = 0;
@@ -1058,8 +1048,6 @@
         taxTotal: roundMoney(taxTotal),
         deliveryFees: roundMoney(deliveryFees),
         deliveryCount,
-        loyaltyEarned,
-        loyaltyRedeemed,
         loyaltyDiscountTotal: roundMoney(loyaltyDiscountTotal)
       };
     }
@@ -1333,7 +1321,6 @@
       mix(['sale', sale.id, overviewTimestamp(sale.date || sale.createdAt), num(sale.total), sale.returned ? 1 : 0,
         sale.shiftId, num(sale.discount), num(sale.tax), num(sale.deliveryFee),
         sale.deliveryStatus, sale.restaurantOrder?.orderType,
-        num(sale.loyaltyPointsEarned), num(sale.loyaltyPointsRedeemed),
         num(sale.loyaltyDiscount), sale.paymentMethod,
         JSON.stringify(sale.paymentParts || sale.payments || '')].join('|'));
       for (const item of (Array.isArray(sale.items) ? sale.items : [])) {
@@ -1426,9 +1413,7 @@
       ['إجمالي الضريبة', report.totals.taxTotal],
       ['رسوم التوصيل', report.totals.deliveryFees || 0],
       ['طلبات التوصيل', report.totals.deliveryCount || 0],
-      ['نقاط ولاء مكتسبة', report.totals.loyaltyEarned || 0],
-      ['نقاط ولاء مستبدلة', report.totals.loyaltyRedeemed || 0],
-      ['خصم استبدال النقاط', report.totals.loyaltyDiscountTotal || 0],
+      ['خصم نقاط تاريخي', report.totals.loyaltyDiscountTotal || 0],
       [],
       ['المقارنة بالفترة السابقة المماثلة'],
       ['البند', 'الفترة الحالية', 'الفترة السابقة', 'نسبة التغير %'],
@@ -1795,9 +1780,7 @@
       [{ v: 'إجمالي الضريبة', style: 'label' }, { v: report.totals.taxTotal, style: 'money' }],
       [{ v: 'رسوم التوصيل', style: 'label' }, { v: report.totals.deliveryFees || 0, style: 'money' }],
       [{ v: 'طلبات التوصيل', style: 'label' }, { v: report.totals.deliveryCount || 0, style: 'int' }],
-      [{ v: 'نقاط ولاء مكتسبة', style: 'label' }, { v: report.totals.loyaltyEarned || 0, style: 'int' }],
-      [{ v: 'نقاط ولاء مستبدلة', style: 'label' }, { v: report.totals.loyaltyRedeemed || 0, style: 'int' }],
-      [{ v: 'خصم استبدال النقاط', style: 'label' }, { v: report.totals.loyaltyDiscountTotal || 0, style: 'money' }],
+      [{ v: 'خصم نقاط تاريخي', style: 'label' }, { v: report.totals.loyaltyDiscountTotal || 0, style: 'money' }],
       [],
       [{ v: 'المقارنة بالفترة السابقة المماثلة', style: 'section', span: 4 }],
       header(['البند', 'الفترة الحالية', 'الفترة السابقة', 'نسبة التغير %']),
@@ -2015,15 +1998,14 @@
       sheets.push({
         name: 'العملاء',
         rows: [
-          [{ v: 'العملاء', style: 'title', span: 4 }],
-          header(['الاسم', 'الهاتف', 'النقاط', 'إجمالي المشتريات']),
+          [{ v: 'العملاء', style: 'title', span: 3 }],
+          header(['الاسم', 'الهاتف', 'إجمالي المشتريات']),
           ...customers.map(customer => [
             { v: customer.name || '', style: 'label' }, { v: customer.phone || '', style: 'text' },
-            { v: num(customer.loyaltyPoints ?? customer.points), style: 'int' },
             { v: moneyVal(customer.totalSpent), style: 'money' }
           ])
         ],
-        colWidths: [30, 18, 12, 18], freezeRows: 2, printTitleRows: 2
+        colWidths: [30, 18, 18], freezeRows: 2, printTitleRows: 2
       });
     }
     return sheets;
@@ -2910,7 +2892,7 @@
     csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary, storeOverviewSummary, lowStockProducts,
     PAYMENT_METHODS, paymentPartsOf, paymentAmountOf, paymentCashAmount, paymentLabel,
     normalizeWhatsappNumber, dailyWhatsappSummary, whatsappDailyLink, whatsappExcelSharePlan,
-    normalizeCustomerPhone, deliveryLoyaltySettings, ORDER_TYPES, orderTypeMeta,
+    normalizeCustomerPhone, deliverySettings, ORDER_TYPES, orderTypeMeta,
     normalizeOrderType, orderLabelForSale, tablePickerOptions, resolveOfflineShiftId,
     MENU_SECTIONS, menuSectionOf, menuSectionLabel, groupMenuBySection,
     describeFirestoreError,
