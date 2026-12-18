@@ -307,6 +307,11 @@ service cloud.firestore {
             || !('orderType' in data.restaurantOrder)
             || data.restaurantOrder.orderType == 'delivery'
             || !('deliveryFee' in data) || data.deliveryFee == 0)
+        && (!('restaurantOrder' in data) || !(data.restaurantOrder is map)
+            || !('orderType' in data.restaurantOrder)
+            || data.restaurantOrder.orderType != 'pickup'
+            || (('customerName' in data) && data.customerName is string
+                && data.customerName.size() > 0))
         && (!('shiftId' in data) || data.shiftId == null || data.shiftId is string)
         && (!('kitchenStatus' in data) || data.kitchenStatus in ['new', 'preparing', 'ready', 'served'])
         && 'saleRequestId' in data && data.saleRequestId is string
@@ -369,7 +374,13 @@ service cloud.firestore {
                 && ('phone' in data.customer) && data.customer.phone is string
                 && data.customer.phone.size() >= 8
                 && ('address' in data.customer) && data.customer.address is string
-                && data.customer.address.size() > 0));
+                && data.customer.address.size() > 0))
+        && (!('restaurantOrder' in data) || !(data.restaurantOrder is map)
+            || !('orderType' in data.restaurantOrder)
+            || data.restaurantOrder.orderType != 'pickup'
+            || (('customer' in data) && data.customer is map
+                && ('name' in data.customer) && data.customer.name is string
+                && data.customer.name.size() > 0));
     }
     // مجاميع الوردية لا تُكتب حرة: فرق كل مجموع يجب أن يساوي نصيب
     // الفاتورة المرتبطة (بيعًا موجبًا أو استرجاعًا سالبًا)، فلا يستطيع

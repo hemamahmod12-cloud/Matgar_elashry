@@ -1591,6 +1591,17 @@
     return true;
   }
 
+  // قراءة صنف واحد للتحقق بعد الحذف: نجاح أمر الحذف لا يكفي وحده
+  // إن بقي الصنف على الخادم (رفض متأخر أو نسخة قديمة)، فالواجهة
+  // تعيد القراءة وتعلن «لم يثبت» صراحة بدل نجاح وهمي.
+  async function getProduct(productId) {
+    const id = String(productId || '');
+    if (!id) return null;
+    const snap = await collection('products').doc(id).get();
+    if (!snap || !snap.exists) return null;
+    return { ...snap.data(), id: snap.id };
+  }
+
   function hasLegacyPassword(user) {
     return !!user && ['password', 'passwordHash'].some(field =>
       Object.prototype.hasOwnProperty.call(user, field)
@@ -2432,6 +2443,11 @@
         if (isDelivery && (!customerProfile.name || !customerProfile.phone || !customerProfile.address)) {
           throw new Error('طلب التوصيل يحتاج اسم العميل وتليفونه وعنوانه');
         }
+        // الاستلام بلا اسم مستلم كان يُقبل هنا وفي القواعد رغم رفض
+        // الواجهة — أي حمولة مباشرة/أوفلاين كانت تتجاوز الحارس.
+        if (rawOrderEarly.orderType === 'pickup' && !customerProfile.name) {
+          throw new Error('طلب الاستلام يحتاج اسم المستلم');
+        }
         const loyaltyRedeemPoints = Math.max(0,
           Math.floor(numberOrZero(saleRequest.loyaltyRedeemPoints)));
         if (loyaltyRedeemPoints > 0 && !customerProfile.phone) {
@@ -3104,6 +3120,7 @@
     confirmStockCount,
     bulkSave,
     deleteProduct,
+    getProduct,
     cleanupLegacyPasswordHashes,
     adminDeleteUserAccount,
     wipeTestData,

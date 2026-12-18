@@ -238,14 +238,21 @@
       if (sale.customerName) customer += textLine('العميل', sale.customerName);
       if (sale.customerPhone) customer += textLine('التليفون', sale.customerPhone);
       if (sale.customerAddress) customer += textLine('العنوان', sale.customerAddress);
+    } else if (sale.restaurantOrder?.orderType === 'pickup' && sale.customerName) {
+      customer += textLine('المستلم', sale.customerName);
     }
+    // تسمية الطلب كشاشة المطبخ حرفيًا: صالة بلا طاولة تُسمى كذلك،
+    // والاستلام باسم مستلمه — لا «صالة»/«استلام» عاريتين على الورقة.
+    const orderLabel = (global.MatgarUtils
+      && typeof global.MatgarUtils.orderLabelForSale === 'function')
+      ? global.MatgarUtils.orderLabelForSale(sale)
+      : orderTypeLabel(sale) + (reference ? ' · ' + reference : '');
     const body = '<div class="head">'
       + '<div class="store">تذكرة مطبخ</div>'
       + (opts.demo ? '<div class="meta"><b>وضع تجريبي</b></div>' : '')
       + '<div class="korder">طلب #' + esc(sale.invoiceNo ?? '—') + '</div>'
       + '<div class="meta">الوقت: ' + esc(timeText(sale.kitchenCreatedAt || sale.date)) + '</div>'
-      + '<div class="meta">' + esc(orderTypeLabel(sale))
-      + (reference ? ' · ' + esc(reference) : '') + '</div></div>'
+      + '<div class="meta">' + esc(orderLabel) + '</div></div>'
       + rows
       + (note ? '<div class="knote">ملاحظة: ' + esc(note) + '</div>' : '')
       + (customer ? '<div class="sep"></div>' + customer : '');

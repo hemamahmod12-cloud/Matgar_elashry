@@ -47,11 +47,14 @@
   }
 
   async function pendingCount() {
+    // المحذوفة ناعمًا تبقى في الحالة حتى إعادة التحميل — العدّاد
+    // يحسب الظاهرة فقط كقائمة المعلقة حرفيًا.
+    const visible = list => list.filter(item => item && !item.deleted).length;
     if (global.MatgarAppState && Array.isArray(global.MatgarAppState.parked)) {
-      return global.MatgarAppState.parked.length;
+      return visible(global.MatgarAppState.parked);
     }
     try {
-      return parseArray(await readLocal('parked')).length;
+      return visible(parseArray(await readLocal('parked')));
     } catch (_) {
       return 0;
     }
@@ -99,6 +102,10 @@
     global.addEventListener('offline-queue-changed', refresh);
     const button = document.getElementById('pendingInvoicesButton');
     button?.addEventListener('click', () => {
+      // قسم المعلقة داخل شاشة الكاشير: من أي شاشة أخرى انتقل
+      // إليها أولًا، وإلا كان الضغط بلا أي أثر مرئي.
+      const cashierNav = document.querySelector('nav.tabbar button[data-view="cashier"]');
+      if (cashierNav && !cashierNav.classList.contains('active')) cashierNav.click();
       document.getElementById('parkedSection')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     });
     refresh();

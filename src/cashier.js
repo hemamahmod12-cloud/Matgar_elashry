@@ -468,20 +468,43 @@ modalBack.addEventListener('click', (e) => {
 let posFilterCat = 'الكل';
 let posSearchTerm = '';
 let posRenderLimit = 60;
+let posMenuSection = 'all'; // 'all' | 'food' | 'drinks' | 'desserts' | 'other'
+
+function renderPosSectionTabs(){
+  // تبويبات أقسام المنيو فوق فئات الكاشير: الأكل وحده والمشروبات
+  // وحدها — القسم «أخرى» يظهر تبويبه فقط عند وجود أصناف فيه.
+  const counts = new Map();
+  activeProducts().forEach(p => {
+    const section = MatgarUtils.menuSectionOf(p);
+    counts.set(section, (counts.get(section) || 0) + 1);
+  });
+  if(posMenuSection !== 'all' && !counts.has(posMenuSection)) posMenuSection = 'all';
+  const total = activeProducts().length;
+  const tabs = [{ key: 'all', label: 'الكل', count: total },
+    ...MatgarUtils.MENU_SECTIONS.filter(s => counts.has(s.key))
+      .map(s => ({ key: s.key, label: s.label, count: counts.get(s.key) }))];
+  document.getElementById('posSectionTabs').innerHTML = tabs.map(t =>
+    `<button type="button" class="chip ${t.key===posMenuSection?'active':''}" data-section="${t.key}" role="tab" aria-selected="${t.key===posMenuSection}">${esc(t.label)} <span>${t.count}</span></button>`
+  ).join('');
+}
 
 function renderPosChips(){
+  renderPosSectionTabs();
   // الفئات مشتقة من المنتجات الموجودة فعلًا (بعدّاداتها) بدل قائمة الفئات
   // المحفوظة، حتى لا تظهر فئة فارغة ولا يختفي صنف بلا فئة مسجلة.
   // كان هذا المنطق في category-filter-patch.js عبر MatgarUI المكسورة
   // (تعيين لمتغير مستورد يرمي TypeError في ESM) — دُمج هنا مباشرة.
+  // الفئات هنا داخل القسم المختار فقط (مثلًا «مشروبات ساخنة» لا تظهر
+  // تحت تبويب الأكل).
   const counts = new Map();
   activeProducts().forEach(p => {
+    if(posMenuSection !== 'all' && MatgarUtils.menuSectionOf(p) !== posMenuSection) return;
     const category = String(p.category || 'عام').trim() || 'عام';
     counts.set(category, (counts.get(category) || 0) + 1);
   });
   const categories = [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0], 'ar'));
   if(posFilterCat !== 'الكل' && !counts.has(posFilterCat)) posFilterCat = 'الكل';
-  const total = activeProducts().length;
+  const total = [...counts.values()].reduce((sum, n) => sum + n, 0);
   document.getElementById('posChips').innerHTML = [
     `<button type="button" class="chip ${posFilterCat==='الكل'?'active':''}" data-cat="الكل" aria-pressed="${posFilterCat==='الكل'}">الكل <span>${total}</span></button>`,
     ...categories.map(([name, count]) =>
@@ -489,9 +512,33 @@ function renderPosChips(){
   ].join('');
 }
 
+function posTileHtml(p){
+  const qty = availableServingsFor(p);
+  const low = qty <= Number(p.minQty || 0);
+  const initial = esc(String(p.name || 'م').trim().charAt(0) || 'م');
+  return `
+    <button class="product-tile ${qty <= 0 ? 'is-empty' : ''}" data-add="${p.id}" type="button" aria-label="إضافة ${esc(p.name)} إلى السلة">
+      <span class="product-tile-head">
+        <span class="product-avatar">${initial}</span>
+        <span class="product-category">${esc(p.category || 'عام')}</span>
+      </span>
+      <span class="product-tile-name">${esc(p.name)}</span>
+      <span class="menu-meta">${p.type==='drink' ? '<span class="menu-badge">مشروب</span>' : p.type==='dessert' ? '<span class="menu-badge">حلوى</span>' : '<span class="menu-badge">وجبة</span>'}${p.sizes?.length ? `<span class="menu-badge">${p.sizes.length} أحجام</span>` : ''}${p.modifiers?.length ? `<span class="menu-badge">${p.modifiers.length} إضافات</span>` : ''}${p.preparationTime ? `<span class="menu-badge">${p.preparationTime} د</span>` : ''}</span>
+      <span class="product-tile-footer">
+        <span class="product-stock ${low ? 'is-low' : ''}">${qty > 0 ? `متاح ${qty} ${MatgarUtils.hasRecipe(p) ? 'حصة' : esc(p.unit || '')}` : 'نفد المخزون'}</span>
+        <strong class="product-price num">${money(p.sellPrice)}</strong>
+      </span>
+    </button>
+  `;
+}
+
 function renderPosList(){
   const term = posSearchTerm.trim().toLowerCase();
-  let list = (term ? searchProducts(term) : activeProducts()).filter(p => posFilterCat === 'الكل' || p.category === posFilterCat);
+  // القسم أولًا (أكل/مشروبات/...) ثم فئة الكاشير داخله — فلا يظهر
+  // مشروب تحت تبويب الأكل ولا وجبة تحت تبويب المشروبات أبدًا.
+  let list = (term ? searchProducts(term) : activeProducts())
+    .filter(p => posMenuSection === 'all' || MatgarUtils.menuSectionOf(p) === posMenuSection)
+    .filter(p => posFilterCat === 'الكل' || p.category === posFilterCat);
   const wrap = document.getElementById('posList');
   const moreWrap = document.getElementById('posLoadMoreWrap');
   if(list.length === 0){
@@ -502,25 +549,18 @@ function renderPosList(){
   const shown = list.slice(0, posRenderLimit);
   const activeTile = document.activeElement && wrap.contains(document.activeElement)
     ? document.activeElement.getAttribute('data-add') : null;
-  wrap.innerHTML = shown.map(p => {
-    const qty = availableServingsFor(p);
-    const low = qty <= Number(p.minQty || 0);
-    const initial = esc(String(p.name || 'م').trim().charAt(0) || 'م');
-    return `
-      <button class="product-tile ${qty <= 0 ? 'is-empty' : ''}" data-add="${p.id}" type="button" aria-label="إضافة ${esc(p.name)} إلى السلة">
-        <span class="product-tile-head">
-          <span class="product-avatar">${initial}</span>
-          <span class="product-category">${esc(p.category || 'عام')}</span>
-        </span>
-        <span class="product-tile-name">${esc(p.name)}</span>
-        <span class="menu-meta">${p.type==='drink' ? '<span class="menu-badge">مشروب</span>' : p.type==='dessert' ? '<span class="menu-badge">حلوى</span>' : '<span class="menu-badge">وجبة</span>'}${p.sizes?.length ? `<span class="menu-badge">${p.sizes.length} أحجام</span>` : ''}${p.modifiers?.length ? `<span class="menu-badge">${p.modifiers.length} إضافات</span>` : ''}${p.preparationTime ? `<span class="menu-badge">${p.preparationTime} د</span>` : ''}</span>
-        <span class="product-tile-footer">
-          <span class="product-stock ${low ? 'is-low' : ''}">${qty > 0 ? `متاح ${qty} ${MatgarUtils.hasRecipe(p) ? 'حصة' : esc(p.unit || '')}` : 'نفد المخزون'}</span>
-          <strong class="product-price num">${money(p.sellPrice)}</strong>
-        </span>
-      </button>
-    `;
-  }).join('');
+  if(posMenuSection === 'all'){
+    // «الكل» يعرض الأقسام متتابعة بعناوينها، لا شبكة واحدة مخلوطة:
+    // الأكل أولًا، ثم المشروبات، ثم الحلويات، ثم «أخرى» إن وجدت.
+    wrap.innerHTML = MatgarUtils.groupMenuBySection(shown).map(g => `
+      <div class="menu-section-group">
+        <h3 class="menu-section-title">${esc(g.label)} <span>(${g.items.length})</span></h3>
+        <div class="product-grid pos-product-grid">${g.items.map(posTileHtml).join('')}</div>
+      </div>
+    `).join('');
+  } else {
+    wrap.innerHTML = shown.map(posTileHtml).join('');
+  }
   if(activeTile){
     const nextTile = wrap.querySelector(`[data-add="${(window.CSS && CSS.escape ? CSS.escape(activeTile) : activeTile)}"]`);
     if(nextTile) nextTile.focus({ preventScroll: true });
@@ -804,6 +844,15 @@ document.getElementById('posSearch').addEventListener('keydown', e => {
     posRenderLimit = 60;
     (window.renderPosList || renderPosList)();
   }
+});
+document.getElementById('posSectionTabs').addEventListener('click', e => {
+  const tab = e.target.closest('[data-section]');
+  if(!tab) return;
+  posMenuSection = tab.getAttribute('data-section');
+  posFilterCat = 'الكل';
+  posRenderLimit = 60;
+  (window.renderPosChips || renderPosChips)();
+  (window.renderPosList || renderPosList)();
 });
 document.getElementById('posChips').addEventListener('click', e => {
   const chip = e.target.closest('[data-cat]');
@@ -1902,4 +1951,4 @@ function showReceipt(sale){
   document.getElementById('printKitchenBtn').addEventListener('click', () => printKitchenTicket(sale));
 }
 
-export { cart, toast, openModal, closeModal, renderPosChips, renderPosList, renderCart, renderParkedSection, printSale, printKitchenTicket, openBarcodeScanner, barcodeSuccessFeedback, openOfflineSalesViewer, retryOfflineQueue, posFilterCat, posSearchTerm, posRenderLimit, addConfiguredLine, addToCart, cartLineKey, cartTotal, changeCartQty, confirmSale, confirmSaleViaCollections, lineTotal, openMenuOptions, readRestaurantOrder, removeCartLine, renderCartSection, renderPayModal, reopenPayModalIfCartNotEmpty, restoreRestaurantOrder, scheduleCartRender, setLineDiscount, showReceipt, stopBarcodeScan, syncOfflineSales, receiptCustomerLines, receiptTotalsLines };
+export { cart, toast, openModal, closeModal, renderPosSectionTabs, renderPosChips, renderPosList, renderCart, renderParkedSection, printSale, printKitchenTicket, openBarcodeScanner, barcodeSuccessFeedback, openOfflineSalesViewer, retryOfflineQueue, posFilterCat, posSearchTerm, posRenderLimit, posMenuSection, addConfiguredLine, addToCart, cartLineKey, cartTotal, changeCartQty, confirmSale, confirmSaleViaCollections, lineTotal, openMenuOptions, readRestaurantOrder, removeCartLine, renderCartSection, renderPayModal, reopenPayModalIfCartNotEmpty, restoreRestaurantOrder, scheduleCartRender, setLineDiscount, showReceipt, stopBarcodeScan, syncOfflineSales, receiptCustomerLines, receiptTotalsLines };

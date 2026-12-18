@@ -692,6 +692,9 @@ function simpleHash(str){
   return h.toString(36);
 }
 
+/* آخر خطأ حفظ فعلي (من save) ليُعرض سببه الصريح عند فشل حذف صنف،
+   بدل رسالة عامة بلا سبب — يُصفَّر مع كل محاولة حفظ جديدة. */
+let lastSaveError = null;
 function save(which){
   if(demoMode){ if(which === 'products') invalidateProductIndex(); return Promise.resolve(true); }
   if(!storageOK){
@@ -705,6 +708,7 @@ function save(which){
   const promise = new Promise(resolve => { resolvePromise = resolve; });
   const timer = setTimeout(async () => {
     pendingSaves.delete(which);
+    lastSaveError = null;
     if(demoMode){ resolvePromise(true); return; }
     perfStart(`save.${which}`);
     try{
@@ -720,6 +724,7 @@ function save(which){
       resolvePromise(result !== false);
     }catch(e){
       console.error('تعذر حفظ البيانات:', which, e);
+      lastSaveError = e;
       recordHealthError(`حفظ البيانات (${which})`, e);
       resolvePromise(false);
     }finally{ perfEnd(`save.${which}`); }
@@ -1500,7 +1505,7 @@ function renderProdMgmt(){
   document.getElementById('addProdBtn').style.display = showingTrash ? 'none' : 'block';
   if(list.length === 0){ wrap.innerHTML = `<div class="empty">${term ? `لا توجد نتائج مطابقة لـ«${esc(prodSearchTerm.trim())}» — جرّب اسمًا أو باركود آخر.` : showingTrash ? 'سلة المحذوفات فارغة — الأصناف المحذوفة تظهر هنا ويمكن استرجاعها.' : 'لا توجد منتجات بعد. أضف أول منتج من زر «إضافة منتج» أو استورد قائمة منيو جاهزة.'}</div>`; moreWrap.innerHTML=''; return; }
   const shown = list.slice(0, prodRenderLimit);
-  wrap.innerHTML = shown.map(p => {
+  const cardHtml = p => {
     const dExp = daysToExpiry(p.expiryDate);
     let expBadge = '';
     if(!showingTrash && dExp !== null){
@@ -1532,7 +1537,19 @@ function renderProdMgmt(){
           <button class="btn btn-danger btn-sm" data-purge="${p.id}" style="flex:1;">حذف نهائي</button>
         </div>` : '<div class="admin-product-hint">اضغط للتعديل · تحديث سريع وآمن</div>'}
     </article>
-  `;}).join('');
+  `;};
+  if(showingTrash){
+    wrap.innerHTML = shown.map(cardHtml).join('');
+  } else {
+    // شاشة المنيو: الأكل وحده والمشروبات وحدها والحلويات وحدها
+    // بعناوين أقسام — لا شبكة واحدة مخلوطة. البحث يجمع نتائجه
+    // بالأقسام نفسها؛ سلة المحذوفات تبقى قائمة مسطحة كما هي.
+    wrap.innerHTML = MatgarUtils.groupMenuBySection(shown).map(g => `
+      <div class="menu-section-group">
+        <h3 class="menu-section-title">${esc(g.label)} <span>(${g.items.length})</span></h3>
+        <div class="product-grid admin-product-grid">${g.items.map(cardHtml).join('')}</div>
+      </div>`).join('');
+  }
   if(list.length > shown.length){
     moreWrap.innerHTML = `<button class="btn btn-ghost btn-block" id="prodLoadMoreBtn" style="margin-top:6px;">عرض المزيد (متبقي ${list.length - shown.length})</button>`;
     document.getElementById('prodLoadMoreBtn').addEventListener('click', () => { prodRenderLimit += 60; renderProdMgmt(); });
@@ -1585,6 +1602,10 @@ document.getElementById('prodMgmtList').addEventListener('click', async e => {
       if(db && storageMode === 'firebase'){
         // حذف المستند نفسه من Firestore، لا إزالة محلية تعود بعد التحديث.
         await MatgarCollections.deleteProduct(p.id);
+        // تحقق قراءة بعد الحذف: إن بقي المستند على الخادم، يُعامل
+        // الحذف كفاشل صراحة ولا يُعلن نجاح وهمي.
+        const stillThere = await MatgarCollections.getProduct(p.id);
+        if(stillThere) throw new Error('purge-not-verified');
       }
       const previousProducts = state.products;
       const previousDeleted = state.deletedProducts;
@@ -1603,8 +1624,8 @@ document.getElementById('prodMgmtList').addEventListener('click', async e => {
       logAudit('حذف منتج نهائي', 'products', { name:p.name });
       renderProdMgmt();
       toast(`تم حذف «${p.name}» نهائيًا`);
-    }catch(_e){
-      toast('تعذر حذف الصنف نهائيًا — تحقق من الاتصال وصلاحية المدير وحاول مرة أخرى');
+    }catch(e){
+      toast(`تعذر حذف «${p.name}» نهائيًا — لم يُحذف. السبب: ${MatgarUtils.describeFirestoreError(e)}`);
       renderProdMgmt();
     }
   }
@@ -1952,8 +1973,29 @@ function openProductForm(p, overrides){
         current.deleted = previousDeleted;
         current.deletedAt = previousDeletedAt;
         if(delBtn){ delBtn.disabled = false; delBtn.textContent = 'نقل لسلة المحذوفات'; }
-        toast('تعذر نقل الصنف لسلة المحذوفات — لم يُحذف. تحقق من الاتصال وصلاحية المدير وحاول مرة أخرى');
+        toast(`تعذر نقل «${current.name}» لسلة المحذوفات — لم يُحذف. السبب: ${MatgarUtils.describeFirestoreError(lastSaveError)}`);
         return;
+      }
+      // تحقق قراءة بعد الحفظ (كإثبات حفظ الإعدادات): نجاح الحفظ
+      // وحده لا يثبت أن الخادم أبقى الصنف محذوفًا — إن أعادت القراءة
+      // الصنف غير محذوف، نتراجع محليًا ونعلن السبب صراحة بدل نجاح
+      // وهمي يعود الصنف بعده. تعذّر القراءة نفسها لا يتراجع: الحفظ
+      // أقرّه الخادم أصلًا، والاشتراك اللحظي سيعيد الحالة الصحيحة.
+      let verifyNote = '';
+      if(db && storageMode === 'firebase'){
+        let stored = null;
+        let verifyError = null;
+        try{ stored = await MatgarCollections.getProduct(current.id); }
+        catch(e){ verifyError = e; }
+        if(!verifyError && (!stored || stored.deleted !== true)){
+          current.deleted = previousDeleted;
+          current.deletedAt = previousDeletedAt;
+          if(delBtn){ delBtn.disabled = false; delBtn.textContent = 'نقل لسلة المحذوفات'; }
+          toast(`نُقل «${current.name}» لكن الحذف لم يثبت على الخادم — ما زال في المنيو. السبب: ${stored ? 'الخادم ما زال يعرض الصنف غير محذوف بعد إعادة القراءة' : 'الصنف غير موجود على الخادم بعد الحفظ'} — حدّث الصفحة وحاول مرة أخرى`);
+          renderProdMgmt(); renderPosChips(); renderPosList();
+          return;
+        }
+        if(verifyError) verifyNote = ` — لكن تعذّر التأكد من الخادم (${MatgarUtils.describeFirestoreError(verifyError)})، حدّث الصفحة للتأكد`;
       }
       state.products = state.products.filter(x => String(x.id) !== String(current.id));
       state.deletedProducts = [current, ...(state.deletedProducts || []).filter(x => String(x.id) !== String(current.id))];
@@ -1961,7 +2003,7 @@ function openProductForm(p, overrides){
       logAudit('حذف منتج (نقل لسلة المحذوفات)', 'products', { name: current.name, id: current.id });
       closeModal();
       renderProdMgmt(); renderPosChips(); renderPosList(); renderStockView(); renderReports();
-      toast(`تم نقل «${current.name}» لسلة المحذوفات — تقدر ترجعه من زر المحذوفات`);
+      toast(`تم نقل «${current.name}» لسلة المحذوفات — تقدر ترجعه من زر المحذوفات${verifyNote}`);
     });
   }
 }
@@ -4770,7 +4812,11 @@ async function refreshAppVersion(){
       const installing = registration.installing;
       if(!installing){ clearTimeout(timer); resolve(false); return; }
       installing.addEventListener('statechange', () => {
-        if(installing.state === 'installed' && navigator.serviceWorker.controller){
+        // عامل جديد مثبَّت يُعاد تحميل الصفحة ليتولى، سواء كان هناك
+        // متحكم قديم أم لا (أول تثبيت بلا متحكم أصلًا). اشتراط وجود
+        // متحكم هنا كان ينتظر 8 ثوانٍ ثم يزعم «نسختك أحدث نسخة» رغم
+        // تثبيت نسخة جديدة للتو.
+        if(installing.state === 'installed'){
           clearTimeout(timer); resolve(true);
         }else if(installing.state === 'redundant'){
           clearTimeout(timer); resolve(false);
@@ -5466,11 +5512,22 @@ function openEditUserForm(u){
     if(newPassword && newPassword.length < 6){ errEl.textContent = 'كلمة المرور 6 أحرف على الأقل'; errEl.style.display = 'block'; return; }
     const usernameChanged = newUsername !== u.username;
     if(!usernameChanged && !newPassword){
-      // مفيش تغيير في بيانات الدخول، بس تحديث الاسم
+      // مفيش تغيير في بيانات الدخول، بس تحديث الاسم — نتيجة الحفظ
+      // تُفحص هنا كما في مسار تعديل الغير: تجاهلها كان يغلق النافذة
+      // ويعيد فتح الإعدادات بالاسم الجديد في الذاكرة رغم فشل الحفظ،
+      // فيختفي الاسم بعد إعادة التحميل بلا أي رسالة خطأ.
+      const previousName = u.name;
       u.name = name;
-      await save('users');
+      const savedName = await save('users');
+      if(!savedName){
+        u.name = previousName;
+        toast('تعذر حفظ تعديل الاسم — تحقق من الاتصال وحاول مرة أخرى');
+        return;
+      }
+      logAudit('تعديل مستخدم', 'users', { name: u.name });
       closeModal();
       openSettings();
+      toast('تم حفظ التعديلات');
       return;
     }
     if(!currentPw){ errEl.textContent = 'أدخل كلمة مرورك الحالية للتأكيد'; errEl.style.display = 'block'; return; }
@@ -5718,11 +5775,16 @@ async function openAutoBackupsViewer(){
         if(!snap.exists){ toast('النسخة دي لم تعد موجودة'); return; }
         const b = { id: snap.id, ...snap.data() };
         const blob = new Blob([JSON.stringify(b, null, 2)], { type:'application/json' });
+        const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
+        a.href = url;
         a.download = `نسخة-سحابية-${b.exportedAt}.json`;
+        document.body.appendChild(a);
         a.click();
-        URL.revokeObjectURL(a.href);
+        a.remove();
+        // إلغاء الرابط فور الضغطة كان سباقًا قد يلغي التنزيل قبل بدئه؛
+        // نفس نمط تنزيل نسخة الاستعادة: مهلة ثانية واحدة.
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
       }catch(e){
         toast('تعذر تنزيل النسخة — تحقق من الاتصال وحاول مرة أخرى');
       }
@@ -5732,6 +5794,10 @@ async function openAutoBackupsViewer(){
 
 async function exportBackup(){
   if(demoMode){ toast('النسخة الاحتياطية غير متاحة في الوضع التجريبي — البيانات المعروضة تجريبية'); return; }
+  // حارس صلاحية داخل الدالة نفسها لا إخفاء زر فقط — نفس نمط
+  // createCloudBackup/downloadWeeklyBackupNow: جلب التاريخ الكامل
+  // مكلف حصة ولا يخص إلا المدير.
+  if(!currentUser || currentUser.role !== 'admin'){ toast('تنزيل النسخة الاحتياطية للمدير فقط'); return; }
   let backup;
   try{
     toast('جاري تجهيز النسخة الاحتياطية الكاملة...');
@@ -5761,6 +5827,7 @@ async function exportBackupJson(){
   // نسخة الاستعادة (JSON) فقط — لا تُنزَّل تلقائيًا ولا تحل محل ملف
   // Excel المقروء؛ زر صريح في الإعدادات لأن الاستيراد لا يقبل Excel.
   if(demoMode){ toast('النسخة الاحتياطية غير متاحة في الوضع التجريبي — البيانات المعروضة تجريبية'); return; }
+  if(!currentUser || currentUser.role !== 'admin'){ toast('تنزيل نسخة الاستعادة للمدير فقط'); return; }
   let backup;
   try{
     toast('جاري تجهيز نسخة الاستعادة (JSON)...');

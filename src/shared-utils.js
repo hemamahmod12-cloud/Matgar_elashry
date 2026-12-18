@@ -127,6 +127,79 @@
   function normalizeOrderType(value) {
     return orderTypeMeta(value).value;
   }
+  /* ============ فصل المنيو: أكل / مشروبات / حلويات / أخرى ============
+     قاعدة التصنيف (قراءة فقط — لا ترحيل بيانات ولا تغيير أي قيمة
+     مخزنة في type أو category):
+     1) حقل type أولًا إن كان مسجلًا: drink → مشروبات، dessert →
+        حلويات، food → أكل. (type هو ما يختاره المدير في نموذج
+        الصنف: «نوع الصنف في المنيو».)
+     2) إن غاب type أو كان addon/other/غير معروف، تُقرأ الفئة
+        category بالكلمات المفتاحية العربية أدناه — وهذا يغطي
+        البيانات القديمة المستوردة قبل تسجيل type (مثلًا عصير بفئة
+        «مشروبات باردة» وبلا type يذهب للمشروبات).
+     3) إن لم يطابق شيء: قسم «أخرى» — يظهر فقط عند وجود أصناف
+        فيه، حتى لا يتلوث قسم الأكل أو المشروبات بصنف غير مصنف.
+     الترتيب الثابت للعرض: أكل، مشروبات، حلويات، أخرى. */
+  const MENU_SECTIONS = [
+    { key: 'food', label: '🍽️ الأكل' },
+    { key: 'drinks', label: '🥤 المشروبات' },
+    { key: 'desserts', label: '🍰 الحلويات' },
+    { key: 'other', label: '📦 أخرى' }
+  ];
+  const MENU_SECTION_BY_TYPE = { food: 'food', drink: 'drinks', dessert: 'desserts' };
+  const MENU_SECTION_CATEGORY_WORDS = [
+    [/مشروب|عصير|قهوة|شاي|كافيه|لاتيه|كابتشينو|نسكافيه|موكا|سموذي|ميلك\s*شيك|شاي|مثلج|فرابيه/, 'drinks'],
+    [/حلو|حلويات|كيك|تشيز|آيس|ايس|كنافة|بسبوسة|دونات|كوكيز|بودينج|تيراميسو|مهلبية|أم\s*علي/, 'desserts'],
+    [/وجبات|أكل|طعام|برجر|شاورما|بيتزا|بطاطس|ساندوتش|ساندويتش|مشويات|فراخ|لحوم|سلطة|شوربة|مكرونة|أرز|فول|طعمية|كشري|كبدة|سجق|فطير|حواوشي/, 'food'],
+    [/إضافة|إضافات/, 'other']
+  ];
+  function menuSectionOf(product) {
+    const type = String((product && product.type) || '').trim().toLowerCase();
+    if (MENU_SECTION_BY_TYPE[type]) return MENU_SECTION_BY_TYPE[type];
+    const category = String((product && product.category) || '').trim();
+    for (const [pattern, section] of MENU_SECTION_CATEGORY_WORDS) {
+      if (pattern.test(category)) return section;
+    }
+    return 'other';
+  }
+  function menuSectionLabel(key) {
+    const found = MENU_SECTIONS.find(section => section.key === key);
+    return found ? found.label : '📦 أخرى';
+  }
+  // تجميع قائمة أصناف في أقسامها بالترتيب الثابت، مع إسقاط الأقسام
+  // الفارغة — حتى لا يظهر عنوان قسم بلا أصناف تحته.
+  function groupMenuBySection(products) {
+    const byKey = new Map(MENU_SECTIONS.map(section => [section.key, []]));
+    (Array.isArray(products) ? products : []).forEach(product => {
+      byKey.get(menuSectionOf(product)).push(product);
+    });
+    return MENU_SECTIONS
+      .filter(section => byKey.get(section.key).length > 0)
+      .map(section => ({ key: section.key, label: section.label, items: byKey.get(section.key) }));
+  }
+  /* تشخيص حي لفشل الحذف/الحفظ: بدل رسالة عامة («تعذر... تحقق من
+     الاتصال») تُظهر الواجهة سبب الرفض الفعلي من الخطأ نفسه، حتى
+     يعرف صاحب المنصة إن كان الرفض من القواعد (ليس مديرًا)، أم
+     انقطاع اتصال، أم أن الصنف حُذف من جهاز آخر. */
+  function describeFirestoreError(error) {
+    if (!error) return 'سبب غير معروف — حاول مرة أخرى';
+    const code = String(error.code || '').trim();
+    const message = String(error.message || '').trim();
+    if (code === 'permission-denied' || /permission-denied/i.test(message))
+      return 'رفضت قواعد قاعدة البيانات العملية — الحساب الحالي ليس مديرًا أو دوره غير مسجَّل كمدير';
+    if (code === 'unavailable' || /unavailable/i.test(message))
+      return 'تعذّر الوصول للخادم — تحقق من الاتصال بالإنترنت وحاول مرة أخرى';
+    if (code === 'not-found' || /not-found/i.test(message))
+      return 'الصنف غير موجود على الخادم — ربما حُذف من جهاز آخر، حدّث الصفحة';
+    if (code === 'local-save-failed' || message === 'local-save-failed')
+      return 'تعذّر الحفظ المحلي على هذا الجهاز';
+    if (message === 'purge-not-verified')
+      return 'أمر الحذف نجح لكن الصنف ما زال موجودًا على الخادم بعد إعادة القراءة — حدّث الصفحة وتحقق من سلة المحذوفات';
+    if (message === 'delete-not-verified')
+      return 'الحفظ نجح لكن الخادم ما زال يعرض الصنف غير محذوف بعد إعادة القراءة — حدّث الصفحة وحاول مرة أخرى';
+    if (code) return `خطأ من الخادم (${code})${message && message !== code ? ` — ${message}` : ''}`;
+    return message || 'سبب غير معروف — حاول مرة أخرى';
+  }
   // سطر نوع الطلب كما يظهر في المطبخ: بلا افتراض «طلب سفري» لكل ما
   // بلا مرجع — طلب الصالة بلا طاولة كان يظهر «سفري» خطأً.
   function orderLabelForSale(sale) {
@@ -2757,6 +2830,8 @@
     normalizeWhatsappNumber, dailyWhatsappSummary, whatsappDailyLink,
     normalizeCustomerPhone, deliveryLoyaltySettings, ORDER_TYPES, orderTypeMeta,
     normalizeOrderType, orderLabelForSale, tablePickerOptions,
+    MENU_SECTIONS, menuSectionOf, menuSectionLabel, groupMenuBySection,
+    describeFirestoreError,
     normalizeRecipe, hasRecipe, recipeDeductions, costMapOf, costValueOf,
     recipeUnitCost, productUnitCost, saleItemUnitCost, availableServings,
     PURCHASE_STATUS_LABELS, purchaseOrderTotals,

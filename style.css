@@ -282,6 +282,13 @@ label{display:block;margin-bottom:6px;color:var(--muted);font-size:13px;font-wei
 .chip:hover{border-color:var(--accent);color:var(--accent-strong)}
 .chip.active{background:var(--ink);border-color:var(--ink);color:var(--bg)}
 .chip.active span{background:color-mix(in srgb,var(--bg) 22%,transparent);color:var(--bg)}
+/* عناوين أقسام المنيو (أكل / مشروبات / حلويات): خط فاصل واضح حتى لا
+   تختلط الأصناف في شبكة واحدة بلا فصل. */
+.menu-section-group{grid-column:1/-1;min-width:0}
+.menu-section-title{grid-column:1/-1;display:flex;align-items:center;gap:8px;margin:14px 2px 4px;font-size:15px;font-weight:700}
+.menu-section-group:first-child .menu-section-title{margin-top:2px}
+.menu-section-title::after{content:"";flex:1;height:1px;background:var(--line)}
+.menu-section-title span{color:var(--muted);font-size:12px;font-weight:600}
 
 /* ===== الكاشير والمنيو والسلة ===== */
 #view-cashier>.search-wrap{display:flex;align-items:center;gap:10px;padding:10px;border:1px solid var(--line-soft);border-radius:var(--radius);background:var(--surface);box-shadow:var(--shadow)}
@@ -504,17 +511,18 @@ label{display:block;margin-bottom:6px;color:var(--muted);font-size:13px;font-wei
   .modal{border-radius:20px}
   .modal::before{display:none}
   .stat-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
-  #view-cashier.active{display:grid;grid-template-columns:minmax(0,1fr) 372px;grid-template-areas:"head head" "search cart" "meta cart" "categories cart" "parked cart" "products cart" "more cart";gap:14px 18px;align-items:start}
+  #view-cashier.active{display:grid;grid-template-columns:minmax(0,1fr) 372px;grid-template-areas:"head head" "search cart" "meta cart" "sections cart" "categories cart" "parked cart" "products cart" "more cart";gap:14px 18px;align-items:start}
   #view-cashier>.page-head{grid-area:head;width:100%}
   #view-cashier>.search-wrap{grid-area:search;width:100%;margin:0}
   #view-cashier>#restaurantOrderMeta{grid-area:meta;width:100%;margin:0}
+  #view-cashier>#posSectionTabs{grid-area:sections;width:100%;margin:0}
   #view-cashier>.chips{grid-area:categories;width:100%;margin:0}
   #view-cashier>#parkedSection{grid-area:parked;width:100%;min-width:0}
   #view-cashier>#posList{grid-area:products;width:100%;min-width:0}
   #view-cashier>#posLoadMoreWrap{grid-area:more;width:100%}
   #view-cashier>#cartSection{grid-area:cart;min-width:0;position:sticky;top:96px;z-index:3}
   #view-cashier>#cartSection:empty{display:none}
-  #view-cashier:has(>#cartSection:empty){grid-template-columns:minmax(0,1fr);grid-template-areas:"head" "search" "meta" "categories" "parked" "products" "more"}
+  #view-cashier:has(>#cartSection:empty){grid-template-columns:minmax(0,1fr);grid-template-areas:"head" "search" "meta" "sections" "categories" "parked" "products" "more"}
   #view-cashier .cart-card{margin:0}
 }
 @media (min-width:760px) and (max-width:1180px) and (hover:hover){
@@ -592,7 +600,7 @@ label{display:block;margin-bottom:6px;color:var(--muted);font-size:13px;font-wei
   .field-row{flex-direction:column;gap:0}
   .field-row>.field{width:100%}
   #view-cashier.active{display:block}
-  #view-cashier>.search-wrap,#view-cashier>.chips,#view-cashier>#restaurantOrderMeta,#view-cashier>#parkedSection,#view-cashier>#posList,#view-cashier>#posLoadMoreWrap,#view-cashier>#cartSection{width:100%;max-width:100%}
+  #view-cashier>.search-wrap,#view-cashier>.chips,#view-cashier>#posSectionTabs,#view-cashier>#restaurantOrderMeta,#view-cashier>#parkedSection,#view-cashier>#posList,#view-cashier>#posLoadMoreWrap,#view-cashier>#cartSection{width:100%;max-width:100%}
   #view-cashier>#cartSection{position:static}
   .cart-line{align-items:flex-start;flex-wrap:wrap}
   .cart-line .cname{flex-basis:calc(100% - 48px)}
