@@ -26,14 +26,14 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Validate JavaScript syntax
         shell: bash
         run: |
           set -euo pipefail
           node --check functions/src/index.js
-                    for file in src/*.js tests/*.js; do
+            for file in src/*.js tests/*.js; do
             case "$file" in
               src/app.js|src/cashier.js)
                 # ES modules: node --check treats .js as CommonJS, so check as a module
@@ -41,8 +41,7 @@ jobs:
               *) node --check "$file" ;;
             esac
           done
-          # category-filter-patch.js loads as an ES module (type="module")
-          node --input-type=module --check < category-filter-patch.js
+          node --check tests/firestore-rules-emulator.test.cjs
           node - <<'NODE'
           const fs = require('fs');
           const os = require('os');
