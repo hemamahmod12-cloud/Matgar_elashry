@@ -20,13 +20,18 @@ service cloud.firestore {
       return get(docRef(storeId, 'users', request.auth.uid));
     }
     function isStaff(storeId) {
-      // سجل قديم بلا حقل active يُعامل كنشط (الإيقاف صريح فقط بـ false)،
-      // مطابقًا لعميل الدخول؛ اشتراط active == true حرفيًا قفل المدير
-      // الشرعي خارج متجره بعد تشديد القواعد.
+      // سجل قديم بلا حقل active أو deleted يُعامل كنشط غير محذوف
+      // (الإيقاف/الحذف صريحان فقط)، مطابقًا لعميل الدخول؛ قراءة حقل
+      // غائب بنقطة في القواعد خطأ يُبطل الشرط كله، فكان سجل المدير
+      // القديم بلا deleted يقفل كل قراءات السحابة (منتجات/مبيعات/
+      // تحميل/نسخة) بـ permission-denied رغم الدخول الناجح.
       return signedIn()
         && exists(docRef(storeId, 'users', request.auth.uid))
         && (!('active' in staffDoc(storeId).data) || staffDoc(storeId).data.active == true)
-        && staffDoc(storeId).data.deleted != true
+        && (!('deleted' in staffDoc(storeId).data) || staffDoc(storeId).data.deleted != true)
+        // الدور غائب في سجل قديم: ليس موظفًا أصلًا (رفض آمن)، لا خطأ
+        // قراءة يُبطل الشرط كله كما كان يفعل deleted قبله.
+        && ('role' in staffDoc(storeId).data)
         && staffDoc(storeId).data.role in ['admin', 'cashier'];
     }
     function isAdmin(storeId) {
@@ -37,7 +42,9 @@ service cloud.firestore {
         && !exists(docRef(storeId, 'settings', 'main'))
         && !exists(docRef(storeId, 'settings', 'bootstrap'))
         && existsAfter(docRef(storeId, 'settings', 'bootstrap'))
+        && ('initialized' in getAfter(docRef(storeId, 'settings', 'bootstrap')).data)
         && getAfter(docRef(storeId, 'settings', 'bootstrap')).data.initialized == true
+        && ('adminUid' in getAfter(docRef(storeId, 'settings', 'bootstrap')).data)
         && getAfter(docRef(storeId, 'settings', 'bootstrap')).data.adminUid == request.auth.uid;
     }
     function isBootstrapAdmin(storeId, userId) {
@@ -105,17 +112,26 @@ service cloud.firestore {
         && data.deleted is bool;
     }
     function productQtyChangeHasMove(storeId, productId) {
-      return request.resource.data.qty != resource.data.qty
-        && 'lastStockMoveId' in request.resource.data
+      // منتج قديم بلا qty: الغائب صفر كما في العميل، لا خطأ قراءة
+      // يُبطل تحديث كمية شرعيًا. وحقول الحركة محروسة الوجود أيضًا.
+      let oldQty = ('qty' in resource.data) && resource.data.qty is number
+        ? resource.data.qty : 0;
+      let move = ('lastStockMoveId' in request.resource.data)
         && request.resource.data.lastStockMoveId is string
         && existsAfter(docRef(storeId, 'stockMoves', request.resource.data.lastStockMoveId))
-        && getAfter(docRef(storeId, 'stockMoves', request.resource.data.lastStockMoveId)).data.productId == productId
-        && getAfter(docRef(storeId, 'stockMoves', request.resource.data.lastStockMoveId)).data.byUserId == request.auth.uid
+        ? getAfter(docRef(storeId, 'stockMoves', request.resource.data.lastStockMoveId)).data
+        : {};
+      return ('qty' in request.resource.data)
+        && request.resource.data.qty is number
+        && request.resource.data.qty != oldQty
+        && ('productId' in move) && move.productId == productId
+        && ('byUserId' in move) && move.byUserId == request.auth.uid
+        && ('qty' in move) && move.qty is number
         && (
-          (getAfter(docRef(storeId, 'stockMoves', request.resource.data.lastStockMoveId)).data.type == 'in'
-            && request.resource.data.qty == resource.data.qty + getAfter(docRef(storeId, 'stockMoves', request.resource.data.lastStockMoveId)).data.qty)
-          || (getAfter(docRef(storeId, 'stockMoves', request.resource.data.lastStockMoveId)).data.type == 'out'
-            && request.resource.data.qty == resource.data.qty - getAfter(docRef(storeId, 'stockMoves', request.resource.data.lastStockMoveId)).data.qty)
+          (('type' in move) && move.type == 'in'
+            && request.resource.data.qty == oldQty + move.qty)
+          || (('type' in move) && move.type == 'out'
+            && request.resource.data.qty == oldQty - move.qty)
         );
     }
     // أجزاء الدفع (تقسيم دفع): القواعد لا تستطيع التكرار على قائمة،
@@ -126,6 +142,7 @@ service cloud.firestore {
     function validPaymentPart(part) {
       return part is map
         && part.keys().hasOnly(['method', 'amount'])
+        && part.keys().hasAll(['method', 'amount'])
         && part.method in ['نقدي', 'بطاقة', 'محفظة']
         && money(part.amount);
     }
@@ -168,15 +185,19 @@ service cloud.firestore {
             || (data.paymentParts.size() > 1 && data.paymentMethod == 'تقسيم'));
     }
     // نقد الفاتورة كما يجب أن يدخل الدرج، بأجزاء أو بالطريقة القديمة.
+    // حارسا total هنا حتى لا تُبطل قراءة فاتورة ناقصة (مستعادة مثلًا)
+    // الشرط كله بخطأ بدل رفض آمن.
     function saleCashAmount(data) {
       return 'paymentParts' in data
         ? paymentCashAmount(data)
-        : (data.paymentMethod == 'نقدي' ? data.total : 0);
+        : (('paymentMethod' in data) && data.paymentMethod == 'نقدي'
+            && ('total' in data) ? data.total : 0);
     }
     function saleWalletAmount(data) {
       return 'paymentParts' in data
         ? paymentWalletAmount(data)
-        : (data.paymentMethod == 'محفظة' ? data.total : 0);
+        : (('paymentMethod' in data) && data.paymentMethod == 'محفظة'
+            && ('total' in data) ? data.total : 0);
     }
     function validSale(data, storeId) {
       return data.keys().hasAll(['invoiceNo', 'cashierId', 'items', 'subtotal', 'discount', 'tax', 'total', 'paymentMethod', 'received', 'change', 'returned', 'createdAt'])
@@ -235,10 +256,10 @@ service cloud.firestore {
         && (!('restaurantOrder' in data) || !(data.restaurantOrder is map)
             || !('orderType' in data.restaurantOrder)
             || data.restaurantOrder.orderType != 'delivery'
-            || (data.deliveryStatus == 'new'
-                && data.customerId is string
-                && data.customerName is string && data.customerName.size() > 0
-                && data.customerAddress is string && data.customerAddress.size() > 0))
+            || (('deliveryStatus' in data) && data.deliveryStatus == 'new'
+                && ('customerId' in data) && data.customerId is string
+                && ('customerName' in data) && data.customerName is string && data.customerName.size() > 0
+                && ('customerAddress' in data) && data.customerAddress is string && data.customerAddress.size() > 0))
         && (!('restaurantOrder' in data) || !(data.restaurantOrder is map)
             || !('orderType' in data.restaurantOrder)
             || data.restaurantOrder.orderType == 'delivery'
@@ -280,15 +301,19 @@ service cloud.firestore {
             || (data.loyaltyRedeemPoints is int && data.loyaltyRedeemPoints >= 0))
         && (!('customer' in data) || (data.customer is map
             && data.customer.keys().hasOnly(['name', 'phone', 'address'])
+            && data.customer.keys().hasAll(['name', 'phone', 'address'])
             && data.customer.name is string && data.customer.name.size() <= 100
             && data.customer.phone is string && data.customer.phone.size() <= 15
             && data.customer.address is string && data.customer.address.size() <= 300))
         && (!('restaurantOrder' in data) || !(data.restaurantOrder is map)
             || !('orderType' in data.restaurantOrder)
             || data.restaurantOrder.orderType != 'delivery'
-            || ('customer' in data
+            || (('customer' in data) && data.customer is map
+                && ('name' in data.customer) && data.customer.name is string
                 && data.customer.name.size() > 0
+                && ('phone' in data.customer) && data.customer.phone is string
                 && data.customer.phone.size() >= 8
+                && ('address' in data.customer) && data.customer.address is string
                 && data.customer.address.size() > 0));
     }
     // مجاميع الوردية لا تُكتب حرة: فرق كل مجموع يجب أن يساوي نصيب
@@ -296,10 +321,11 @@ service cloud.firestore {
     // كاشير تضخيم نقد الدرج أو إخفاءه بتعديل الوردية وحدها.
     function shiftTotalsMatchSale(storeId, shiftId) {
       let sale = getAfter(docRef(storeId, 'sales', request.resource.data.lastSaleId)).data;
-      let sign = sale.returned == true ? -1 : 1;
+      let sign = (('returned' in sale) && sale.returned == true) ? -1 : 1;
       let cash = saleCashAmount(sale);
-      return sale.cashierId == request.auth.uid
-        && sale.shiftId == shiftId
+      return ('total' in sale)
+        && ('cashierId' in sale) && sale.cashierId == request.auth.uid
+        && ('shiftId' in sale) && sale.shiftId == shiftId
         && math.abs((request.resource.data.totalSales - ('totalSales' in resource.data ? resource.data.totalSales : 0))
             - sign * sale.total) <= 0.011
         && math.abs((request.resource.data.cashSales - ('cashSales' in resource.data ? resource.data.cashSales : 0))
@@ -351,9 +377,11 @@ service cloud.firestore {
     function customerCreatedBySale(storeId, customerId) {
       return request.resource.data.lastSaleId.size() > 0
         && existsAfter(docRef(storeId, 'sales', request.resource.data.lastSaleId))
+        && ('customerId' in customerSaleAfter(storeId))
         && customerSaleAfter(storeId).customerId == customerId
         && customerSaleAfter(storeId).cashierId == request.auth.uid
         && customerSaleAfter(storeId).returned == false
+        && ('loyaltyBalanceAfter' in customerSaleAfter(storeId))
         && request.resource.data.points == customerSaleAfter(storeId).loyaltyBalanceAfter
         && request.resource.data.ordersCount == 1
         && math.abs(request.resource.data.totalSpent
@@ -362,21 +390,30 @@ service cloud.firestore {
     function customerUpdatedBySale(storeId, customerId) {
       return request.resource.data.lastSaleId.size() > 0
         && existsAfter(docRef(storeId, 'sales', request.resource.data.lastSaleId))
+        && ('customerId' in customerSaleAfter(storeId))
         && customerSaleAfter(storeId).customerId == customerId
         && customerSaleAfter(storeId).cashierId == request.auth.uid
+        && ('returned' in customerSaleAfter(storeId))
         && (
           (customerSaleAfter(storeId).returned == false
+            && ('loyaltyBalanceAfter' in customerSaleAfter(storeId))
             && request.resource.data.points == customerSaleAfter(storeId).loyaltyBalanceAfter
-            && request.resource.data.ordersCount == resource.data.ordersCount + 1
+            && request.resource.data.ordersCount
+                == (('ordersCount' in resource.data) && resource.data.ordersCount is int
+                    ? resource.data.ordersCount : 0) + 1
             && math.abs(request.resource.data.totalSpent
-                - (resource.data.totalSpent + customerSaleAfter(storeId).total)) <= 0.011)
+                - ((('totalSpent' in resource.data) && resource.data.totalSpent is number
+                    ? resource.data.totalSpent : 0) + customerSaleAfter(storeId).total)) <= 0.011)
           || (customerSaleAfter(storeId).returned == true
+            && ('loyaltyBalanceAfterReturn' in customerSaleAfter(storeId))
             && request.resource.data.points
                 == customerSaleAfter(storeId).loyaltyBalanceAfterReturn
             && request.resource.data.ordersCount
-                == (resource.data.ordersCount > 0 ? resource.data.ordersCount - 1 : 0)
+                == ((('ordersCount' in resource.data) && resource.data.ordersCount is int
+                    && resource.data.ordersCount > 0) ? resource.data.ordersCount - 1 : 0)
             && math.abs(request.resource.data.totalSpent
-                - (resource.data.totalSpent >= customerSaleAfter(storeId).total
+                - ((('totalSpent' in resource.data) && resource.data.totalSpent is number
+                    && resource.data.totalSpent >= customerSaleAfter(storeId).total)
                     ? resource.data.totalSpent - customerSaleAfter(storeId).total
                     : 0)) <= 0.011)
         );
@@ -417,7 +454,9 @@ service cloud.firestore {
         allow list: if isAdmin(storeId);
         allow create: if (isAdmin(storeId) && docId == 'main')
           || (docId == 'bootstrap' && bootstrapReady(storeId)
+            && ('initialized' in request.resource.data)
             && request.resource.data.initialized == true
+            && ('adminUid' in request.resource.data)
             && request.resource.data.adminUid == request.auth.uid)
           || (docId == 'main' && bootstrapReady(storeId));
         allow update: if isAdmin(storeId) && docId == 'main';
@@ -429,23 +468,34 @@ service cloud.firestore {
         allow create: if isAdmin(storeId) && validProduct(request.resource.data);
         // تغيير الكمية لا يمر وحده أبدًا: يجب أن توجد بعد المعاملة حركة
         // بنفس المنتج والمقدار والفاعل. بقية حقول المنتج للمدير فقط.
-        allow update: if validProduct(request.resource.data)
+        // حذف ناعم/استرجاع من المدير يمر وحده حتى لو كان المستند
+        // القديم ناقص حقول validProduct — نقل صنف للسلة لا يجب أن
+        // يفشل بسبب بيانات تاريخية لا علاقة لها بالحذف.
+        allow update: if (isAdmin(storeId)
+            && changedOnly(['deleted', 'deletedAt'])
+            && request.resource.data.deleted is bool)
+          || (validProduct(request.resource.data)
           && (
             isAdmin(storeId)
             || (isStaff(storeId)
               && changedOnly(['qty', 'updatedAt', 'updatedBy', 'lastStockMoveId', 'lastSaleId'])
               && request.resource.data.updatedBy == request.auth.uid
               && productQtyChangeHasMove(storeId, productId))
-          );
+          ));
         allow delete: if isAdmin(storeId);
       }
 
       match /categories/{categoryId} {
         allow read: if isStaff(storeId);
-        allow create, update: if isAdmin(storeId)
-          && request.resource.data.name is string
+        allow create: if isAdmin(storeId)
+          && ('name' in request.resource.data) && request.resource.data.name is string
           && request.resource.data.name.size() > 0
-          && request.resource.data.deleted is bool;
+          && ('deleted' in request.resource.data) && request.resource.data.deleted is bool;
+        allow update: if isAdmin(storeId)
+          && ((changedOnly(['deleted']) && request.resource.data.deleted is bool)
+            || (('name' in request.resource.data) && request.resource.data.name is string
+              && request.resource.data.name.size() > 0
+              && ('deleted' in request.resource.data) && request.resource.data.deleted is bool));
         allow delete: if isAdmin(storeId);
       }
 
@@ -476,10 +526,15 @@ service cloud.firestore {
 
       match /suppliers/{supplierId} {
         allow read: if isAdmin(storeId);
-        allow create, update: if isAdmin(storeId)
-          && request.resource.data.name is string
+        allow create: if isAdmin(storeId)
+          && ('name' in request.resource.data) && request.resource.data.name is string
           && request.resource.data.name.size() > 0
-          && request.resource.data.deleted is bool;
+          && ('deleted' in request.resource.data) && request.resource.data.deleted is bool;
+        allow update: if isAdmin(storeId)
+          && ((changedOnly(['deleted']) && request.resource.data.deleted is bool)
+            || (('name' in request.resource.data) && request.resource.data.name is string
+              && request.resource.data.name.size() > 0
+              && ('deleted' in request.resource.data) && request.resource.data.deleted is bool));
         allow delete: if isAdmin(storeId);
       }
 
@@ -499,23 +554,26 @@ service cloud.firestore {
             && money(request.resource.data.total)
             && request.resource.data.cashierId is string);
         allow update: if isStaff(storeId) && (
-          // مطبخ: صاحب الفاتورة أو المدير، انتقال للأمام فقط.
+          // مطبخ: صاحب الفاتورة أو المدير، انتقال للأمام فقط. حارس
+          // kitchenStatus حتى لا تُبطل فاتورة مستعادة بلا الحالة
+          // الشرط كله بخطأ؛ البديل الأخير (بلا حالة ← تحضير) صار
+          // قابلًا للوصول فعلًا بعد الحارس.
           (changedOnly(['kitchenStatus', 'kitchenUpdatedAt', 'kitchenCreatedAt'])
             && (isAdmin(storeId) || resource.data.cashierId == request.auth.uid)
             && request.resource.data.kitchenStatus in ['preparing', 'ready', 'served']
             && (
-              (resource.data.kitchenStatus == 'new' && request.resource.data.kitchenStatus == 'preparing')
-              || (resource.data.kitchenStatus == 'preparing' && request.resource.data.kitchenStatus == 'ready')
-              || (resource.data.kitchenStatus == 'ready' && request.resource.data.kitchenStatus == 'served')
+              (('kitchenStatus' in resource.data) && resource.data.kitchenStatus == 'new' && request.resource.data.kitchenStatus == 'preparing')
+              || (('kitchenStatus' in resource.data) && resource.data.kitchenStatus == 'preparing' && request.resource.data.kitchenStatus == 'ready')
+              || (('kitchenStatus' in resource.data) && resource.data.kitchenStatus == 'ready' && request.resource.data.kitchenStatus == 'served')
               || (!('kitchenStatus' in resource.data) && request.resource.data.kitchenStatus == 'preparing')
             ))
           // توصيل: صاحب الفاتورة أو المدير، انتقال للأمام فقط.
           || (changedOnly(['deliveryStatus', 'deliveryUpdatedAt'])
             && (isAdmin(storeId) || resource.data.cashierId == request.auth.uid)
             && (
-              (resource.data.deliveryStatus == 'new'
+              (('deliveryStatus' in resource.data) && resource.data.deliveryStatus == 'new'
                 && request.resource.data.deliveryStatus == 'on_way')
-              || (resource.data.deliveryStatus == 'on_way'
+              || (('deliveryStatus' in resource.data) && resource.data.deliveryStatus == 'on_way'
                 && request.resource.data.deliveryStatus == 'delivered')
             ))
           // استرجاع: ضمن معاملة طلب استرجاع مكتمل لصاحب الفاتورة/المدير.
@@ -537,13 +595,23 @@ service cloud.firestore {
 
       match /stockMoves/{moveId} {
         allow read: if isAdmin(storeId);
-        allow create: if isStaff(storeId)
+        // المدير في الاستعادة يعيد حركات تاريخية لا يطابق آخرها
+        // lastStockMoveId على المنتج — بلا هذا الفرع تفشل الاستعادة
+        // كلها في منتصف الدفعات. بقية الحركات مربوطة كما كانت.
+        allow create: if (isAdmin(storeId)
+            && request.resource.data.keys().hasAll(['productId', 'productName', 'type', 'qty', 'reason', 'saleId', 'source', 'byUserId', 'createdAt'])
+            && request.resource.data.productId is string
+            && request.resource.data.type in ['in', 'out']
+            && request.resource.data.qty is number && request.resource.data.qty > 0
+            && request.resource.data.source in ['sale', 'return', 'manual', 'purchase', 'stocktake'])
+          || (isStaff(storeId)
           && request.resource.data.keys().hasAll(['productId', 'productName', 'type', 'qty', 'reason', 'saleId', 'source', 'byUserId', 'createdAt'])
           && request.resource.data.productId is string
           && request.resource.data.type in ['in', 'out']
           && request.resource.data.qty is number && request.resource.data.qty > 0
           && request.resource.data.byUserId == request.auth.uid
           && existsAfter(docRef(storeId, 'products', request.resource.data.productId))
+          && ('lastStockMoveId' in getAfter(docRef(storeId, 'products', request.resource.data.productId)).data)
           && getAfter(docRef(storeId, 'products', request.resource.data.productId)).data.lastStockMoveId == moveId
           && request.resource.data.source in ['sale', 'return', 'manual', 'purchase', 'stocktake']
           // حركات المدير اليدوية/الشراء/الجرد بلا فاتورة؛ حركات
@@ -553,7 +621,7 @@ service cloud.firestore {
           && (request.resource.data.source in ['manual', 'purchase', 'stocktake']
             || (request.resource.data.saleId is string
               && request.resource.data.saleId.size() > 0
-              && existsAfter(docRef(storeId, 'sales', request.resource.data.saleId))));
+              && existsAfter(docRef(storeId, 'sales', request.resource.data.saleId)))));
         allow update: if false;
         allow delete: if isAdmin(storeId);
       }
@@ -575,8 +643,9 @@ service cloud.firestore {
           && getAfter(docRef(storeId, 'sales', requestId)).data.invoiceNo == request.resource.data.invoiceNo
           && getAfter(docRef(storeId, 'sales', requestId)).data.cashierId == request.auth.uid
           && (!('loyaltyBalanceAfter' in request.resource.data)
-              || request.resource.data.loyaltyBalanceAfter
-                  == getAfter(docRef(storeId, 'sales', requestId)).data.loyaltyBalanceAfter);
+              || (('loyaltyBalanceAfter' in getAfter(docRef(storeId, 'sales', requestId)).data)
+                  && request.resource.data.loyaltyBalanceAfter
+                      == getAfter(docRef(storeId, 'sales', requestId)).data.loyaltyBalanceAfter));
         allow delete: if isAdmin(storeId);
       }
 
@@ -613,10 +682,12 @@ service cloud.firestore {
         // إلا عند مسح بيانات التجربة الموثق في الكود.
         allow update: if isAdmin(storeId)
           || (isStaff(storeId) && counterId == 'main'
+            && ('nextInvoiceNo' in resource.data)
             && request.resource.data.nextInvoiceNo == resource.data.nextInvoiceNo + 1
             && request.resource.data.lastCashierId == request.auth.uid
             && existsAfter(docRef(storeId, 'sales', request.resource.data.lastSaleId)))
           || (isStaff(storeId) && counterId == 'shift'
+            && ('nextShiftNo' in resource.data)
             && request.resource.data.nextShiftNo == resource.data.nextShiftNo + 1
             && request.resource.data.lastCashierId == request.auth.uid
             && existsAfter(docRef(storeId, 'shifts', request.resource.data.lastShiftId)));
@@ -625,14 +696,19 @@ service cloud.firestore {
 
       match /shifts/{shiftId} {
         allow get: if isAdmin(storeId)
-          || (isStaff(storeId) && resource.data.openedById == request.auth.uid);
+          || (isStaff(storeId) && ('openedById' in resource.data)
+            && resource.data.openedById == request.auth.uid);
         allow list: if isAdmin(storeId)
-          || (isStaff(storeId) && resource.data.openedById == request.auth.uid);
+          || (isStaff(storeId) && ('openedById' in resource.data)
+            && resource.data.openedById == request.auth.uid);
         allow create: if isStaff(storeId) && validShift(request.resource.data)
           && request.resource.data.openedById == request.auth.uid
           && request.resource.data.status == 'open'
+          && 'activeShiftId' in getAfter(docRef(storeId, 'users', request.auth.uid)).data
           && getAfter(docRef(storeId, 'users', request.auth.uid)).data.activeShiftId == shiftId;
-        allow update: if validShift(request.resource.data) && (
+        allow update: if (isAdmin(storeId)
+            && changedOnly(['deleted']) && request.resource.data.deleted is bool)
+          || (validShift(request.resource.data) && (
           isAdmin(storeId)
           || (isStaff(storeId)
             && resource.data.openedById == request.auth.uid
@@ -641,6 +717,7 @@ service cloud.firestore {
               // إغلاق ورديته فقط مع إخلاء مؤشره.
               (resource.data.status == 'open' && request.resource.data.status == 'closed'
                 && changedOnly(['status', 'closedAt', 'closingCash', 'expectedCash', 'cashDifference', 'updatedAt'])
+                && 'activeShiftId' in getAfter(docRef(storeId, 'users', request.auth.uid)).data
                 && getAfter(docRef(storeId, 'users', request.auth.uid)).data.activeShiftId == null)
               // تحديث مجاميع بيع/استرجاعه فقط، وفروقها مطابقة لنصيب
               // فاتورته (النقدي للدرج، وغير النقدي للبطاقة/المحفظة).
@@ -649,16 +726,21 @@ service cloud.firestore {
                 && existsAfter(docRef(storeId, 'sales', request.resource.data.lastSaleId))
                 && shiftTotalsMatchSale(storeId, shiftId))
             ))
-        );
+          ));
         allow delete: if isAdmin(storeId);
       }
 
       match /expenses/{expenseId} {
         allow read: if isAdmin(storeId);
-        allow create, update: if isAdmin(storeId)
-          && request.resource.data.amount is number
+        allow create: if isAdmin(storeId)
+          && ('amount' in request.resource.data) && request.resource.data.amount is number
           && request.resource.data.amount >= 0
-          && request.resource.data.deleted is bool;
+          && ('deleted' in request.resource.data) && request.resource.data.deleted is bool;
+        allow update: if isAdmin(storeId)
+          && ((changedOnly(['deleted']) && request.resource.data.deleted is bool)
+            || (('amount' in request.resource.data) && request.resource.data.amount is number
+              && request.resource.data.amount >= 0
+              && ('deleted' in request.resource.data) && request.resource.data.deleted is bool));
         allow delete: if isAdmin(storeId);
       }
 
@@ -702,19 +784,24 @@ service cloud.firestore {
               && customerCreatedBySale(storeId, customerId))
           );
         allow update: if validCustomer(request.resource.data, customerId)
-          && request.resource.data.phone == resource.data.phone
+          && (!('phone' in resource.data) || request.resource.data.phone == resource.data.phone)
           && (
             // المدير: تعديل واستعادة (المنشئ الأصلي قد يختلف).
             isAdmin(storeId)
             // تعديل ملف فقط: الاسم والعنوان، النقاط لا تُمس.
             || (isStaff(storeId)
-              && changedOnly(['name', 'phone', 'address', 'updatedAt', 'updatedBy'])
-              && request.resource.data.updatedBy == request.auth.uid)
+              && changedOnly(['name', 'phone', 'address', 'points', 'ordersCount',
+                  'totalSpent', 'lastSaleId', 'createdAt', 'createdBy',
+                  'updatedAt', 'updatedBy'])
+              && request.resource.data.updatedBy == request.auth.uid
+              && (!('points' in resource.data) || request.resource.data.points == resource.data.points)
+              && (!('ordersCount' in resource.data) || request.resource.data.ordersCount == resource.data.ordersCount)
+              && (!('totalSpent' in resource.data) || request.resource.data.totalSpent == resource.data.totalSpent))
             // تحديث نقاط/طلبات داخل معاملة بيع أو استرجاع مرتبطة.
             || (isStaff(storeId)
               && changedOnly(['name', 'phone', 'address', 'points',
                   'ordersCount', 'totalSpent', 'lastOrderAt', 'lastSaleId',
-                  'updatedAt', 'updatedBy'])
+                  'createdAt', 'createdBy', 'updatedAt', 'updatedBy'])
               && request.resource.data.updatedBy == request.auth.uid
               && customerUpdatedBySale(storeId, customerId))
           );

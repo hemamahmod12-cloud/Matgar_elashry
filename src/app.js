@@ -169,6 +169,9 @@ let returnInProgress = false; // يمنع الضغط المزدوج على زر 
 let historyWindowStartMs = 0;
 let salesLoadedFromMs = 0;
 let salesHistoryCompleteFromMs = 0;
+let expensesHistoryCompleteFromMs = 0;
+let shiftsHistoryTruncated = false;
+let shiftsLoadedFromMs = 0;
 let salesHistoryExpanded = false;
 let reportHistoryIncomplete = false;
 let olderHistoryLoading = null;
@@ -519,6 +522,9 @@ async function loadAll(){
       historyWindowStartMs = next.historyWindowStart || 0;
       salesLoadedFromMs = next.salesLoadedFromMs || historyWindowStartMs;
       salesHistoryCompleteFromMs = next.salesHistoryCompleteFromMs ?? historyWindowStartMs;
+      expensesHistoryCompleteFromMs = next.expensesHistoryCompleteFromMs ?? null;
+      shiftsHistoryTruncated = next.shiftsHistoryTruncated === true;
+      shiftsLoadedFromMs = next.shiftsLoadedFromMs || 0;
       salesHistoryExpanded = false;
       reportHistoryIncomplete = false;
       lastMovesFetchAt = Date.now();
@@ -620,7 +626,10 @@ async function ensureSalesHistoryForRange(startMs, label){
   const fromMs = Math.max(0, Number(startMs) || 0);
   if(demoMode){ reportHistoryIncomplete = false; return true; }
   if(!COLLECTIONS_BACKEND_ENABLED || !db || !currentUser) return true;
-  if(salesHistoryCompleteFromMs <= fromMs){
+  const salesComplete = salesHistoryCompleteFromMs <= fromMs;
+  const expensesComplete = expensesHistoryCompleteFromMs !== null
+    && expensesHistoryCompleteFromMs <= fromMs;
+  if(salesComplete && expensesComplete){
     reportHistoryIncomplete = false;
     return true;
   }
@@ -629,18 +638,28 @@ async function ensureSalesHistoryForRange(startMs, label){
     try{
       const beforeMs = (salesLoadedFromMs || Date.now()) + 1;
       const estimate = await MatgarCollections.estimateHistoryFetch(currentUser, {
-        startMs: fromMs, beforeMs, includeSales: true
+        startMs: fromMs, beforeMs, includeSales: !salesComplete,
+        includeExpenses: !expensesComplete
       });
       if(!await confirmLargeHistoryFetch(estimate, `تقرير ${label || 'الفترة المختارة'}`)){
         reportHistoryIncomplete = true;
         toast('لم يُجلب باقي الفترة — أرقام التقرير جزئية');
         return false;
       }
-      toast('جاري جلب باقي فواتير الفترة...');
-      const missing = await MatgarCollections.fetchSalesBetween(currentUser, fromMs, beforeMs);
-      state.sales = mergeHistoryItems(state.sales, missing);
-      salesLoadedFromMs = Math.min(salesLoadedFromMs || beforeMs, fromMs);
-      salesHistoryCompleteFromMs = fromMs;
+      toast('جاري جلب باقي بيانات الفترة...');
+      if(!salesComplete){
+        const missing = await MatgarCollections.fetchSalesBetween(currentUser, fromMs, beforeMs);
+        state.sales = mergeHistoryItems(state.sales, missing);
+        salesLoadedFromMs = Math.min(salesLoadedFromMs || beforeMs, fromMs);
+        salesHistoryCompleteFromMs = fromMs;
+      }
+      if(!expensesComplete && currentUser.role === 'admin'){
+        const missingExpenses = await MatgarCollections.fetchExpensesBetween(fromMs, beforeMs);
+        const known = new Set((state.expenses || []).map(item => String(item.id)));
+        state.expenses = [...(state.expenses || []),
+          ...missingExpenses.filter(item => item.deleted !== true && !known.has(String(item.id)))];
+        expensesHistoryCompleteFromMs = fromMs;
+      }
       salesHistoryExpanded = true;
       reportHistoryIncomplete = false;
       return true;
@@ -648,7 +667,7 @@ async function ensureSalesHistoryForRange(startMs, label){
       console.warn('تعذر جلب باقي تاريخ المبيعات:', e);
       recordHealthError('جلب باقي تاريخ المبيعات', e);
       reportHistoryIncomplete = true;
-      toast('تعذر جلب باقي فواتير الفترة — أرقام التقرير جزئية');
+      toast('تعذر جلب باقي بيانات الفترة — أرقام التقرير جزئية');
       return false;
     }finally{
       olderHistoryLoading = null;
@@ -1209,6 +1228,7 @@ function ensureXlsx(){
   return xlsxLoadPromise;
 }
 async function exportProductsCsv(){
+  if(currentUser && currentUser.role !== 'admin'){ toast('تصدير المنيو بالتكلفة للمدير فقط'); return; }
   // التصدير يشمل الأصناف المخفية (active:false) مع عمود «ظاهر للبيع»،
   // وإلا اختفت من الملف ولم تعد عند الاستيراد. سلة المحذوفات وحدها لا
   // تُصدَّر حتى لا يستعيدها الاستيراد دون قصد.
@@ -1229,7 +1249,7 @@ async function exportProductsCsv(){
       headers.map(v => ({ v, style: 'header' })),
       ...rows.map(row => row.map((v, i) => ({
         v,
-        style: i === 1 ? 'center' : (i === 3 || i === 4 ? 'money' : (typeof v === 'number' ? 'int' : 'text'))
+        style: i === 1 ? 'center' : (i === 3 || i === 4 ? 'money' : (i === 5 || i === 6 ? 'qty' : (typeof v === 'number' ? 'int' : 'text')))
       })))
     ]
   }]);
@@ -1317,7 +1337,7 @@ async function importProductsCsv(e){
         const presentFields = [...new Set(headers.filter(Boolean))];
         rowEntries = dataRows.map((cells, index) => {
           const values = {};
-          headers.forEach((key, i) => { if(key) values[key] = cells[i] ?? ''; });
+          headers.forEach((key, i) => { if(key && !(key in values)) values[key] = cells[i] ?? ''; });
           return { rowNumber: headerRowIndex + index + 2, values, presentFields };
         }).filter(entry => Object.values(entry.values).some(value => String(value ?? '').trim()));
       }catch(_e){
@@ -1455,7 +1475,7 @@ function renderProdMgmt(){
   document.getElementById('prodMgmtTitle').textContent = showingTrash ? 'المحذوفات' : 'المنيو';
   document.getElementById('toggleTrashBtn').textContent = showingTrash ? '↩ رجوع للمنتجات' : '🗑️ المحذوفات';
   document.getElementById('addProdBtn').style.display = showingTrash ? 'none' : 'block';
-  if(list.length === 0){ wrap.innerHTML = `<div class="empty">${showingTrash ? 'لا توجد منتجات محذوفة.' : 'لا توجد منتجات بعد. أضف أول منتج من زر «إضافة منتج» أو استورد قائمة منيو جاهزة.'}</div>`; moreWrap.innerHTML=''; return; }
+  if(list.length === 0){ wrap.innerHTML = `<div class="empty">${term ? `لا توجد نتائج مطابقة لـ«${esc(prodSearchTerm.trim())}» — جرّب اسمًا أو باركود آخر.` : showingTrash ? 'سلة المحذوفات فارغة — الأصناف المحذوفة تظهر هنا ويمكن استرجاعها.' : 'لا توجد منتجات بعد. أضف أول منتج من زر «إضافة منتج» أو استورد قائمة منيو جاهزة.'}</div>`; moreWrap.innerHTML=''; return; }
   const shown = list.slice(0, prodRenderLimit);
   wrap.innerHTML = shown.map(p => {
     const dExp = daysToExpiry(p.expiryDate);
@@ -1504,9 +1524,14 @@ document.getElementById('prodMgmtList').addEventListener('click', async e => {
   const purgeBtn = e.target.closest('[data-purge]');
   if(card){ openProductForm(findProduct(card.getAttribute('data-edit'))); return; }
   if(restoreBtn){
+    if(restoreBtn.disabled) return;
     const p = findDeletedProduct(restoreBtn.getAttribute('data-restore'));
     if(!p) return;
-    const restored = { ...p, deleted:false };
+    restoreBtn.disabled = true; restoreBtn.textContent = 'جاري الاسترجاع...';
+    const restored = { ...p, deleted:false,
+      qty: typeof p.qty === 'number' && Number.isFinite(p.qty) ? p.qty : 0,
+      sellPrice: typeof p.sellPrice === 'number' && Number.isFinite(p.sellPrice) ? p.sellPrice : 0,
+      name: String(p.name || 'صنف').slice(0, 200) };
     delete restored.deletedAt;
     const previousProducts = state.products;
     const previousDeleted = state.deletedProducts;
@@ -1524,12 +1549,15 @@ document.getElementById('prodMgmtList').addEventListener('click', async e => {
     }
     logAudit('استرجاع منتج', 'products', { name:p.name });
     renderProdMgmt(); renderPosChips(); renderPosList();
+    toast(`تم استرجاع «${p.name}» إلى المنيو`);
     return;
   }
   if(purgeBtn){
+    if(purgeBtn.disabled) return;
     if(!confirm('حذف الصنف نهائيًا من غير رجعة؟ (النسخة الاحتياطية هتفضل فيها لو محتجته تاني)')) return;
     const p = findDeletedProduct(purgeBtn.getAttribute('data-purge'));
     if(!p) return;
+    purgeBtn.disabled = true; purgeBtn.textContent = 'جاري الحذف...';
     try{
       if(db && storageMode === 'firebase'){
         // حذف المستند نفسه من Firestore، لا إزالة محلية تعود بعد التحديث.
@@ -1551,6 +1579,7 @@ document.getElementById('prodMgmtList').addEventListener('click', async e => {
       }
       logAudit('حذف منتج نهائي', 'products', { name:p.name });
       renderProdMgmt();
+      toast(`تم حذف «${p.name}» نهائيًا`);
     }catch(_e){
       toast('تعذر حذف الصنف نهائيًا — تحقق من الاتصال وصلاحية المدير وحاول مرة أخرى');
       renderProdMgmt();
@@ -1567,7 +1596,9 @@ document.getElementById('exportProductsBtn').addEventListener('click', exportPro
 document.getElementById('importCsvFile').addEventListener('change', importProductsCsv);
 
 function catOptions(selected){
-  return state.categories.map(c => `<option ${c===selected?'selected':''}>${esc(c)}</option>`).join('');
+  const cats = selected && !state.categories.includes(selected)
+    ? [selected, ...state.categories] : state.categories;
+  return cats.map(c => `<option ${c===selected?'selected':''}>${esc(c)}</option>`).join('');
 }
 const unitOptions = ['قطعة','كرتونة','كيلو','لتر','علبة','كيس'];
 function parseMenuJson(value, label){
@@ -1609,41 +1640,41 @@ function openProductForm(p, overrides){
   };
   openModal(`
     <div class="modal-title">${editing ? 'تعديل منتج' : 'إضافة منتج جديد'}</div>
-    <div class="field"><label>اسم الصنف</label><input id="f_name" value="${esc(v.name)}"></div>
+    <div class="field"><label for="f_name">اسم الصنف</label><input id="f_name" value="${esc(v.name)}"></div>
     <div class="field-row">
-      <div class="field"><label>نوع الصنف في المنيو</label><select id="f_type"><option value="food" ${v.type==='food'?'selected':''}>وجبة</option><option value="drink" ${v.type==='drink'?'selected':''}>مشروب</option><option value="dessert" ${v.type==='dessert'?'selected':''}>حلوى</option><option value="addon" ${v.type==='addon'?'selected':''}>إضافة</option><option value="other" ${v.type==='other'?'selected':''}>أخرى</option></select></div>
-      <div class="field"><label>محطة التحضير</label><select id="f_station"><option value="main" ${v.kitchenStation==='main'?'selected':''}>المطبخ</option><option value="grill" ${v.kitchenStation==='grill'?'selected':''}>الشواية</option><option value="bar" ${v.kitchenStation==='bar'?'selected':''}>البار</option><option value="dessert" ${v.kitchenStation==='dessert'?'selected':''}>الحلويات</option></select></div>
+      <div class="field"><label for="f_type">نوع الصنف في المنيو</label><select id="f_type">${['food','drink','dessert','addon','other'].includes(v.type) ? '' : `<option value="${esc(v.type)}" selected>${esc(v.type)}</option>`}<option value="food" ${v.type==='food'?'selected':''}>وجبة</option><option value="drink" ${v.type==='drink'?'selected':''}>مشروب</option><option value="dessert" ${v.type==='dessert'?'selected':''}>حلوى</option><option value="addon" ${v.type==='addon'?'selected':''}>إضافة</option><option value="other" ${v.type==='other'?'selected':''}>أخرى</option></select></div>
+      <div class="field"><label for="f_station">محطة التحضير</label><select id="f_station">${['main','grill','bar','dessert'].includes(v.kitchenStation) ? '' : `<option value="${esc(v.kitchenStation)}" selected>${esc(v.kitchenStation)}</option>`}<option value="main" ${v.kitchenStation==='main'?'selected':''}>المطبخ</option><option value="grill" ${v.kitchenStation==='grill'?'selected':''}>الشواية</option><option value="bar" ${v.kitchenStation==='bar'?'selected':''}>البار</option><option value="dessert" ${v.kitchenStation==='dessert'?'selected':''}>الحلويات</option></select></div>
     </div>
-    <div class="field"><label>وصف الصنف للمنيو</label><textarea id="f_description" rows="2" maxlength="300" placeholder="وصف مختصر يظهر للكاشير...">${esc(v.description)}</textarea></div>
+    <div class="field"><label for="f_description">وصف الصنف للمنيو</label><textarea id="f_description" rows="2" maxlength="300" placeholder="وصف مختصر يظهر للكاشير...">${esc(v.description)}</textarea></div>
     <div class="field-row">
-      <div class="field" style="flex:1.5;"><label>الباركود / الكود</label><div class="row"><input id="f_barcode" value="${esc(v.barcode)}" inputmode="text" autocomplete="off"><button class="btn btn-outline barcode-camera-btn" type="button" id="scanProductBarcodeBtn" aria-label="مسح باركود بالكاميرا" title="مسح باركود بالكاميرا" style="flex:0 0 auto; padding:10px 12px;">📷</button></div></div>
+      <div class="field" style="flex:1.5;"><label for="f_barcode">الباركود / الكود</label><div class="row"><input id="f_barcode" value="${esc(v.barcode)}" inputmode="text" autocomplete="off"><button class="btn btn-outline barcode-camera-btn" type="button" id="scanProductBarcodeBtn" aria-label="مسح باركود بالكاميرا" title="مسح باركود بالكاميرا" style="flex:0 0 auto; padding:10px 12px;">📷</button></div></div>
       <div class="field">
-        <label>الفئة</label>
+        <label for="f_category">الفئة</label>
         <select id="f_category">${catOptions(v.category)}<option value="__new__">+ فئة جديدة</option></select>
       </div>
     </div>
     <div class="field-row">
-      <div class="field"><label>تكلفة الصنف</label><input id="f_buy" type="number" inputmode="decimal" value="${v.buyPrice}"></div>
-      <div class="field"><label>سعر البيع</label><input id="f_sell" type="number" inputmode="decimal" value="${v.sellPrice}"></div>
+      <div class="field"><label for="f_buy">تكلفة الصنف</label><input id="f_buy" type="number" inputmode="decimal" value="${v.buyPrice}"></div>
+      <div class="field"><label for="f_sell">سعر البيع</label><input id="f_sell" type="number" inputmode="decimal" value="${v.sellPrice}"></div>
     </div>
     <div class="field-row">
-      <div class="field"><label>الكمية الحالية</label><input id="f_qty" type="number" inputmode="numeric" value="${v.qty}" ${editing?'disabled':''}></div>
-      <div class="field"><label>حد التنبيه الأدنى</label><input id="f_min" type="number" inputmode="numeric" value="${v.minQty}"></div>
+      <div class="field"><label for="f_qty">الكمية الحالية</label><input id="f_qty" type="number" inputmode="numeric" value="${v.qty}" ${editing?'disabled':''}></div>
+      <div class="field"><label for="f_min">حد التنبيه الأدنى</label><input id="f_min" type="number" inputmode="numeric" value="${v.minQty}"></div>
     </div>
     ${editing?'<div class="muted" style="margin:-4px 0 10px;">لتعديل الكمية استخدم "تسجيل حركة مخزون" من تبويب المخزون.</div>':''}
-    <div class="field"><label>وحدة القياس</label>
-      <select id="f_unit">${unitOptions.map(u=>`<option ${v.unit===u?'selected':''}>${u}</option>`).join('')}</select>
+    <div class="field"><label for="f_unit">وحدة القياس</label>
+      <select id="f_unit">${(v.unit && !unitOptions.includes(v.unit) ? [v.unit, ...unitOptions] : unitOptions).map(u=>`<option ${v.unit===u?'selected':''}>${esc(u)}</option>`).join('')}</select>
     </div>
     <div class="field-row">
-      <div class="field"><label>المورد / مصدر المكونات (اختياري)</label><input id="f_supplier" list="supplierList" value="${esc(v.supplier)}"></div>
-      <div class="field"><label>تاريخ الصلاحية للمكونات (اختياري)</label><input id="f_expiry" type="date" value="${v.expiryDate}"></div>
+      <div class="field"><label for="f_supplier">المورد / مصدر المكونات (اختياري)</label><input id="f_supplier" list="supplierList" value="${esc(v.supplier)}"></div>
+      <div class="field"><label for="f_expiry">تاريخ الصلاحية للمكونات (اختياري)</label><input id="f_expiry" type="date" value="${esc(v.expiryDate)}"></div>
     </div>
     <div class="field-row">
-      <div class="field"><label>الأحجام (JSON اختياري)</label><input id="f_sizes" value='${esc(v.sizes)}' placeholder='[{"name":"وسط","price":120}]'></div>
-      <div class="field"><label>الإضافات (JSON اختياري)</label><input id="f_modifiers" value='${esc(v.modifiers)}' placeholder='[{"name":"جبنة","price":20}]'></div>
+      <div class="field"><label for="f_sizes">الأحجام (JSON اختياري)</label><input id="f_sizes" value='${esc(v.sizes)}' placeholder='[{"name":"وسط","price":120}]'></div>
+      <div class="field"><label for="f_modifiers">الإضافات (JSON اختياري)</label><input id="f_modifiers" value='${esc(v.modifiers)}' placeholder='[{"name":"جبنة","price":20}]'></div>
     </div>
     <div class="field-row">
-      <div class="field"><label>مدة التحضير بالدقائق</label><input id="f_prep" type="number" min="0" inputmode="numeric" value="${esc(v.preparationTime)}"></div>
+      <div class="field"><label for="f_prep">مدة التحضير بالدقائق</label><input id="f_prep" type="number" min="0" inputmode="numeric" value="${esc(v.preparationTime)}"></div>
       <div class="field" style="display:flex;align-items:center;gap:8px;padding-top:24px;"><input id="f_active" type="checkbox" ${v.active?'checked':''} style="width:auto;"><label for="f_active">ظاهر للبيع</label></div>
     </div>
     <div class="muted" style="font-size:12px;margin:-2px 0 10px;line-height:1.5;">الأحجام والإضافات تُحفظ كبيانات Menu متوافقة مع الأصناف القديمة. اتركها فارغة إذا لم يحتج الصنف تخصيصًا. معامل وصفة الحجم اختياري: {"name":"كبير","price":60,"factor":1.5}.</div>
@@ -1656,7 +1687,7 @@ function openProductForm(p, overrides){
         <span class="muted">تكلفة الوصفة: <b class="num" id="recipeCostLabel">${money(0)}</b></span>
       </div>
     </div>
-    <datalist id="supplierList">${state.suppliers.map(s=>`<option value="${esc(s)}">`).join('')}</datalist>
+    <datalist id="supplierList">${state.suppliers.map(s=>`<option value="${esc(supplierNameOf(s))}">`).join('')}</datalist>
     <div id="prodFormError" class="login-error" style="display:none;"></div>
     <button class="btn btn-primary btn-block" id="saveProdBtn" style="margin-bottom:8px;">${editing?'حفظ التعديلات':'إضافة الصنف'}</button>
     ${editing?'<button class="btn btn-danger btn-block" id="delProdBtn">نقل لسلة المحذوفات</button>':''}
@@ -1669,7 +1700,8 @@ function openProductForm(p, overrides){
   const recipeRowHtml = (selectedId, qty) => `
     <div class="row recipe-row" style="gap:8px;align-items:end;">
       <div class="field" style="flex:2;margin:0;"><label>المكون</label>
-        <select class="recipe-ingredient">${recipeIngredients.map(item =>
+        <select class="recipe-ingredient">${selectedId && !recipeIngredients.some(item => String(item.id) === String(selectedId))
+          ? `<option value="${esc(selectedId)}" selected>مكون محذوف/غير متاح (${esc(selectedId)}) — اختر بديلًا أو احذف السطر</option>` : ''}${recipeIngredients.map(item =>
           `<option value="${esc(item.id)}" ${String(item.id) === String(selectedId) ? 'selected' : ''}>${esc(item.name)} (${esc(item.unit || 'قطعة')} · متاح ${esc(item.qty)})</option>`).join('')}</select>
       </div>
       <div class="field" style="flex:1;margin:0;"><label>كمية لكل وحدة</label>
@@ -1865,30 +1897,43 @@ function openProductForm(p, overrides){
   if(editing){
     document.getElementById('delProdBtn').addEventListener('click', async () => {
       if(!confirm('نقل هذا الصنف لسلة المحذوفات؟ (تقدر ترجعه تاني في أي وقت)')) return;
-      const previousDeleted = p.deleted;
-      const previousDeletedAt = p.deletedAt;
-      p.deleted = true;
-      p.deletedAt = Date.now();
-      const saved = await save('products');
-      if(!saved){
-        p.deleted = previousDeleted;
-        p.deletedAt = previousDeletedAt;
-        toast('تعذر نقل الصنف لسلة المحذوفات — تحقق من الاتصال وحاول مرة أخرى');
+      // الاشتراك اللحظي قد يستبدل كائنات state.products أثناء فتح
+      // النموذج، فمرجع p القديم خارج الحالة: حذفه كان ينجح ظاهريًا
+      // ثم يعود الصنف بعد إعادة التحميل. نحذف الكائن الحالي بالمعرّف.
+      const delBtn = document.getElementById('delProdBtn');
+      if(delBtn?.disabled) return;
+      const current = state.products.find(x => String(x.id) === String(p.id));
+      if(!current){
+        toast('الصنف غير موجود في المنيو الحالية — ربما حُذف من جهاز آخر. حدّث الصفحة وحاول مرة أخرى');
         return;
       }
-      state.products = state.products.filter(x => String(x.id) !== String(p.id));
-      state.deletedProducts = [p, ...(state.deletedProducts || []).filter(x => String(x.id) !== String(p.id))];
+      const previousDeleted = current.deleted;
+      const previousDeletedAt = current.deletedAt;
+      current.deleted = true;
+      current.deletedAt = Date.now();
+      if(delBtn){ delBtn.disabled = true; delBtn.textContent = 'جاري النقل لسلة المحذوفات...'; }
+      const saved = await save('products');
+      if(!saved){
+        current.deleted = previousDeleted;
+        current.deletedAt = previousDeletedAt;
+        if(delBtn){ delBtn.disabled = false; delBtn.textContent = 'نقل لسلة المحذوفات'; }
+        toast('تعذر نقل الصنف لسلة المحذوفات — لم يُحذف. تحقق من الاتصال وصلاحية المدير وحاول مرة أخرى');
+        return;
+      }
+      state.products = state.products.filter(x => String(x.id) !== String(current.id));
+      state.deletedProducts = [current, ...(state.deletedProducts || []).filter(x => String(x.id) !== String(current.id))];
       invalidateProductIndex();
-      logAudit('حذف منتج (نقل لسلة المحذوفات)', 'products', { name: p.name, id: p.id });
+      logAudit('حذف منتج (نقل لسلة المحذوفات)', 'products', { name: current.name, id: current.id });
       closeModal();
       renderProdMgmt(); renderPosChips(); renderPosList(); renderStockView(); renderReports();
+      toast(`تم نقل «${current.name}» لسلة المحذوفات — تقدر ترجعه من زر المحذوفات`);
     });
   }
 }
 
 /* ================= RENDER: STOCK / MOVEMENTS ================= */
 function renderStockView(){
-  const low = activeProducts().filter(p => availableServingsFor(p) <= p.minQty);
+  const low = MatgarUtils.lowStockProducts(state.products);
   const expiring = activeProducts().filter(p => { const d = daysToExpiry(p.expiryDate); return d !== null && d <= 7; });
   const banner = document.getElementById('lowStockBanner');
   let bannerHtml = '';
@@ -1925,7 +1970,7 @@ document.getElementById('openMoveBtn').addEventListener('click', () => {
   openModal(`
     <div class="modal-title">تسجيل حركة مخزون</div>
     <div class="field">
-      <label>الصنف</label>
+      <label for="m_prod_search">الصنف</label>
       <div style="display:flex;gap:8px;align-items:center;">
         <div style="position:relative;flex:1;">
           <input id="m_prod_search" placeholder="ابحث بالاسم أو الباركود" autocomplete="off" style="width:100%;">
@@ -1938,15 +1983,15 @@ document.getElementById('openMoveBtn').addEventListener('click', () => {
     <div id="m_move_summary" class="card" style="display:none;margin-bottom:12px;background:var(--primary-soft);border-color:var(--line);"></div>
     <div id="m_recent_moves" class="card" style="display:none;margin-bottom:12px;"></div>
     <div class="field">
-      <label>نوع الحركة</label>
+      <label for="m_type">نوع الحركة</label>
       <select id="m_type">
         <option value="in">وارد (إضافة للمخزون)</option>
         <option value="out">منصرف (سحب من المخزون)</option>
         <option value="adjust">تسوية جرد (تصحيح الكمية الفعلية)</option>
       </select>
     </div>
-    <div class="field" id="m_qty_wrap"><label>الكمية</label><input id="m_qty" type="number" inputmode="numeric" placeholder="0"></div>
-    <div class="field"><label>السبب / ملاحظة</label><input id="m_reason" placeholder="مثال: توريد من المورد"></div>
+    <div class="field" id="m_qty_wrap"><label for="m_qty">الكمية</label><input id="m_qty" type="number" inputmode="decimal" step="any" placeholder="0"></div>
+    <div class="field"><label for="m_reason">السبب / ملاحظة</label><input id="m_reason" placeholder="مثال: توريد من المورد"></div>
     <button class="btn btn-primary btn-block" id="saveMoveBtn">حفظ الحركة</button>
   `);
   const searchInput = document.getElementById('m_prod_search');
@@ -1958,7 +2003,7 @@ document.getElementById('openMoveBtn').addEventListener('click', () => {
     const p = findProduct(document.getElementById('m_prod_id').value);
     if(!p){ summaryWrap.style.display='none'; recentWrap.style.display='none'; return; }
     const type = document.getElementById('m_type').value;
-    const value = parseInt(document.getElementById('m_qty').value) || 0;
+    const value = parseFloat(document.getElementById('m_qty').value) || 0;
     const after = type === 'in' ? p.qty + value : type === 'out' ? Math.max(0,p.qty-value) : value;
     summaryWrap.style.display='block';
     summaryWrap.innerHTML = `<b>ملخص الحركة</b><div class="muted" style="margin-top:4px;">${esc(p.name)} · ${type==='in'?'وارد':type==='out'?'منصرف':'تسوية جرد'} · الكمية: <b>${value}</b> · الرصيد بعد الحركة: <b>${after}</b> ${esc(p.unit||'')}</div>`;
@@ -1990,12 +2035,16 @@ document.getElementById('openMoveBtn').addEventListener('click', () => {
     if(!t){ resultsWrap.innerHTML = ''; return; }
     const matches = searchProducts(t, 20);
     resultsWrap.innerHTML = matches.map(p => `
-      <div class="prod-item" data-pick="${p.id}" style="padding:8px 10px;">
+      <div class="prod-item" data-pick="${p.id}" tabindex="0" role="button" aria-label="اختيار ${esc(p.name)}" style="padding:8px 10px;">
         <div><div class="name" style="font-size:13px;">${esc(p.name)}</div><div class="sub">متاح: ${p.qty} ${esc(p.unit||'')}</div></div>
       </div>
     `).join('') || '<div class="empty" style="padding:10px;">لا يوجد نتائج</div>';
   }
   searchInput.addEventListener('input', debounce(() => renderMoveResults(searchInput.value), 120));
+  resultsWrap.addEventListener('keydown', e => {
+    const pick = e.target.closest('[data-pick]');
+    if(pick && (e.key === 'Enter' || e.key === ' ')){ e.preventDefault(); pick.click(); }
+  });
   resultsWrap.addEventListener('click', e => {
     const pick = e.target.closest('[data-pick]');
     if(!pick) return;
@@ -2020,7 +2069,7 @@ document.getElementById('openMoveBtn').addEventListener('click', () => {
     if(!requireCloudForSensitiveWrite()) return;
     const productId = document.getElementById('m_prod_id').value;
     const type = typeSel.value;
-    const val = parseInt(document.getElementById('m_qty').value);
+    const val = Math.round((parseFloat(document.getElementById('m_qty').value) || 0) * 1000000) / 1000000;
     const reason = document.getElementById('m_reason').value.trim();
     if(!productId){ toast('اختر منتج من نتائج البحث'); return; }
     if(isNaN(val) || val < 0){ toast('أدخل كمية صحيحة'); return; }
@@ -2128,7 +2177,7 @@ function renderPurchaseOrders(){
   if(!wrap) return;
   const orders = state.purchaseOrders || [];
   if(!orders.length){ wrap.innerHTML = '<div class="empty">لا توجد أوامر شراء بعد.</div>'; return; }
-  wrap.innerHTML = orders.slice(0, 30).map(order => {
+  wrap.innerHTML = (orders.length > 30 ? `<div class="muted" style="margin-bottom:8px;">عرض أحدث 30 أمرًا من ${orders.length} محمّلين.</div>` : '') + orders.slice(0, 30).map(order => {
     const totals = MatgarUtils.purchaseOrderTotals(order);
     return `
     <div class="move-item">
@@ -2149,7 +2198,7 @@ function renderStockCounts(){
   if(!wrap) return;
   const counts = state.stockCounts || [];
   if(!counts.length){ wrap.innerHTML = '<div class="empty">لا توجد جلسات جرد بعد.</div>'; return; }
-  wrap.innerHTML = counts.slice(0, 30).map(count => {
+  wrap.innerHTML = (counts.length > 30 ? `<div class="muted" style="margin-bottom:8px;">عرض أحدث 30 جلسة من ${counts.length} محمّلة.</div>` : '') + counts.slice(0, 30).map(count => {
     const totals = MatgarUtils.stockCountTotals(count.lines || []);
     return `
     <div class="move-item">
@@ -2175,9 +2224,14 @@ function upsertById(list, item){
 function openPurchaseOrderForm(order){
   const editing = !!order;
   const items = editing ? (order.items || []) : [];
-  const ingredientOptions = selectedId => state.products
-    .slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ar'))
-    .map(item => `<option value="${esc(item.id)}" ${String(item.id) === String(selectedId) ? 'selected' : ''}>${esc(item.name)} (${esc(item.unit || 'قطعة')} · متاح ${esc(item.qty)})</option>`).join('');
+  const ingredientOptions = selectedId => {
+    const options = state.products
+      .slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ar'))
+      .map(item => `<option value="${esc(item.id)}" ${String(item.id) === String(selectedId) ? 'selected' : ''}>${esc(item.name)} (${esc(item.unit || 'قطعة')} · متاح ${esc(item.qty)})</option>`).join('');
+    return selectedId && !state.products.some(item => String(item.id) === String(selectedId))
+      ? `<option value="${esc(selectedId)}" selected>صنف محذوف/غير متاح — اختر بديلًا أو احذف السطر</option>` + options
+      : options;
+  };
   const rowHtml = line => `
     <div class="row purchase-row" style="gap:8px;align-items:end;">
       <div class="field" style="flex:2;margin:0;"><label>الصنف / الخامة</label>
@@ -2191,7 +2245,7 @@ function openPurchaseOrderForm(order){
     </div>`;
   openModal(`
     <div class="modal-title">${editing ? 'أمر شراء' : 'أمر شراء جديد'}</div>
-    <div class="field"><label>المورد</label>
+    <div class="field"><label for="po_supplier">المورد</label>
       <input id="po_supplier" list="poSupplierList" value="${esc(order?.supplierName || '')}" placeholder="اسم المورد">
       <datalist id="poSupplierList">${state.suppliers.map(s => `<option value="${esc(supplierNameOf(s))}">`).join('')}</datalist>
     </div>
@@ -2201,14 +2255,14 @@ function openPurchaseOrderForm(order){
       <span class="muted">إجمالي الأمر: <b class="num" id="purchaseTotalLabel">${money(0)}</b></span>
     </div>
     <div class="field-row">
-      <div class="field"><label>الحالة</label>
+      <div class="field"><label for="po_status">الحالة</label>
         <select id="po_status">
           <option value="draft" ${order?.status !== 'sent' ? 'selected' : ''}>مسودة</option>
           <option value="sent" ${order?.status === 'sent' ? 'selected' : ''}>مُرسل للمورد</option>
         </select>
         <div class="muted" style="font-size:12px;margin-top:4px;">«مستلم جزئيًا/مستلم» تُشتق من الاستلام الفعلي.</div>
       </div>
-      <div class="field"><label>ملاحظة (اختياري)</label><input id="po_note" value="${esc(order?.note || '')}"></div>
+      <div class="field"><label for="po_note">ملاحظة (اختياري)</label><input id="po_note" value="${esc(order?.note || '')}"></div>
     </div>
     <div id="purchaseFormError" class="login-error" style="display:none;"></div>
     <button class="btn btn-primary btn-block" id="savePurchaseOrderBtn">${editing ? 'حفظ الأمر' : 'إنشاء الأمر'}</button>
@@ -2253,8 +2307,11 @@ function openPurchaseOrderForm(order){
       if(db && storageMode === 'firebase'){
         saved = await MatgarCollections.savePurchaseOrder(payload);
       } else {
-        saved = { ...payload, id: payload.id || uid(), date: Date.now(),
-          items: lines.map(line => ({ ...line, name: findProduct(line.productId)?.name || '', receivedQty: 0 })),
+        const receivedById = new Map((editing ? (order.items || []) : [])
+          .map(line => [String(line.productId), Math.max(0, Number(line.receivedQty) || 0)]));
+        saved = { ...payload, id: payload.id || uid(), date: editing ? (order.date || Date.now()) : Date.now(),
+          items: lines.map(line => ({ ...line, name: findProduct(line.productId)?.name || '',
+            receivedQty: Math.min(line.qty, receivedById.get(String(line.productId)) || 0) })),
           totalCost: lines.reduce((sum, line) => sum + line.qty * line.unitCost, 0), deleted: false };
         saved.status = MatgarUtils.purchaseOrderTotals(saved).status;
         upsertById(state.purchaseOrders, saved);
@@ -2297,7 +2354,8 @@ function openReceivePurchaseOrder(order){
     const receipts = {};
     document.querySelectorAll('.receive-qty').forEach(input => {
       const qty = parseFloat(input.value) || 0;
-      if(qty > 0) receipts[input.getAttribute('data-product')] = qty;
+      if(qty > 0) receipts[input.getAttribute('data-product')] =
+        Math.round(((receipts[input.getAttribute('data-product')] || 0) + qty) * 1000000) / 1000000;
     });
     const btn = document.getElementById('confirmReceiveBtn');
     btn.disabled = true; btn.textContent = 'جاري الاستلام...';
@@ -2441,7 +2499,7 @@ function openStockCountForm(){
             <input class="count-qty" data-product="${esc(product.id)}" type="number" inputmode="decimal" min="0" step="any" placeholder="—"></div>
         </div>`).join('') || '<div class="empty">لا توجد أصناف للجرد.</div>'}
     </div>
-    <div class="field" style="margin-top:10px;"><label>ملاحظة (اختياري)</label><input id="count_note" placeholder="مثال: جرد آخر الشهر"></div>
+    <div class="field" style="margin-top:10px;"><label for="count_note">ملاحظة (اختياري)</label><input id="count_note" placeholder="مثال: جرد آخر الشهر"></div>
     <div id="countFormError" class="login-error" style="display:none;"></div>
     <button class="btn btn-primary btn-block" id="saveStockCountBtn">حفظ مسودة الجرد وعرض الفروق</button>
   `);
@@ -2516,8 +2574,8 @@ document.getElementById('rangeChips').addEventListener('click', async e => {
   if(!chip) return;
   currentRange = chip.getAttribute('data-range');
   salesHistoryLimit = 50;
-  document.querySelectorAll('#rangeChips .chip').forEach(c => c.classList.remove('active'));
-  chip.classList.add('active');
+  document.querySelectorAll('#rangeChips .chip').forEach(c => { c.classList.remove('active'); c.setAttribute('aria-pressed', 'false'); });
+  chip.classList.add('active'); chip.setAttribute('aria-pressed', 'true');
   // أي فترة قصّها السقف العددي عند الدخول تُجلب عند الطلب فقط، مع
   // تحذير حصة قبل الجلب الضخم؛ الفترات المكتملة لا تكلّف قراءة واحدة.
   await ensureSalesHistoryForRange(rangeStart(), reportRangeLabel());
@@ -2560,8 +2618,8 @@ function renderReports(){
   // الزر داخل قالب يُعاد رسمه كل مرة — نربطه بعد الرسم (مثل زر الوردية في الشريط العلوي).
   document.getElementById('openShiftReportBtn')?.addEventListener('click', openShiftManager);
   const periodLabel = document.getElementById('reportPeriodLabel');
-  if(periodLabel) periodLabel.textContent = `ملخص ${reportRangeLabel()}${salesHistoryCompleteFromMs > start ? ' · بيانات جزئية (اضغط الفترة لجلب الباقي)' : ''} · آخر تحديث ${fmtDateShort(Date.now())}`;
-  const lowCount = activeProducts().filter(p => availableServingsFor(p) <= p.minQty).length;
+  if(periodLabel) periodLabel.textContent = `ملخص ${reportRangeLabel()}${!isHistoryCompleteFromMs(start) ? ' · بيانات جزئية (اضغط الفترة لجلب الباقي)' : ''} · آخر تحديث ${fmtDateShort(Date.now())}`;
+  const lowCount = MatgarUtils.lowStockProducts(state.products).length;
   const averageTicket = activeSales.length ? revenue / activeSales.length : 0;
   // توزيع طرق الدفع ينسب كل جزء من الفاتورة المقسّمة لطريقته.
   const payments = ['نقدي','بطاقة','محفظة'].map(method => ({
@@ -2605,7 +2663,7 @@ function renderReports(){
   `;
   renderExpensesList();
   const soldMap = {};
-  activeSales.forEach(s => s.items.forEach(i => { soldMap[saleItemName(i)] = (soldMap[saleItemName(i)]||0) + i.qty; }));
+  activeSales.forEach(s => (Array.isArray(s.items) ? s.items : []).forEach(i => { soldMap[saleItemName(i)] = (soldMap[saleItemName(i)]||0) + (Number(i.qty) || 0); }));
   const top = Object.entries(soldMap).sort((a,b)=>b[1]-a[1]).slice(0,5);
   document.getElementById('topProducts').innerHTML = top.length ? top.map(([name,qty]) => `
     <div class="row between" style="padding:5px 0; border-bottom:1px solid var(--line-soft); font-size:13.5px;">
@@ -2613,17 +2671,17 @@ function renderReports(){
     </div>
   `).join('') : '<div class="empty">لا توجد مبيعات في هذه الفترة.</div>';
 
-  const low = activeProducts().filter(p => availableServingsFor(p) <= p.minQty);
+  const low = MatgarUtils.lowStockProducts(state.products);
   document.getElementById('lowStockList').innerHTML = low.length ? low.map(p => `
     <div class="row between" style="padding:5px 0; border-bottom:1px solid var(--line-soft); font-size:13.5px;">
-      <span>${esc(p.name)}</span><span class="num">${p.qty} ${stockPill(p)}</span>
+      <span>${esc(p.name)}</span><span class="num">${p.servings} ${p.hasRecipe ? 'حصة' : esc(p.unit)} ${p.servings <= 0 ? '<span class="pill pill-bad">نافد</span>' : '<span class="pill pill-warn">منخفض</span>'}</span>
     </div>
   `).join('') : '<div class="empty">لا توجد نواقص حاليًا.</div>';
 
   const wrapHist = document.getElementById('salesHistory');
   const recentSales = sales.slice(0, salesHistoryLimit);
   wrapHist.innerHTML = recentSales.length ? recentSales.map(s => `
-    <div class="row between" style="padding:7px 0; border-bottom:1px solid var(--line-soft); font-size:13px;" data-sale="${s.id}">
+    <div class="row between sale-history-row" style="padding:7px 0; border-bottom:1px solid var(--line-soft); font-size:13px;" data-sale="${s.id}" tabindex="0" role="button" aria-label="عرض تفاصيل فاتورة ${esc(s.invoiceNo ?? '')}">
       <div>
         <div style="font-weight:700;">فاتورة #${esc(s.invoiceNo ?? '—')} ${s.returned?'<span class="pill pill-bad">مرتجعة</span>':''}</div>
         <div class="muted">${fmtDateShort(s.date)} · ${esc(s.cashierName||'')}</div>
@@ -2680,7 +2738,7 @@ async function exportReportsCsv(){
         [],
         [{ v: 'الأكثر طلبًا', style: 'section', span: 2 }],
         header(['الصنف', 'الكمية المباعة']),
-        ...top.map(([name, qty]) => [{ v: name, style: 'label' }, { v: qty, style: 'int' }])
+        ...top.map(([name, qty]) => [{ v: name, style: 'label' }, { v: qty, style: 'qty' }])
       ]
     },
     {
@@ -2694,7 +2752,7 @@ async function exportReportsCsv(){
           { v: Number(s.date || 0), style: 'datetime' },
           { v: s.cashierName || '', style: 'text' },
           { v: MatgarUtils.paymentLabel(s, amount => MatgarUtils.formatMoney(amount, state.settings.currency || 'ج.م')), style: 'center' },
-          { v: (s.items || []).reduce((n,i)=>n+Number(i.qty||0),0), style: 'int' },
+          { v: (s.items || []).reduce((n,i)=>n+Number(i.qty||0),0), style: 'qty' },
           { v: Number(s.total || 0), style: 'money' },
           { v: s.returned ? 'نعم' : 'لا', style: 'center' }
         ])
@@ -2733,8 +2791,14 @@ const MONTHLY_SUMMARY_SEEN_KEY = 'matgar-monthly-summary-seen-v1';
 let periodReportDays = 7;
 let periodReportMonth = null; // { monthsAgo, key } أو null للتقرير الدوري بالأيام
 function isHistoryCompleteFromMs(fromMs) {
-  if (!COLLECTIONS_BACKEND_ENABLED || !db) return true;
-  return Number(salesHistoryCompleteFromMs || 0) <= Number(fromMs) || 0;
+  if (!COLLECTIONS_BACKEND_ENABLED || !db || demoMode) return true;
+  // الاكتمال فواتير ومصاريف وورديات معًا: مصروفات أقدم من نافذة
+  // الدخول كانت تظهر صفرًا في ملخص شهري «مكتمل».
+  if (Number(salesHistoryCompleteFromMs || 0) > Number(fromMs)) return false;
+  if (expensesHistoryCompleteFromMs === null
+    || Number(expensesHistoryCompleteFromMs) > Number(fromMs)) return false;
+  if (shiftsHistoryTruncated && Number(fromMs) <= Number(shiftsLoadedFromMs || 0)) return false;
+  return true;
 }
 function monthLabel(startMs) {
   return new Date(Number(startMs) || 0).toLocaleDateString('ar-EG', { month: 'long', year: 'numeric' });
@@ -2851,6 +2915,7 @@ function renderPeriodReport() {
       <div class="stat-box"><div class="v num">${money(totals.deliveryFees || 0)}</div><div class="l">رسوم التوصيل · ${totals.deliveryCount || 0} طلب</div></div>
       <div class="stat-box"><div class="v num">${totals.loyaltyEarned || 0}</div><div class="l">نقاط مكتسبة · مستبدلة ${totals.loyaltyRedeemed || 0} بخصم ${money(totals.loyaltyDiscountTotal || 0)}</div></div>
     </div>
+    ${totals.unknownCostItems ? `<div class="period-note">⚠️ ${totals.unknownCostItems} سطر بيع بلا تكلفة معروفة — هامش الربح وصافي الربح تقديريان حتى تُدخل تكلفة هذه الأصناف.</div>` : ''}
     <div class="period-compare">${comparisonPartial ? '⚠️ مقارنة جزئية: الفترة السابقة غير مكتملة التحميل.' : esc(formatChangePercent(report.comparison.revenueChangePercent)) + ` · الإيرادات السابقة ${money(report.comparison.previous.revenue)} · صافي الفترة السابقة ${money(report.comparison.previous.net)}`}</div>
     <div class="period-grid">
       <section class="card period-panel">
@@ -2963,8 +3028,8 @@ document.getElementById('periodReportChips')?.addEventListener('click', async e 
   if (!chip) return;
   periodReportDays = Number(chip.getAttribute('data-period-days')) || 7;
   periodReportMonth = null;
-  document.querySelectorAll('#periodReportChips .chip').forEach(c => c.classList.remove('active'));
-  chip.classList.add('active');
+  document.querySelectorAll('#periodReportChips .chip').forEach(c => { c.classList.remove('active'); c.setAttribute('aria-pressed', 'false'); });
+  chip.classList.add('active'); chip.setAttribute('aria-pressed', 'true');
   const range = periodReportRange();
   await ensureSalesHistoryForRange(range.previousStartMs, range.label);
   renderPeriodReport();
@@ -2975,7 +3040,7 @@ document.getElementById('periodReportCustomBtn')?.addEventListener('click', asyn
   if (!Number.isInteger(days) || days < 7 || days > 60) { toast('أدخل عدد أيام صحيح من 7 إلى 60'); return; }
   periodReportDays = days;
   periodReportMonth = null;
-  document.querySelectorAll('#periodReportChips .chip').forEach(c => c.classList.remove('active'));
+  document.querySelectorAll('#periodReportChips .chip').forEach(c => { c.classList.remove('active'); c.setAttribute('aria-pressed', 'false'); });
   const range = periodReportRange();
   await ensureSalesHistoryForRange(range.previousStartMs, range.label);
   renderPeriodReport();
@@ -2993,7 +3058,7 @@ document.getElementById('monthlySummaryList')?.addEventListener('click', async e
   const downloadBtn = e.target.closest('[data-monthly-download]');
   if (openBtn) {
     periodReportMonth = { monthsAgo: Number(openBtn.getAttribute('data-monthly-open')) || 1 };
-    document.querySelectorAll('#periodReportChips .chip').forEach(c => c.classList.remove('active'));
+    document.querySelectorAll('#periodReportChips .chip').forEach(c => { c.classList.remove('active'); c.setAttribute('aria-pressed', 'false'); });
     const range = periodReportRange();
     await ensureSalesHistoryForRange(range.previousStartMs, range.label);
     markMonthlySummarySeen(range.key);
@@ -3008,7 +3073,7 @@ document.getElementById('monthlySummaryBanner')?.addEventListener('click', async
   const dismissBtn = e.target.closest('[data-monthly-dismiss]');
   if (openBtn) {
     periodReportMonth = { monthsAgo: 1 };
-    document.querySelectorAll('#periodReportChips .chip').forEach(c => c.classList.remove('active'));
+    document.querySelectorAll('#periodReportChips .chip').forEach(c => { c.classList.remove('active'); c.setAttribute('aria-pressed', 'false'); });
     const range = periodReportRange();
     await ensureSalesHistoryForRange(range.previousStartMs, range.label);
     markMonthlySummarySeen(range.key);
@@ -3046,25 +3111,32 @@ document.getElementById('expensesList').addEventListener('click', async e => {
   if(!confirm('حذف هذا المصروف نهائيًا؟')) return;
   const id = del.getAttribute('data-delexpense');
   const exp = (state.expenses||[]).find(x => x.id === id);
+  const previousExpenses = state.expenses;
   state.expenses = (state.expenses||[]).filter(x => x.id !== id);
-  await save('expenses');
+  if(!await save('expenses')){
+    state.expenses = previousExpenses;
+    toast('تعذر حذف المصروف — لم يُحذف. تحقق من الاتصال وحاول مرة أخرى');
+    renderExpensesList();
+    return;
+  }
   if(exp) logAudit('حذف مصروف', 'expenses', { category: exp.category, amount: exp.amount });
   renderExpensesList();
+  toast('تم حذف المصروف');
 });
 document.getElementById('addExpenseBtn').addEventListener('click', () => {
   openModal(`
     <div class="modal-title">إضافة مصروف</div>
     <div class="field">
-      <label>النوع</label>
+      <label for="ex_category">النوع</label>
       <select id="ex_category">${EXPENSE_CATEGORIES.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select>
     </div>
-    <div class="field"><label>المبلغ</label><input type="number" inputmode="decimal" id="ex_amount" placeholder="0.00"></div>
-    <div class="field"><label>ملاحظة (اختياري)</label><input id="ex_note" placeholder="مثال: فاتورة كهرباء شهر 9"></div>
+    <div class="field"><label for="ex_amount">المبلغ</label><input type="number" inputmode="decimal" id="ex_amount" placeholder="0.00"></div>
+    <div class="field"><label for="ex_note">ملاحظة (اختياري)</label><input id="ex_note" placeholder="مثال: فاتورة كهرباء شهر 9"></div>
     <button class="btn btn-primary btn-block" id="saveExpenseBtn">حفظ المصروف</button>
   `);
   document.getElementById('saveExpenseBtn').addEventListener('click', async () => {
     if(!requireCloudForSensitiveWrite()) return;
-    const amount = parseFloat(document.getElementById('ex_amount').value);
+    const amount = MatgarUtils.roundMoney(parseFloat(document.getElementById('ex_amount').value));
     if(!amount || amount <= 0){ toast('أدخل مبلغ صحيح أكبر من صفر'); return; }
     const category = document.getElementById('ex_category').value;
     const note = document.getElementById('ex_note').value.trim();
@@ -3093,6 +3165,10 @@ document.getElementById('salesHistory').addEventListener('click', e => {
   if(!row) return;
   openSaleDetail(row.getAttribute('data-sale'));
 });
+document.getElementById('salesHistory').addEventListener('keydown', e => {
+  const row = e.target.closest('[data-sale]');
+  if(row && (e.key === 'Enter' || e.key === ' ')){ e.preventDefault(); openSaleDetail(row.getAttribute('data-sale')); }
+});
 function openSaleDetail(saleId){
   const s = state.sales.find(x => x.id === saleId);
   if(!s) return;
@@ -3101,7 +3177,7 @@ function openSaleDetail(saleId){
     <div class="receipt card" style="margin-bottom:12px;">
       <div class="muted" style="margin-bottom:4px;">${fmtDateShort(s.date)} · الكاشير: ${esc(s.cashierName||'—')}</div>
       <hr class="line">
-      ${s.items.map(i => `<div class="rline"><span>${esc(saleItemLabel(i))} × ${esc(i.qty)}</span><span class="num">${money(Math.max(0, saleItemPrice(i)*i.qty - Number(i.discount ?? i.lineDiscount ?? 0)))}</span></div>`).join('')}
+      ${(Array.isArray(s.items) ? s.items : []).map(i => `<div class="rline"><span>${esc(saleItemLabel(i))} × ${esc(i.qty)}</span><span class="num">${money(Math.max(0, saleItemPrice(i)*i.qty - Number(i.discount ?? i.lineDiscount ?? 0)))}</span></div>`).join('')}
       <hr class="line">
       <div class="rline"><span>الإجمالي الفرعي</span><span class="num">${money(s.subtotal ?? s.total)}</span></div>
       ${s.discount ? `<div class="rline"><span>الخصم</span><span class="num">-${money(s.discount)}</span></div>` : ''}
@@ -3134,7 +3210,7 @@ function openSaleDetail(saleId){
           const requestId = await MatgarCollections.createReturnRequest({
             cashierId: currentUser.id,
             saleId: s.id,
-            items: s.items.map(item => ({ productId: item.productId, qty: item.qty }))
+            items: (Array.isArray(s.items) ? s.items : []).map(item => ({ productId: item.productId, qty: item.qty }))
           }, `return_${s.id}`);
           await MatgarCollections.processReturnRequest(requestId);
           customersLoadedAt = 0; // نقاط العميل تغيرت، لا تعرض رصيدًا قديمًا
@@ -3412,13 +3488,18 @@ function customerRowHtml(customer){
     </div>
   </div>`;
 }
+let customersRenderSeq = 0;
 async function renderCustomers(){
   const wrap = document.getElementById('customersList');
   const meta = document.getElementById('customersMeta');
   if(!wrap || currentUser?.role !== 'admin') return;
+  const seq = ++customersRenderSeq;
   const term = String(document.getElementById('customersSearch')?.value || '').trim();
   const phoneTerm = MatgarUtils.normalizeCustomerPhone(term);
-  wrap.innerHTML = '<div class="empty">جارٍ تحميل العملاء...</div>';
+  // قائمة معروضة أصلًا تبقى مكانها أثناء البحث/التحديث بدل وميض
+  // «جارٍ التحميل» وقفزة تخطيط مع كل حرف؛ التحميل الصريح لأول مرة فقط.
+  wrap.setAttribute('aria-busy', 'true');
+  if(!wrap.querySelector('.card')) wrap.innerHTML = '<div class="empty">جارٍ تحميل العملاء...</div>';
   try{
     let list = await loadCustomers(false);
     // بحث برقم كامل غير موجود في القائمة المسقوفة: قراءة مستند واحد.
@@ -3426,6 +3507,7 @@ async function renderCustomers(){
       const found = await MatgarCollections.getCustomerByPhone(phoneTerm);
       if(found) list = [found, ...list];
     }
+    if(seq !== customersRenderSeq) return; // بحث أحدث سبق هذا الرسم
     const filtered = term
       ? list.filter(c => String(c.name || '').includes(term)
           || String(c.phone || c.id).includes(phoneTerm || term))
@@ -3437,17 +3519,20 @@ async function renderCustomers(){
       ? `<div class="card" style="padding:6px 14px;">${filtered.map(customerRowHtml).join('')}</div>`
       : '<div class="empty">لا يوجد عملاء مطابقون. أضف عميلًا أو ابحث برقم تليفون كامل.</div>';
   }catch(e){
+    if(seq !== customersRenderSeq) return;
     wrap.innerHTML = '<div class="empty">تعذر تحميل العملاء — تحقق من الاتصال وحاول مرة أخرى.</div>';
     recordHealthError('تحميل العملاء', e);
+  }finally{
+    if(seq === customersRenderSeq) wrap.removeAttribute('aria-busy');
   }
 }
 function openCustomerForm(customer){
   const isEdit = !!customer;
   openModal(`
     <div class="modal-title">${isEdit ? 'تعديل عميل' : 'إضافة عميل'}</div>
-    <div class="field"><label>اسم العميل</label><input id="cu_name" value="${esc(customer?.name || '')}"></div>
-    <div class="field"><label>رقم التليفون (مفتاح العميل)</label><input id="cu_phone" type="tel" inputmode="tel" value="${esc(customer?.phone || customer?.id || '')}" ${isEdit ? 'disabled' : ''}></div>
-    <div class="field"><label>العنوان</label><input id="cu_address" value="${esc(customer?.address || '')}"></div>
+    <div class="field"><label for="cu_name">اسم العميل</label><input id="cu_name" value="${esc(customer?.name || '')}"></div>
+    <div class="field"><label for="cu_phone">رقم التليفون (مفتاح العميل)</label><input id="cu_phone" type="tel" inputmode="tel" value="${esc(customer?.phone || customer?.id || '')}" ${isEdit ? 'disabled' : ''}></div>
+    <div class="field"><label for="cu_address">العنوان</label><input id="cu_address" value="${esc(customer?.address || '')}"></div>
     ${isEdit ? `<div class="muted" style="margin-bottom:10px;">النقاط الحالية: ${esc(customer.points || 0)} · الطلبات: ${esc(customer.ordersCount || 0)} — النقاط تتغير بالبيع والاسترجاع فقط.</div>` : ''}
     <button class="btn btn-primary btn-block" id="saveCustomerBtn" type="button">حفظ العميل</button>
   `);
@@ -3676,7 +3761,7 @@ function renderOverview(){
           ${lowStockNames.map(product => `
             <div class="overview-list-row">
               <span>${esc(product.name)}</span>
-              <strong class="num ${availableServingsFor(product) <= 0 ? 'text-danger' : ''}">${availableServingsFor(product) <= 0 ? 'نافد' : `${availableServingsFor(product)} ${MatgarUtils.hasRecipe(product) ? 'حصة' : esc(product.unit)}`}</strong>
+              <strong class="num ${product.servings <= 0 ? 'text-danger' : ''}">${product.servings <= 0 ? 'نافد' : `${product.servings} ${product.hasRecipe ? 'حصة' : esc(product.unit)}`}</strong>
             </div>`).join('')}
         </div>
         ${summary.lowStock.length > lowStockNames.length ? `<p class="overview-note">و${summary.lowStock.length - lowStockNames.length} صنف آخر يحتاج متابعة.</p>` : ''}`
@@ -3787,8 +3872,8 @@ function selectView(view){
   // تُفتح من التقارير والإعدادات، فغياب الزر لا يمنع فتحها.
   if(!section || (btn && btn.classList.contains('hidden'))) return false;
   if(view === 'customers' && currentUser?.role !== 'admin') return false;
-  document.querySelectorAll('nav.tabbar button').forEach(b => b.classList.remove('active'));
-  if(btn) btn.classList.add('active');
+  document.querySelectorAll('nav.tabbar button').forEach(b => { b.classList.remove('active'); b.removeAttribute('aria-current'); });
+  if(btn){ btn.classList.add('active'); btn.setAttribute('aria-current', 'page'); }
   document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
   section.classList.add('active');
   document.getElementById('app')?.classList.toggle('overview-active', view === 'overview');
@@ -3796,6 +3881,9 @@ function selectView(view){
   document.getElementById('checkoutBar').style.display = (view==='cashier' && cart.length) ? 'block' : 'none';
   // الشاشة تُرسم عند فتحها (renderAll لم يعد يرسم الكل في الخلفية).
   renderView(view);
+  // التنقل يبدأ من أعلى الشاشة الجديدة: البقاء في موضع تمرير شاشة
+  // طويلة سابقة (تقارير) داخل شاشة قصيرة قفزة مربكة.
+  window.scrollTo({ top: 0, behavior: 'auto' });
   if(view === 'stock') maybeRefreshMoves();
   applyPlatformLanguage(section);
   return true;
@@ -3814,7 +3902,7 @@ document.getElementById('overviewContent')?.addEventListener('click', async e =>
   const dismissBtn = e.target.closest('[data-monthly-dismiss]');
   if (openBtn) {
     periodReportMonth = { monthsAgo: 1 };
-    document.querySelectorAll('#periodReportChips .chip').forEach(c => c.classList.remove('active'));
+    document.querySelectorAll('#periodReportChips .chip').forEach(c => { c.classList.remove('active'); c.setAttribute('aria-pressed', 'false'); });
     const range = periodReportRange();
     await ensureSalesHistoryForRange(range.previousStartMs, range.label);
     markMonthlySummarySeen(range.key);
@@ -3838,8 +3926,9 @@ function applyRolePermissions(){
     // الشاشة الحالية للمدير فقط.
     const activeButton = document.querySelector('nav.tabbar button.active');
     if(!activeButton || activeButton.classList.contains('hidden')){
-      document.querySelectorAll('nav.tabbar button').forEach(b => b.classList.remove('active'));
-      document.querySelector('nav.tabbar button[data-view="cashier"]').classList.add('active');
+      document.querySelectorAll('nav.tabbar button').forEach(b => { b.classList.remove('active'); b.removeAttribute('aria-current'); });
+      const cashierBtn = document.querySelector('nav.tabbar button[data-view="cashier"]');
+      cashierBtn.classList.add('active'); cashierBtn.setAttribute('aria-current', 'page');
       document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
       document.getElementById('view-cashier').classList.add('active');
       document.getElementById('app')?.classList.remove('overview-active');
@@ -3891,19 +3980,37 @@ function updateDemoBadge(){
   if(badge) badge.hidden = !demoMode;
   document.body.classList.toggle('demo-mode', demoMode);
 }
-function enterDemoStore(){
-  if(demoMode) return;
+let demoEntering = false;
+async function enterDemoStore(){
+  if(demoMode || demoEntering) return;
   // حارس صلاحية داخل الدالة نفسها، لا إخفاء زر فقط: مدير حقيقي فقط.
   if(!currentUser || currentUser.role !== 'admin'){
     toast('المتجر التجريبي للمدير فقط');
     return;
   }
   if(!window.MatgarDemo){ toast('المتجر التجريبي غير متاح الآن — أعد فتح الصفحة'); return; }
+  demoEntering = true;
+  try{
+    // حفظ حقيقي معلّق في نافذة debounce: مؤقته كان يرى demoMode
+    // فيُعلن نجاحًا بلا كتابة ويضيع التعديل. ننتظره قبل التبديل.
+    const pending = [...pendingSaves.values()].map(entry => entry.promise);
+    if(pending.length){
+      toast('جاري حفظ آخر تعديلاتك قبل الدخول للتجريبي...');
+      const results = await Promise.all(pending);
+      if(results.includes(false)){
+        toast('تعذر حفظ آخر تعديلاتك — لم ندخل التجريبي حتى لا تضيع. حاول مرة أخرى');
+        return;
+      }
+    }
+    if(demoMode || !currentUser || currentUser.role !== 'admin') return;
+  } finally { demoEntering = false; }
+  periodReportCache.clear();
   stopRealtimeSync();
   demoSnapshot = {
     state: { ...state }, currentUser, storageMode, storageOK,
     customersCache, customersLoadedAt, historyWindowStartMs,
     salesLoadedFromMs, salesHistoryCompleteFromMs, salesHistoryExpanded,
+    expensesHistoryCompleteFromMs, shiftsHistoryTruncated, shiftsLoadedFromMs,
     reportHistoryIncomplete, lastMovesFetchAt, dataLoadFailed
   };
   const demo = window.MatgarDemo.buildDemo(Date.now());
@@ -3920,6 +4027,9 @@ function enterDemoStore(){
   historyWindowStartMs = 0;
   salesLoadedFromMs = 0;
   salesHistoryCompleteFromMs = 0;
+  expensesHistoryCompleteFromMs = 0;
+  shiftsHistoryTruncated = false;
+  shiftsLoadedFromMs = 0;
   salesHistoryExpanded = false;
   reportHistoryIncomplete = false;
   setCart([]);
@@ -3932,6 +4042,7 @@ function enterDemoStore(){
 }
 function exitDemoStore(){
   if(!demoMode) return;
+  periodReportCache.clear();
   const snapshot = demoSnapshot;
   demoMode = false;
   window.__MATGAR_DEMO_MODE__ = false;
@@ -3952,6 +4063,9 @@ function exitDemoStore(){
     historyWindowStartMs = snapshot.historyWindowStartMs;
     salesLoadedFromMs = snapshot.salesLoadedFromMs;
     salesHistoryCompleteFromMs = snapshot.salesHistoryCompleteFromMs;
+    expensesHistoryCompleteFromMs = snapshot.expensesHistoryCompleteFromMs ?? 0;
+    shiftsHistoryTruncated = snapshot.shiftsHistoryTruncated === true;
+    shiftsLoadedFromMs = snapshot.shiftsLoadedFromMs || 0;
     salesHistoryExpanded = snapshot.salesHistoryExpanded;
     reportHistoryIncomplete = snapshot.reportHistoryIncomplete;
     lastMovesFetchAt = snapshot.lastMovesFetchAt;
@@ -3980,8 +4094,8 @@ function showApp(){
   applyRolePermissions();
   // على الفون يفتح التطبيق على متابعة المحل؛ بداية الديسكتوب كما هي.
   const phoneViewport = typeof window.matchMedia === 'function'
-    ? window.matchMedia('(max-width: 760px)').matches
-    : window.innerWidth <= 760;
+    ? window.matchMedia('(max-width: 759px)').matches
+    : window.innerWidth <= 759;
   if(phoneViewport) selectView('overview');
   renderAll();
   renderStartupNotice();
@@ -4296,9 +4410,9 @@ document.getElementById('forgotPwBtn')?.addEventListener('click', () => {
   openModal(`
     <div class="modal-title">نسيت كلمة المرور؟</div>
     <div class="muted" style="margin-bottom:12px; line-height:1.7;">اكتب اسم المستخدم، وإن كان حسابك مربوطًا ببريد حقيقي سنرسل رابط إعادة تعيين عليه. الحسابات بلا بريد حقيقي يعيد المدير تعيينها من شاشة المستخدمين.</div>
-    <div class="field"><label>اسم المستخدم</label><input id="fp_username" autocomplete="username"></div>
-    <div id="fpMsg" class="muted" style="display:none; line-height:1.7;"></div>
-    <div id="fpError" class="login-error" style="display:none;"></div>
+    <div class="field"><label for="fp_username">اسم المستخدم</label><input id="fp_username" autocomplete="username" autocapitalize="none" spellcheck="false"></div>
+    <div id="fpMsg" class="muted" role="status" aria-live="polite" style="display:none; line-height:1.7;"></div>
+    <div id="fpError" class="login-error" role="alert" style="display:none;"></div>
     <button class="btn btn-primary btn-block" id="fpSendBtn">إرسال رابط إعادة التعيين</button>
   `);
   document.getElementById('fpSendBtn').addEventListener('click', async () => {
@@ -4355,8 +4469,8 @@ function openShiftManager(){
   if(!shift){
     openModal(`<div class="modal-title">فتح وردية جديدة</div>
       <div class="muted" style="margin-bottom:12px;">سجّل رصيد بداية الدرج حتى يظهر لك النقد المتوقع عند الإغلاق.</div>
-      <div class="field"><label>الرصيد الافتتاحي</label><input id="shiftOpeningCash" type="number" inputmode="decimal" value="0"></div>
-      <div class="field"><label>ملاحظة (اختياري)</label><input id="shiftOpeningNote" placeholder="وردية الصباح"></div>
+      <div class="field"><label for="shiftOpeningCash">الرصيد الافتتاحي</label><input id="shiftOpeningCash" type="number" inputmode="decimal" value="0"></div>
+      <div class="field"><label for="shiftOpeningNote">ملاحظة (اختياري)</label><input id="shiftOpeningNote" placeholder="وردية الصباح"></div>
       <button class="btn btn-primary btn-block" id="openShiftBtn">فتح الوردية</button>`);
     document.getElementById('openShiftBtn').addEventListener('click', async () => {
       const openShiftBtn = document.getElementById('openShiftBtn');
@@ -4392,7 +4506,7 @@ function openShiftManager(){
   const expectedCash = shiftCash.expectedCash;
   openModal(`<div class="modal-title">الوردية #${shift.shiftNo}</div>
     <div class="card" style="margin-bottom:12px;"><div class="rline"><span>بدأت</span><b>${fmtDateShort(shift.openedAt)}</b></div><div class="rline"><span>عدد الفواتير</span><b>${sales.length}</b></div><div class="rline"><span>إجمالي المبيعات</span><b>${money(sales.reduce((n,s)=>n+Number(s.total||0),0))}</b></div><div class="rline"><span>نقدي (في الدرج)</span><b>${money(cashSales)}</b></div><div class="rline"><span>بطاقة</span><b>${money(cardSales)}</b></div><div class="rline"><span>محفظة</span><b>${money(walletSales)}</b></div><div class="rline"><span>رسوم توصيل (${sales.filter(s=>s.restaurantOrder?.orderType==='delivery'||s.deliveryStatus).length} طلب)</span><b>${money(sales.reduce((n,s)=>n+Number(s.deliveryFee||0),0))}</b></div><div class="rline"><span>نقاط ولاء</span><b>كسب ${sales.reduce((n,s)=>n+Number(s.loyaltyPointsEarned||0),0)} · استبدال ${sales.reduce((n,s)=>n+Number(s.loyaltyPointsRedeemed||0),0)}</b></div><div class="rline"><span>مصروفات الوردية</span><b>-${money(shiftCash.shiftExpenses)}</b></div><div class="rline"><span>النقد المتوقع</span><b>${money(expectedCash)}</b></div></div>
-    <div class="field"><label>النقد الفعلي عند الإغلاق</label><input id="shiftClosingCash" type="number" inputmode="decimal" value="${expectedCash}"></div>
+    <div class="field"><label for="shiftClosingCash">النقد الفعلي عند الإغلاق</label><input id="shiftClosingCash" type="number" inputmode="decimal" value="${expectedCash}"></div>
     <button class="btn btn-danger btn-block" id="closeShiftBtn">إغلاق الوردية وطباعة ملخصها</button>`);
   document.getElementById('closeShiftBtn').addEventListener('click', async () => {
     const closeShiftBtn = document.getElementById('closeShiftBtn');
@@ -4603,7 +4717,7 @@ async function getSystemHealthSnapshot(recordPerf = true){
     perfDurations: perf.durations || {},
     errorLog
   });
-  return { isAdmin, health, errorLog, perf };
+  return { isAdmin, health, errorLog, perf, lastSyncAt: demoMode ? 0 : lastCloudSyncAt() };
 }
 // فحص اتصال حي: قراءة مستند الإعدادات الواحد فقط، بطلب صريح من المدير،
 // لقياس زمن الاستجابة الحقيقي بدل الاكتفاء بحالة الشبكة.
@@ -4658,14 +4772,24 @@ async function openSystemHealth(){
     .slice(-4)
     .map(([name,v]) => `<div class="rline"><span>${esc(perfLabels[name] || name)}</span><b>${Number(v.lastMs || 0).toFixed(1)} ms</b><span class="muted">متوسط ${Number(v.averageMs || 0).toFixed(1)} · ${Number(v.samples || 0)} قياس</span></div>`).join('');
   // سجل الأخطاء للمدير فقط؛ الكاشير يرى عدّاد الفحص وحده دون التفاصيل.
-  const errorRows = h.isAdmin ? h.errorLog.map(item => `
+  // خطأ قبل آخر مزامنة ناجحة ولم يتكرر بعدها يُوسم «قديم» صراحة حتى
+  // لا يظنه المدير مشكلة قائمة بعد إصلاح سببها (permission-denied).
+  const freshness = MatgarUtils.healthErrorFreshness(h.errorLog, h.lastSyncAt);
+  const staleKeys = new Set(freshness.stale.map(item => `${item.source}|${item.message}|${item.lastAt || item.at}`));
+  const errorRows = h.isAdmin ? h.errorLog.map(item => {
+    const stale = staleKeys.has(`${item.source}|${item.message}|${item.lastAt || item.at}`);
+    return `
     <div class="health-error">
       <div class="row between" style="gap:8px;">
-        <b>${esc(item.source)}</b>
+        <b>${esc(item.source)}${stale ? ' <span class="pill">قديم — قبل آخر مزامنة ناجحة</span>' : ''}</b>
         <span class="muted">${esc(new Date(Number(item.lastAt || item.at) || Date.now()).toLocaleString('ar-EG'))}${Number(item.count) > 1 ? ` · تكرر ${Number(item.count)} مرة` : ''}</span>
       </div>
       <div class="health-error-message">${esc(item.message)}</div>
-    </div>`).join('') : '';
+    </div>`;
+  }).join('') : '';
+  const staleNote = h.isAdmin && freshness.stale.length
+    ? `<div class="muted" style="margin-top:6px;">الأخطاء الموسومة «قديم» وقعت قبل آخر مزامنة ناجحة ولم تتكرر بعدها — غالبًا من قبل إصلاح سببها. امسح السجل لبدء صفحة نظيفة، وأي خطأ جديد سيظهر هنا فورًا.</div>`
+    : '';
   panel.innerHTML = `
     <div class="card health-overall health-${h.health.overall}">
       <div class="row between" style="gap:8px;"><b>الحالة العامة</b><span class="pill ${overall.pill}">${overall.icon} ${overall.label}</span></div>
@@ -4674,6 +4798,7 @@ async function openSystemHealth(){
     <div class="card"><b>فحوص النظام</b><div class="health-checks">${checkRows}</div></div>
     ${h.isAdmin ? `<div class="card">
       <div class="row between" style="gap:8px;"><b>سجل الأخطاء على هذا الجهاز</b>${h.errorLog.length ? '<button class="btn btn-ghost btn-sm" id="healthClearErrorsBtn" type="button">مسح السجل</button>' : ''}</div>
+      ${staleNote}
       ${errorRows || '<div class="muted" style="margin-top:6px;">لا أخطاء مسجلة — أي خطأ يحدث سيظهر هنا تلقائيًا</div>'}
     </div>` : ''}
     <div class="card"><b>قياسات الأداء الأخيرة</b>${perfRows || '<div class="muted" style="margin-top:6px;">لا قياسات بعد في هذه الجلسة</div>'}</div>
@@ -4806,43 +4931,43 @@ function openSettings(){
     </div>
     <div style="clear:both;"></div>
     ${isAdmin ? `
-    <div class="field"><label>اسم المتجر</label><input id="s_name" value="${esc(state.settings.storeName)}"></div>
+    <div class="field"><label for="s_name">اسم المتجر</label><input id="s_name" value="${esc(state.settings.storeName)}"></div>
     <div class="field-row">
-      <div class="field"><label>هاتف التواصل</label><input id="s_phone" type="tel" inputmode="tel" value="${esc(state.settings.contactPhone||'')}" placeholder="مثال: 01000000000"></div>
-      <div class="field"><label>واتساب (اختياري)</label><input id="s_whatsapp" type="tel" inputmode="tel" value="${esc(state.settings.contactWhatsapp||'')}" placeholder="مثال: 201000000000"></div>
+      <div class="field"><label for="s_phone">هاتف التواصل</label><input id="s_phone" type="tel" inputmode="tel" value="${esc(state.settings.contactPhone||'')}" placeholder="مثال: 01000000000"></div>
+      <div class="field"><label for="s_whatsapp">واتساب (اختياري)</label><input id="s_whatsapp" type="tel" inputmode="tel" value="${esc(state.settings.contactWhatsapp||'')}" placeholder="مثال: 201000000000"></div>
     </div>
-    <div class="field"><label>العنوان (يظهر للزائر)</label><input id="s_address" value="${esc(state.settings.contactAddress||'')}" placeholder="اكتب عنوان المطعم أو الفرع"></div>
+    <div class="field"><label for="s_address">العنوان (يظهر للزائر)</label><input id="s_address" value="${esc(state.settings.contactAddress||'')}" placeholder="اكتب عنوان المطعم أو الفرع"></div>
     <div class="muted" style="font-size:12px;margin:-3px 0 10px;line-height:1.6;">تظهر هذه البيانات في شاشة الترحيب فقط. التعديل محفوظ للمدير ولا يمكن تغييره قبل تسجيل الدخول.</div>
-    <div class="field"><label>واتساب صاحب المحل (لملخص اليوم)</label><input id="s_ownerWhatsapp" type="tel" inputmode="tel" value="${esc(state.settings.ownerWhatsapp||'')}" placeholder="مثال: 201000000000 أو 01000000000">
+    <div class="field"><label for="s_ownerWhatsapp">واتساب صاحب المحل (لملخص اليوم)</label><input id="s_ownerWhatsapp" type="tel" inputmode="tel" value="${esc(state.settings.ownerWhatsapp||'')}" placeholder="مثال: 201000000000 أو 01000000000">
       <div class="muted" style="font-size:12px;margin-top:4px;line-height:1.6;">رقم خاص بالمدير لا يظهر للزائر. زر «ملخص اليوم واتساب» في متابعة المحل والتقارير يفتح واتساب برسالة جاهزة على هذا الرقم، وأنت تضغط إرسال بنفسك — لا إرسال تلقائيًا صامتًا وبلا أي خدمة مدفوعة.</div>
     </div>
     <div class="field-row">
-      <div class="field"><label>نسبة الضريبة %</label><input id="s_tax" type="number" inputmode="decimal" value="${state.settings.taxRate||0}"></div>
-      <div class="field"><label>رمز العملة</label><input id="s_currency" value="${esc(state.settings.currency||'ج.م')}"></div>
+      <div class="field"><label for="s_tax">نسبة الضريبة %</label><input id="s_tax" type="number" inputmode="decimal" value="${state.settings.taxRate||0}"></div>
+      <div class="field"><label for="s_currency">رمز العملة</label><input id="s_currency" value="${esc(state.settings.currency||'ج.م')}"></div>
     </div>
     <div class="h2" style="margin:14px 0 8px;">التوصيل ونقاط الولاء</div>
     <div class="muted" style="font-size:12px;margin-bottom:10px;line-height:1.7;">رسوم التوصيل تُضاف بعد الضريبة ولا تخضع لها ولا للخصم. العميل يكسب نقطة لكل مبلغ من قيمة الأصناف بعد الخصومات، ويستبدلها خصمًا قبل الضريبة بحد أقصى من قيمة الأصناف.</div>
     <div class="field-row">
-      <div class="field"><label>رسوم التوصيل الافتراضية</label><input id="s_deliveryFee" type="number" inputmode="decimal" min="0" value="${esc(MatgarUtils.deliveryLoyaltySettings(state.settings).deliveryFee)}"></div>
-      <div class="field"><label>تفعيل نقاط الولاء</label><select id="s_loyaltyEnabled"><option value="1" ${MatgarUtils.deliveryLoyaltySettings(state.settings).loyaltyEnabled ? 'selected' : ''}>مفعّلة</option><option value="0" ${MatgarUtils.deliveryLoyaltySettings(state.settings).loyaltyEnabled ? '' : 'selected'}>غير مفعّلة</option></select></div>
+      <div class="field"><label for="s_deliveryFee">رسوم التوصيل الافتراضية</label><input id="s_deliveryFee" type="number" inputmode="decimal" min="0" value="${esc(MatgarUtils.deliveryLoyaltySettings(state.settings).deliveryFee)}"></div>
+      <div class="field"><label for="s_loyaltyEnabled">تفعيل نقاط الولاء</label><select id="s_loyaltyEnabled"><option value="1" ${MatgarUtils.deliveryLoyaltySettings(state.settings).loyaltyEnabled ? 'selected' : ''}>مفعّلة</option><option value="0" ${MatgarUtils.deliveryLoyaltySettings(state.settings).loyaltyEnabled ? '' : 'selected'}>غير مفعّلة</option></select></div>
     </div>
     <div class="field-row">
-      <div class="field"><label>نقطة لكل مبلغ (جنيه)</label><input id="s_loyaltyEarnPer" type="number" inputmode="decimal" min="0" value="${esc(MatgarUtils.deliveryLoyaltySettings(state.settings).loyaltyEarnPerAmount)}"></div>
-      <div class="field"><label>قيمة النقطة عند الاستبدال (جنيه)</label><input id="s_loyaltyPointValue" type="number" inputmode="decimal" min="0" value="${esc(MatgarUtils.deliveryLoyaltySettings(state.settings).loyaltyPointValue)}"></div>
+      <div class="field"><label for="s_loyaltyEarnPer">نقطة لكل مبلغ (جنيه)</label><input id="s_loyaltyEarnPer" type="number" inputmode="decimal" min="0" value="${esc(MatgarUtils.deliveryLoyaltySettings(state.settings).loyaltyEarnPerAmount)}"></div>
+      <div class="field"><label for="s_loyaltyPointValue">قيمة النقطة عند الاستبدال (جنيه)</label><input id="s_loyaltyPointValue" type="number" inputmode="decimal" min="0" value="${esc(MatgarUtils.deliveryLoyaltySettings(state.settings).loyaltyPointValue)}"></div>
     </div>
     <div class="field-row">
-      <div class="field"><label>حد أقصى لخصم النقاط ٪ من الأصناف</label><input id="s_loyaltyMaxPercent" type="number" inputmode="decimal" min="0" max="100" value="${esc(MatgarUtils.deliveryLoyaltySettings(state.settings).loyaltyMaxPercent)}"></div>
-      <div class="field"><label>من يستبدل النقاط؟</label><select id="s_loyaltyRedeemRole"><option value="cashier" ${MatgarUtils.deliveryLoyaltySettings(state.settings).loyaltyRedeemRole === 'cashier' ? 'selected' : ''}>الكاشير والمدير</option><option value="admin" ${MatgarUtils.deliveryLoyaltySettings(state.settings).loyaltyRedeemRole === 'admin' ? 'selected' : ''}>المدير فقط</option></select></div>
+      <div class="field"><label for="s_loyaltyMaxPercent">حد أقصى لخصم النقاط ٪ من الأصناف</label><input id="s_loyaltyMaxPercent" type="number" inputmode="decimal" min="0" max="100" value="${esc(MatgarUtils.deliveryLoyaltySettings(state.settings).loyaltyMaxPercent)}"></div>
+      <div class="field"><label for="s_loyaltyRedeemRole">من يستبدل النقاط؟</label><select id="s_loyaltyRedeemRole"><option value="cashier" ${MatgarUtils.deliveryLoyaltySettings(state.settings).loyaltyRedeemRole === 'cashier' ? 'selected' : ''}>الكاشير والمدير</option><option value="admin" ${MatgarUtils.deliveryLoyaltySettings(state.settings).loyaltyRedeemRole === 'admin' ? 'selected' : ''}>المدير فقط</option></select></div>
     </div>
     <button class="btn btn-outline btn-block" id="openCustomersSettingsBtn" type="button" style="margin-bottom:12px;">👥 فتح شاشة العملاء ونقاط الولاء</button>
     <div class="h2" style="margin:14px 0 8px;">الطابعة الحرارية</div>
     <div class="muted" style="font-size:12px;margin-bottom:10px;line-height:1.7;">إيصال العميل وتذكرة المطبخ بعرض ورق الطابعة الحرارية (58 أو 80مم) عبر طباعة المتصفح. بصراحة: سيظهر حوار طباعة المتصفح وتختار منه الطابعة بنفسك — لا توجد طباعة صامتة مضمونة من صفحة ويب، ولا QR على الإيصال حاليًا حتى لا نضيف مكتبة ثقيلة. الطباعة التلقائية تفتح نافذة الطباعة بعد البيع/عند إرسال الطلب للمطبخ، وقد يحجبها المتصفح إن لم تسمح بالنوافذ المنبثقة لهذا الموقع — وإن فعّلت الإيصال والتذكرة معًا قد يحجب الثانية، فاطبعها يدويًا من زرها.</div>
     <div class="field-row">
-      <div class="field"><label>عرض الورق</label><select id="s_printPaperWidth"><option value="80" ${MatgarPrint.normalizeSettings(state.settings).printPaperWidth === 80 ? 'selected' : ''}>80مم (الأشهر)</option><option value="58" ${MatgarPrint.normalizeSettings(state.settings).printPaperWidth === 58 ? 'selected' : ''}>58مم (صغيرة)</option></select></div>
-      <div class="field"><label>طباعة الإيصال تلقائيًا بعد البيع</label><select id="s_printAutoReceipt"><option value="0" ${MatgarPrint.normalizeSettings(state.settings).printAutoReceipt ? '' : 'selected'}>إيقاف</option><option value="1" ${MatgarPrint.normalizeSettings(state.settings).printAutoReceipt ? 'selected' : ''}>تشغيل</option></select></div>
+      <div class="field"><label for="s_printPaperWidth">عرض الورق</label><select id="s_printPaperWidth"><option value="80" ${MatgarPrint.normalizeSettings(state.settings).printPaperWidth === 80 ? 'selected' : ''}>80مم (الأشهر)</option><option value="58" ${MatgarPrint.normalizeSettings(state.settings).printPaperWidth === 58 ? 'selected' : ''}>58مم (صغيرة)</option></select></div>
+      <div class="field"><label for="s_printAutoReceipt">طباعة الإيصال تلقائيًا بعد البيع</label><select id="s_printAutoReceipt"><option value="0" ${MatgarPrint.normalizeSettings(state.settings).printAutoReceipt ? '' : 'selected'}>إيقاف</option><option value="1" ${MatgarPrint.normalizeSettings(state.settings).printAutoReceipt ? 'selected' : ''}>تشغيل</option></select></div>
     </div>
-    <div class="field"><label>طباعة تذكرة المطبخ تلقائيًا عند إرسال الطلب</label><select id="s_printAutoKitchen"><option value="0" ${MatgarPrint.normalizeSettings(state.settings).printAutoKitchen ? '' : 'selected'}>إيقاف</option><option value="1" ${MatgarPrint.normalizeSettings(state.settings).printAutoKitchen ? 'selected' : ''}>تشغيل</option></select></div>
-    <div class="field"><label>إشعار يظهر عند فتح المنصة</label><textarea id="s_startupNotice" rows="3" maxlength="500" placeholder="اكتب الإعلان أو التنبيه الذي تريد ظهوره بعد تسجيل الدخول...">${esc(state.settings.startupNotice || state.settings.announcement || state.settings.notification || '')}</textarea><div class="muted" style="font-size:12px;margin-top:4px;">يظهر لكل المستخدمين بعد الدخول في كل مرة تُفتح فيها المنصة. اتركه فارغًا لإخفائه.</div></div>
+    <div class="field"><label for="s_printAutoKitchen">طباعة تذكرة المطبخ تلقائيًا عند إرسال الطلب</label><select id="s_printAutoKitchen"><option value="0" ${MatgarPrint.normalizeSettings(state.settings).printAutoKitchen ? '' : 'selected'}>إيقاف</option><option value="1" ${MatgarPrint.normalizeSettings(state.settings).printAutoKitchen ? 'selected' : ''}>تشغيل</option></select></div>
+    <div class="field"><label for="s_startupNotice">إشعار يظهر عند فتح المنصة</label><textarea id="s_startupNotice" rows="3" maxlength="500" placeholder="اكتب الإعلان أو التنبيه الذي تريد ظهوره بعد تسجيل الدخول...">${esc(state.settings.startupNotice || state.settings.announcement || state.settings.notification || '')}</textarea><div class="muted" style="font-size:12px;margin-top:4px;">يظهر لكل المستخدمين بعد الدخول في كل مرة تُفتح فيها المنصة. اتركه فارغًا لإخفائه.</div></div>
     <div class="field">
       <label>شعار المنصة</label>
       <div class="muted" style="margin-bottom:8px;">يظهر في الترويسة وشاشة تسجيل الدخول وخلفية المنصة والفاتورة. تغييره ينعكس فورًا في المنصة كلها.</div>
@@ -5054,12 +5179,22 @@ function openSettings(){
         printAutoKitchen: document.getElementById('s_printAutoKitchen')?.value === '1'
       }));
       state.settings.startupNotice = document.getElementById('s_startupNotice')?.value.trim().slice(0, 500) || '';
-      await save('settings');
+      const saved = await save('settings');
+      if(!saved){
+        // فشل الحفظ لا يُغلق النافذة على وهم: التليفون/الواتساب/
+        // العنوان كانوا يظهرون محفوظين في الذاكرة ثم يختفون بعد
+        // إعادة التحميل لأن نتيجة الحفظ كانت تُتجاهل. تُستعاد
+        // القيم السابقة في الذاكرة أيضًا حتى لا تكذب الشاشة.
+        state.settings = before;
+        toast('تعذّر حفظ الإعدادات — لم يُحفظ التليفون/الواتساب/العنوان. تحقق من الاتصال وأن حسابك مدير ثم حاول مرة أخرى');
+        return;
+      }
       logAudit('تعديل الإعدادات', 'settings', { before, after: { ...state.settings } });
       document.querySelector('#storeNameBtn').textContent = state.settings.storeName;
       document.title = state.settings.storeName;
       renderStartupNotice();
       updateWelcomeContact();
+      toast('تم حفظ الإعدادات ✅');
       closeModal();
       renderAll();
     });
@@ -5153,15 +5288,15 @@ function openEditUserForm(u){
   const isSelf = u.id === currentUser.id;
   openModal(`
     <div class="modal-title">تعديل بيانات ${isSelf ? '(أنت)' : esc(u.name)}</div>
-    <div class="field"><label>الاسم</label><input id="eu_name" value="${esc(u.name)}"></div>
+    <div class="field"><label for="eu_name">الاسم</label><input id="eu_name" value="${esc(u.name)}"></div>
     ${isSelf ? `
-      <div class="field"><label>اسم المستخدم (للدخول)</label><input id="eu_username" value="${esc(u.username)}" autocomplete="off"></div>
-      <div class="field"><label>كلمة المرور الجديدة (اتركها فاضية لو مش عايز تغيّرها)</label><input id="eu_password" type="password"></div>
+      <div class="field"><label for="eu_username">اسم المستخدم (للدخول)</label><input id="eu_username" value="${esc(u.username)}" autocomplete="off"></div>
+      <div class="field"><label for="eu_password">كلمة المرور الجديدة (اتركها فاضية لو مش عايز تغيّرها)</label><input id="eu_password" type="password"></div>
       <hr class="line">
-      <div class="field"><label>كلمة المرور الحالية (للتأكيد)</label><input id="eu_currentpw" type="password"></div>
+      <div class="field"><label for="eu_currentpw">كلمة المرور الحالية (للتأكيد)</label><input id="eu_currentpw" type="password"></div>
       <div class="muted" style="font-size:12px; margin-bottom:10px;">لازم تأكيد كلمة مرورك الحالية عشان نقدر نغيّر بيانات الدخول لحسابك.</div>
     ` : `
-      <div class="field"><label>الصلاحية</label>
+      <div class="field"><label for="eu_role">الصلاحية</label>
         <select id="eu_role">
           <option value="cashier" ${u.role==='cashier'?'selected':''}>كاشير — شاشة البيع فقط</option>
           <option value="admin" ${u.role==='admin'?'selected':''}>مدير — كل الصلاحيات</option>
@@ -5273,8 +5408,8 @@ async function resetUserPassword(u){
   openModal(`
     <div class="modal-title">إعادة تعيين كلمة مرور ${esc(u.name)}</div>
     <div class="muted" style="margin-bottom:12px; line-height:1.7;">سيُنشأ حساب دخول جديد لنفس اسم المستخدم (${esc(u.username)}) بالباسورد الجديد، ويبطل الباسورد القديم فورًا. حساب الدخول القديم يبقى في Firebase Console ويُحذف يدويًا لاحقًا.</div>
-    <div class="field"><label>كلمة المرور الجديدة (6 أحرف على الأقل)</label><input id="rp_password" type="password" autocomplete="new-password"></div>
-    <div class="field"><label>بريد حقيقي لاستقبال روابط إعادة التعيين مستقبلًا (اختياري)</label><input id="rp_email" type="email" placeholder="مثال: name@gmail.com" autocomplete="off"></div>
+    <div class="field"><label for="rp_password">كلمة المرور الجديدة (6 أحرف على الأقل)</label><input id="rp_password" type="password" autocomplete="new-password"></div>
+    <div class="field"><label for="rp_email">بريد حقيقي لاستقبال روابط إعادة التعيين مستقبلًا (اختياري)</label><input id="rp_email" type="email" placeholder="مثال: name@gmail.com" autocomplete="off"></div>
     <div id="rpError" class="login-error" style="display:none;"></div>
     <button class="btn btn-primary btn-block" id="rpConfirmBtn">إعادة التعيين</button>
   `);
@@ -5331,10 +5466,10 @@ function openUserForm(){
   if(demoMode){ toast('إضافة المستخدمين غير متاحة في الوضع التجريبي'); return; }
   openModal(`
     <div class="modal-title">إضافة مستخدم جديد</div>
-    <div class="field"><label>الاسم</label><input id="u_name"></div>
-    <div class="field"><label>اسم المستخدم (للدخول)</label><input id="u_username" autocomplete="off"></div>
-    <div class="field"><label>كلمة المرور</label><input id="u_password" type="password"></div>
-    <div class="field"><label>الصلاحية</label>
+    <div class="field"><label for="u_name">الاسم</label><input id="u_name"></div>
+    <div class="field"><label for="u_username">اسم المستخدم (للدخول)</label><input id="u_username" autocomplete="off"></div>
+    <div class="field"><label for="u_password">كلمة المرور</label><input id="u_password" type="password"></div>
+    <div class="field"><label for="u_role">الصلاحية</label>
       <select id="u_role">
         <option value="cashier">كاشير — شاشة البيع فقط</option>
         <option value="admin">مدير — كل الصلاحيات</option>

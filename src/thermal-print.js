@@ -109,10 +109,12 @@
       + '.store{font-size:' + (paperWidth === 58 ? 15 : 18) + 'px;font-weight:700}'
       + '.meta{font-size:12px;margin-top:2px}'
       + '.line{display:flex;justify-content:space-between;gap:8px;padding:2px 0}'
+      + '.line>span{min-width:0;overflow-wrap:anywhere}'
       + '.line .num{direction:ltr;unicode-bidi:embed;white-space:nowrap}'
+      + '.line .txt{overflow-wrap:anywhere;text-align:left}'
       + '.sep{border-top:1px dashed #000;margin:6px 0}'
       + 'table{width:100%;border-collapse:collapse}'
-      + 'th,td{padding:3px 1px;border-bottom:1px dotted #666;text-align:right;vertical-align:top}'
+      + 'th,td{padding:3px 1px;border-bottom:1px dotted #666;text-align:right;vertical-align:top;overflow-wrap:anywhere}'
       + 'td.n,th.n{text-align:left;direction:ltr;unicode-bidi:embed;white-space:nowrap}'
       + '.total{font-weight:700;font-size:' + (paperWidth === 58 ? 13.5 : 16) + 'px;'
       + 'border-top:2px solid #000;margin-top:4px;padding-top:5px}'
@@ -127,6 +129,12 @@
   function line(label, value) {
     return '<div class="line"><span>' + esc(label) + '</span>'
       + '<span class="num">' + esc(value) + '</span></div>';
+  }
+  // قيمة نصية طويلة (عنوان/اسم/مرجع): تلتف داخل الورق بدل أن تفيض
+  // عن 58مم وتُقصّ، بخلاف الأرقام التي تبقى سطرًا واحدًا.
+  function textLine(label, value) {
+    return '<div class="line"><span>' + esc(label) + '</span>'
+      + '<span class="txt">' + esc(value) + '</span></div>';
   }
 
   /* ---------- إيصال العميل الحراري ---------- */
@@ -175,13 +183,13 @@
 
     // العميل والتوصيل والولاء إن وجدت.
     let customer = '';
-    if (isDelivery(sale)) customer += line('نوع الطلب', 'توصيل');
+    if (isDelivery(sale)) customer += textLine('نوع الطلب', 'توصيل');
     else if (sale.restaurantOrder?.reference) {
-      customer += line(orderTypeLabel(sale), sale.restaurantOrder.reference);
+      customer += textLine(orderTypeLabel(sale), sale.restaurantOrder.reference);
     }
-    if (sale.customerName) customer += line('العميل', sale.customerName);
-    if (sale.customerPhone) customer += line('تليفون العميل', sale.customerPhone);
-    if (isDelivery(sale) && sale.customerAddress) customer += line('العنوان', sale.customerAddress);
+    if (sale.customerName) customer += textLine('العميل', sale.customerName);
+    if (sale.customerPhone) customer += textLine('تليفون العميل', sale.customerPhone);
+    if (isDelivery(sale) && sale.customerAddress) customer += textLine('العنوان', sale.customerAddress);
     if (num(sale.loyaltyPointsRedeemed) > 0) {
       customer += line('نقاط مستبدلة', num(sale.loyaltyPointsRedeemed) + ' نقطة');
     }
@@ -192,7 +200,7 @@
         && sale.loyaltyBalanceAfter !== undefined) {
       customer += line('رصيد نقاطك', num(sale.loyaltyBalanceAfter) + ' نقطة');
     }
-    if (sale.returned) customer += line('الحالة', 'فاتورة مرتجعة');
+    if (sale.returned) customer += textLine('الحالة', 'فاتورة مرتجعة');
 
     const logo = opts.logoSrc
       ? '<img src="' + esc(opts.logoSrc) + '" alt="شعار المتجر" class="print-logo">'
@@ -227,9 +235,9 @@
     ).join('');
     let customer = '';
     if (isDelivery(sale)) {
-      if (sale.customerName) customer += line('العميل', sale.customerName);
-      if (sale.customerPhone) customer += line('التليفون', sale.customerPhone);
-      if (sale.customerAddress) customer += line('العنوان', sale.customerAddress);
+      if (sale.customerName) customer += textLine('العميل', sale.customerName);
+      if (sale.customerPhone) customer += textLine('التليفون', sale.customerPhone);
+      if (sale.customerAddress) customer += textLine('العنوان', sale.customerAddress);
     }
     const body = '<div class="head">'
       + '<div class="store">تذكرة مطبخ</div>'

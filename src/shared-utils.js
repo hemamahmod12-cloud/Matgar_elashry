@@ -225,7 +225,8 @@
     for (let i = 1; i < records.length; i += 1) {
       const cells = csvCells(records[i], delimiter);
       const values = {};
-      headers.forEach((key, index) => { if (key) values[key] = (cells[index] || '').trim(); });
+      // عمود مكرر بنفس الترويسة: الأول هو المعتمد، لا الأخير صامتًا.
+      headers.forEach((key, index) => { if (key && !(key in values)) values[key] = (cells[index] || '').trim(); });
       if (Object.values(values).some(value => String(value ?? '').trim())) {
         rows.push({ rowNumber: firstRowNumber + i, values, presentFields });
       }
@@ -285,7 +286,7 @@
         }
         // معامل وصفة الحجم يبقى في رحلة التصدير والاستيراد؛ إسقاطه كان
         // يغيّر خصم المكونات بصمت بعد إعادة استيراد المنيو المصدَّر.
-        return { name, price, ...(Number(item?.factor) > 0 ? { factor: Math.min(100, Number(item.factor)) } : {}) };
+        return { name, price: roundMoney(price), ...(Number(item?.factor) > 0 ? { factor: Math.min(100, Number(item.factor)) } : {}) };
       });
     }
 
@@ -310,21 +311,26 @@
 
       const patch = { name };
       let invalidReason = '';
+      // الكمية وحد التنبيه كسريان للخامات الموزونة (2.5 كيلو بن):
+      // تقريبهما لعدد صحيح كان يفسد المخزون عند إعادة استيراد المنيو
+      // المصدَّر. الأسعار تُقرَّب لقرشين كما في كل حسابات المنصة.
       const numericFields = [
-        ['buyPrice', 'تكلفة الصنف', false],
-        ['sellPrice', 'سعر البيع', false],
-        ['qty', 'الكمية', true],
-        ['minQty', 'حد التنبيه', true],
-        ['preparationTime', 'مدة التحضير', true]
+        ['buyPrice', 'تكلفة الصنف', 'money'],
+        ['sellPrice', 'سعر البيع', 'money'],
+        ['qty', 'الكمية', 'qty'],
+        ['minQty', 'حد التنبيه', 'qty'],
+        ['preparationTime', 'مدة التحضير', 'int']
       ];
-      for (const [field, label, integer] of numericFields) {
+      for (const [field, label, kind] of numericFields) {
         if (!present.has(field) || isBlank(values[field])) continue;
         const number = importNumber(values[field], NaN);
         if (!Number.isFinite(number) || number < 0) {
           invalidReason = `${label} ليست رقمًا صحيحًا غير سالب`;
           break;
         }
-        patch[field] = integer ? Math.floor(number) : number;
+        patch[field] = kind === 'int' ? Math.floor(number)
+          : kind === 'money' ? roundMoney(number)
+          : Math.round(number * 1000000) / 1000000;
       }
       if (invalidReason) { reject(entry, invalidReason); continue; }
 
@@ -337,7 +343,11 @@
         if (category.length > 100) { reject(entry, 'اسم الفئة أطول من 100 حرف'); continue; }
         patch.category = category;
       }
-      if (present.has('unit') && !isBlank(values.unit)) patch.unit = String(values.unit).trim();
+      if (present.has('unit') && !isBlank(values.unit)) {
+        const unit = String(values.unit).trim();
+        if (unit.length > 50) { reject(entry, 'اسم الوحدة أطول من 50 حرفًا'); continue; }
+        patch.unit = unit;
+      }
       if (present.has('type') && !isBlank(values.type)) {
         const type = String(values.type).trim();
         if (!['food', 'drink', 'dessert', 'addon', 'other'].includes(type)) {
@@ -359,7 +369,12 @@
         continue;
       }
       if (present.has('kitchenStation') && !isBlank(values.kitchenStation)) {
-        patch.kitchenStation = String(values.kitchenStation).trim();
+        const station = String(values.kitchenStation).trim();
+        if (!['main', 'grill', 'bar', 'dessert'].includes(station)) {
+          reject(entry, 'محطة التحضير غير معروفة (main/grill/bar/dessert)');
+          continue;
+        }
+        patch.kitchenStation = station;
       }
       if (present.has('active') && !isBlank(values.active)) {
         const activeText = norm(values.active);
@@ -419,6 +434,11 @@
         if (importedBarcodeKey && importedBarcodeKey === barcodeKey(existing.barcode)) {
           patch.barcode = normalizeBarcode(existing.barcode);
         }
+        // صنف قديم/مستعاد بلا qty أو sellPrice: كتابة merge بلا
+        // الحقلين تُرفض بقواعد validProduct فتفشل دفعة الاستيراد
+        // كلها؛ نكملهما بصفر صريح في هذه الكتابة وحدها.
+        if (patch.qty === undefined && !(typeof existing.qty === 'number' && Number.isFinite(existing.qty))) patch.qty = 0;
+        if (patch.sellPrice === undefined && !(typeof existing.sellPrice === 'number' && Number.isFinite(existing.sellPrice))) patch.sellPrice = 0;
         const updatedProduct = { ...existing, ...patch, id: existing.id, deleted: false };
         delete updatedProduct.deletedAt;
         merged[existingIndex] = updatedProduct;
@@ -603,7 +623,7 @@
     // النقد الفعلي في الدرج: جزء النقدي فقط من كل فاتورة (المقسّمة
     // لا تدخل بكامل إجماليها)، والقديمة الأحادية كما كانت.
     const cashSales = (Array.isArray(sales) ? sales : [])
-      .filter(s => s.shiftId === shift.id && !s.returned)
+      .filter(s => String(s.shiftId ?? '') === String(shift.id ?? '') && s.shiftId != null && !s.returned)
       .reduce((sum, s) => sum + paymentCashAmount(s), 0);
     const shiftExpenses = (Array.isArray(expenses) ? expenses : [])
       .filter(e => e.deleted !== true && Number(e.date || 0) >= openedAt && Number(e.date || 0) <= closedAt)
@@ -612,11 +632,11 @@
     // للعرض في ملخص الوردية (النقد نفسه محسوب من أجزاء الدفع أعلاه،
     // والرسوم داخلة في الإجمالي فلا تُضاف للنقد مرة ثانية).
     const ownSales = (Array.isArray(sales) ? sales : [])
-      .filter(sale => sale.shiftId === shift.id && !sale.returned);
+      .filter(sale => sale.shiftId != null && String(sale.shiftId) === String(shift.id ?? '') && !sale.returned);
     return {
-      cashSales,
-      shiftExpenses,
-      expectedCash: Math.max(0, Number(shift.openingCash || 0) + cashSales - shiftExpenses),
+      cashSales: roundMoney(cashSales),
+      shiftExpenses: roundMoney(shiftExpenses),
+      expectedCash: roundMoney(Math.max(0, Number(shift.openingCash || 0) + cashSales - shiftExpenses)),
       deliveryFees: roundMoney(ownSales.reduce((sum, sale) => sum + (Number(sale.deliveryFee) || 0), 0)),
       deliveryCount: ownSales.filter(sale => sale.restaurantOrder?.orderType === 'delivery' || sale.deliveryStatus).length,
       loyaltyPointsEarned: ownSales.reduce((sum, sale) => sum + (Number(sale.loyaltyPointsEarned) || 0), 0),
@@ -628,6 +648,33 @@
   // state، بلا أي قراءة إضافية. الصلاحيات تُفرض هنا أيضًا كخط دفاع أخير:
   // المدير يرى كل ما حُمّل، وأي دور آخر لا يرى إلا مبيعاته وورديته هو،
   // ولا تُحسب له تنبيهات المخزون (شاشة المكونات للمدير فقط في الواجهة).
+  // تنبيهات مخزون موحدة لكل الشاشات: صنف بوصفة يُقاس بحصصه المتاحة
+  // من مكوناته لا بكميته هو (صفر غالبًا فكان يظهر «نافد» دائمًا)،
+  // وخامة مخفية عن البيع لكنها مكون وصفة تدخل التنبيه، والمخفي
+  // العادي لا يدخل. servings هي الرقم المعروض، وqty كمية المستند.
+  function lowStockProducts(products) {
+    const list = (Array.isArray(products) ? products : []).filter(product => product && product.deleted !== true);
+    const ingredientIds = new Set();
+    list.forEach(product => {
+      normalizeRecipe(product.recipe, product.id)
+        .forEach(entry => ingredientIds.add(entry.productId));
+    });
+    return list
+      .filter(product => product.active !== false || ingredientIds.has(String(product.id)))
+      .map(product => ({
+        id: product.id,
+        name: String(product.name || ''),
+        qty: Number(product.qty) || 0,
+        servings: availableServings(product, list),
+        hasRecipe: hasRecipe(product),
+        minQty: Number(product.minQty) || 0,
+        unit: String(product.unit || '')
+      }))
+      .filter(product => product.servings <= product.minQty)
+      .sort((a, b) => (a.servings <= 0 ? 0 : 1) - (b.servings <= 0 ? 0 : 1)
+        || (a.servings - a.minQty) - (b.servings - b.minQty)
+        || a.name.localeCompare(b.name, 'ar'));
+  }
   function overviewTimestamp(value) {
     if (value && typeof value.toMillis === 'function') return Number(value.toMillis()) || 0;
     if (value && Number.isFinite(Number(value.seconds))) return Number(value.seconds) * 1000;
@@ -650,7 +697,7 @@
     const saleTime = sale => overviewTimestamp(sale && (sale.date || sale.createdAt));
     const visibleSales = (Array.isArray(data.sales) ? data.sales : [])
       .filter(sale => sale && (isAdmin || String(sale.cashierId || '') === String(user.id || '')))
-      .map(sale => ({ ...sale, _overviewTime: saleTime(sale) }))
+      .map(sale => ({ ...sale, _overviewTime: overviewTimestamp(sale.date || sale.createdAt) }))
       .sort((a, b) => b._overviewTime - a._overviewTime);
     const activeSales = visibleSales.filter(sale => !sale.returned);
     const inRange = (sale, start, end) => sale._overviewTime >= start && sale._overviewTime < end;
@@ -690,21 +737,7 @@
     kitchenPending.forEach(sale => { kitchenCounts[sale.kitchenStatus || 'new'] += 1; });
     const oldestKitchen = kitchenPending[0] || null;
 
-    const lowStock = isAdmin
-      ? (Array.isArray(data.products) ? data.products : [])
-        .filter(product => product && product.deleted !== true && product.active !== false
-          && (Number(product.qty) || 0) <= (Number(product.minQty) || 0))
-        .map(product => ({
-          id: product.id,
-          name: String(product.name || ''),
-          qty: Number(product.qty) || 0,
-          minQty: Number(product.minQty) || 0,
-          unit: String(product.unit || '')
-        }))
-        .sort((a, b) => (a.qty <= 0 ? 0 : 1) - (b.qty <= 0 ? 0 : 1)
-          || (a.qty - a.minQty) - (b.qty - b.minQty)
-          || a.name.localeCompare(b.name, 'ar'))
-      : [];
+    const lowStock = isAdmin ? lowStockProducts(data.products) : [];
 
     return {
       isAdmin,
@@ -786,7 +819,7 @@
     const saleTime = sale => overviewTimestamp(sale && (sale.date || sale.createdAt));
     const allSales = (Array.isArray(data.sales) ? data.sales : [])
       .filter(Boolean)
-      .map(sale => ({ ...sale, _reportTime: saleTime(sale) }));
+      .map(sale => ({ ...sale, _reportTime: overviewTimestamp(sale.date || sale.createdAt) }));
     const allExpenses = (Array.isArray(data.expenses) ? data.expenses : [])
       .filter(expense => expense && expense.deleted !== true)
       .map(expense => ({ ...expense, _reportTime: overviewTimestamp(expense.date) }));
@@ -796,8 +829,16 @@
     // عند 3000 فاتورة محمّلة كان الحساب يمر على القائمة نحو عشر مرات.
     // ترتيب الجمع نفسه كما كان، فالأرقام مطابقة تمامًا.
     function totalsFor(from, to) {
-      let revenue = 0, margin = 0, invoiceCount = 0;
+      let revenue = 0, margin = 0, invoiceCount = 0, unknownCostItems = 0;
       let returnsCount = 0, returnsTotal = 0, discountTotal = 0, taxTotal = 0;
+      const costKnown = item => {
+        if (item.buyPrice !== undefined && item.buyPrice !== null && item.buyPrice !== '') return true;
+        if (Array.isArray(item.recipe) && item.recipe.length) {
+          return normalizeRecipe(item.recipe)
+            .every(entry => costValueOf(data.productCosts, entry.productId) > 0);
+        }
+        return costValueOf(data.productCosts, item.productId) > 0;
+      };
       let deliveryFees = 0, deliveryCount = 0, loyaltyEarned = 0, loyaltyRedeemed = 0, loyaltyDiscountTotal = 0;
       for (const sale of allSales) {
         if (!inPeriod(sale._reportTime, from, to)) continue;
@@ -819,6 +860,9 @@
             - saleItemUnitCost(item, data.productCosts))
             * (Number(item.qty) || 0) - lineDiscount;
           itemsDiscount += lineDiscount;
+          // هامش بلا تكلفة معروفة مضخّم بصمت؛ يُعدّ ويُعلَّم في
+          // الشاشة والشيت بدل تقديمه كرقم مؤكد.
+          if (!costKnown(item)) unknownCostItems += 1;
         }
         // الهامش: خصم النقاط تكلفة على المحل، ورسوم التوصيل إيراد بلا
         // تكلفة صنف (أجر التوصيل مصروف منفصل إن وُجد).
@@ -845,6 +889,7 @@
         netProfit: roundMoney(margin - expensesTotal),
         invoiceCount,
         averageInvoice: invoiceCount ? roundMoney(revenue / invoiceCount) : 0,
+        unknownCostItems,
         returnsCount,
         returnsTotal: roundMoney(returnsTotal),
         discountTotal: roundMoney(discountTotal),
@@ -985,10 +1030,10 @@
           salesTotal: roundMoney(ownSales.reduce((sum, sale) => sum + (Number(sale.total) || 0), 0)),
           cashSales: cash.cashSales,
           shiftExpenses: cash.shiftExpenses,
-          openingCash: Number(shift.openingCash) || 0,
-          expectedCash,
-          actualCash,
-          cashDifference
+          openingCash: roundMoney(Number(shift.openingCash) || 0),
+          expectedCash: roundMoney(expectedCash),
+          actualCash: actualCash === null ? null : roundMoney(actualCash),
+          cashDifference: cashDifference === null ? null : roundMoney(cashDifference)
         };
       });
     const closedShifts = shifts.filter(shift => shift.status === 'closed');
@@ -1089,7 +1134,7 @@
         dateKey: reportDateKey(expense._reportTime),
         category: String(expense.category || 'أخرى'),
         note: String(expense.note || ''),
-        amount: Number(expense.amount) || 0,
+        amount: roundMoney(Number(expense.amount) || 0),
         byUserName: String(expense.byUserName || '')
       })),
       daily,
@@ -1104,59 +1149,68 @@
     };
   }
 
-  // بصمة رخيصة لمدخلات التقرير: تمريرة جمع واحدة بدل إعادة الحساب
-  // الكامل خمس مرات في كل رسم (تقرير دوري + 3 ملخصات شهرية + بانر).
-  // تلتقط البيع/الاسترجاع/تعديل الإجمالي والمصروف والوردية وإغلاقها
-  // وإعادة تسمية الصنف وإخفاءه وتغيّر التكلفة السرية.
+  // بصمة مدخلات التقرير: هاش حتمي على كل حقل يؤثر في رقم أو نص
+  // بالتقرير (تواريخ، أسطر فاتورة، فئات مصاريف، توزيع التكاليف على
+  // الأصناف، حقول الوردية). البصمة القديمة جمعت مجاميع فقط، فتبديل
+  // تكلفتين بمجموع ثابت أو نقل فاتورة خارج الفترة كان يعيد تقريرًا
+  // قديمًا من الكاش بأرقام خاطئة. تمريرة واحدة O(n) أرخص بكثير من
+  // إعادة الحساب الكامل خمس مرات في كل رسم.
   function periodReportFingerprint(input) {
     const data = input || {};
-    const sales = Array.isArray(data.sales) ? data.sales : [];
-    const expenses = Array.isArray(data.expenses) ? data.expenses : [];
-    const shifts = Array.isArray(data.shifts) ? data.shifts : [];
-    const products = Array.isArray(data.products) ? data.products : [];
-    const deleted = Array.isArray(data.deletedProducts) ? data.deletedProducts : [];
-    let salesSum = 0, returned = 0, itemsQty = 0;
-    for (const sale of sales) {
-      if (!sale) continue;
-      salesSum += Number(sale.total) || 0;
-      if (sale.returned) returned += 1;
+    let hash = 5381;
+    const mix = text => {
+      const value = String(text ?? '');
+      for (let i = 0; i < value.length; i += 1) {
+        hash = (((hash << 5) + hash) ^ value.charCodeAt(i)) | 0;
+      }
+      hash = (((hash << 5) + hash) ^ 0x1f) | 0;
+    };
+    const num = value => Number.isFinite(Number(value)) ? Number(value) : '';
+    for (const sale of (Array.isArray(data.sales) ? data.sales : [])) {
+      if (!sale) { mix('sale:null'); continue; }
+      mix(['sale', sale.id, overviewTimestamp(sale.date || sale.createdAt), num(sale.total), sale.returned ? 1 : 0,
+        sale.shiftId, num(sale.discount), num(sale.tax), num(sale.deliveryFee),
+        sale.deliveryStatus, sale.restaurantOrder?.orderType,
+        num(sale.loyaltyPointsEarned), num(sale.loyaltyPointsRedeemed),
+        num(sale.loyaltyDiscount), sale.paymentMethod,
+        JSON.stringify(sale.paymentParts || sale.payments || '')].join('|'));
       for (const item of (Array.isArray(sale.items) ? sale.items : [])) {
-        itemsQty += Number(item && item.qty) || 0;
+        if (!item) { mix('item:null'); continue; }
+        mix(['item', item.productId, item.baseName || item.name || item.nameSnapshot,
+          num(item.qty), num(item.price ?? item.unitPrice),
+          num(item.discount ?? item.lineDiscount), item.buyPrice ?? '',
+          JSON.stringify(normalizeRecipe(item.recipe))].join('|'));
       }
     }
-    let expensesSum = 0;
-    for (const expense of expenses) {
-      if (expense && expense.deleted !== true) expensesSum += Number(expense.amount) || 0;
+    for (const expense of (Array.isArray(data.expenses) ? data.expenses : [])) {
+      if (!expense) { mix('expense:null'); continue; }
+      mix(['expense', expense.id, overviewTimestamp(expense.date),
+        num(expense.amount), expense.category, expense.note,
+        expense.byUserName, expense.deleted === true ? 1 : 0,
+        expense.shiftId].join('|'));
     }
-    let shiftsSum = 0, openShifts = 0;
-    for (const shift of shifts) {
-      if (!shift || shift.deleted === true) continue;
-      shiftsSum += (Number(shift.closingCash) || 0) + (Number(shift.openingCash) || 0);
-      if (shift.status === 'open') openShifts += 1;
+    for (const shift of (Array.isArray(data.shifts) ? data.shifts : [])) {
+      if (!shift) { mix('shift:null'); continue; }
+      mix(['shift', shift.id, shift.shiftNo, shift.status,
+        overviewTimestamp(shift.openedAt), overviewTimestamp(shift.closedAt),
+        shift.openedByName, num(shift.openingCash), num(shift.closingCash),
+        shift.expectedCash ?? '', shift.cashDifference ?? '',
+        shift.deleted === true ? 1 : 0].join('|'));
     }
-    let nameHash = 0;
-    for (const product of [...products, ...deleted]) {
-      if (!product) continue;
-      const text = `${product.id}|${product.name || ''}|${product.category || ''}|${product.active === false ? 0 : 1}|${product.deleted === true ? 1 : 0}`;
-      for (let i = 0; i < text.length; i += 1) {
-        nameHash = ((nameHash * 31) + text.charCodeAt(i)) | 0;
-      }
+    for (const product of [...(Array.isArray(data.products) ? data.products : []),
+      ...(Array.isArray(data.deletedProducts) ? data.deletedProducts : [])]) {
+      if (!product) { mix('product:null'); continue; }
+      mix(['product', product.id, product.name, product.category,
+        product.active === false ? 0 : 1, product.deleted === true ? 1 : 0].join('|'));
     }
-    let costsSum = 0, costsCount = 0;
     const costs = costMapOf(data.productCosts);
-    for (const key of Object.keys(costs)) {
-      costsCount += 1;
+    for (const key of Object.keys(costs).sort()) {
       const entry = costs[key];
-      const value = entry && typeof entry === 'object' ? Number(entry.buyPrice) : Number(entry);
-      if (Number.isFinite(value) && value > 0) costsSum += value;
+      const buyPrice = entry && typeof entry === 'object' ? entry.buyPrice : entry;
+      const recipeCost = entry && typeof entry === 'object' ? entry.recipeCost : '';
+      mix(['cost', key, buyPrice ?? '', recipeCost ?? ''].join('|'));
     }
-    return [
-      sales.length, Math.round(salesSum * 100), returned, itemsQty,
-      expenses.length, Math.round(expensesSum * 100),
-      shifts.length, Math.round(shiftsSum * 100), openShifts,
-      products.length, deleted.length, nameHash,
-      costsCount, Math.round(costsSum * 100)
-    ].join(':');
+    return String(hash >>> 0);
   }
 
   // تقرير مخزّن مؤقتًا في Map يملكها المستدعي: نفس المدخلات والفترة
@@ -1201,6 +1255,7 @@
       ['الصافي (إيرادات - مصاريف)', report.totals.net],
       ['هامش الربح قبل المصاريف', report.totals.margin],
       ['صافي الربح (هامش - مصاريف)', report.totals.netProfit],
+      ['أسطر بلا تكلفة معروفة (الهامش تقديري)', report.totals.unknownCostItems || 0],
       ['عدد الفواتير', report.totals.invoiceCount],
       ['متوسط الفاتورة', Math.round(report.totals.averageInvoice * 100) / 100],
       ['عدد المرتجعات', report.totals.returnsCount],
@@ -1280,7 +1335,7 @@
   const XLSX_STYLE_IDS = {
     default: 0, title: 1, subtitle: 2, section: 3, header: 4, label: 5,
     labelBold: 6, money: 7, moneyTotal: 8, int: 9, percent: 10,
-    text: 11, center: 12, date: 13, datetime: 14, warn: 15, total: 16
+    text: 11, center: 12, date: 13, datetime: 14, warn: 15, total: 16, qty: 17
   };
   function xlsxEscape(value) {
     return String(value ?? '')
@@ -1370,11 +1425,12 @@
     const left = 'horizontal="left" vertical="center" wrapText="1"';
     return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
       '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
-      '<numFmts count="4">' +
+      '<numFmts count="5">' +
       '<numFmt numFmtId="164" formatCode="#,##0.00"/>' +
       '<numFmt numFmtId="165" formatCode="#,##0"/>' +
       '<numFmt numFmtId="166" formatCode="0.0&quot;%&quot;"/>' +
       '<numFmt numFmtId="167" formatCode="yyyy-mm-dd"/>' +
+      '<numFmt numFmtId="168" formatCode="#,##0.###"/>' +
       '</numFmts>' +
       '<fonts count="7">' +
       font(11, '1D2B24', false) + font(16, 'FFFFFF', true) + font(11, '5A6B61', false) +
@@ -1388,7 +1444,7 @@
       '</fills>' +
       `<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>${border}</borders>` +
       '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
-      '<cellXfs count="17">' +
+      '<cellXfs count="18">' +
       xf(0, 0, 0, 0, right) +          // 0 default
       xf(1, 2, 0, 0, right) +          // 1 title
       xf(2, 4, 0, 0, right) +          // 2 subtitle
@@ -1406,6 +1462,7 @@
       xf(0, 0, 1, 167, center) +       // 14 datetime (نفس التنسيق؛ القيمة تحمل الوقت)
       xf(6, 6, 1, 0, right) +          // 15 warn
       xf(5, 3, 1, 0, right) +          // 16 total
+      xf(0, 0, 1, 168, center) +       // 17 qty كمية كسرية (كيلو/لتر) لا تُقرَّب لعدد صحيح
       '</cellXfs>' +
       '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
       '</styleSheet>';
@@ -1567,6 +1624,7 @@
       [{ v: 'الصافي (إيرادات - مصاريف)', style: 'labelBold' }, { v: report.totals.net, style: 'moneyTotal' }],
       [{ v: 'هامش الربح قبل المصاريف', style: 'label' }, { v: report.totals.margin, style: 'money' }],
       [{ v: 'صافي الربح (هامش - مصاريف)', style: 'labelBold' }, { v: report.totals.netProfit, style: 'moneyTotal' }],
+      [{ v: 'أسطر بلا تكلفة معروفة (الهامش تقديري)', style: 'label' }, { v: report.totals.unknownCostItems || 0, style: 'int' }],
       [{ v: 'عدد الفواتير', style: 'label' }, { v: report.totals.invoiceCount, style: 'int' }],
       [{ v: 'متوسط الفاتورة', style: 'label' }, { v: Math.round(report.totals.averageInvoice * 100) / 100, style: 'money' }],
       [{ v: 'عدد المرتجعات', style: 'label' }, { v: report.totals.returnsCount, style: 'int' }],
@@ -1643,7 +1701,7 @@
       ...report.items.map(item => [
         { v: item.name, style: 'label' }, { v: item.category, style: 'text' },
         { v: statusLabel[item.status] || item.status, style: 'center' },
-        { v: item.qty, style: 'int' },
+        { v: item.qty, style: 'qty' },
         { v: Math.round(item.revenue * 100) / 100, style: 'money' },
         { v: pct(item.qtyShare), style: 'percent' },
         { v: pct(item.revenueShare), style: 'percent' },
@@ -1774,6 +1832,24 @@
       distinct: items.length,
       occurrences: items.reduce((sum, item) => sum + (Number(item.count) || 1), 0),
       latestAt: items.reduce((max, item) => Math.max(max, Number(item.lastAt || item.at) || 0), 0)
+    };
+  }
+  // تصنيف أخطاء السجل بالنسبة لآخر مزامنة سحابية ناجحة: خطأ وقع قبلها
+  // ولم يتكرر بعدها غالبًا من قبل إصلاح سببه (مثل permission-denied
+  // القديمة قبل إصلاح القواعد) — يُعرض كمعلومة قديمة لا كتحذير يصرخ
+  // في الشارة للأبد. بلا مزامنة ناجحة مسجلة لا دليل على الإصلاح،
+  // فكل الأخطاء «حديثة» ويبقى التحذير كما هو.
+  function healthErrorFreshness(list, lastSyncAt) {
+    const items = (Array.isArray(list) ? list : []).filter(Boolean);
+    const syncAt = Number(lastSyncAt) || 0;
+    const isStale = item => syncAt > 0 && (Number(item.lastAt || item.at) || 0) <= syncAt;
+    const stale = items.filter(isStale);
+    const fresh = items.filter(item => !isStale(item));
+    const count = rows => rows.reduce((sum, item) => sum + (Number(item.count) || 1), 0);
+    return {
+      fresh, stale,
+      freshOccurrences: count(fresh), staleOccurrences: count(stale),
+      freshLatestAt: fresh.reduce((max, item) => Math.max(max, Number(item.lastAt || item.at) || 0), 0)
     };
   }
   function healthAgeLabel(fromMs, nowMs) {
@@ -2010,11 +2086,19 @@
     }
 
     const errorSummary = healthErrorSummary(data.errorLog);
+    const freshness = healthErrorFreshness(data.errorLog, lastSyncAt);
     if (!errorSummary.distinct) {
       add('errors', 'سجل الأخطاء', 'ok', 'لا أخطاء مسجلة على هذا الجهاز');
+    } else if (!freshness.fresh.length) {
+      // كل المسجل قبل آخر مزامنة ناجحة ولم يتكرر بعدها: أثر قديم
+      // (غالبًا قبل إصلاح سببه) لا مشكلة قائمة — معلومة لا تحذير،
+      // فلا تبقى شارة الصحة تصرخ بعد أن عاد العمل سليمًا.
+      add('errors', 'سجل الأخطاء', 'info',
+        `${freshness.staleOccurrences} خطأ قديم (${freshness.stale.length} نوعًا) وقع قبل آخر مزامنة ناجحة ولم يتكرر بعدها — غالبًا من قبل إصلاح سببه`,
+        isAdmin ? 'امسح السجل من الأسفل لبدء صفحة نظيفة؛ أي خطأ جديد سيظهر هنا فورًا' : 'لا إجراء مطلوبًا منك');
     } else {
       add('errors', 'سجل الأخطاء', 'warn',
-        `${errorSummary.occurrences} خطأ مسجل (${errorSummary.distinct} نوعًا)، أحدثها ${healthAgeLabel(errorSummary.latestAt, nowMs)}`,
+        `${freshness.freshOccurrences} خطأ مسجل بعد آخر مزامنة ناجحة (${freshness.fresh.length} نوعًا)، أحدثها ${healthAgeLabel(freshness.freshLatestAt, nowMs)}${freshness.stale.length ? ` · و${freshness.staleOccurrences} خطأ قديم قبلها لم يتكرر` : ''}`,
         isAdmin ? 'راجع سجل الأخطاء بالأسفل؛ امسحه بعد معالجة السبب' : 'أخبر المدير بوجود أخطاء مسجلة');
     }
 
@@ -2083,16 +2167,12 @@
       .map(([name, qty]) => ({ name, qty }))
       .sort((a, b) => b.qty - a.qty || a.name.localeCompare(b.name, 'ar'))[0] || null;
 
-    const lowStock = (Array.isArray(data.products) ? data.products : [])
-      .filter(product => product && product.deleted !== true && product.active !== false
-        && (Number(product.qty) || 0) <= (Number(product.minQty) || 0))
+    const lowStock = lowStockProducts(data.products)
       .map(product => ({
-        name: String(product.name || ''),
-        qty: Number(product.qty) || 0,
-        unit: String(product.unit || '')
-      }))
-      .sort((a, b) => (a.qty <= 0 ? 0 : 1) - (b.qty <= 0 ? 0 : 1)
-        || a.name.localeCompare(b.name, 'ar'));
+        name: product.name,
+        qty: product.servings,
+        unit: product.hasRecipe ? 'حصة' : product.unit
+      }));
 
     const shifts = (Array.isArray(data.shifts) ? data.shifts : [])
       .filter(shift => shift && shift.deleted !== true)
@@ -2292,16 +2372,28 @@
     Object.entries(receipts || {}).forEach(([productId, rawQty]) => {
       const qty = roundQty(rawQty);
       if (!(qty > 0)) return;
-      const line = lines.find(item => String(item.productId) === String(productId));
-      if (!line) throw new Error('صنف الاستلام غير موجود في أمر الشراء');
-      const remaining = roundQty((Number(line.qty) || 0) - (Number(line.receivedQty) || 0));
+      // سطور مكررة لنفس الصنف (أمر قديم/مستعاد): الاستلام يستهلك
+      // متبقي كل سطر بالترتيب، لا أول سطر فقط فيُرفض ما هو متاح.
+      const own = lines.filter(item => String(item.productId) === String(productId));
+      if (!own.length) throw new Error('صنف الاستلام غير موجود في أمر الشراء');
+      const remaining = roundQty(own.reduce((sum, line) => sum
+        + Math.max(0, (Number(line.qty) || 0) - (Number(line.receivedQty) || 0)), 0));
       if (qty > remaining) {
-        throw new Error(`كمية الاستلام أكبر من المتبقي في الأمر للصنف: ${line.name || productId}`);
+        throw new Error(`كمية الاستلام أكبر من المتبقي في الأمر للصنف: ${own[0].name || productId}`);
       }
-      line.receivedQty = roundQty((Number(line.receivedQty) || 0) + qty);
+      let left = qty, costTotal = 0;
+      for (const line of own) {
+        if (left <= 0) break;
+        const room = Math.max(0, (Number(line.qty) || 0) - (Number(line.receivedQty) || 0));
+        const take = Math.min(room, left);
+        if (take <= 0) continue;
+        line.receivedQty = roundQty((Number(line.receivedQty) || 0) + take);
+        costTotal += take * Math.max(0, Number(line.unitCost) || 0);
+        left = roundQty(left - take);
+      }
       receivedNow.push({
-        productId: String(productId), name: String(line.name || ''),
-        qty, unitCost: Math.max(0, Number(line.unitCost) || 0)
+        productId: String(productId), name: String(own[0].name || ''),
+        qty, unitCost: qty > 0 ? roundMoney(costTotal / qty) : 0
       });
     });
     if (!receivedNow.length) throw new Error('اكتب كمية مستلمة واحدة على الأقل');
@@ -2356,14 +2448,14 @@
       ...lines.map(line => [
         { v: line.name, style: 'label' },
         { v: line.unit || '', style: 'center' },
-        { v: line.systemQty, style: 'int' },
-        { v: line.countedQty, style: 'int' },
-        { v: line.diff, style: 'int' },
+        { v: line.systemQty, style: 'qty' },
+        { v: line.countedQty, style: 'qty' },
+        { v: line.diff, style: 'qty' },
         { v: line.unitCost, style: 'money' },
         { v: line.diffValue, style: 'money' }
       ]),
       [{ v: 'الإجمالي', style: 'total' }, '', '', '',
-        { v: roundQty(lines.reduce((sum, line) => sum + (Number(line.diff) || 0), 0)), style: 'int' },
+        { v: roundQty(lines.reduce((sum, line) => sum + (Number(line.diff) || 0), 0)), style: 'qty' },
         '', { v: totals.netDiffValue, style: 'moneyTotal' }],
       [],
       [{ v: 'قيمة العجز', style: 'label' }, { v: totals.shortageValue, style: 'money' }],
@@ -2441,7 +2533,7 @@
   global.MatgarUtils = Object.freeze({
     escapeHtml, normalizeBarcode, barcodeKey, roundMoney, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
     csvCells, mapCsvHeader, parseCSV, parseCSVWithMeta, prepareMenuImport, importNumber,
-    csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary, storeOverviewSummary,
+    csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary, storeOverviewSummary, lowStockProducts,
     PAYMENT_METHODS, paymentPartsOf, paymentAmountOf, paymentCashAmount, paymentLabel,
     normalizeWhatsappNumber, dailyWhatsappSummary, whatsappDailyLink,
     normalizeCustomerPhone, deliveryLoyaltySettings,
@@ -2454,7 +2546,7 @@
     createPasswordVerifier, verifyPasswordVerifier,
     estimateJsonBytes, cloudBackupDecision, CLOUD_BACKUP_WARN_BYTES, CLOUD_BACKUP_MAX_BYTES,
     weeklyBackupDue, WEEKLY_BACKUP_INTERVAL_MS,
-    sanitizeHealthMessage, addHealthError, healthErrorSummary, healthAgeLabel,
+    sanitizeHealthMessage, addHealthError, healthErrorSummary, healthErrorFreshness, healthAgeLabel,
     systemHealthChecks, HEALTH_ERROR_LOG_MAX,
     loginRecordDecision, attemptLoginCandidates
   });

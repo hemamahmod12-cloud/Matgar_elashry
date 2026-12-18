@@ -123,4 +123,14 @@ if ('serviceWorker' in navigator) {
         }
       });
   }, { once: true });
+  // نسخة جديدة تتولى التحكم (skipWaiting) تعني كودًا جديدًا منشورًا:
+  // إعادة تحميل واحدة لكل جلسة تبويب حتى لا يظل المستخدم على نسخة
+  // قديمة دون أن يضغط تحديثًا يدويًا، وبلا حلقة إعادة تحميل.
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    try {
+      if (sessionStorage.getItem('matgar-sw-controller-reload') === '1') return;
+      sessionStorage.setItem('matgar-sw-controller-reload', '1');
+    } catch (_e) { /* تخزين الجلسة غير متاح: لا إعادة تحميل */ return; }
+    window.location.reload();
+  });
 }

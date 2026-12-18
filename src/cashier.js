@@ -300,14 +300,19 @@ function toast(msg){
   if(!el){
     el = document.createElement('div');
     el.id = 'toastEl';
-    el.style.cssText = 'position:fixed;bottom:135px;right:50%;transform:translateX(50%);background:var(--ink);color:var(--bg);padding:10px 18px;border-radius:99px;font-size:13px;font-weight:500;z-index:80;max-width:88%;text-align:center;box-shadow:var(--shadow-lg);animation:toastIn .22s cubic-bezier(.2,.8,.2,1);';
+    // role=status: قارئ الشاشة يسمع الرسالة بدل أن تمر صامتة.
+    el.setAttribute('role', 'status');
+    el.setAttribute('aria-live', 'polite');
+    el.style.cssText = 'position:fixed;bottom:calc(135px + env(safe-area-inset-bottom));right:50%;transform:translateX(50%);background:var(--ink);color:var(--bg);padding:10px 18px;border-radius:99px;font-size:13px;font-weight:500;line-height:1.6;z-index:80;max-width:min(88%,560px);text-align:center;overflow-wrap:anywhere;box-shadow:var(--shadow-lg);animation:toastIn .22s cubic-bezier(.2,.8,.2,1);';
     document.body.appendChild(el);
   }
   el.style.animation = 'none'; void el.offsetWidth; el.style.animation = 'toastIn .22s cubic-bezier(.2,.8,.2,1)';
   el.textContent = msg;
   el.style.display = 'block';
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(()=> el.style.display='none', 2200);
+  // رسالة طويلة تحتاج وقت قراءة أطول من 2.2 ثانية ثابتة.
+  const duration = Math.min(7000, Math.max(2400, String(msg || '').length * 55));
+  toastTimer = setTimeout(()=> el.style.display='none', duration);
 }
 function barcodeSuccessFeedback(name){
   try{ if(navigator.vibrate) navigator.vibrate([35,45,35]); }catch(e){}
@@ -324,16 +329,45 @@ function barcodeSuccessFeedback(name){
 const modalBack = document.getElementById('modalBack');
 const modalBody = document.getElementById('modalBody');
 let modalCloseOverride = null; // لو محتاجين "الإلغاء" يرجّع لمكان معيّن بدل ما يقفل كل حاجة (مستخدمة في ماسح الباركود)
+let modalOpener = null; // العنصر الذي فتح النافذة ليعود إليه التركيز عند الإغلاق
+let modalPrevOverflow = '';
 function openModal(html){
   modalCloseOverride = null;
-  modalBody.innerHTML = '<button class="modal-close" data-close aria-label="إغلاق">✕</button>' + html;
+  const wasOpen = modalBack.classList.contains('open');
+  // إعادة فتح فوق نافذة مفتوحة (تحديث صحة/إعدادات) لا تستبدل صاحب
+  // التركيز الأصلي بعنصر داخل النافذة سيُحذف مع إعادة الرسم.
+  if(!wasOpen){
+    modalOpener = document.activeElement && document.activeElement !== document.body
+      ? document.activeElement : null;
+    modalPrevOverflow = document.body.style.overflow || '';
+    // قفل تمرير الخلفية: تمرير الصفحة خلف الورقة على الفون قفزة مربكة.
+    document.body.style.overflow = 'hidden';
+  }
+  modalBody.innerHTML = '<button type="button" class="modal-close" data-close aria-label="إغلاق">✕</button>' + html;
   modalBack.classList.add('open');
+  modalBody.setAttribute('role', 'dialog');
+  modalBody.setAttribute('aria-modal', 'true');
+  const title = modalBody.querySelector('.modal-title');
+  if(title && title.textContent.trim()) modalBody.setAttribute('aria-label', title.textContent.trim());
+  else modalBody.removeAttribute('aria-label');
   if(typeof applyPlatformLanguage === 'function') applyPlatformLanguage();
+  // التركيز يدخل النافذة (حاوية لا زر إغلاق، حتى لا يُغلق بـEnter
+  // بالخطأ) ما لم تكن إعادة رسم فوق نافذة مفتوحة والمستخدم يكتب فيها.
+  const active = document.activeElement;
+  const typingInside = wasOpen && active && modalBody.contains(active)
+    && /INPUT|SELECT|TEXTAREA/.test(active.tagName || '');
+  if(!typingInside){
+    modalBody.setAttribute('tabindex', '-1');
+    modalBody.focus({ preventScroll: true });
+  }
 }
 function closeModal(){
   if(typeof stopBarcodeScan === 'function') stopBarcodeScan();
   if(modalCloseOverride){ const fn = modalCloseOverride; modalCloseOverride = null; fn(); return; }
   modalBack.classList.remove('open'); modalBody.innerHTML='';
+  document.body.style.overflow = modalPrevOverflow;
+  if(modalOpener && document.contains(modalOpener)) modalOpener.focus({ preventScroll: true });
+  modalOpener = null;
 }
 modalBack.addEventListener('click', (e) => {
   if(e.target === modalBack || e.target.hasAttribute('data-close')) closeModal();
@@ -358,9 +392,9 @@ function renderPosChips(){
   if(posFilterCat !== 'الكل' && !counts.has(posFilterCat)) posFilterCat = 'الكل';
   const total = activeProducts().length;
   document.getElementById('posChips').innerHTML = [
-    `<div class="chip ${posFilterCat==='الكل'?'active':''}" data-cat="الكل">الكل <span>${total}</span></div>`,
+    `<button type="button" class="chip ${posFilterCat==='الكل'?'active':''}" data-cat="الكل" aria-pressed="${posFilterCat==='الكل'}">الكل <span>${total}</span></button>`,
     ...categories.map(([name, count]) =>
-      `<div class="chip ${name===posFilterCat?'active':''}" data-cat="${esc(name)}">${esc(name)} <span>${count}</span></div>`)
+      `<button type="button" class="chip ${name===posFilterCat?'active':''}" data-cat="${esc(name)}" aria-pressed="${name===posFilterCat}">${esc(name)} <span>${count}</span></button>`)
   ].join('');
 }
 
@@ -375,6 +409,8 @@ function renderPosList(){
     return;
   }
   const shown = list.slice(0, posRenderLimit);
+  const activeTile = document.activeElement && wrap.contains(document.activeElement)
+    ? document.activeElement.getAttribute('data-add') : null;
   wrap.innerHTML = shown.map(p => {
     const qty = availableServingsFor(p);
     const low = qty <= Number(p.minQty || 0);
@@ -394,8 +430,12 @@ function renderPosList(){
       </button>
     `;
   }).join('');
+  if(activeTile){
+    const nextTile = wrap.querySelector(`[data-add="${(window.CSS && CSS.escape ? CSS.escape(activeTile) : activeTile)}"]`);
+    if(nextTile) nextTile.focus({ preventScroll: true });
+  }
   if(list.length > shown.length){
-    moreWrap.innerHTML = `<button class="btn btn-ghost btn-block" id="posLoadMoreBtn" style="margin-top:6px;">عرض المزيد (متبقي ${list.length - shown.length})</button>`;
+    moreWrap.innerHTML = `<button type="button" class="btn btn-ghost btn-block" id="posLoadMoreBtn" style="margin-top:6px;">عرض المزيد (متبقي ${list.length - shown.length})</button>`;
     document.getElementById('posLoadMoreBtn').addEventListener('click', () => { posRenderLimit += 60; renderPosList(); });
   } else {
     moreWrap.innerHTML = '';
@@ -414,6 +454,16 @@ function renderCart(){
 function renderCartSection(){
   const wrap = document.getElementById('cartSection');
   if(!wrap) return;
+  // إعادة الرسم (لقطة لحظية/تغيّر كمية) كانت تُسقط التركيز من زر
+  // الكمية أو حقل الخصم إلى جسم الصفحة؛ نحفظ موضعه ونعيده لمثيله.
+  const active = document.activeElement;
+  const focusKey = active && wrap.contains(active)
+    ? (active.getAttribute('data-inc') ? ['data-inc', active.getAttribute('data-inc')]
+      : active.getAttribute('data-dec') ? ['data-dec', active.getAttribute('data-dec')]
+      : active.getAttribute('data-line-discount') ? ['data-line-discount', active.getAttribute('data-line-discount')]
+      : null)
+    : null;
+  const focusValue = focusKey && focusKey[0] === 'data-line-discount' ? active.value : null;
   if(cart.length === 0){ wrap.innerHTML = ''; return; }
   wrap.innerHTML = `
     <div class="card cart-card" style="margin-top:12px; margin-bottom:80px;">
@@ -426,13 +476,20 @@ function renderCartSection(){
             <span class="qty num">${c.qty}</span>
             <button data-inc="${esc(cartLineKey(c))}" aria-label="زيادة الكمية">+</button>
           </div>
-          <input type="number" inputmode="decimal" class="line-discount" data-line-discount="${esc(cartLineKey(c))}" value="${c.discount||0}" title="خصم الصنف" style="width:56px; font-size:12px;">
+          <input type="number" inputmode="decimal" class="line-discount" data-line-discount="${esc(cartLineKey(c))}" value="${c.discount||0}" title="خصم الصنف" aria-label="خصم ${esc(c.name)}" style="width:56px; font-size:12px;">
           <div class="cline-total num">${money(lineTotal(c))}</div>
           <button class="rm" data-rm="${esc(cartLineKey(c))}" aria-label="حذف من السلة">✕</button>
         </div>
       `).join('')}
     </div>
   `;
+  if(focusKey){
+    const next = wrap.querySelector(`[${focusKey[0]}="${(window.CSS && CSS.escape ? CSS.escape(focusKey[1]) : focusKey[1])}"]`);
+    if(next){
+      if(focusValue !== null && document.activeElement !== next) next.value = focusValue;
+      next.focus({ preventScroll: true });
+    }
+  }
 }
 document.getElementById('view-cashier').addEventListener('click', (e) => {
   const inc = e.target.closest('[data-inc]');
@@ -630,6 +687,16 @@ document.addEventListener('keydown', e => {
   if(e.key === 'F2' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k')){ e.preventDefault(); document.getElementById('posSearch')?.focus(); document.getElementById('posSearch')?.select(); return; }
   if(e.key === 'F4'){ e.preventDefault(); document.getElementById('scanBarcodeBtn')?.click(); return; }
   if(e.key === 'Escape' && document.getElementById('modalBack').classList.contains('open')){ closeModal(); return; }
+  // حبس Tab داخل النافذة المفتوحة: التركيز لا يهرب لعناصر خلفها.
+  if(e.key === 'Tab' && modalBack.classList.contains('open')){
+    const focusables = [...modalBody.querySelectorAll('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex="0"]')]
+      .filter(el => el.offsetParent !== null || el === document.activeElement);
+    if(!focusables.length) return;
+    const first = focusables[0], last = focusables[focusables.length - 1];
+    if(e.shiftKey && (document.activeElement === first || document.activeElement === modalBody)){ e.preventDefault(); last.focus(); }
+    else if(!e.shiftKey && document.activeElement === last){ e.preventDefault(); first.focus(); }
+    return;
+  }
   if(e.ctrlKey && e.key === 'Enter' && document.getElementById('confirmSaleBtn')){ e.preventDefault(); confirmSale(); }
 });
 document.getElementById('posSearch').addEventListener('keydown', e => {
@@ -806,8 +873,8 @@ function renderPayModal(){
       <div class="muted" style="font-size:12px;">خصومات الأصناف الفردية معمولة من شاشة السلة قبل الدفع، ومحسوبة تلقائيًا في الإجمالي الفرعي هنا.</div>
     </div>
     <div class="field-row">
-      <div class="field"><label>الخصم (مبلغ)</label><input type="number" inputmode="decimal" id="discountInput" value="0"></div>
-      <div class="field"><label>طريقة الدفع</label>
+      <div class="field"><label for="discountInput">الخصم (مبلغ)</label><input type="number" inputmode="decimal" id="discountInput" value="0"></div>
+      <div class="field"><label for="paymentMethod">طريقة الدفع</label>
         <select id="paymentMethod">
           <option value="نقدي">نقدي</option>
           <option value="بطاقة">بطاقة</option>
@@ -817,21 +884,21 @@ function renderPayModal(){
       </div>
     </div>
     <div class="field-row">
-      <div class="field"><label>نوع الطلب</label><select id="payOrderType"><option value="dine_in">داخل المطعم</option><option value="takeaway">سفري</option><option value="delivery">دليفري</option><option value="pickup">استلام من الفرع</option></select></div>
-      <div class="field"><label>الطاولة / العميل</label><input id="payOrderReference" value="${esc(orderBefore.reference)}"></div>
+      <div class="field"><label for="payOrderType">نوع الطلب</label><select id="payOrderType"><option value="dine_in">داخل المطعم</option><option value="takeaway">سفري</option><option value="delivery">دليفري</option><option value="pickup">استلام من الفرع</option></select></div>
+      <div class="field"><label for="payOrderReference">الطاولة / العميل</label><input id="payOrderReference" value="${esc(orderBefore.reference)}"></div>
     </div>
-    <div class="field"><label>ملاحظات الطلب</label><input id="payOrderNote" value="${esc(orderBefore.note)}"></div>
+    <div class="field"><label for="payOrderNote">ملاحظات الطلب</label><input id="payOrderNote" value="${esc(orderBefore.note)}"></div>
     <div class="card" style="margin-bottom:10px;padding:12px;">
       <div class="h2" style="margin-top:0;">العميل والتوصيل والولاء</div>
       <div class="row" style="gap:8px;align-items:end;">
-        <div class="field" style="flex:1;margin:0;"><label>تليفون العميل</label><input id="payCustomerPhone" type="tel" inputmode="tel" value="${esc(orderBefore.customerPhone)}" placeholder="مثال: 01000000000"></div>
+        <div class="field" style="flex:1;margin:0;"><label for="payCustomerPhone">تليفون العميل</label><input id="payCustomerPhone" type="tel" inputmode="tel" value="${esc(orderBefore.customerPhone)}" placeholder="مثال: 01000000000"></div>
         <button class="btn btn-outline btn-sm" id="payCustomerSearchBtn" type="button" style="flex:0 0 auto;min-height:46px;">بحث</button>
       </div>
       <div class="field-row" style="margin-top:8px;">
-        <div class="field"><label>اسم العميل</label><input id="payCustomerName" value="${esc(orderBefore.customerName)}"></div>
-        <div class="field" id="payDeliveryFeeField" style="display:none;"><label>رسوم التوصيل</label><input id="payDeliveryFee" type="number" inputmode="decimal" min="0" value="${esc(orderBefore.deliveryFee || '')}" placeholder="0.00"></div>
+        <div class="field"><label for="payCustomerName">اسم العميل</label><input id="payCustomerName" value="${esc(orderBefore.customerName)}"></div>
+        <div class="field" id="payDeliveryFeeField" style="display:none;"><label for="payDeliveryFee">رسوم التوصيل</label><input id="payDeliveryFee" type="number" inputmode="decimal" min="0" value="${esc(orderBefore.deliveryFee || '')}" placeholder="0.00"></div>
       </div>
-      <div class="field"><label>عنوان العميل (للتوصيل)</label><input id="payCustomerAddress" value="${esc(orderBefore.customerAddress)}"></div>
+      <div class="field"><label for="payCustomerAddress">عنوان العميل (للتوصيل)</label><input id="payCustomerAddress" value="${esc(orderBefore.customerAddress)}"></div>
       <div class="muted" id="payCustomerInfo" style="font-size:12.5px;">${esc(selectedCustomer ? customerInfoText(selectedCustomer) : 'ابحث بالتليفون لعرض نقاط العميل قبل الاستبدال.')}</div>
       <div class="field" style="margin:8px 0 0;">
         <label>استبدال نقاط الولاء (نقطة = ${money(cfg.loyaltyPointValue)}، حد أقصى ${esc(cfg.loyaltyMaxPercent)}٪ من قيمة الأصناف)</label>
@@ -850,9 +917,9 @@ function renderPayModal(){
     <div id="splitPaymentFields" style="display:none;">
       <div class="muted" style="font-size:12px;margin-bottom:8px;">وزّع إجمالي الفاتورة على الطرق: مجموع الأجزاء يجب أن يساوي الإجمالي بالضبط، والباقي يخرج من النقدي فقط.</div>
       <div class="split-pay-grid">
-        <div class="field"><label>نقدي</label><input type="number" inputmode="decimal" id="splitCashAmount" placeholder="0.00"></div>
-        <div class="field"><label>بطاقة</label><input type="number" inputmode="decimal" id="splitCardAmount" placeholder="0.00"></div>
-        <div class="field"><label>محفظة</label><input type="number" inputmode="decimal" id="splitWalletAmount" placeholder="0.00"></div>
+        <div class="field"><label for="splitCashAmount">نقدي</label><input type="number" inputmode="decimal" id="splitCashAmount" placeholder="0.00"></div>
+        <div class="field"><label for="splitCardAmount">بطاقة</label><input type="number" inputmode="decimal" id="splitCardAmount" placeholder="0.00"></div>
+        <div class="field"><label for="splitWalletAmount">محفظة</label><input type="number" inputmode="decimal" id="splitWalletAmount" placeholder="0.00"></div>
       </div>
       <div class="rline" style="margin-bottom:10px;"><span>المتبقي من الإجمالي</span><strong class="num" id="splitRemaining">${money(subtotal)}</strong></div>
     </div>
@@ -861,11 +928,11 @@ function renderPayModal(){
       <input type="number" inputmode="decimal" id="cashReceived" placeholder="0.00">
     </div>
     <div class="field" id="walletBalanceField" style="display:none;">
-      <label>الرصيد المتاح في المحفظة</label>
+      <label for="walletBalance">الرصيد المتاح في المحفظة</label>
       <input type="number" inputmode="decimal" id="walletBalance" placeholder="0.00">
     </div>
     <div class="field">
-      <label>الباقي للعميل</label>
+      <label for="changeDue">الباقي للعميل</label>
       <input id="changeDue" value="${money(0)}" disabled>
     </div>
     <button class="btn btn-primary btn-block" id="confirmSaleBtn">تأكيد البيع وطباعة الفاتورة</button>
