@@ -9,7 +9,7 @@ import { cart, toast, openModal, closeModal, renderPosChips, renderPosList, rend
 const KEYS = { products:'products', sales:'sales', moves:'moves', categories:'categories', settings:'settings', users:'users', suppliers:'suppliers', parked:'parked', expenses:'expenses', shifts:'shifts', productCosts:'productCosts', purchaseOrders:'purchaseOrders', stockCounts:'stockCounts' };
 // productCosts/purchaseOrders/stockCounts للمدير فقط: الكاشير يستلمها
 // فارغة دائمًا ولا يقرأها من Firestore (القواعد تمنعها عنه).
-let state = { products: [], deletedProducts: [], sales: [], moves: [], categories: [], settings: { storeName: 'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, loyaltyEnabled:true, loyaltyEarnPerAmount:10, loyaltyPointValue:1, loyaltyMaxPercent:25, loyaltyRedeemRole:'cashier', printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false }, users: [], suppliers: [], parked: [], expenses: [], shifts: [], productCosts: [], purchaseOrders: [], stockCounts: [] };
+let state = { products: [], deletedProducts: [], sales: [], moves: [], categories: [], settings: { storeName: 'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, loyaltyEnabled:true, loyaltyEarnPerAmount:10, loyaltyPointValue:1, loyaltyMaxPercent:25, loyaltyRedeemRole:'cashier', printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false }, users: [], suppliers: [], parked: [], expenses: [], shifts: [], productCosts: [], purchaseOrders: [], stockCounts: [], purchaseOrdersTruncated: false, stockCountsTruncated: false, parkedOrdersTruncated: false };
 window.MatgarAppState = state;
 // يتحول إلى true فقط بعد اكتمال الترحيل واختبار Cloud Functions والـ Collections الجديدة.
 const COLLECTIONS_BACKEND_ENABLED = true;
@@ -542,6 +542,9 @@ async function loadAll(){
       state.productCosts = next.productCosts || [];
       state.purchaseOrders = next.purchaseOrders || [];
       state.stockCounts = next.stockCounts || [];
+      state.purchaseOrdersTruncated = next.purchaseOrdersTruncated === true;
+      state.stockCountsTruncated = next.stockCountsTruncated === true;
+      state.parkedOrdersTruncated = next.parkedOrdersTruncated === true;
       // ترحيل التكلفة القديمة عند دخول المدير، وحذفها من حالة
       // الكاشير المحلية فورًا (لا تظهر ولا تُحفظ من جهازه).
       await migrateLegacyProductCosts();
@@ -573,6 +576,10 @@ async function loadAll(){
     state.productCosts = localAdmin && pc ? JSON.parse(pc) : [];
     state.purchaseOrders = localAdmin && po ? JSON.parse(po) : [];
     state.stockCounts = localAdmin && sc ? JSON.parse(sc) : [];
+    // الوضع المحلي يقرأ المستندات كاملة من التخزين المحلي فلا قصّ هنا.
+    state.purchaseOrdersTruncated = false;
+    state.stockCountsTruncated = false;
+    state.parkedOrdersTruncated = false;
     if(localAdmin) await migrateLegacyProductCosts();
     else stripLegacyBuyPrice();
     storageOK = true;
@@ -591,6 +598,9 @@ async function loadAll(){
     state.products = [];
     state.deletedProducts = [];
     state.categories = ['وجبات','مشروبات ساخنة','مشروبات باردة','حلويات','إضافات'];
+    state.purchaseOrdersTruncated = false;
+    state.stockCountsTruncated = false;
+    state.parkedOrdersTruncated = false;
     invalidateProductIndex();
     recordHealthError('تحميل بيانات المحل', e);
     toast('تعذر تحميل بيانات المتجر — تحقق من الاتصال وحاول مرة أخرى');
@@ -888,7 +898,6 @@ async function cleanupLegacyPasswordHashes(){
    buyPrice وتكلفة الوصفة في state.productCosts للمدير فقط؛ منتجات
    الحالة بلا buyPrice أبدًا بعد الترحيل، والكاشير لا يستلم القائمة
    أصلًا. تكلفة الوصفة تُحسب حيًا من تكاليف مكوناتها. */
-function productCostsMap(){ return MatgarUtils.costMapOf(state.productCosts); }
 function unitCostOf(product){ return MatgarUtils.productUnitCost(product, state.productCosts); }
 function availableServingsFor(product){
   return MatgarUtils.availableServings(product, [...state.products, ...(state.deletedProducts || [])]);
@@ -1774,12 +1783,24 @@ function openProductForm(p, overrides){
       () => { openProductForm(p, snapshot); toast('تم التقاط الباركود بنجاح'); }
     );
   });
-  document.getElementById('f_category').addEventListener('change', (e) => {
+  document.getElementById('f_category').addEventListener('change', async (e) => {
     if(e.target.value === '__new__'){
       const nc = prompt('اسم الفئة الجديدة:');
       if(nc && nc.trim()){
-        state.categories.push(nc.trim()); save('categories');
-        e.target.innerHTML = catOptions(nc.trim()) + '<option value="__new__">+ فئة جديدة</option>';
+        const name = nc.trim();
+        state.categories.push(name);
+        // كان الحفظ نارًا ونسيانًا بلا await: فشله يترك الفئة في
+        // الذاكرة فقط فتختفي بعد التحديث، والصنف الجاري تحريره يشير
+        // لفئة غير موجودة. الفشل الآن يتراجع عن الإضافة ويُعلن صراحة.
+        const saved = await save('categories');
+        if(!saved){
+          state.categories = state.categories.filter(c => c !== name);
+          e.target.innerHTML = catOptions(state.categories[0]) + '<option value="__new__">+ فئة جديدة</option>';
+          e.target.value = state.categories[0];
+          toast('تعذر حفظ الفئة الجديدة — تحقق من الاتصال وحاول مرة أخرى');
+          return;
+        }
+        e.target.innerHTML = catOptions(name) + '<option value="__new__">+ فئة جديدة</option>';
       } else { e.target.value = state.categories[0]; }
     }
   });
@@ -2191,7 +2212,8 @@ function renderPurchaseOrders(){
   if(!wrap) return;
   const orders = state.purchaseOrders || [];
   if(!orders.length){ wrap.innerHTML = '<div class="empty">لا توجد أوامر شراء بعد.</div>'; return; }
-  wrap.innerHTML = (orders.length > 30 ? `<div class="muted" style="margin-bottom:8px;">عرض أحدث 30 أمرًا من ${orders.length} محمّلين.</div>` : '') + orders.slice(0, 30).map(order => {
+  const truncatedNote = state.purchaseOrdersTruncated ? '<div class="muted" style="margin-bottom:8px;">يوجد أوامر شراء أقدم غير محمّلة (يُعرض أحدث 200 فقط).</div>' : '';
+  wrap.innerHTML = truncatedNote + (orders.length > 30 ? `<div class="muted" style="margin-bottom:8px;">عرض أحدث 30 أمرًا من ${orders.length} محمّلين.</div>` : '') + orders.slice(0, 30).map(order => {
     const totals = MatgarUtils.purchaseOrderTotals(order);
     return `
     <div class="move-item">
@@ -2212,7 +2234,8 @@ function renderStockCounts(){
   if(!wrap) return;
   const counts = state.stockCounts || [];
   if(!counts.length){ wrap.innerHTML = '<div class="empty">لا توجد جلسات جرد بعد.</div>'; return; }
-  wrap.innerHTML = (counts.length > 30 ? `<div class="muted" style="margin-bottom:8px;">عرض أحدث 30 جلسة من ${counts.length} محمّلة.</div>` : '') + counts.slice(0, 30).map(count => {
+  const truncatedNote = state.stockCountsTruncated ? '<div class="muted" style="margin-bottom:8px;">يوجد جلسات جرد أقدم غير محمّلة (يُعرض أحدث 100 فقط).</div>' : '';
+  wrap.innerHTML = truncatedNote + (counts.length > 30 ? `<div class="muted" style="margin-bottom:8px;">عرض أحدث 30 جلسة من ${counts.length} محمّلة.</div>` : '') + counts.slice(0, 30).map(count => {
     const totals = MatgarUtils.stockCountTotals(count.lines || []);
     return `
     <div class="move-item">

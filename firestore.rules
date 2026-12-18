@@ -62,6 +62,26 @@ service cloud.firestore {
         && (!('authEmail' in data) || data.authEmail is string)
         && (!('activeShiftId' in data) || data.activeShiftId == null || data.activeShiftId is string);
     }
+    // تحديث سجل موجود: سجل قديم ناقص name/username/active يُقبل إن
+    // غاب الحقل من المستندين معًا — تحديث مؤشر وردية (فتح/إغلاق)
+    // لا يكتبها، فاشتراطها في المستند بعد التحديث كان يرفض فتح
+    // وردية شرعيًا بـ permission-denied لمستخدم قديم بلا active
+    // حتى للمدير، ولا يشفيه شيء لأن التحديث نفسه لا يكتب active.
+    // حذف حقل موجود عمدًا مرفوض (غائب في الجديد وحاضر في القديم)،
+    // والدور يبقى إلزاميًا في المستند بعد التحديث فيُشفى بكتابة
+    // صريحة. الإنشاء يبقى صارمًا بـ validUser.
+    function validUserUpdate(data) {
+      return data.keys().hasAll(['role'])
+        && data.role in ['admin', 'cashier']
+        && ((data.name is string && data.name.size() > 0 && data.name.size() <= 100)
+            || (!('name' in data) && !('name' in resource.data)))
+        && ((data.username is string && data.username.size() > 0 && data.username.size() <= 100)
+            || (!('username' in data) && !('username' in resource.data)))
+        && (data.active is bool
+            || (!('active' in data) && !('active' in resource.data)))
+        && (!('authEmail' in data) || data.authEmail is string)
+        && (!('activeShiftId' in data) || data.activeShiftId == null || data.activeShiftId is string);
+    }
     function changedOnly(fields) {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields);
     }
@@ -470,7 +490,7 @@ service cloud.firestore {
         // المدير يدير السجلات؛ الموظف يحدّث مؤشر ورديته فقط، ولا يغيّر
         // دوره/تفعيله/اسمه بنفسه. حذف/إيقاف المدير لنفسه ممنوع حمايةً
         // من قفل المتجر، وحذف آخر مدير يبقى حدًا موثقًا على Spark.
-        allow update: if validUser(request.resource.data, userId)
+        allow update: if validUserUpdate(request.resource.data)
           && (!('password' in request.resource.data)
             || (('password' in resource.data) && request.resource.data.password == resource.data.password))
           && (!('passwordHash' in request.resource.data)
@@ -615,9 +635,13 @@ service cloud.firestore {
                 && request.resource.data.deliveryStatus == 'delivered')
             ))
           // استرجاع: ضمن معاملة طلب استرجاع مكتمل لصاحب الفاتورة/المدير.
+          // فاتورة قديمة بلا returned تُعامل كغير مرتجعة (كما في
+          // العميل !s.returned) — اشتراط الحقل كان يرفض استرجاعها
+          // للكاشير صاحبها بـ permission-denied، والمدير وحده كان
+          // يمر من فرع isAdmin الأخير.
           || (changedOnly(['returned', 'returnedAt', 'returnedBy', 'returnRequestId',
                 'loyaltyBalanceAfterReturn', 'loyaltyReversalShortfall'])
-            && resource.data.returned == false
+            && (!('returned' in resource.data) || resource.data.returned == false)
             && request.resource.data.returned == true
             && request.resource.data.returnedBy == request.auth.uid
             && (isAdmin(storeId) || resource.data.cashierId == request.auth.uid)

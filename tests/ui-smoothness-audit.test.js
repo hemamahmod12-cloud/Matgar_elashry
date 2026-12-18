@@ -33,7 +33,7 @@ function healthWith(errorLog, lastSyncAt) {
     lastSyncAt, lastSyncLatencyMs: 120, queueItems: [],
     backup: { lastSuccessAt: NOW - HOUR, lastFailureAt: 0 },
     shifts: [], sales: [], products: [{ id: 'p1', qty: 5, minQty: 1 }],
-    sw: { supported: true, active: true, waiting: false, cacheVersion: 'v44' },
+    sw: { supported: true, active: true, waiting: false, cacheVersion: 'v45' },
     localBytes: 1024, quotaBytes: 1024 * 1024 * 100,
     perfDurations: { loadAll: { samples: 1, lastMs: 300 } },
     errorLog
@@ -202,14 +202,14 @@ test('طباعة حرارية: عنوان طويل يلتف ولا يفيض عن
   assert.ok(doc80.includes(`<span class="txt">${longAddress}</span>`));
 });
 
-test('PWA: أيقونات حقيقية الأبعاد وSW v44 يخزن النواة', () => {
+test('PWA: أيقونات حقيقية الأبعاد وSW v45 يخزن النواة', () => {
   const manifest = JSON.parse(read('manifest.json'));
   for (const icon of manifest.icons) {
     const buf = fs.readFileSync(path.join(root, icon.src));
     const [w, h] = [buf.readUInt32BE(16), buf.readUInt32BE(20)];
     assert.equal(`${w}x${h}`, icon.sizes, icon.src);
   }
-  assert.match(sw, /matgar-elashry-shell-v44/);
+  assert.match(sw, /matgar-elashry-shell-v45/);
   for (const core of ['./index.html', './style.css', './src/app.js', './src/cashier.js']) {
     assert.ok(sw.includes(`'${core}'`), core);
   }

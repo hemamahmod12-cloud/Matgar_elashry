@@ -545,10 +545,13 @@
     // مصروفات النافذة وأحدث الورديات والطلبات المعلقة. التاريخ الأقدم
     // يصل عند الطلب للتقارير/النسخة الكاملة، فلا تنمو قراءة الدخول
     // بلا حد مع عمر المحل.
-    const parkedPromise = isCashier
-      ? collection('parkedOrders').where('createdById', '==', String(currentUser.id)).limit(200).get()
-          .then(docsFromSnapshot)
-      : collection('parkedOrders').limit(200).get().then(docsFromSnapshot);
+    // الطلبات المعلقة بسقف 200 مع كشف القصّ: بلا العلم كان الكاشير
+    // يرى أحدث 200 طلبًا فقط ويظنها كل المعلقة، فتختفي الأقدم بصمت.
+    const parkedPromise = (isCashier
+      ? collection('parkedOrders').where('createdById', '==', String(currentUser.id)).limit(201).get()
+      : collection('parkedOrders').limit(201).get())
+      .then(docsFromSnapshot)
+      .then(items => ({ items: items.slice(0, 200), truncated: items.length > 200 }));
     // حد +1 لكشف القصّ: مصروفات مقصوصة أو أقدم من النافذة يجب أن
     // تُعلِّم التقرير «جزئي» لا أن تظهر صفرًا صامتًا.
     const expensesPromise = isCashier
@@ -586,17 +589,20 @@
       }));
     // مجموعات المدير فقط: التكلفة السرية وأوامر الشراء والجرد.
     // الكاشير لا يطلبها أصلًا (القواعد تمنعها عنه منعًا كاملًا)،
-    // وأوامر الشراء/الجرد بسقف أحدث ما يكفي الشاشة حمايةً للحصة.
+    // وأوامر الشراء/الجرد بسقف أحدث ما يكفي الشاشة حمايةً للحصة،
+    // مع كشف القصّ حتى لا تختفي الأوامر والجلسات الأقدم بصمت.
     const adminOnly = (name, limit) => isCashier
-      ? Promise.resolve([])
-      : collection(name).orderBy('createdAt', 'desc').limit(limit).get()
+      ? Promise.resolve({ items: [], truncated: false })
+      : collection(name).orderBy('createdAt', 'desc').limit(limit + 1).get()
           .then(docsFromSnapshot)
+          .then(items => ({ items: items.slice(0, limit), truncated: items.length > limit }))
           .catch(err => {
             if (!isIndexError(err)) throw err;
-            return collection(name).limit(limit).get().then(docsFromSnapshot);
+            return collection(name).limit(limit + 1).get().then(docsFromSnapshot)
+              .then(items => ({ items: items.slice(0, limit), truncated: items.length > limit }));
           });
-    const [products, categories, settings, users, suppliers, parkedOrders, expensesResult, shiftsResult,
-      productCosts, purchaseOrders, stockCounts] = await Promise.all([
+    const [products, categories, settings, users, suppliers, parkedResult, expensesResult, shiftsResult,
+      productCosts, purchaseOrdersResult, stockCountsResult] = await Promise.all([
       readCollection('products'),
       readCollection('categories'),
       collection('settings').doc('main').get(),
@@ -656,6 +662,9 @@
       expensesHistoryTruncated: expensesResult.truncated,
       shiftsHistoryTruncated: shiftsResult.truncated,
       shiftsLoadedFromMs: shiftsResult.loadedFromMs,
+      parkedOrdersTruncated: parkedResult.truncated,
+      purchaseOrdersTruncated: purchaseOrdersResult.truncated,
+      stockCountsTruncated: stockCountsResult.truncated,
       products: products.filter(item => item.deleted !== true),
       // المحذوفة تُقرأ من نفس القراءة (بلا قراءة إضافية) لكن في قائمة
       // منفصلة للسلة فقط، فلا تظهر في البيع أو التقارير أو المنيو.
@@ -670,7 +679,7 @@
       // اتنقلوا من غيره. قيمة false الصريحة محفوظة زي ما هي (إيقاف متعمَّد).
       users: users.filter(item => item.deleted !== true).map(item => ({ ...item, active: item.active !== false })),
       suppliers: suppliers.filter(item => item.deleted !== true).map(item => typeof item === 'string' ? { name: item } : item),
-      parked: parkedOrders.filter(item => item.deleted !== true),
+      parked: parkedResult.items.filter(item => item.deleted !== true),
       expenses: expenses.filter(item => item.deleted !== true),
       // الورديات تُقرأ مثل باقي المجموعات — بدونها تختفي الوردية المفتوحة
       // عند تحديث الصفحة ولا تُغلق، وتفقد المبيعات ارتباطها بها.
@@ -678,8 +687,8 @@
         .sort((a, b) => Number(b.openedAt || 0) - Number(a.openedAt || 0)),
       // للمدير فقط؛ الكاشير يستلم قوائم فارغة ولا يقرأها من Firestore.
       productCosts,
-      purchaseOrders: sortByDateDesc(purchaseOrders),
-      stockCounts: sortByDateDesc(stockCounts)
+      purchaseOrders: sortByDateDesc(purchaseOrdersResult.items),
+      stockCounts: sortByDateDesc(stockCountsResult.items)
     };
     // بذر لقطات الحفظ التفاضلي بما هو موجود فعلًا في Firestore الآن.
     // لقطتا sales/moves نافذتان فقط، وهذا آمن: الحفظ لا يحذف ناعمًا منهما
@@ -1099,6 +1108,7 @@
       tx.update(orderRef, {
         items, status,
         totalCost: roundCents(items.reduce((sum, line) => sum + line.qty * line.unitCost, 0)),
+        deleted: false, // شفاء أمر قديم بلا deleted (القواعد تشترطه في validPurchaseOrder)
         lastReceivedAt: now, updatedAt: now, updatedBy: uid
       });
       tx.set(collection('auditLog').doc(createId()), {
@@ -1254,6 +1264,7 @@
       });
       tx.update(countRef, {
         status: 'confirmed', lines,
+        deleted: false, // شفاء جلسة قديمة بلا deleted (القواعد تشترطه في validStockCount)
         confirmedAt: now, confirmedBy: uid,
         confirmedByName: String(actor.name || ''),
         updatedAt: now, updatedBy: uid
@@ -1499,11 +1510,16 @@
 
   // قائمة العملاء للمدير فقط (القواعد تمنع list عن الكاشير) وبسقف
   // صريح حمايةً لحصة Spark؛ البحث بالتليفون لا يحتاج القائمة أصلًا.
+  // الترتيب في العميل لا في الاستعلام: orderBy('updatedAt') كان
+  // يُخفي عميلًا قديمًا بلا updatedAt من القائمة بصمت (Firestore
+  // يستبعد المستندات بلا حقل الترتيب)، فتُجلب الدفعة وتُرتّب محليًا.
   async function listCustomers(limit) {
     const capped = Math.min(500, Math.max(1, Math.floor(Number(limit) || 200)));
     const snapshot = await collection('customers')
-      .orderBy('updatedAt', 'desc').limit(capped).get();
-    return snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      .limit(capped).get();
+    return snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
+      .sort((a, b) => timestampMillis(b.updatedAt || b.createdAt)
+        - timestampMillis(a.updatedAt || a.createdAt));
   }
 
   async function deleteCustomer(customerId) {
@@ -2083,12 +2099,22 @@
     settingsBatch.set(counterRef, { nextInvoiceNo, updatedAt: serverTimestamp() }, { merge: true });
     await settingsBatch.commit();
 
+    // التحقق بعد الاستعادة بعدّ التجميع بدل قراءة المستندات كلها مرة
+    // أخرى: نسخة كبيرة كانت تكلّف قراءة تاريخ المتجر كاملًا ثانيةً
+    // (فوق قراءة existingIds قبل الكتابة)، والعدّ قراءة لكل 1000
+    // مدخل. إن تعذّر العدّ (SDK قديم) نرجع للقراءة الكاملة.
     const counts = {};
     for (const name of targetNames) {
-      const snap = await collection(name).get();
-      counts[name] = snap.size;
-      if (snap.size !== prepared[name].length) {
-        throw new Error(`فشل التحقق بعد الاستعادة في ${name}: المتوقع ${prepared[name].length} والموجود ${snap.size}`);
+      const ref = collection(name);
+      let size;
+      if (typeof ref.count === 'function') {
+        size = Number((await ref.count().get()).data().count || 0);
+      } else {
+        size = (await ref.get()).size;
+      }
+      counts[name] = size;
+      if (size !== prepared[name].length) {
+        throw new Error(`فشل التحقق بعد الاستعادة في ${name}: المتوقع ${prepared[name].length} والموجود ${size}`);
       }
     }
     ['products', 'sales', 'moves', 'categories', 'suppliers', 'parked', 'expenses', 'shifts',

@@ -603,6 +603,7 @@ function renderParkedSection(){
   wrap.innerHTML = `
     <div class="card" style="margin-bottom:10px;">
       <div class="h2">فواتير معلّقة (${state.parked.filter(o => o.deleted !== true).length})</div>
+      ${state.parkedOrdersTruncated ? '<div class="muted" style="margin-bottom:6px;">يوجد فواتير معلّقة أقدم غير محمّلة (يُعرض أحدث 200 فقط).</div>' : ''}
       ${state.parked.filter(o => o.deleted !== true).map(o => `
         <div class="row between" style="padding:6px 0; border-bottom:1px solid var(--line-soft);">
           <div>
@@ -1127,7 +1128,14 @@ function onlineSaleOperationId(payment, shiftId){
     loyaltyPointsRedeemed: payment.loyaltyPointsRedeemed
   });
   if(!pendingOnlineSaleOperation || pendingOnlineSaleOperation.fingerprint !== fingerprint){
-    pendingOnlineSaleOperation = { fingerprint, id: createClientOperationId() };
+    // المعرّف المعلق محفوظ محليًا: إعادة المحاولة بعد إعادة تحميل
+    // الصفحة (معاملة نجحت على الخادم دون وصول ردها) تعيد استخدام
+    // المعرّف نفسه فيرجع الخادم الفاتورة الموجودة بدل بيع مكرر.
+    const storage = typeof localStorage !== 'undefined' ? localStorage : null;
+    const storedId = MatgarUtils.readPendingOnlineSaleOperation(storage, fingerprint);
+    const id = storedId || createClientOperationId();
+    pendingOnlineSaleOperation = { fingerprint, id };
+    if(!storedId) MatgarUtils.writePendingOnlineSaleOperation(storage, fingerprint, id);
   }
   return pendingOnlineSaleOperation.id;
 }
@@ -1182,7 +1190,12 @@ async function confirmSaleViaCollections(payment, shiftId, payload){
     clientOperationId: operationId
   }, operationId);
   const result = await MatgarCollections.processSaleRequest(requestId);
-  if(!activeOfflineOperationId) pendingOnlineSaleOperation = null;
+  if(!activeOfflineOperationId){
+    pendingOnlineSaleOperation = null;
+    // اكتمل البيع: المعرّف المعلق يُمسح حتى لا تعيد فاتورة لاحقة
+    // مماثلة استخدام معرّف عملية منتهية.
+    MatgarUtils.clearPendingOnlineSaleOperation(typeof localStorage !== 'undefined' ? localStorage : null);
+  }
   return result;
 }
 

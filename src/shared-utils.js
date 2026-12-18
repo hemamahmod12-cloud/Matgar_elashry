@@ -2434,7 +2434,6 @@
      تُحسب منها عند العرض/التقرير. فاتورة الكاشير الجديدة بلا أي
      تكلفة؛ الفواتير القديمة تحمل buyPrice لقطةً تاريخية وتُقرأ كما
      هي في الهامش. كل ما هنا نقي قابل للاختبار بلا DOM ولا Firestore. */
-  const PURCHASE_STATUSES = ['draft', 'sent', 'partial', 'received'];
   const PURCHASE_STATUS_LABELS = {
     draft: 'مسودة', sent: 'مُرسل', partial: 'مستلم جزئيًا', received: 'مستلم'
   };
@@ -2725,6 +2724,31 @@
     throw authErr || Object.assign(new Error('no-candidates'), { code: 'auth/no-candidates' });
   }
 
+  // معرّف عملية البيع الأونلاين المعلق: يُحفظ في التخزين المحلي حتى
+  // تنجو إعادة المحاولة من إعادة تحميل الصفحة. بلا ذلك كان المعرّف
+  // يعيش في الذاكرة فقط: إن نجحت معاملة البيع على الخادم ثم انقطع
+  // الرد قبل وصوله للعميل، تبني إعادة المحاولة بعد التحديث معرّفًا
+  // جديدًا فيُباع البيع نفسه مرتين (فاتورتان وخصم مخزون مضاعف).
+  // البصمة تشمل المستخدم والوردية والسلة والدفع، فبيع مماثل لاحق
+  // ببصمة مختلفة يأخذ معرّفًا جديدًا كما يجب.
+  const PENDING_ONLINE_SALE_KEY = 'matgar-pending-online-sale-v1';
+  function readPendingOnlineSaleOperation(storage, fingerprint) {
+    try {
+      const raw = storage ? storage.getItem(PENDING_ONLINE_SALE_KEY) : null;
+      if (!raw) return null;
+      const entry = JSON.parse(raw);
+      if (!entry || entry.fingerprint !== fingerprint || typeof entry.id !== 'string' || !entry.id) return null;
+      return entry.id;
+    } catch (_e) { return null; }
+  }
+  function writePendingOnlineSaleOperation(storage, fingerprint, id) {
+    try { if (storage) storage.setItem(PENDING_ONLINE_SALE_KEY, JSON.stringify({ fingerprint, id })); } catch (_e) {}
+    return id;
+  }
+  function clearPendingOnlineSaleOperation(storage) {
+    try { if (storage) storage.removeItem(PENDING_ONLINE_SALE_KEY); } catch (_e) {}
+  }
+
   global.MatgarUtils = Object.freeze({
     escapeHtml, normalizeBarcode, barcodeKey, roundMoney, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
     csvCells, mapCsvHeader, parseCSV, parseCSVWithMeta, prepareMenuImport, importNumber,
@@ -2735,7 +2759,7 @@
     normalizeOrderType, orderLabelForSale, tablePickerOptions,
     normalizeRecipe, hasRecipe, recipeDeductions, costMapOf, costValueOf,
     recipeUnitCost, productUnitCost, saleItemUnitCost, availableServings,
-    PURCHASE_STATUSES, PURCHASE_STATUS_LABELS, purchaseOrderTotals,
+    PURCHASE_STATUS_LABELS, purchaseOrderTotals,
     applyPurchaseReceipt, stockCountLines, stockCountTotals, stockCountXlsxSheets,
     storePeriodReport, storePeriodReportCached, periodReportFingerprint,
     periodReportCsvRows, periodReportXlsxSheets, backupXlsxSheets, buildStyledXlsx, monthSummaryRange,
@@ -2744,6 +2768,7 @@
     weeklyBackupDue, WEEKLY_BACKUP_INTERVAL_MS,
     sanitizeHealthMessage, addHealthError, healthErrorSummary, healthErrorFreshness, healthAgeLabel,
     systemHealthChecks, HEALTH_ERROR_LOG_MAX,
-    loginRecordDecision, attemptLoginCandidates
+    loginRecordDecision, attemptLoginCandidates,
+    PENDING_ONLINE_SALE_KEY, readPendingOnlineSaleOperation, writePendingOnlineSaleOperation, clearPendingOnlineSaleOperation
   });
 }(window));

@@ -2,7 +2,7 @@
 // 1) النسخة المقروءة Excel فعلًا (أوراق + قيم + أرقام) بلا data URL
 //    للشعار، والاستعادة JSON من زر صريح.
 // 2) حفظ إعدادات قابل للإثبات: إصدار الكاش + آخر حفظ مثبَت بقيمه،
-//    وزر تحديث نسخة المنصة عبر registration.update()، وكاش SW v44.
+//    وزر تحديث نسخة المنصة عبر registration.update()، وكاش SW v45.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -139,7 +139,7 @@ assert.match(repo, /collection\('settings'\)\.doc\('main'\)/);
 assert.match(repo, /تحقق قراءة بعد الكتابة/);
 assert.match(repo, /const snap = await ref\.get\(\)/);
 
-// --- 5) بطاقة الإصدار + زر تحديث النسخة + SW v44 ---
+// --- 5) بطاقة الإصدار + زر تحديث النسخة + SW v45 ---
 assert.match(app, /id="settingsVersionPill"/);
 assert.match(app, /id="settingsLastSaveText"/);
 assert.match(app, /id="refreshAppVersionBtn"/);
@@ -149,6 +149,6 @@ assert.match(app, /نسخة الكاش/);
 assert.match(app, /function refreshAppVersion\(\)/);
 assert.match(app, /registration\.update\(\)/);
 assert.match(app, /نسختك أحدث نسخة متاحة/);
-assert.match(sw, /matgar-elashry-shell-v44/);
+assert.match(sw, /matgar-elashry-shell-v45/);
 assert.doesNotMatch(sw, /matgar-elashry-shell-v43/);
 assert.match(app, /refreshAppVersionBtn.*refreshAppVersion/s);
