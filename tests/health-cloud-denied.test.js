@@ -16,8 +16,8 @@ const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 test('قواعد isStaff تحرس deleted وactive معًا فلا يقفل سجل قديم المدير', () => {
   const rules = read('firestore.rules');
   const isStaff = rules.slice(rules.indexOf('function isStaff(storeId)'), rules.indexOf('function isAdmin(storeId)'));
-  assert.match(isStaff, /\(!\('deleted' in staffDoc\(storeId\)\.data\)\s*\|\| !\(staffDoc\(storeId\)\.data\.deleted in \[true, 'true', 1\]\)\)/);
-  assert.match(isStaff, /\(!\('active' in staffDoc\(storeId\)\.data\)\s*\|\| staffDoc\(storeId\)\.data\.active in \[true, 'true', 1\]\)/);
+  assert.match(isStaff, /!\(d\.get\('deleted', false\) in \[true, 'true', 1\]\)/);
+  assert.match(isStaff, /d\.get\('active', true\) in \[true, 'true', 1\]/);
   // لا قراءة حقل staffDoc بلا حارس in داخل isStaff
   assert.ok(!/staffDoc\(storeId\)\.data\.deleted != true/.test(isStaff));
 });
@@ -26,7 +26,8 @@ test('قواعد الوردية تحرس activeShiftId الغائب في الإ�
   const rules = read('firestore.rules');
   const shiftSection = rules.slice(rules.indexOf('match /shifts/{shiftId}'), rules.indexOf('match /expenses/{expenseId}'));
   const guards = shiftSection.match(/'activeShiftId' in getAfter\(docRef\(storeId, 'users', request\.auth\.uid\)\)\.data/g) || [];
-  assert.equal(guards.length, 2, 'حارسا إنشاء وإغلاق وردية');
+  const closeGuard = shiftSection.match(/\.data\.get\('activeShiftId', null\) != shiftId/g) || [];
+  assert.equal(guards.length + closeGuard.length, 2, 'حارسا إنشاء وإغلاق وردية');
   assert.ok(!shiftSection.includes(").data.activeShiftId == shiftId;") || guards.length === 2);
 });
 
@@ -57,7 +58,7 @@ test('تحديث الكاش الاستباقي: تسجيل SW يستدعي updat
   assert.ok(offline.includes("addEventListener('controllerchange'"), 'مستمع تولي متحكم جديد');
   assert.ok(offline.includes('matgar-sw-controller-reload'), 'حارس جلسة ضد حلقة إعادة التحميل');
   assert.ok(offline.includes('window.location.reload()'), 'إعادة تحميل لالتقاط النسخة الجديدة');
-  assert.match(read('sw.js'), /matgar-elashry-shell-v57/);
+  assert.match(read('sw.js'), /matgar-elashry-shell-v58/);
   assert.ok(read('sw.js').includes('skipWaiting()'), 'SW الجديد يتولى فورًا');
   assert.ok(read('sw.js').includes('clients.claim()'), 'SW الجديد يطالب بالعملاء');
 });

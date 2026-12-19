@@ -11,14 +11,14 @@ for (const collection of ['users', 'products', 'categories', 'suppliers', 'saleR
 }
 // الفاتورة لا تُنشأ مباشرة: طلب مكتمل وعدّاد مطابق بعد المعاملة.
 assert.match(rules, /function validSale\(data, storeId\)/);
-assert.match(rules, /getAfter\(docRef\(storeId, 'saleRequests', data\.saleRequestId\)\)\.data\.status == 'completed'/);
-assert.match(rules, /getAfter\(docRef\(storeId, 'invoiceCounters', 'main'\)\)\.data\.nextInvoiceNo == data\.invoiceNo \+ 1/);
+assert.match(rules, /req\.get\('status', ''\) == 'completed'/);
+assert.match(rules, /counter\.get\('nextInvoiceNo', 0\) == data\.invoiceNo \+ 1/);
 assert.match(rules, /request\.resource\.data\.saleRequestId == saleId/);
 // الكمية لا تتغير وحدها؛ حركة مقابلة بنفس المقدار والفاعل.
 assert.match(rules, /function productQtyChangeHasMove\(storeId, productId\)/);
 assert.match(rules, /changedOnly\(\['qty', 'updatedAt', 'updatedBy', 'lastStockMoveId', 'lastSaleId', 'deleted'\]\)/);
-assert.match(rules, /request\.resource\.data\.source in \['sale', 'return', 'manual', 'purchase', 'stocktake'\]/);
-assert.match(rules, /!\(request\.resource\.data\.source in \['manual', 'purchase', 'stocktake'\]\)\s*\|\| isAdmin\(storeId\)/);
+assert.match(rules, /d\.source in \['sale', 'return', 'manual', 'purchase', 'stocktake'\]/);
+assert.match(rules, /!\(d\.source in \['manual', 'purchase', 'stocktake'\]\) \|\| isAdmin\(storeId\)/);
 // التكلفة السرية وأوامر الشراء والجرد للمدير فقط قراءة وكتابة.
 for (const collection of ['productCosts', 'purchaseOrders', 'stockCounts']) {
   const block = rules.split(`match /${collection}/`)[1].split('match /')[0];
@@ -42,7 +42,7 @@ assert.match(rules, /resource\.data\.openedById == request\.auth\.uid/);
 assert.match(rules, /getAfter\(docRef\(storeId, 'users', request\.auth\.uid\)\)\.data\.activeShiftId == shiftId/);
 // الطلبات المعلقة لصاحبها، والعدّاد يتقدم خطوة واحدة مرتبطة بفاتورة.
 assert.match(rules, /resource\.data\.createdById == request\.auth\.uid/);
-assert.match(rules, /request\.resource\.data\.nextInvoiceNo == getAfter\(docRef\(storeId, 'sales', request\.resource\.data\.lastSaleId\)\)\.data\.invoiceNo \+ 1/);
+assert.match(rules, /d\.nextInvoiceNo == sale\.invoiceNo \+ 1/);
 assert.match(rules, /changedOnly\(\['status', 'saleId', 'invoiceNo', 'completedAt',/);
 assert.match(rules, /changedOnly\(\['status', 'completedAt'\]\)/);
 // الإعداد الأول لمتجر جديد فقط، لا لمتجر له إعدادات قائمة.

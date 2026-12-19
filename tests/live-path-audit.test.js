@@ -176,26 +176,26 @@ const doc = (...parts) => [STORE, ...parts].join('/');
 
 /* ---------- حراس القواعد: نفس فئة خطأ isStaff ---------- */
 test('القواعد: كل قراءة حقل قد يغيب محروسة بـ in (لا خطأ يُبطل الشرط)', () => {
-  assert.match(rules, /\('role' in staffDoc\(storeId\)\.data\)/, 'دور الموظف في isStaff');
+  assert.match(rules, /d\.get\('role', ''\) in/, 'دور الموظف في isStaff');
   assert.match(rules, /\('initialized' in getAfter\(docRef\(storeId, 'settings', 'bootstrap'\)\)\.data\)/, 'bootstrap.initialized');
   assert.match(rules, /\('adminUid' in getAfter\(docRef\(storeId, 'settings', 'bootstrap'\)\)\.data\)/, 'bootstrap.adminUid');
   assert.match(rules, /part\.keys\(\)\.hasAll\(\['method', 'amount'\]\)/, 'أجزاء الدفع: الطريقة والمبلغ معًا');
   assert.match(rules, /\('kitchenStatus' in resource\.data\) && resource\.data\.kitchenStatus == 'new'/, 'حالة المطبخ: new');
   assert.match(rules, /\('kitchenStatus' in resource\.data\) && resource\.data\.kitchenStatus == 'preparing'/, 'حالة المطبخ: preparing');
   assert.match(rules, /\('deliveryStatus' in resource\.data\) && resource\.data\.deliveryStatus == 'new'/, 'حالة التوصيل: new');
-  assert.match(rules, /\(\('returned' in sale\) && sale\.returned == true\) \? -1 : 1/, 'إشارة الاسترجاع في مجاميع الوردية');
-  assert.match(rules, /\('cashierId' in sale\) && sale\.cashierId == request\.auth\.uid/, 'صاحب الفاتورة في مجاميع الوردية');
-  assert.match(rules, /\('shiftId' in sale\) && sale\.shiftId == shiftId/, 'وردية الفاتورة في مجاميع الوردية');
-  assert.match(rules, /\('customerId' in customerSaleAfter\(storeId\)\)/, 'عميل الفاتورة في تحديث العميل');
+  assert.match(rules, /sale\.get\('returned', false\) == true \? -1 : 1/, 'إشارة الاسترجاع في مجاميع الوردية');
+  assert.match(rules, /sale\.get\('cashierId', ''\) == request\.auth\.uid/, 'صاحب الفاتورة في مجاميع الوردية');
+  assert.match(rules, /sale\.get\('shiftId', ''\) == shiftId/, 'وردية الفاتورة في مجاميع الوردية');
+  assert.match(rules, /sale\.get\('customerId', ''\) == customerId/, 'عميل الفاتورة في تحديث العميل');
   assert.match(rules, /function validCustomerCreate\(data, customerId\)/, 'إنشاء عميل بلا اشتراط نقاط');
   assert.match(rules, /function customerPointsAfterSale\(sale\)/, 'نقاط تاريخية لا تتغير بعد البيع');
   assert.match(rules, /function customerPointsAfterReturn\(sale\)/, 'نقاط تاريخية لا تتغير بعد الاسترجاع');
   assert.doesNotMatch(rules, /hasAll\(\['name', 'phone', 'address', 'points'/, 'points ليست حقلًا إلزاميًا');
-  assert.match(rules, /getAfter\(docRef\(storeId, 'sales', request\.resource\.data\.lastSaleId\)\)\.data\.invoiceNo \+ 1/, 'عدّاد الفواتير يُتحقق منه بعد المعاملة لا من قيمته القديمة');
+  assert.match(rules, /d\.nextInvoiceNo == sale\.invoiceNo \+ 1/, 'عدّاد الفواتير يُتحقق منه بعد المعاملة لا من قيمته القديمة');
   assert.match(rules, /\('nextShiftNo' in resource\.data\)/, 'عدّاد الورديات');
   assert.match(rules, /\('initialized' in request\.resource\.data\)/, 'إنشاء bootstrap');
   // لا يبقى أي قراءة .data.deleted بلا حارس في isStaff
-  assert.match(rules, /\(!\('deleted' in staffDoc\(storeId\)\.data\)\s*\|\| !\(staffDoc\(storeId\)\.data\.deleted in \[true, 'true', 1\]\)\)/);
+  assert.match(rules, /!\(d\.get\('deleted', false\) in \[true, 'true', 1\]\)/);
 });
 
 /* ---------- حسابات البيع الكاملة بأرقام معروفة ---------- */

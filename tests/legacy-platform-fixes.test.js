@@ -180,7 +180,7 @@ async function sell(repo, payload, id) {
 /* ---------- قواعد Firestore: نص ومرايا ---------- */
 
 test('قاعدة البيع تخصم خصم الولاء من حد الإجمالي الأدنى', () => {
-  assert.match(rules, /data\.total >= data\.subtotal - data\.discount\s*\n\s*- \(\('loyaltyDiscount' in data\) \? data\.loyaltyDiscount : 0\)/);
+  assert.match(rules, /math\.abs\(data\.total - \(data\.subtotal - data\.discount - loyalty/);
   const oldPasses = sale => sale.total >= sale.subtotal - sale.discount;
   const newPasses = sale => sale.total >= sale.subtotal - sale.discount - (sale.loyaltyDiscount || 0);
   const loyaltySale = { subtotal: 145, discount: 0, loyaltyDiscount: 20, tax: 0, total: 125 };
@@ -189,15 +189,15 @@ test('قاعدة البيع تخصم خصم الولاء من حد الإجما�
 });
 
 test('قاعدتا تحديث الوردية والمنتج تتسامحان مع حقل غائب من المستندين', () => {
-  assert.match(rules, /function validShiftUpdate\(data\) \{[\s\S]*?!\('openingCash' in data\) && !\('openingCash' in resource\.data\)/);
+  assert.match(rules, /function validShiftUpdate\(data\) \{[\s\S]*?!\('openingCash' in data\)/);
   assert.match(rules, /data\.openedAt is number \|\| data\.openedAt is timestamp/);
-  assert.match(rules, /function validProductUpdate\(data\) \{[\s\S]*?!\('name' in data\) && !\('name' in resource\.data\)/);
-  assert.match(rules, /!\('qty' in data\) && !\('qty' in resource\.data\)/);
-  assert.match(rules, /!\('sellPrice' in data\) && !\('sellPrice' in resource\.data\)/);
+  assert.match(rules, /function validProductUpdate\(data\) \{[\s\S]*?data\.get\('name', o\.get\('name', ''\)\)/);
+  assert.match(rules, /!\('qty' in data\)/);
+  assert.match(rules, /!\('sellPrice' in data\)/);
 });
 
 test('عدّاد الفواتير يتحقق من فاتورة ما بعد المعاملة في الإنشاء والتحديث', () => {
-  const matches = rules.match(/request\.resource\.data\.nextInvoiceNo == getAfter\(docRef\(storeId, 'sales', request\.resource\.data\.lastSaleId\)\)\.data\.invoiceNo \+ 1/g) || [];
+  const matches = rules.match(/&& validCounterSaleLink\(storeId\)/g) || [];
   assert.equal(matches.length, 2, 'فرعا إنشاء وتحديث العدّاد للكاشير');
   assert.match(rules, /!\('deliveryStatus' in resource\.data\)\s*\n\s*&& request\.resource\.data\.deliveryStatus == 'on_way'/);
 });

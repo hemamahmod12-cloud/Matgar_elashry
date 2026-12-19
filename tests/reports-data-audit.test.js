@@ -437,10 +437,10 @@ test('قواعد: حراس الحقل الغائب وحذف ناعم للمدي�
   const rules = read('firestore.rules');
   assert.ok(rules.includes("changedOnly(['deleted', 'deletedAt'])"), 'حذف منتج ناعم');
   assert.ok(rules.includes("('qty' in resource.data)"), 'qty غائبة في حركة كمية');
-  assert.ok(rules.includes("('ordersCount' in resource.data)"), 'عميل قديم في معاملة بيع');
+  assert.ok(rules.includes("o.get('ordersCount', 0)"), 'عميل قديم في معاملة بيع');
   assert.ok(rules.includes("!('phone' in resource.data)"), 'هاتف عميل غائب');
-  assert.ok(rules.includes("data.customer.keys().hasAll(['name', 'phone', 'address'])"));
-  assert.ok(rules.includes("('lastStockMoveId' in getAfter"), 'حركة مخزون محروسة');
+  assert.ok(rules.includes("cust.keys().hasAll(['name', 'phone', 'address'])"));
+  assert.ok(rules.includes("product.get('lastStockMoveId', '')"), 'حركة مخزون محروسة');
   assert.ok(rules.includes('المدير في الاستعادة يعيد حركات تاريخية'));
   const app = read('src/app.js');
   assert.ok(app.includes('state.products.find(x => String(x.id) === String(p.id))'),

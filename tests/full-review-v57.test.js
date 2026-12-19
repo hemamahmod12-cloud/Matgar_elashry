@@ -56,8 +56,8 @@ test('قواعد: معادلة إجمالي دائمة وخصم للمدير و�
 });
 
 test('قواعد: حركة مخزون حتمية ووردية جديدة صفرية المجاميع', () => {
-  assert.match(rules, /moveId == request\.resource\.data\.saleId \+ '_'/);
-  assert.match(rules, /moveId == request\.resource\.data\.saleId \+ '_return_'/);
+  assert.match(rules, /moveId == d\.saleId \+ '_' \+ d\.productId/);
+  assert.match(rules, /moveId == d\.saleId \+ '_return_' \+ d\.productId/);
   assert.match(rules, /request\.resource\.data\.totalSales == 0/);
   assert.match(rules, /cashDifference[\s\S]{0,300}closingCash/);
 });

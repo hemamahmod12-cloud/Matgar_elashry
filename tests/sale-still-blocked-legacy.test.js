@@ -128,8 +128,8 @@ for (const legacy of [
   assert.equal(written.salesCount - countBase(legacy.salesCount), 1);
   assert.equal(written.loyaltyPointsEarned - countBase(legacy.loyaltyPointsEarned), 25);
 }
-assert.match(rules, /resource\.data\.totalSales is number \? resource\.data\.totalSales : 0/);
-assert.match(rules, /resource\.data\.salesCount is int && resource\.data\.salesCount >= 0/);
+assert.match(rules, /deltaEq\(d, o, 'totalSales', sign \* sale\.total\)/);
+assert.match(rules, /o\.get\('salesCount', 0\) is int/);
 assert.match(repo, /const moneyBase = \(value\)/);
 assert.match(repo, /const countBase = \(value\)/);
 
@@ -138,8 +138,8 @@ assert.match(repo, /data\.name\.length > 100\) patch\.name = data\.name\.slice\(
 assert.match(repo, /data\.address\.length > 300\) patch\.address = data\.address\.slice\(0, 300\)/);
 assert.match(repo, /existingCustomer\.ordersCount >= 0/);
 assert.match(repo, /existingCustomer\.totalSpent >= 0/);
-assert.match(rules, /resource\.data\.ordersCount is int && resource\.data\.ordersCount >= 0/);
-assert.match(rules, /resource\.data\.totalSpent is number && resource\.data\.totalSpent >= 0/);
+assert.match(rules, /o\.get\('ordersCount', 0\) is int/);
+assert.match(rules, /o\.get\('totalSpent', 0\) is number/);
 const healedName = 'ع'.repeat(150).slice(0, 100);
 assert.equal(healedName.length, 100);
 
@@ -160,8 +160,8 @@ assert.match(cashier, /orderMeta\.orderType === 'pickup' && !customer\.name/);
 assert.match(repo, /rawOrderEarly\.orderType === 'pickup' && !customerProfile\.name/);
 assert.match(repo, /isDelivery && \(!customerProfile\.name \|\| !customerProfile\.phone \|\| !customerProfile\.address\)/);
 // القواعد: لا شرط عميل على الصالة أصلًا، وشرطا التوصيل/الاستلام باقيان.
-assert.match(rules, /data\.restaurantOrder\.orderType != 'pickup'/);
-assert.match(rules, /data\.restaurantOrder\.orderType != 'delivery'/);
+assert.match(rules, /orderType != 'pickup'/);
+assert.match(rules, /orderType != 'delivery'/);
 // التسميات تقول «اختياري» صراحة في النافذة والشاشة الرئيسية.
 assert.match(cashier, /payCustomerPhoneLabel/);
 assert.match(cashier, /تليفون العميل \(اختياري\)/);
@@ -174,6 +174,6 @@ assert.match(cashier, /رفضت قاعدة البيانات إنشاء طلب ا
 assert.match(cashier, /رفضت قاعدة البيانات حفظ الفاتورة داخل معاملة البيع/);
 
 // --- كاش SW فوق v50 ---
-assert.match(sw, /matgar-elashry-shell-v57/);
+assert.match(sw, /matgar-elashry-shell-v58/);
 
 console.log('sale-still-blocked-legacy: كل التركيبات القديمة تمر، والصالة بلا اسم/هاتف');

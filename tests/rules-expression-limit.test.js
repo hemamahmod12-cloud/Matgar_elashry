@@ -1,0 +1,25 @@
+// v58: حارس ضد رجوع تضخم تعبيرات القواعد فوق حد Firestore (1000).
+// المحاكي على GitHub هو الحكم التنفيذي؛ هذا فحص بنيوي محلي فقط.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const test = require('node:test');
+
+const rules = fs.readFileSync('firestore.rules', 'utf8');
+
+test('قواعد v58: قراءات مخزنة بـ let ومساعدا فروق بدل حرّاس مكررة', () => {
+  assert.match(rules, /function staffData\(storeId\)/);
+  assert.match(rules, /let d = signedIn\(\) \? staffData\(storeId\) : \{\};/);
+  assert.match(rules, /function deltaEq\(data, old, key, expected\)/);
+  assert.match(rules, /deltaEq\(d, o, 'totalSales', sign \* sale\.total\)/);
+  assert.match(rules, /deltaEq\(d, o, 'cashSales', sign \* cash\)/);
+  assert.match(rules, /function validStockMoveCreate\(storeId, moveId\)/);
+  assert.match(rules, /function validCounterSaleLink\(storeId\)/);
+  // لا فحص فرق عدّادي نقاط الوردية ولا حقول كسب النقاط في الفاتورة
+  assert.doesNotMatch(rules, /loyaltyPointsEarned' in request\.resource\.data\)\s*\|\| request\.resource\.data\.loyaltyPointsEarned/);
+  assert.doesNotMatch(rules, /data\.loyaltyPointsEarned is int/);
+  // الحماية الجوهرية باقية
+  assert.match(rules, /data\.discount == 0 \|\| isAdmin\(storeId\)/);
+  assert.match(rules, /counter\.get\('nextInvoiceNo', 0\) == data\.invoiceNo \+ 1/);
+  assert.match(rules, /sale\.invoiceNo >= resource\.data\.nextInvoiceNo/);
+  assert.ok(rules.split('\n').length < 1100, 'القواعد أقصر من v57');
+});
