@@ -145,7 +145,7 @@ test('شيت الجرد والمنيو: الكمية الكسرية بنمط qty
   assert.ok(Buffer.from(bytes).includes('4.6'));
   const app = read('src/app.js');
   assert.ok(app.includes("i === 5 || i === 6 ? 'qty'"), 'تصدير المنيو كمية كسرية');
-  assert.ok(app.includes("product.deleted !== true"), 'التصدير يشمل المخفي ويستبعد السلة');
+  assert.ok(app.includes("!MatgarUtils.isDeletedFlag(product.deleted)"), 'التصدير يشمل المخفي ويستبعد السلة');
 });
 
 /* ---------- تنبيهات مخزون الوصفات ---------- */

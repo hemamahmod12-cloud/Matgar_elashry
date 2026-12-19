@@ -764,7 +764,7 @@ test('11 فاتورة محاكاة كاملة على بيانات قديمة ن�
       received: 110, expectTotal: 110, expectChange: 0,
       order: { orderType: 'takeaway', reference: '', note: '' },
       offlineSnapshot: payload.offlineSnapshot,
-      expectKitchenStatus: 'served', // أوفلاين: قُدّم أصلًا وقت البيع
+      expectKitchenStatus: 'new', // أوفلاين v59: يظهر في المطبخ عند المزامنة
       expectKitchenLabel: 'سفري',
       kitchenIncludes: ['سفري'],
       receiptIncludes: ['نقدي', '110.00 ج.م']

@@ -99,7 +99,10 @@
         .filter(item => item.status === 'pending' && Number(item.attempts || 0) < MAX_ATTEMPTS && Number(item.nextAttemptAt || 0) <= now)
         .sort((a, b) => Number(a.createdAt || 0) - Number(b.createdAt || 0)));
     },
-    count() { return allRecords().then(items => items.length); },
+    // عيب 34: العدّاد كان يحسب كل سجلات الطابور بما فيها failed
+    // (فشل نهائي يحتاج تدخلًا يدويًا، لا مزامنة)؛ يُحسب الآن المعلّق
+    // فقط. list() يبقى للعرض الكامل (بما فيه الفاشل في شاشة الكاشير).
+    count() { return allRecords().then(items => items.filter(item => item.status === 'pending').length); },
     async update(clientOperationId, patch) {
       const item = await getRecord(clientOperationId);
       if (!item) return null;

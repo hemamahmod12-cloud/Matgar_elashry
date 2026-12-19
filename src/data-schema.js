@@ -71,6 +71,20 @@
     return parsed === null ? 0 : parsed;
   }
   const isBool = value => typeof value === 'boolean';
+  // مفتاح تليفون من معرّف مستند: نفس تطبيع customerPhoneKey في
+  // المستودع (أرقام عربية ← لاتينية، ‎+‎/00 تُحذف، ‎20‎+1… ← ‎0‎…).
+  // معرّف مولّد (‎cust-…‎/عشوائي) لا يطابق رقمًا فيرجع '' — فلا
+  // يُختم معرّف مولّد كهاتف أبدًا (عيب 19).
+  function phoneKeyFromId(id) {
+    let text = String(id || '').trim()
+      .replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+      .replace(/[\s\-().]/g, '');
+    if (text.startsWith('+')) text = text.slice(1);
+    else if (text.startsWith('00')) text = text.slice(2);
+    if (!/^\d+$/.test(text)) return '';
+    if (/^20(1\d{9})$/.test(text)) text = '0' + text.slice(2);
+    return text.length >= 8 && text.length <= 15 ? text : '';
+  }
   // قيمة منطقية قديمة: true/false كما هي، والنصوص الشائعة تُقرأ،
   // والغائب/غير المفهوم يرجع الافتراضي الموثق للحقل.
   function boolOr(value, fallback, unfixable, field) {
@@ -173,7 +187,7 @@
       const out = { ...item };
       if (has(item, 'name')) out.name = str(item.name, 200);
       if (has(item, 'qty')) out.qty = qtyValue(item.qty);
-      ['price', 'sellPrice', 'unitPrice', 'total', 'lineTotal'].forEach(field => {
+      ['price', 'sellPrice', 'unitPrice', 'total', 'lineTotal', 'lineDiscount', 'discount'].forEach(field => {
         if (has(item, field)) out[field] = moneyValue(item[field]);
       });
       return out;
@@ -225,7 +239,15 @@
     },
     customers(id, data, ctx, p, unfixable) {
       p.ensure('name', str(data.name, 100).trim());
-      p.ensure('phone', String(id));
+      // الهاتف = المعرّف فقط إن كان المعرّف رقم تليفون فعلًا (الحالة
+      // الطبيعية: المعرّف مفتاح التليفون). معرّف مولّد لا يُختم
+      // كهاتف؛ وإن كان التليفون الحاضر صالحًا يُترك كما هو، وإلا
+      // يُبلَّغ العميل بلا تليفون صالح بدل اختراع رقم (عيب 19).
+      const idPhone = phoneKeyFromId(id);
+      if (idPhone) p.ensure('phone', idPhone);
+      else if (!has(data, 'phone') || !phoneKeyFromId(data.phone)) {
+        unfixable.push('عميل بلا تليفون صالح — معرّفه مولّد وليس رقم تليفون، تُرك بلا تليفون');
+      }
       p.ensure('address', str(data.address, 300));
       // نقاط تاريخية إن وُجدت تُحفظ كما هي بنوع سليم، ولا تُنشأ لعميل جديد.
       if (has(data, 'points')) p.set('points', Math.min(1000000000, countValue(data.points)));
@@ -352,8 +374,11 @@
       if (has(data, 'shiftId') && data.shiftId !== null) p.set('shiftId', str(data.shiftId, 128));
       else if (!has(data, 'shiftId')) p.set('shiftId', null);
       // حالة مطبخ/توصيل غائبة على فاتورة تاريخية تبقى غائبة —
-      // إضافتها «جديد» كانت ستغرق المطبخ بطلبات قديمة. الحاضرة
-      // بقيمة مجهولة تُغلق («تم التقديم»/«تم التوصيل»).
+      // إضافتها «جديد» كانت ستغرق المطبخ بطلبات قديمة. عيب 33: الغائبة
+      // تُستبعد من المطبخ صراحة في كل مكان (renderKitchen و
+      // readKitchenPending وعدّادات المطبخ في shared-utils)، فلا تُحسب
+      // «جديد» ضمنيًا في أي موضع. الحاضرة بقيمة مجهولة تُغلق
+      // («تم التقديم»/«تم التوصيل»).
       if (has(data, 'kitchenStatus')
         && !['new', 'preparing', 'ready', 'served'].includes(data.kitchenStatus)) {
         p.set('kitchenStatus', 'served');
@@ -373,7 +398,10 @@
     },
     expenses(id, data, ctx, p, unfixable) {
       const amount = num(data.amount);
-      if (amount === null) p.ensure('amount', 0);
+      // مبلغ غائب/غير مقروء لا يُصفَّر بصمت: التصفير كان يخفي
+      // مصروفًا مجهول القيمة في التقارير كأنه صفر حقيقي. يُبلَّغ
+      // ويُترك بلا مبلغ ليراجعه المدير ويضع القيمة الصحيحة (عيب 19).
+      if (amount === null) unfixable.push('مصروف بلا مبلغ صالح — تُرك بلا مبلغ');
       else if (amount < 0) unfixable.push('مصروف بمبلغ سالب — تُرك كما هو');
       else p.ensure('amount', roundCents(amount));
       p.ensure('deleted', boolOr(data.deleted, false, unfixable, 'data.deleted'));
@@ -435,7 +463,9 @@
         p.set('lines', data.lines.slice(0, 500).map(line => {
           if (!line || typeof line !== 'object') return line;
           const out = { ...line };
-          ['systemQty', 'countedQty', 'diffQty'].forEach(field => {
+          // عيب 26: حقل diff نفسه يُطبَّع رقميًا مثل إخوته — كان يبقى
+          // نصيًا إن وصل نصيًا، فيكسر حسابات الفروق لاحقًا.
+          ['systemQty', 'countedQty', 'diffQty', 'diff'].forEach(field => {
             if (has(line, field) && line[field] !== null) {
               const parsed = num(line[field]);
               out[field] = parsed === null ? null : Math.round(parsed * 1000000) / 1000000;

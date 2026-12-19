@@ -411,7 +411,7 @@ test('جرد الأزرار: 166 قالب زر + 3 عناصر role=button، وك
     counts[f] = (read(f).match(/<button\b/g) || []).length;
   }
   assert.deepEqual(counts, {
-    'index.html': 55, 'src/app.js': 86, 'src/cashier.js': 25,
+    'index.html': 55, 'src/app.js': 87, 'src/cashier.js': 26,
     'src/demo-store.js': 0, 'src/thermal-print.js': 0
   }, 'تغيّر جرد الأزرار — حدّث الجرد والاختبار معًا');
   const roleButtons = (read('src/app.js').match(/role="button"/g) || []).length;

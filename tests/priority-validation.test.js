@@ -8,7 +8,7 @@ const html = ['index.html', 'src/app.js', 'src/cashier.js']
 const calculatorSource = fs.readFileSync('src/sale-calculator.js', 'utf8');
 assert.match(html, /function buildBackupPayload\(history\)/);
 assert.match(html, /schemaVersion: 2/);
-assert.match(html, /const requiredKeys = \['products','sales','moves'\]/);
+assert.match(html, /const requiredKeys = \['products','sales'\]/);
 assert.match(html, /users: state\.users\.map\(backupUser\)/);
 assert.doesNotMatch(html, /users:\s*state\.users,\s*suppliers/);
 assert.match(html, /function printSale\(sale\)/);

@@ -66,7 +66,7 @@ test('خطأ بعد آخر مزامنة يبقى تحذيرًا، وبلا مز�
 });
 
 test('لوحة الصحة توسّم القديم صراحة وترشد للمسح', () => {
-  assert.match(app, /healthErrorFreshness\(h\.errorLog, h\.lastSyncAt\)/);
+  assert.match(app, /healthErrorFreshness\(h\.errorLog, h\.lastSyncAt, h\.lastSuccessBySource\)/);
   assert.match(app, /قديم — قبل آخر مزامنة ناجحة/);
   assert.match(app, /امسح السجل لبدء صفحة نظيفة/);
   assert.match(app, /lastSyncAt: demoMode \? 0 : lastCloudSyncAt\(\)/);
@@ -209,7 +209,7 @@ test('PWA: أيقونات حقيقية الأبعاد وSW v47 يخزن النو
     const [w, h] = [buf.readUInt32BE(16), buf.readUInt32BE(20)];
     assert.equal(`${w}x${h}`, icon.sizes, icon.src);
   }
-  assert.match(sw, /matgar-elashry-shell-v58/);
+  assert.match(sw, /matgar-elashry-shell-v59/);
   for (const core of ['./index.html', './style.css', './src/app.js', './src/cashier.js']) {
     assert.ok(sw.includes(`'${core}'`), core);
   }

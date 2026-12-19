@@ -34,7 +34,7 @@ assert.match(app, /لا قياسات بعد في هذه الجلسة/);
 
 // تصدير المنيو يشمل المخفي غير المحذوف، والباركود خلية نصية في
 // Excel المنسّق (inlineStr عبر buildStyledXlsx) تحفظ الأصفار البادئة.
-assert.match(app, /state\.products\.filter\(product => product\.deleted !== true\)/);
+assert.match(app, /state\.products\.filter\(product => !MatgarUtils\.isDeletedFlag\(product\.deleted\)\)/);
 assert.match(app, /buildStyledXlsx/);
 assert.match(app, /cell\.w/);
 

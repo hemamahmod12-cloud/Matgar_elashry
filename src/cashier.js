@@ -1,4 +1,4 @@
-import { state, save, currentUser, db, isDemoMode, demoCustomers, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, syncDirtyLocalData, dispatchOfflineQueueChanged, markCloudSyncSuccess, recordHealthError, updateShiftBadge, currentOpenShift, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, availableServingsFor, setSaleInProgress, setOfflineSyncInProgress, setActiveOfflineOperationId } from './app.js';
+import { state, save, currentUser, db, isDemoMode, demoCustomers, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, syncDirtyLocalData, dispatchOfflineQueueChanged, markCloudSyncSuccess, recordHealthError, updateShiftBadge, currentOpenShift, refreshOwnShifts, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, availableServingsFor, setSaleInProgress, setOfflineSyncInProgress, setActiveOfflineOperationId } from './app.js';
 /* ---------------- cart state (in-memory only) ---------------- */
 let cart = []; // {productId, name, price, qty, discount, size, factor, modifiers} — بلا أي تكلفة: سرية للمدير
 export function setCart(value){ cart = value; }
@@ -182,10 +182,12 @@ function openTablePicker(prefix){
   const options = MatgarUtils.tablePickerOptions(state.sales);
   openModal(`
     <div class="modal-title">اختيار طاولة</div>
-    <div class="muted" style="margin-bottom:10px;">اختر طاولة الطلب — المشغولة عليها طلب لم يُسلَّم بعد، ويمكن إضافة طلب جديد عليها. أو اختر «بدون طاولة» لطلب صالة بلا طاولة محددة.</div>
+    <div class="muted" style="margin-bottom:10px;">اختر طاولة الطلب — المشغولة عليها طلب لم يُسلَّم بعد، ويمكن إضافة طلب جديد عليها. أو اختر «بدون طاولة» لطلب صالة بلا طاولة محددة. وإن لم تكن طاولتك في القائمة، اكتبها بالأسفل.</div>
     <div class="stack" id="tablePickerList" style="max-height:46vh;overflow:auto;">
       ${options.map(o => `<button class="btn ${o.busy ? 'btn-outline' : 'btn-primary'} btn-block" type="button" data-table-pick="${esc(o.name)}" style="margin-bottom:6px;">🪑 ${esc(o.name)}${o.busy ? ` · مشغولة (طلب #${esc(o.invoiceNo)})` : ' · متاحة'}</button>`).join('')}
     </div>
+    <div class="field" style="margin-top:10px;"><label for="tablePickerNewName">طاولة جديدة غير موجودة في القائمة</label><input id="tablePickerNewName" placeholder="مثال: طاولة VIP أو طاولة 13" maxlength="40"></div>
+    <button class="btn btn-outline btn-block" type="button" id="tablePickAddBtn" style="margin-bottom:6px;">إضافة الطاولة واختيارها</button>
     <button class="btn btn-ghost btn-block" type="button" id="tablePickNoneBtn" style="margin-top:6px;">بدون طاولة</button>
     <button class="btn btn-ghost btn-block" type="button" id="tablePickCancelBtn">إلغاء</button>
   `);
@@ -199,6 +201,17 @@ function openTablePicker(prefix){
     const name = btn.getAttribute('data-table-pick');
     applyTableChoice(prefix, name);
     toast(`تم اختيار ${name} للطلب`);
+    finish();
+  });
+  // طاولة جديدة تُكتب من المنتقي (عيب 8): تحقق بسيط ثم اختيارها
+  // كأي طاولة من القائمة — بلا إدارة طاولات منفصلة، وتظهر في
+  // القائمة وشاشة الطاولات مع أول فاتورة عليها.
+  document.getElementById('tablePickAddBtn').addEventListener('click', () => {
+    const input = document.getElementById('tablePickerNewName');
+    const checked = MatgarUtils.normalizeTableReference(input ? input.value : '');
+    if(!checked.ok){ toast(checked.error); if(input) input.focus(); return; }
+    applyTableChoice(prefix, checked.name);
+    toast(`تم اختيار ${checked.name} للطلب`);
     finish();
   });
   document.getElementById('tablePickNoneBtn').addEventListener('click', () => {
@@ -1493,6 +1506,17 @@ async function confirmSale(options = {}){
       toast('الخصم يحتاج صلاحية المدير');
       return null;
     }
+    // فحص مخزون محلي لحظة البيع: بلا فحص كانت الفاتورة تُدرج في
+    // الطابور ثم تموت عند المزامنة بعد 5 محاولات. الوصفة المجمدة
+    // للسطر تُفحص مكوناتها، والكميات مجمّعة لكل مستند كما يفعل
+    // الخادم — ورسائله هي رسائل الخادم نفسها فتُعامل كدائمة.
+    const offlineStockError = MatgarUtils.checkLocalSaleStock(
+      cartLines.map(line => ({ ...line, recipe: frozenRecipeFor(line), factor: 1 })),
+      [...state.products, ...(state.deletedProducts || [])]);
+    if(offlineStockError){
+      toast(offlineStockError);
+      return null;
+    }
     const clientOperationId = createClientOperationId();
     await window.MatgarOfflineQueue.enqueue({
       clientOperationId,
@@ -1672,7 +1696,7 @@ async function confirmSale(options = {}){
         const insufficient = [];
         deductions.forEach((group, productId) => {
           const p = liveProducts.find(x => String(x.id) === productId);
-          const available = p ? (p.qty||0) : 0;
+          const available = p ? (Number(p.qty) || 0) : 0;
           if(available < group.qty) insufficient.push({ name:group.name, available, requested:group.qty });
         });
         if(insufficient.length) throw Object.assign(new Error('insufficient-stock'), { insufficient });
@@ -1687,7 +1711,11 @@ async function confirmSale(options = {}){
         deductions.forEach((group, productId) => {
           const p = liveProducts.find(x => String(x.id) === productId);
           if(p){
-            p.qty = Math.round(Math.max(0, (p.qty||0) - group.qty) * 1000000) / 1000000;
+            // عيب 29: كمية نصية "abc" كانت تمر فحص الكفاية بـ (p.qty||0)
+            // خامًا ثم تصبح NaN عند الطرح؛ Number هنا يحوّلها 0 فيُرفض
+            // البيع بنفاد المخزون بدل إفساد الكمية. المسار غير حي
+            // (COLLECTIONS_BACKEND_ENABLED = true) لكنه يبقى احتياطيًا.
+            p.qty = Math.round(Math.max(0, (Number(p.qty) || 0) - group.qty) * 1000000) / 1000000;
             liveMoves.unshift({ id: uid(), date: Date.now(), productId:p.id, productName:p.name, type:'out', qty:group.qty, reason:'بيع فاتورة #'+invoiceNo });
           }
         });
@@ -1771,6 +1799,13 @@ async function confirmSale(options = {}){
     }
     return sale;
       }catch(e){
+        // فشل البيع بسبب وردية (أُغلقت من جهاز آخر مثلًا) يعني أن
+        // الحالة المحلية للورديات قديمة: جدّدها فورًا حتى لا يبقى
+        // الكاشير عالقًا على وردية مغلقة يراها مفتوحة ويعيد المحاولة
+        // بالخطأ نفسه. التجديد صامت ولا يغيّر رسالة الخطأ المعروضة.
+        if(/الوردية/.test(String(e?.message || ''))){
+          try{ refreshOwnShifts().catch(() => {}); }catch(_refreshError){}
+        }
         if(fromOfflineQueue) throw e;
         if(paymentErrorMessage(e)){
           toast(paymentErrorMessage(e));
@@ -1875,8 +1910,16 @@ async function syncOfflineSales(manual = false){
         if(!sale) throw new Error('offline-sale-not-completed');
         await window.MatgarOfflineQueue.remove(operation.clientOperationId);
         synced += 1;
+        // فاتورة أوفلاين لم تصل المطبخ لحظة البيع: حالتها الآن new
+        // فتظهر في KDS، وتُطبع تذكرتها هنا إن كان إعداد الطباعة
+        // التلقائية مفعّلًا — حجب النافذة المنبثقة لا يكسر المزامنة.
+        try{
+          if(MatgarPrint.normalizeSettings(state.settings).printAutoKitchen) printKitchenTicket(sale);
+        }catch(_printError){}
       }catch(error){
-        const permanent = error && ['insufficient-stock','insufficient-payment','insufficient-wallet-balance','payment-parts-mismatch','invalid-payment-parts','طلب التوصيل يحتاج اسم العميل وتليفونه وعنوانه','طلب تاريخي بخصم نقاط يحتاج عميلًا معروفًا بالتليفون','طلب تاريخي بخصم نقاط غير مفعّل في إعداداته','إكمال طلب تاريخي بخصم نقاط للمدير فقط','رصيد نقاط العميل لا يكفي لإكمال الطلب التاريخي','خصم النقاط في الطلب التاريخي يتجاوز حده الأقصى'].includes(error.message);
+        // أخطاء دائمة (ومنها نفاد مخزون الخادم في processSaleRequest)
+        // تُعلَّم فاشلة من أول مرة ولا تُعاد 5 مرات بلا داعٍ.
+        const permanent = MatgarUtils.isPermanentSyncError(error && error.message);
         const exhausted = attempt >= 5;
         const retryDelay = Math.min(60000, 2000 * (2 ** Math.max(0, attempt - 1)));
         recordHealthError('مزامنة فاتورة دون اتصال', error);

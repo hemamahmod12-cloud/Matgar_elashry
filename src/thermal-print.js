@@ -142,6 +142,22 @@
     return '<div class="line"><span>' + esc(label) + '</span>'
       + '<span class="txt">' + esc(value) + '</span></div>';
   }
+  // تسمية سطر الفاتورة (الاسم + الحجم/الإضافات المحفوظة): فواتير
+  // الخادم تخزن nameSnapshot/unitPrice/lineDiscount لا name/price/
+  // discount، والمصدر الواحد MatgarUtils.saleItemLabel — مع نسخة
+  // احتياطية محلية إن حُمّل هذا الملف وحده بلا shared-utils.
+  function saleItemLabel(item) {
+    if (global.MatgarUtils && typeof global.MatgarUtils.saleItemLabel === 'function') {
+      return global.MatgarUtils.saleItemLabel(item);
+    }
+    const base = (item && (item.name || item.nameSnapshot)) || '';
+    const modifiers = (item && Array.isArray(item.modifiers) ? item.modifiers : [])
+      .map(m => (m && (m.name || m)) || '')
+      .filter(value => value !== '' && value !== null && value !== undefined)
+      .join(' + ');
+    const detail = [item && item.size, modifiers].filter(Boolean).join(' · ');
+    return detail ? base + ' · ' + detail : base;
+  }
 
   /* ---------- إيصال العميل الحراري ---------- */
   function receiptDocument(sale, options) {
@@ -152,9 +168,11 @@
     const rows = items.map(item => {
       const qty = num(item.qty);
       const price = num(item.price ?? item.unitPrice);
-      const discount = num(item.discount);
+      // خصم السطر في فواتير الخادم lineDiscount لا discount؛ بلا
+      // قراءته كانت إعادة الطباعة تتجاهله فلا تجمع السطور للإجمالي.
+      const discount = num(item.discount ?? item.lineDiscount);
       const lineTotal = Math.max(0, qty * price - discount);
-      return '<tr><td>' + esc(item.name || item.nameSnapshot || '') + '</td>'
+      return '<tr><td>' + esc(saleItemLabel(item)) + '</td>'
         + '<td class="n">' + esc(qty) + '</td>'
         + '<td class="n">' + esc(money(price, currency)) + '</td>'
         + '<td class="n">' + esc(money(lineTotal, currency)) + '</td></tr>';
@@ -237,7 +255,7 @@
     const bigFont = cfg.printPaperWidth === 58 ? 15 : 18;
     const rows = items.map(item =>
       '<div class="kitem"><span class="kqty">' + esc(num(item.qty)) + ' ×</span> '
-      + esc(item.name || item.nameSnapshot || '') + '</div>'
+      + esc(saleItemLabel(item)) + '</div>'
     ).join('');
     let customer = '';
     if (isDelivery(sale)) {

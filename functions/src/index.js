@@ -49,13 +49,104 @@ async function assertActiveStaff(uid, storeId) {
   return snapshot.data();
 }
 
-function validatePayment(paymentMethod, received, total) {
-  if (!['نقدي', 'بطاقة', 'محفظة'].includes(paymentMethod)) {
+// عيب 28 — مرآة منطق العميل (resolveSalePayment في
+// collections-repository.js وvalidatePayment في sale-calculator.js):
+// الدفع المقسّم «تقسيم» بأجزاء paymentParts، لا طريقة واحدة فقط.
+// لا تُنشر هذه الدوال (خطة Spark) — العميل يستخدم معاملة المتصفح،
+// لكن أي استدعاء مستقبلي لـ processSaleRequest يجب أن يقبل التقسيم
+// ويتحقق منه بنفس قواعد العميل بالقرش: أجزاء 1–3 بطرق معروفة غير
+// مكررة، موجبة عند تعددها، مجموعها الإجمالي تمامًا، والطريقة مطابقة
+// لها («تقسيم» لأكثر من جزء). النقدي المسلَّم cashReceived — لا
+// received التي تساوي الإجمالي + الباقي تاريخيًا — هو ما يُقارن بجزء
+// النقدي؛ وطلب قديم بلا cashReceived يُشتق منه كما في العميل.
+const SPLIT_METHODS = ['نقدي', 'بطاقة', 'محفظة'];
+
+function centsOf(value) {
+  return Math.round(numberOrZero(value) * 100);
+}
+
+function resolveSalePayment(saleRequest, total) {
+  let parts;
+  if (Array.isArray(saleRequest.paymentParts)) {
+    const raw = saleRequest.paymentParts;
+    if (raw.length < 1 || raw.length > 3) {
+      throw new HttpsError('invalid-argument', 'أجزاء الدفع غير صالحة');
+    }
+    const seen = new Set();
+    parts = raw.map(part => {
+      const method = part && String(part.method || '');
+      const amount = Number(part && part.amount);
+      if (!SPLIT_METHODS.includes(method) || seen.has(method)
+        || !Number.isFinite(amount) || amount < 0
+        || (raw.length > 1 && amount <= 0)) {
+        throw new HttpsError('invalid-argument', 'أجزاء الدفع غير صالحة');
+      }
+      seen.add(method);
+      return { method, amount: roundCents(amount) };
+    });
+    parts = SPLIT_METHODS
+      .filter(method => seen.has(method))
+      .map(method => parts.find(part => part.method === method));
+    const partsTotal = parts.reduce((sum, part) => sum + part.amount, 0);
+    if (centsOf(partsTotal) !== centsOf(total)) {
+      throw new HttpsError('failed-precondition', 'مجموع أجزاء الدفع لا يساوي إجمالي الفاتورة');
+    }
+  } else if (SPLIT_METHODS.includes(saleRequest.paymentMethod)) {
+    parts = [{ method: saleRequest.paymentMethod, amount: roundCents(total) }];
+  } else {
     throw new HttpsError('invalid-argument', 'طريقة الدفع غير صالحة');
   }
-  if (paymentMethod === 'نقدي' && numberOrZero(received) < total) {
-    throw new HttpsError('failed-precondition', 'المبلغ المستلم أقل من الإجمالي');
+  const paymentMethod = parts.length > 1 ? 'تقسيم' : parts[0].method;
+  if (saleRequest.paymentMethod && saleRequest.paymentMethod !== paymentMethod) {
+    throw new HttpsError('invalid-argument', 'طريقة الدفع لا تطابق أجزاء الدفع');
   }
+  const amountOf = method => {
+    const part = parts.find(item => item.method === method);
+    return part ? part.amount : 0;
+  };
+  const cashAmount = amountOf('نقدي');
+  const walletAmount = amountOf('محفظة');
+  const nonCashAmount = roundCents(total - cashAmount);
+  let cashReceived;
+  if (saleRequest.cashReceived !== undefined && saleRequest.cashReceived !== null) {
+    cashReceived = roundCents(saleRequest.cashReceived);
+    if (!(cashReceived >= 0)) {
+      throw new HttpsError('invalid-argument', 'المبلغ المستلم غير صالح');
+    }
+  } else {
+    const legacyReceived = roundCents(saleRequest.received);
+    cashReceived = cashAmount > 0
+      ? roundCents(Math.max(0, legacyReceived - nonCashAmount))
+      : 0;
+    if (cashAmount === 0 && saleRequest.received !== undefined
+      && Math.abs(legacyReceived - total) > MONEY_EPSILON) {
+      throw new HttpsError('invalid-argument', 'مبلغ البطاقة/المحفظة يجب أن يساوي الإجمالي');
+    }
+  }
+  if (cashAmount > 0 && centsOf(cashReceived) < centsOf(cashAmount)) {
+    throw new HttpsError('failed-precondition', 'المبلغ المستلم أقل من جزء النقدي');
+  }
+  if (cashAmount === 0 && total > 0 && cashReceived > 0) {
+    throw new HttpsError('invalid-argument', 'لا باقي نقدي بلا جزء نقدي في الفاتورة');
+  }
+  if (walletAmount > 0 && saleRequest.walletBalance !== undefined
+    && saleRequest.walletBalance !== null
+    && centsOf(saleRequest.walletBalance) < centsOf(walletAmount)) {
+    throw new HttpsError('failed-precondition', 'رصيد المحفظة أقل من جزء المحفظة');
+  }
+  const change = roundCents(cashReceived - cashAmount);
+  return {
+    parts,
+    paymentMethod,
+    cashAmount,
+    cashReceived,
+    received: roundCents(total + change),
+    change
+  };
+}
+
+function validatePayment(saleRequest, total) {
+  return resolveSalePayment(saleRequest, total);
 }
 
 exports.processSaleRequest = onCall(async request => {
@@ -128,7 +219,7 @@ exports.processSaleRequest = onCall(async request => {
     if (Math.abs(numberOrZero(saleRequest.total) - total) > MONEY_EPSILON) {
       throw new HttpsError('failed-precondition', 'إجمالي الطلب لا يطابق الأسعار الحالية');
     }
-    validatePayment(saleRequest.paymentMethod, saleRequest.received, total);
+    const payment = validatePayment(saleRequest, total);
 
     const invoiceNo = counterSnapshot.exists ? numberOrZero(counterSnapshot.data().nextInvoiceNo) : 1000;
     const now = FieldValue.serverTimestamp();
@@ -150,9 +241,11 @@ exports.processSaleRequest = onCall(async request => {
       discount,
       tax,
       total,
-      paymentMethod: saleRequest.paymentMethod,
-      received: roundCents(saleRequest.received),
-      change: saleRequest.paymentMethod === 'نقدي' ? roundCents(numberOrZero(saleRequest.received) - total) : 0,
+      paymentMethod: payment.paymentMethod,
+      paymentParts: payment.parts,
+      cashReceived: payment.cashReceived,
+      received: payment.received,
+      change: payment.change,
       returned: false,
       createdAt: now
     };

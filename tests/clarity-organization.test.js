@@ -63,7 +63,7 @@ test('نافذة الوردية: تجميع ورصيد افتتاحي وفارق
 });
 
 test('التقارير: الاتجاه آخر 7 أيام دائمًا وقيم فوق الأعمدة وشرح الحصة', () => {
-  assert.match(app, /\(state\.sales \|\| \[\]\)\.filter\(s => !s\.returned && Number\(s\.date \|\| 0\) >= day\.getTime\(\)/);
+  assert.match(app, /\(state\.sales \|\| \[\]\)\.filter\(s => !MatgarUtils\.isReturned\(s\.returned\) && Number\(s\.date \|\| 0\) >= day\.getTime\(\)/);
   assert.match(app, /<b class="num">\$\{Math\.round\(day\.total\)\}<\/b>/);
   assert.match(css, /\.trend-bar b\{/);
   assert.match(app, /حصة = كمية المكونات تكفي لعمل صنف واحد/);
@@ -148,6 +148,6 @@ test('بحث الكاشير لا يبيع المخفي والإدارة تراه
   assert.match(cashier, /هذا الصنف مخفي عن البيع أو محذوف/);
   assert.match(cashier, /capturePayDraft/);
   const sw = fs.readFileSync('sw.js', 'utf8');
-  assert.match(sw, /matgar-elashry-shell-v58/);
+  assert.match(sw, /matgar-elashry-shell-v59/);
   assert.match(sw, /status: 504/);
 });

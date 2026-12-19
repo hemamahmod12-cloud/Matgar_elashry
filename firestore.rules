@@ -847,6 +847,10 @@ service cloud.firestore {
             && validCounterSaleLink(storeId))
           || (isStaff(storeId) && counterId == 'shift'
             && ('nextShiftNo' in resource.data)
+            // حارس نوع: عدّاد نصي قديم ('5') كان يجعل + 1 خطأ
+            // تنفيذيًا فيرفض التحديث كله (حتى للمدير)؛ بلا نوع
+            // صحيح يصبح الفرع false نظيفًا فيمر فرع isAdmin.
+            && resource.data.nextShiftNo is int
             && request.resource.data.nextShiftNo == resource.data.nextShiftNo + 1
             && request.resource.data.lastCashierId == request.auth.uid
             && existsAfter(docRef(storeId, 'shifts', request.resource.data.lastShiftId))
@@ -973,7 +977,13 @@ service cloud.firestore {
         allow update: if validCustomerUpdate(request.resource.data, customerId)
           && (!('phone' in resource.data) || request.resource.data.phone == resource.data.phone)
           && (
-            // تعديل ملف فقط: الاسم والعنوان، ونقاط تاريخية لا تُمس.
+            // تعديل ملف فقط: الاسم والعنوان، ونقاط تاريخية لا تُمس،
+            // وعدّادا الطلبات/المشتريات لا يتغيران إلا لتصحيح قيمة
+            // قديمة خاطئة النوع (كسري/نصي) إلى الصواب — validCustomer
+            // يشترط الجديد int/مبلغًا صالحًا، فالتصحيح لا يمر إلا
+            // حين كان القديم غير صالح أصلًا؛ saveCustomer يصححهما
+            // في customerBackfill، وبدون هذا الفرع كان حفظ عميل
+            // قديم بعدّاد كسري يُرفض كله للكاشير.
             (isStaff(storeId)
               && changedOnly(['name', 'phone', 'address', 'points', 'ordersCount',
                   'totalSpent', 'lastSaleId', 'createdAt', 'createdBy',
@@ -984,8 +994,10 @@ service cloud.firestore {
                   || (!('points' in resource.data)
                       && (!('points' in request.resource.data)
                           || request.resource.data.points == 0)))
-              && (!('ordersCount' in resource.data) || request.resource.data.ordersCount == resource.data.ordersCount)
-              && (!('totalSpent' in resource.data) || request.resource.data.totalSpent == resource.data.totalSpent))
+              && (!('ordersCount' in resource.data) || request.resource.data.ordersCount == resource.data.ordersCount
+                  || !(resource.data.ordersCount is int && resource.data.ordersCount >= 0))
+              && (!('totalSpent' in resource.data) || request.resource.data.totalSpent == resource.data.totalSpent
+                  || !(resource.data.totalSpent is number && resource.data.totalSpent >= 0 && resource.data.totalSpent <= 100000000)))
             // تحديث طلبات داخل معاملة بيع أو استرجاع مرتبطة.
             || (isStaff(storeId)
               && changedOnly(['name', 'phone', 'address', 'points',
@@ -1011,7 +1023,11 @@ service cloud.firestore {
           && request.resource.data.action.size() <= 100
           && (isAdmin(storeId)
             || (isStaff(storeId)
-              && request.resource.data.action in ['بيع فاتورة', 'استرجاع فاتورة', 'تسجيل دخول', 'تسجيل خروج', 'تسجيل خروج تلقائي (عدم نشاط)']));
+              // عيب 23: «تعديل حساب شخصي» فعل كاشير شرعي (الكاشير يغيّر
+              // اسمه/كلمته من الإعدادات) وكان مرفوضًا هنا فيُبتلع الفشل
+              // بصمت في logAudit؛ إضافته أأمن من تخطّي التدقيق، إذ يبقي
+              // أثرًا قابلًا للمراجعة لتغيير بيانات الدخول.
+              && request.resource.data.action in ['بيع فاتورة', 'استرجاع فاتورة', 'تسجيل دخول', 'تسجيل خروج', 'تسجيل خروج تلقائي (عدم نشاط)', 'تعديل حساب شخصي']));
         allow update, delete: if isAdmin(storeId);
       }
 

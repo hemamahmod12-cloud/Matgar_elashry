@@ -17,13 +17,13 @@ test('لا بقايا للميت المحذوف ولا وثائق منتهية',
   assert.doesNotMatch(read('src/cashier.js'), /saleItemName/);
   assert.deepEqual(fs.readdirSync(path.join(root, 'docs')).sort(),
     ['DATA-SCHEMA.md', 'DESIGN.md', 'PLATFORM-MAP.md']);
-  assert.match(read('sw.js'), /matgar-elashry-shell-v58/);
+  assert.match(read('sw.js'), /matgar-elashry-shell-v59/);
 });
 
 test('التكرار الموحّد: مساعد واحد لكل نمط', () => {
   const collections = read('src/collections-repository.js');
-  assert.equal((collections.match(/snapshot\.docs\.map/g) || []).length, 4,
-    'docsFromSnapshot + withDate×2 فقط؛ نسخة id-أولًا المختلفة تبقى');
+  assert.equal((collections.match(/snapshot\.docs\.map/g) || []).length, 3,
+    'docsFromSnapshot + withDate×2 فقط (v59: listCustomers يستخدم مساعدًا موحدًا)');
   const app = read('src/app.js');
   assert.equal((app.match(/#periodReportChips \.chip/g) || []).length, 1);
   assert.equal((app.match(/clearPeriodChips\(\);/g) || []).length, 5);

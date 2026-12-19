@@ -61,17 +61,40 @@
   // تطبيع التاريخ: مستندات النموذج الجديد بلا حقل `date` عددي، بل `createdAt`
   // (Timestamp من الخادم). التقارير والسجل يصفّيان بـ `date` فقط، فبدون
   // التطبيع تختفي الفواتير والحركات من التقارير بعد إعادة التحميل.
+  // رقم مللي ثانية من قيمة تاريخ قديمة: رقم كما هو، ونص رقمي
+  // بقيمته، وTimestamp من toMillis/seconds — Number(Timestamp)
+  // كان NaN فيكسر كل مقارنة زمنية بعده.
   function timestampMillis(value) {
     if (!value) return 0;
     if (typeof value === 'number') return value;
+    if (typeof value === 'string') {
+      const parsed = Number(value.trim());
+      return Number.isFinite(parsed) ? parsed : 0;
+    }
     if (typeof value.toMillis === 'function') return value.toMillis();
     if (typeof value.seconds === 'number') return value.seconds * 1000;
     return 0;
   }
 
+  // قيمة منطقية قديمة نصية/رقمية — نفس قاعدة isTrueFlag في
+  // shared-utils وboolOr في data-schema: 'true'/'1'/1 نعم،
+  // و'false'/'0'/0 لا، والغائب false هنا (لا افتراضي).
+  function isTrueFlag(value) {
+    return value === true || value === 1 || value === '1'
+      || (typeof value === 'string' && value.trim().toLowerCase() === 'true');
+  }
+  function isFalseFlag(value) {
+    return value === false || value === 0 || value === '0'
+      || (typeof value === 'string' && value.trim().toLowerCase() === 'false');
+  }
+  function isDeletedFlag(value) { return isTrueFlag(value); }
+  function isActiveFlag(value) { return !isFalseFlag(value); }
+
   function withDate(item) {
     if (!item || typeof item !== 'object') return item;
-    const date = Number(item.date || 0) || timestampMillis(item.createdAt);
+    // التاريخ نفسه قد يكون Timestamp قديمًا: Number(Timestamp)
+    // NaN فيسقط للـ createdAt ويضيع تاريخ الفاتورة/المصروف.
+    const date = timestampMillis(item.date) || timestampMillis(item.createdAt);
     return date ? { ...item, date } : item;
   }
 
@@ -161,11 +184,14 @@
       // تطبيع أنواع ما تشترطه validProduct إن وُجدت بقيم تاريخية
       // خاطئة النوع: حذف صنف أو حفظه لا يفشل كله بسبب حقل قديم.
       // الحقل الغائب يبقى غائبًا (merge لا يمسح قيمة الخادم).
+      // نص 'true'/'false' يُقرأ قبل boolOr في المخطط: المقارنة
+      // القديمة (=== true / !== false) كانت تقلب deleted:'true'
+      // إلى false وactive:'false' إلى true فيُبعث المحذوف/المخفي.
       if (data.name !== undefined) data.name = String(data.name || '').slice(0, 200);
       if (data.qty !== undefined) data.qty = Math.min(1000000, Math.max(0, numberOrZero(data.qty)));
       if (data.sellPrice !== undefined) data.sellPrice = roundCents(Math.min(100000000, Math.max(0, numberOrZero(data.sellPrice))));
-      if (data.deleted !== undefined) data.deleted = data.deleted === true;
-      if (data.active !== undefined) data.active = data.active !== false;
+      if (data.deleted !== undefined) data.deleted = isTrueFlag(data.deleted);
+      if (data.active !== undefined) data.active = isActiveFlag(data.active);
       if (data.category !== undefined) data.category = String(data.category || '');
       if (data.barcode !== undefined) data.barcode = String(data.barcode || '');
       if (data.sizes !== undefined && !Array.isArray(data.sizes)) data.sizes = [];
@@ -375,7 +401,7 @@
   // مع بديل قراءة مبيعاته وتصفيتها إن لم يُبنَ بعد.
   async function readOpenShiftSales(currentUser, shifts) {
     const openShifts = (Array.isArray(shifts) ? shifts : [])
-      .filter(shift => shift.deleted !== true && shift.status === 'open'
+      .filter(shift => !isDeletedFlag(shift.deleted) && shift.status === 'open'
         && (!currentUser || String(shift.openedById || '') === String(currentUser.id)));
     if (!openShifts.length) return [];
     const isCashier = !!(currentUser && currentUser.role === 'cashier');
@@ -414,12 +440,13 @@
     } catch (err) {
       if (isIndexError(err)) {
         // الفهرس المركب غير مبني بعد: اجلب الأحدث ورشّح في الذاكرة
-        // بدل إفراغ شاشة المطبخ بصمت — ويشمل هذا فواتير قديمة بلا
-        // kitchenStatus (غير مسلَّمة) بدل استبعادها.
+        // بدل إفراغ شاشة المطبخ بصمت — عيب 33: فاتورة بلا kitchenStatus
+        // تُستبعد هنا أيضًا (ليست «جديد» ضمنيًا)، اتساقًا مع نية
+        // data-schema في عدم إغراق المطبخ بطلبات قديمة.
         const snapshot = await collection('sales')
           .orderBy('createdAt', 'desc').limit(200).get();
         return docsFromSnapshot(snapshot)
-          .filter(sale => !sale.returned && sale.kitchenStatus !== 'served');
+          .filter(sale => !isTrueFlag(sale.returned) && ['new', 'preparing', 'ready'].includes(sale.kitchenStatus));
       }
       throw err;
     }
@@ -564,7 +591,7 @@
     return {
       sales: sortByDateDesc(sales),
       moves: sortByDateDesc(moves),
-      expenses: expenses.filter(item => item.deleted !== true),
+      expenses: expenses.filter(item => !isDeletedFlag(item.deleted)),
       customers,
       productCosts,
       purchaseOrders: sortByDateDesc(purchaseOrders),
@@ -609,7 +636,7 @@
           .then(items => {
             const truncated = items.length > 3000;
             const kept = truncated ? items.slice(0, 3000) : items;
-            const oldest = kept.length ? Number(kept[kept.length - 1].date || 0) : windowStart;
+            const oldest = kept.length ? timestampMillis(kept[kept.length - 1].date) : windowStart;
             return { items: kept, truncated, completeFromMs: truncated ? oldest + 1 : windowStart };
           })
           .catch(err => {
@@ -632,7 +659,7 @@
         items: items.slice(0, shiftsLimit),
         truncated: items.length > shiftsLimit,
         loadedFromMs: items.length
-          ? Math.min(...items.slice(0, shiftsLimit).map(shift => Number(shift.openedAt || 0)))
+          ? Math.min(...items.slice(0, shiftsLimit).map(shift => timestampMillis(shift.openedAt)))
           : windowStart
       }));
     // مجموعات المدير فقط: التكلفة السرية وأوامر الشراء والجرد.
@@ -686,9 +713,9 @@
       if (shiftId) loadedShiftCounts.set(shiftId, (loadedShiftCounts.get(shiftId) || 0) + 1);
     });
     const shiftsNeedingSales = shifts.filter(shift =>
-      shift.deleted !== true && shift.status === 'open'
+      !isDeletedFlag(shift.deleted) && shift.status === 'open'
       && (!currentUser || String(shift.openedById || '') === String(currentUser.id))
-      && (Number(shift.openedAt || 0) < salesHistory.completeFromMs
+      && (timestampMillis(shift.openedAt) < salesHistory.completeFromMs
         || (Number(shift.salesCount || 0) > 0
           && (loadedShiftCounts.get(String(shift.id)) || 0) < Number(shift.salesCount || 0))));
     const openShiftSales = shiftsNeedingSales.length
@@ -713,26 +740,37 @@
       parkedOrdersTruncated: parkedResult.truncated,
       purchaseOrdersTruncated: purchaseOrdersResult.truncated,
       stockCountsTruncated: stockCountsResult.truncated,
-      products: products.filter(item => item.deleted !== true),
+      products: products.filter(item => !isDeletedFlag(item.deleted)),
       // المحذوفة تُقرأ من نفس القراءة (بلا قراءة إضافية) لكن في قائمة
       // منفصلة للسلة فقط، فلا تظهر في البيع أو التقارير أو المنيو.
-      deletedProducts: products.filter(item => item.deleted === true)
+      deletedProducts: products.filter(item => isDeletedFlag(item.deleted))
         .sort((a, b) => Number(b.deletedAt || 0) - Number(a.deletedAt || 0)),
       sales: sortByDateDesc(sales),
       moves: sortByDateDesc(movesHistory.items),
-      categories: categories.filter(item => item.deleted !== true).map(item => String(item.name || '')).filter(Boolean),
+      categories: categories.filter(item => !isDeletedFlag(item.deleted)).map(item => String(item.name || '')).filter(Boolean),
       settings: settings.exists ? stripLoyaltySettings(settings.data()) : {},
       // أي مستخدم قديم من غير حقل active يُعامل كنشط (active: true) — الحقل ده
       // إلزامي عند السيرفر (assertActiveStaff)، والمستخدمون المهاجرون من storeData
       // اتنقلوا من غيره. قيمة false الصريحة محفوظة زي ما هي (إيقاف متعمَّد).
-      users: users.filter(item => item.deleted !== true).map(item => ({ ...item, active: item.active !== false })),
-      suppliers: suppliers.filter(item => item.deleted !== true).map(item => typeof item === 'string' ? { name: item } : item),
-      parked: parkedResult.items.filter(item => item.deleted !== true),
-      expenses: expenses.filter(item => item.deleted !== true),
+      users: users.filter(item => !isDeletedFlag(item.deleted)).map(item => ({ ...item, active: isActiveFlag(item.active) })),
+      suppliers: suppliers.filter(item => !isDeletedFlag(item.deleted)).map(item => typeof item === 'string' ? { name: item } : item),
+      parked: parkedResult.items.filter(item => !isDeletedFlag(item.deleted)),
+      expenses: expenses.filter(item => !isDeletedFlag(item.deleted)).map(withDate),
       // الورديات تُقرأ مثل باقي المجموعات — بدونها تختفي الوردية المفتوحة
       // عند تحديث الصفحة ولا تُغلق، وتفقد المبيعات ارتباطها بها.
-      shifts: shifts.filter(item => item.deleted !== true)
-        .sort((a, b) => Number(b.openedAt || 0) - Number(a.openedAt || 0)),
+      shifts: shifts.filter(item => !isDeletedFlag(item.deleted))
+        .map(shift => {
+          const dated = withDate(shift);
+          // openedAt/closedAt قد يكونان Timestamp قديمًا: يُطبَّعان
+          // لمللي ثانية حتى لا يكسرا حساب الوردية واللوحة (Number
+          // على Timestamp يعطي NaN)، والغائب يبقى كما هو.
+          const openedAt = timestampMillis(dated.openedAt);
+          const closedAt = timestampMillis(dated.closedAt);
+          return { ...dated,
+            ...(openedAt ? { openedAt } : {}),
+            ...(dated.closedAt ? { closedAt } : {}) };
+        })
+        .sort((a, b) => timestampMillis(b.openedAt) - timestampMillis(a.openedAt)),
       // للمدير فقط؛ الكاشير يستلم قوائم فارغة ولا يقرأها من Firestore.
       productCosts,
       purchaseOrders: sortByDateDesc(purchaseOrdersResult.items),
@@ -880,7 +918,7 @@
       if (!userSnap.exists || userSnap.data().role !== 'admin' || !accountActive(userSnap.data())) {
         throw new Error('حركة المخزون اليدوية للمدير فقط');
       }
-      if (!productSnap.exists || productSnap.data().deleted === true) {
+      if (!productSnap.exists || isDeletedFlag(productSnap.data().deleted)) {
         throw new Error('المنتج غير موجود');
       }
       const product = productSnap.data();
@@ -1082,7 +1120,7 @@
       // أسماء الأصناف من مستنداتها الحالية لا من إدخال الواجهة.
       for (const line of items) {
         const productSnap = await tx.get(collection('products').doc(line.productId));
-        if (!productSnap.exists || productSnap.data().deleted === true) {
+        if (!productSnap.exists || isDeletedFlag(productSnap.data().deleted)) {
           throw new Error('أحد أصناف أمر الشراء غير موجود');
         }
         line.name = String(productSnap.data().name || line.name);
@@ -1123,7 +1161,7 @@
       const actor = await requireAdminInTx(tx, uid);
       const orderRef = collection('purchaseOrders').doc(id);
       const orderSnap = await tx.get(orderRef);
-      if (!orderSnap.exists || orderSnap.data().deleted === true) {
+      if (!orderSnap.exists || isDeletedFlag(orderSnap.data().deleted)) {
         throw new Error('أمر الشراء غير موجود');
       }
       const order = orderSnap.data();
@@ -1150,7 +1188,7 @@
       const productSnaps = new Map();
       for (const line of receivedNow) {
         const snap = await tx.get(collection('products').doc(line.productId));
-        if (!snap.exists || snap.data().deleted === true) {
+        if (!snap.exists || isDeletedFlag(snap.data().deleted)) {
           throw new Error('أحد أصناف الاستلام غير موجود');
         }
         productSnaps.set(line.productId, snap);
@@ -1227,13 +1265,18 @@
         && String(counted[id]).trim() !== '');
     if (!productIds.length) throw new Error('اكتب العدّ الفعلي لصنف واحد على الأقل');
     if (productIds.length > 500) throw new Error('جلسة الجرد أكبر من 500 صنف — قسّمها');
+    // عيب 31 (عمق دفاعي مع بوابة الواجهة): عدّ غير رقمي أو سالب يُرفض
+    // هنا أيضًا بدل أن يصفّره roundQty بصمت فيُسوَّى المخزون على صفر.
+    if (productIds.some(id => !Number.isFinite(Number(counted[id])) || Number(counted[id]) < 0)) {
+      throw new Error('العدّ الفعلي يجب أن يكون رقمًا (0 أو أكثر)');
+    }
     const countId = String((input && input.id) || createId());
     const record = await db().runTransaction(async tx => {
       const actor = await requireAdminInTx(tx, uid);
       const lines = [];
       for (const productId of productIds) {
         const productSnap = await tx.get(collection('products').doc(String(productId)));
-        if (!productSnap.exists || productSnap.data().deleted === true) {
+        if (!productSnap.exists || isDeletedFlag(productSnap.data().deleted)) {
           throw new Error('أحد أصناف الجرد غير موجود');
         }
         const costSnap = await tx.get(collection('productCosts').doc(String(productId)));
@@ -1296,7 +1339,7 @@
       const actor = await requireAdminInTx(tx, uid);
       const countRef = collection('stockCounts').doc(id);
       const countSnap = await tx.get(countRef);
-      if (!countSnap.exists || countSnap.data().deleted === true) {
+      if (!countSnap.exists || isDeletedFlag(countSnap.data().deleted)) {
         throw new Error('جلسة الجرد غير موجودة');
       }
       const count = countSnap.data();
@@ -1316,7 +1359,7 @@
           throw new Error('سطر جرد بلا عدّ فعلي: ' + String(line.name || line.productId));
         }
         const snap = await tx.get(collection('products').doc(String(line.productId)));
-        if (!snap.exists || snap.data().deleted === true) {
+        if (!snap.exists || isDeletedFlag(snap.data().deleted)) {
           throw new Error(`صنف الجرد غير موجود: ${line.name || line.productId}`);
         }
         productSnaps.set(String(line.productId), snap);
@@ -1400,7 +1443,7 @@
       const items = snapshot.docs.map(item => withDate({ ...item.data(), id: item.id }));
       // اللقطة تتبع ما في Firestore فعلًا — تغيير جهاز آخر لا يُعاد كتابته
       // عند أول حفظ محلي، ولا تُمسح كمية نقصت ببيع على جهاز ثانٍ.
-      seedSnapshot(stateNameFor(name), items.filter(item => item.deleted !== true));
+      seedSnapshot(stateNameFor(name), items.filter(item => !isDeletedFlag(item.deleted)));
       onChange(items);
     }, onError);
   }
@@ -1415,7 +1458,7 @@
       if (byCreatedAt === null || byLegacyDate === null) return;
       const limit = name === 'sales' ? SALES_HISTORY_LIMIT : MOVES_HISTORY_LIMIT;
       const items = sortByDateDesc(mergeById(byCreatedAt, byLegacyDate)).slice(0, limit);
-      seedSnapshot(stateNameFor(name), items.filter(item => item.deleted !== true));
+      seedSnapshot(stateNameFor(name), items.filter(item => !isDeletedFlag(item.deleted)));
       onChange(items);
     };
     const limit = name === 'sales' ? SALES_HISTORY_LIMIT : MOVES_HISTORY_LIMIT;
@@ -1615,16 +1658,32 @@
 
   // قائمة العملاء للمدير فقط (القواعد تمنع list عن الكاشير) وبسقف
   // صريح حمايةً لحصة Spark؛ البحث بالتليفون لا يحتاج القائمة أصلًا.
-  // الترتيب في العميل لا في الاستعلام: orderBy('updatedAt') كان
-  // يُخفي عميلًا قديمًا بلا updatedAt من القائمة بصمت (Firestore
-  // يستبعد المستندات بلا حقل الترتيب)، فتُجلب الدفعة وتُرتّب محليًا.
+  // الترتيب خادميًا بـ orderBy('updatedAt','desc') حتى ترجع فعلًا
+  // أحدث 500 لا أي 500: بلا ترتيب خادمي كان السقف يقطع قبل الترتيب
+  // في الذاكرة. التطبيع يضمن updatedAt لكل عميل مطبَّع، لكن عميلًا
+  // قديمًا لم يمر بالتطبيع بعد بلا الحقل يستبعده orderBy بصمت —
+  // فتُدمج مستنداته بقراءة ثانية بلا ترتيب (فقط إن لم يمتلئ السقف
+  // أصلًا) ثم يُرتَّب المدموج في الذاكرة ويُقصّ للسقف. بلا فهرس
+  // يُسقط للاستعلام القديم بدل كسر الشاشة.
   async function listCustomers(limit) {
     const capped = Math.min(500, Math.max(1, Math.floor(Number(limit) || 200)));
-    const snapshot = await collection('customers')
-      .limit(capped).get();
-    return snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
-      .sort((a, b) => timestampMillis(b.updatedAt || b.createdAt)
-        - timestampMillis(a.updatedAt || a.createdAt));
+    const byTime = (a, b) => timestampMillis(b.updatedAt || b.createdAt)
+      - timestampMillis(a.updatedAt || a.createdAt);
+    const read = docs => docs.map(doc => ({ id: doc.id, ...doc.data() }));
+    try {
+      const snapshot = await collection('customers')
+        .orderBy('updatedAt', 'desc').limit(capped).get();
+      const ordered = read(snapshot.docs);
+      if (ordered.length >= capped) return ordered;
+      const rest = read((await collection('customers').limit(capped).get()).docs)
+        .filter(doc => !ordered.some(item => item.id === doc.id));
+      return [...ordered, ...rest].sort(byTime).slice(0, capped);
+    } catch (err) {
+      if (!isIndexError(err)) throw err;
+      const snapshot = await collection('customers')
+        .limit(capped).get();
+      return read(snapshot.docs).sort(byTime);
+    }
   }
 
   async function deleteCustomer(customerId) {
@@ -1671,9 +1730,9 @@
 
   function subscribeProducts(onChange, onError) {
     return subscribeCollection('products', items => {
-      const visible = items.filter(item => item.deleted !== true)
+      const visible = items.filter(item => !isDeletedFlag(item.deleted))
         .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ar'));
-      const deleted = items.filter(item => item.deleted === true)
+      const deleted = items.filter(item => isDeletedFlag(item.deleted))
         .sort((a, b) => Number(b.deletedAt || 0) - Number(a.deletedAt || 0));
       onChange(visible, deleted);
     }, onError);
@@ -1754,7 +1813,7 @@
             // مستندات قديمة قد تفتقد active/deleted اللذين تعتمد عليهما
             // القواعد — نطبّعهما مع الحفاظ على الإيقاف المتعمد، ولا
             // نُعيد سجلًا محذوفًا فعلًا.
-            active: user.active !== false,
+            active: isActiveFlag(user.active),
             ...(user.deleted === undefined ? { deleted: false } : {})
           }
         });
@@ -1852,18 +1911,61 @@
     return String(value || '').replace(/\//g, '_').slice(0, 500);
   }
 
+  // قراءة ورديات المستخدم الحالي وحده من الخادم (لتجديد الحالة قبل
+  // قرار فتح/إغلاق أو بعد فشل بيع بسبب وردية): بلا اشتراك لحظي
+  // للورديات كانت الحالة المحلية تَقدَم — وردية أُغلقت من جهاز آخر
+  // تبقى «مفتوحة» محليًا فيفشل كل بيع ولا يُفتح بديل. نفس استعلام
+  // قراءة الدخول للكاشير وبديله عند غياب الفهرس المركب.
+  async function readOwnShifts() {
+    const uid = currentUid();
+    if (!uid) return [];
+    try {
+      const snapshot = await collection('shifts').where('openedById', '==', String(uid))
+        .orderBy('openedAt', 'desc').limit(101).get();
+      return docsFromSnapshot(snapshot);
+    } catch (err) {
+      if (!isIndexError(err)) throw err;
+      return readFiltered('shifts', 'openedById', '==', String(uid));
+    }
+  }
+
   // فتح/إغلاق وردية بمعاملة ومؤشر على سجل المستخدم: جهازان لا يفتحان
   // ورديتين لنفس الكاشير، ورقم الوردية من عدّاد ذري لا من طول القائمة.
   async function openShift(shift) {
     const uid = currentUid();
     if (!uid) throw new Error('يجب تسجيل الدخول أولًا');
     const shiftId = String(shift.id || createId());
+    // عدّاد ورديات نصي قديم (nextShiftNo: '5') يمنع فتح الوردية:
+    // فرع تحديث العدّاد في القواعد يحسب old + 1 بلا حارس نوع
+    // فيرفض، وفرع إنشاء الوردية يقارن النص بالرقم فيرفض أيضًا.
+    // يُشفى هنا برقم صريح قبل المعاملة (المدير يمر من فرع
+    // isAdmin، والكاشير يُرفض شفاؤه فيُقال له السبب صراحةً بدل
+    // permission-denied عام من المعاملة).
+    try {
+      const counterPre = await collection('invoiceCounters').doc('shift').get();
+      if (counterPre && counterPre.exists) {
+        const rawNext = counterPre.data().nextShiftNo;
+        if (!(Number.isInteger(rawNext) && rawNext >= 1)) {
+          const healed = Math.max(1, Math.floor(numberOrZero(rawNext) || 1));
+          try {
+            await collection('invoiceCounters').doc('shift').set(
+              { nextShiftNo: healed, updatedAt: serverTimestamp() }, { merge: true });
+          } catch (_healError) {
+            throw new Error('عدّاد الورديات قديم بنوع خاطئ — يحتاج إصلاح مدير (زر التنظيف) قبل فتح وردية جديدة');
+          }
+        }
+      }
+    } catch (error) {
+      if (error && /عدّاد الورديات قديم/.test(error.message || '')) throw error;
+      // قراءة العدّاد قبل المعاملة أفضل جهد فقط؛ المعاملة نفسها
+      // تقرؤه وتفشل برسالتها إن تعذّرت القراءة هنا.
+    }
     const record = await db().runTransaction(async tx => {
       const userRef = collection('users').doc(uid);
       const counterRef = collection('invoiceCounters').doc('shift');
       const userSnap = await tx.get(userRef);
       const counterSnap = await tx.get(counterRef);
-      if (!userSnap.exists || !accountActive(userSnap.data())) throw new Error('الحساب غير مفعّل');
+      if (!userSnap.exists || !accountActive(userSnap.data())) throw accountInactiveError(userSnap.exists ? userSnap.data() : null);
       const activeShiftId = String(userSnap.data().activeShiftId || '');
       if (activeShiftId) {
         const activeSnap = await tx.get(collection('shifts').doc(activeShiftId));
@@ -1920,7 +2022,7 @@
       const shiftRef = collection('shifts').doc(String(shiftId));
       const userSnap = await tx.get(userRef);
       const shiftSnap = await tx.get(shiftRef);
-      if (!userSnap.exists || !accountActive(userSnap.data())) throw new Error('الحساب غير مفعّل');
+      if (!userSnap.exists || !accountActive(userSnap.data())) throw accountInactiveError(userSnap.exists ? userSnap.data() : null);
       if (!shiftSnap.exists) throw new Error('الوردية غير موجودة');
       const shift = shiftSnap.data();
       const isAdmin = userSnap.data().role === 'admin';
@@ -1950,11 +2052,25 @@
       if (String(userSnap.data().activeShiftId || '') === String(shiftId)) {
         tx.update(userRef, { activeShiftId: null });
       }
+      // إخلاء مؤشر المالك: validUserUpdate يشترط role في المستند
+      // بعد التحديث، فتحديث بلا دور لمالك قديم بلا role يرفض إغلاق
+      // الوردية كله بـ permission-denied. يُكتب الدور الموجود صراحةً
+      // مع التحديث؛ وإن غاب الدور أصلًا يُتخطى إخلاء المؤشر (مؤشر
+      // يشير لوردية مغلقة لا يمنع فتح وردية جديدة — openShift
+      // يفحص حالة الوردية) وتُبلَّغ النتيجة ليراجعه المدير.
+      // null = لا مؤشر مالك آخر لإخلائه، true = أُخلي، false = تُخطي
+      // لمالك بلا دور صالح.
+      let ownerActiveShiftCleared = null;
       if (ownerRef && ownerSnap && ownerSnap.exists
           && String(ownerSnap.data().activeShiftId || '') === String(shiftId)) {
-        tx.update(ownerRef, { activeShiftId: null });
+        if (hasStaffRole(ownerSnap.data())) {
+          tx.update(ownerRef, { activeShiftId: null, role: ownerSnap.data().role });
+          ownerActiveShiftCleared = true;
+        } else {
+          ownerActiveShiftCleared = false;
+        }
       }
-      return { id: String(shiftId), ...shift, ...updated };
+      return { id: String(shiftId), ...shift, ...updated, ownerActiveShiftCleared };
     });
     const snapshot = lastWritten.get('shifts') || new Map();
     snapshot.set(String(shiftId), fingerprint(entryFor('shifts', closed, 0).data));
@@ -2025,8 +2141,8 @@
         // ناقص/نوع خاطئ كانت تفشل في منتصف دفعات الكتابة فتترك
         // استعادة نصفية.
         doc.name = String(doc.name).trim().slice(0, 200);
-        doc.deleted = doc.deleted === true;
-        doc.active = doc.active !== false;
+        doc.deleted = isDeletedFlag(doc.deleted);
+        doc.active = isActiveFlag(doc.active);
         doc.category = String(doc.category || '');
         doc.barcode = String(doc.barcode || '');
         doc.sizes = Array.isArray(doc.sizes) ? doc.sizes : [];
@@ -2098,21 +2214,21 @@
       })).filter(item => item.data.name),
       suppliers: prepare((data.suppliers || []).map(item => typeof item === 'string' ? { name: item } : item), 'suppliers', doc => {
         if (!String(doc.name || '').trim()) throw new Error('مورد بلا اسم في النسخة');
-        doc.deleted = doc.deleted === true;
+        doc.deleted = isDeletedFlag(doc.deleted);
       }),
       parkedOrders: prepare(data.parked, 'parked', doc => {
-        doc.deleted = doc.deleted === true;
+        doc.deleted = isDeletedFlag(doc.deleted);
         doc.items = Array.isArray(doc.items) ? doc.items : [];
         doc.createdById = String(doc.createdById || uid);
         doc.name = String(doc.name || 'طلب معلّق').slice(0, 200);
       }),
       expenses: prepare(data.expenses, 'expenses', doc => {
-        doc.deleted = doc.deleted === true;
+        doc.deleted = isDeletedFlag(doc.deleted);
         doc.amount = Math.max(0, numberOrZero(doc.amount));
         doc.date = Number(doc.date) || timestampMillis(doc.createdAt) || 0;
       }),
       shifts: prepare(data.shifts, 'shifts', (doc, id) => {
-        doc.deleted = doc.deleted === true;
+        doc.deleted = isDeletedFlag(doc.deleted);
         doc.status = doc.status === 'open' ? 'open' : 'closed';
         doc.openedById = String(doc.openedById || uid);
         // openedAt كـ Timestamp قديم يُقرأ بـ timestampMillis؛
@@ -2191,7 +2307,7 @@
         doc.status = purchaseStatusOf(doc.items, doc.status);
         doc.totalCost = roundCents(doc.items.reduce(
           (sum, line) => sum + line.qty * line.unitCost, 0));
-        doc.deleted = doc.deleted === true;
+        doc.deleted = isDeletedFlag(doc.deleted);
         if (!doc.createdAt) doc.createdAt = timestampFromMillis(Number(doc.date) || 0);
       });
     }
@@ -2209,7 +2325,7 @@
           diffValue: roundCents(numberOrZero(line && line.diffValue))
         })).filter(line => line.productId);
         if (!doc.lines.length) throw new Error('جلسة جرد بلا سطور صالحة في النسخة');
-        doc.deleted = doc.deleted === true;
+        doc.deleted = isDeletedFlag(doc.deleted);
         if (!doc.createdAt) doc.createdAt = timestampFromMillis(Number(doc.date) || 0);
       });
     }
@@ -2218,9 +2334,15 @@
 
     const targetNames = Object.keys(prepared);
     const existingIds = {};
+    // لقطة حركات المخزون الحالية قبل أي حذف (عيب 12): إن فشلت
+    // كتابة البديل بعد حذفها تُستعاد من هنا بدل ضياع سجل الحركات.
+    let existingStockMoves = [];
     for (const name of targetNames) {
       const snap = await collection(name).get();
       existingIds[name] = new Set(snap.docs.map(doc => doc.id));
+      if (name === 'stockMoves') {
+        existingStockMoves = snap.docs.map(doc => ({ id: doc.id, data: doc.data() }));
+      }
     }
     const counterRef = collection('invoiceCounters').doc('main');
     const counterSnap = await counterRef.get();
@@ -2279,12 +2401,33 @@
     // كتابة set فوق حركة موجودة كانت ترفض دفعتها فتترك استعادة
     // نصفية. تُحذف الحركات الحالية أولًا (حذف المدير مسموح) ثم
     // تُنشأ حركات النسخة، وإعادة التشغيل بعد فشل آمنة.
+    // عيب 12: الحذف كان قبل الكتابة بلا رجعة — إن فشلت كتابة
+    // البديل ضاع سجل الحركات. الآن تُستعاد لقطة الحركات المحفوظة
+    // أعلاه (أفضل جهد) ثم يُعاد رمي خطأ الكتابة الأصلي.
+    // ما بقي غير ذري — موثَّق صراحةً: الدفعات 400 عملية لكل دفعة
+    // بلا معاملة عابرة لها؛ كتابة جزئية لمجموعة أخرى قبل الفشل
+    // (بعض دفعات writeOps نجحت) لا تُسترجع، وقد تبقى حركات من
+    // النسخة دخلت فعلًا مع لقطة الحركات القديمة المستعادة. أعد
+    // تشغيل الاستعادة بعد إصلاح السبب لتصل للحالة المطلوبة —
+    // آمنة (معرّفات حتمية وحذف-ثم-كتابة للحركات).
+    const restoreStockMovesSnapshot = async () => {
+      if (!existingStockMoves.length) return;
+      await commitOps(existingStockMoves.map(move => (
+        { type: 'set', ref: collection('stockMoves').doc(move.id), data: move.data })));
+    };
     if (hasMoves) {
       const moveDeletes = [...existingIds.stockMoves].map(id => (
         { type: 'delete', ref: collection('stockMoves').doc(id) }));
       await commitOps(moveDeletes);
+      try {
+        await commitOps(writeOps);
+      } catch (restoreError) {
+        await restoreStockMovesSnapshot().catch(() => {});
+        throw restoreError;
+      }
+    } else {
+      await commitOps(writeOps);
     }
-    await commitOps(writeOps);
     await commitOps(deleteOps.filter(op => op.name !== 'stockMoves'));
     const settings = stripLoyaltySettings(data.settings || {});
     delete settings.invoiceCounter;
@@ -2390,9 +2533,37 @@
   // الإيقاف/الحذف صريحان فقط؛ سجل قديم بلا active/deleted نشط، فلا
   // يُقفل صاحبه خارج البيع/الوردية/الاسترجاع بفحص `active !== true`
   // الأضيق — نفس فئة خطأ isStaff، لكن في العميل.
+  // القيم النصية/الرقمية القديمة تُقرأ صراحةً: active:'false'
+  // موقوف، وdeleted:'true' محذوف (المقارنة القديمة !== false /
+  // !== true كانت تمررهما كنشطين).
+  // الدور أيضًا إلزامي هنا كما في isStaff بالقواعد: مستخدم بلا
+  // role كان يجتاز العميل ثم يُرفض بـ permission-denied عام،
+  // فالفحص هنا يرفضه مبكرًا برسالة تحدد السبب (انظر
+  // accountInactiveReason وloginRecordDecision).
+  const STAFF_ROLES = ['admin', 'Admin', 'administrator', 'manager', 'مدير', 'cashier', 'كاشير'];
+  function hasStaffRole(data) {
+    const role = data && data.role;
+    return typeof role === 'string'
+      ? STAFF_ROLES.includes(role.trim())
+      : STAFF_ROLES.includes(role);
+  }
   function accountActive(data) {
     const user = data || {};
-    return user.active !== false && user.deleted !== true;
+    return isActiveFlag(user.active) && !isDeletedFlag(user.deleted) && hasStaffRole(user);
+  }
+  // سبب الرفض لرسالة واضحة بدل «الحساب غير مفعّل» العامة:
+  // 'deleted' | 'inactive' | 'role-missing' | ''.
+  function accountInactiveReason(data) {
+    const user = data || {};
+    if (isDeletedFlag(user.deleted)) return 'deleted';
+    if (!isActiveFlag(user.active)) return 'inactive';
+    if (!hasStaffRole(user)) return 'role-missing';
+    return '';
+  }
+  function accountInactiveError(data) {
+    return accountInactiveReason(data) === 'role-missing'
+      ? new Error('حساب المستخدم بلا دور صالح — راجعه المدير (الدور مطلوب قبل البيع/الوردية)')
+      : new Error('الحساب غير مفعّل');
   }
 
   function roundCents(value) {
@@ -2634,7 +2805,7 @@
         const counterSnap = await tx.get(counterRef);
         const userRef = collection('users').doc(uid);
         const userSnap = await tx.get(userRef);
-        if (!userSnap.exists || !accountActive(userSnap.data())) throw new Error('الحساب غير مفعّل');
+        if (!userSnap.exists || !accountActive(userSnap.data())) throw accountInactiveError(userSnap.exists ? userSnap.data() : null);
         const actor = userSnap.data();
         const settingsSnap = await tx.get(collection('settings').doc('main'));
         const settings = settingsSnap.exists ? settingsSnap.data() : {};
@@ -2743,7 +2914,7 @@
           const productSnap = await tx.get(productRef);
           if (!productSnap.exists) throw new Error('أحد المنتجات غير موجود');
           const product = productSnap.data();
-          if (product.deleted === true) throw new Error('أحد المنتجات محذوف');
+          if (isDeletedFlag(product.deleted)) throw new Error('أحد المنتجات محذوف');
           if (product.active === false) throw new Error('المنتج غير متاح للبيع: ' + String(product.name || ''));
           // صنف قديم بلا اسم: القواعد تتسامح معه الآن، لكن بيعه
           // بلا اسم يخفي الخطأ — ارفضه برسالة صريحة تحدد الصنف.
@@ -2823,7 +2994,7 @@
           const known = soldProducts.get(deductionId);
           const ref = known ? known.ref : collection('products').doc(deductionId);
           const product = known ? known.product : (await tx.get(ref)).data();
-          if (!product || product.deleted === true) {
+          if (!product || isDeletedFlag(product.deleted)) {
             throw new Error(entry.isIngredient
               ? `مكون الوصفة غير موجود أو محذوف (لازم لصنف: ${entry.forName})`
               : 'أحد المنتجات غير موجود');
@@ -2956,7 +3127,10 @@
           received: payment.received,
           change: payment.change,
           restaurantOrder,
-          kitchenStatus: offlineSnapshot ? 'served' : 'new',
+          // كل فاتورة تبدأ بحالة مطبخ new — حتى الأوفلاين: فاتورة
+          // صالة كانت تُزامن served فلا تظهر في KDS أبدًا، وتُطبع
+          // تذكرتها عند المزامنة (syncOfflineSales) إن كان الإعداد مفعّلًا.
+          kitchenStatus: 'new',
           kitchenCreatedAt: timestampFromMillis(soldAtMs),
           returned: false,
           createdAt: now
@@ -3122,9 +3296,9 @@
         const saleSnap = await tx.get(saleRef);
         if (!saleSnap.exists) throw new Error('الفاتورة الأصلية غير موجودة');
         const sale = saleSnap.data();
-        if (sale.returned === true) throw new Error('الفاتورة مرتجعة بالفعل');
+        if (isTrueFlag(sale.returned)) throw new Error('الفاتورة مرتجعة بالفعل');
         const userSnap = await tx.get(collection('users').doc(uid));
-        if (!userSnap.exists || !accountActive(userSnap.data())) throw new Error('الحساب غير مفعّل');
+        if (!userSnap.exists || !accountActive(userSnap.data())) throw accountInactiveError(userSnap.exists ? userSnap.data() : null);
         const actor = userSnap.data();
         if (actor.role !== 'admin' && String(sale.cashierId || '') !== uid) {
           throw new Error('لا يمكن استرجاع فاتورة مستخدم آخر');
@@ -3188,7 +3362,7 @@
         for (const [productId, qty] of restockById) {
           const productRef = collection('products').doc(productId);
           const productSnap = await tx.get(productRef);
-          if (!productSnap.exists || productSnap.data().deleted === true) {
+          if (!productSnap.exists || isDeletedFlag(productSnap.data().deleted)) {
             // محذوف ناعمًا كالمحذوف نهائيًا: لا يُحييه الاسترجاع.
             // صنف حُذف نهائيًا بعد البيع (deleteProduct حذف فعلي):
             // الاسترجاع يتم — المال يُرد والوردية والعميل يُعكسان —
@@ -3599,6 +3773,7 @@
     subscribeUser,
     relinkUserRecord,
     bootstrapFirstAdmin,
+    readOwnShifts,
     openShift,
     closeShift,
     restoreBackup,

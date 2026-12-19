@@ -1,4 +1,4 @@
-const CACHE_NAME = 'matgar-elashry-shell-v58';
+const CACHE_NAME = 'matgar-elashry-shell-v59';
 const CACHE_PREFIX = 'matgar-elashry-shell-';
 // نواة لا تعمل المنصة بدونها: فشل تخزين أيٍّ منها يُفشل التثبيت كله
 // فيبقى الـ SW القديم خادمًا بدل نسخة نصف مخزنة تفتح مكسورة أوفلاين.
@@ -33,7 +33,11 @@ const SAME_ORIGIN_SHELL = [
   './assets/fonts/ibm-plex-sans-arabic-500-arabic.woff2',
   './assets/fonts/ibm-plex-sans-arabic-600-arabic.woff2',
   './assets/fonts/ibm-plex-sans-arabic-700-arabic.woff2',
-  './src/demo-store.js'
+  './src/demo-store.js',
+  // عيب 34: مكتبة xlsx تُحمَّل كسولًا عند أول استيراد/تصدير، فكانت
+  // تفشل أوفلاين؛ تخزينها مسبقًا (أفضل جهد) يجعل أول استيراد
+  // أوفلاين يعمل بعد تثبيت هذه النسخة.
+  './src/xlsx.full.min.js'
 ];
 // سكربتات Firebase بإصدار ثابت في الرابط: تُخزَّن مسبقًا وتُقدَّم من
 // الكاش أولًا في معالج fetch، وإلا كان تخزينها بلا فائدة أوفلاين.
@@ -103,7 +107,10 @@ self.addEventListener('fetch', event => {
     event.respondWith((async () => {
       const cache = await caches.open(CACHE_NAME);
       const network = fetch(request).then(async response => {
-        if (response.ok) await cache.put(request, response.clone());
+        // عيب 25: رد HTTP غير ناجح (500/404) كان يُعرض كما هو رغم
+        // وجود نسخة مخزنة؛ رفضه هنا يحوّل المسار للكاش عبر catch أدناه.
+        if (!response.ok) throw new Error(`navigation http ${response.status}`);
+        await cache.put(request, response.clone());
         return response;
       });
       const cached = await cache.match(request) || await cache.match('./index.html');

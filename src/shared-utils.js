@@ -39,6 +39,26 @@
       || value === 'manager' || value === 'مدير';
   }
 
+  // قيمة منطقية قديمة نصية/رقمية: 'true'/'1'/1 تعني نعم، و'false'/
+  // '0'/0 تعني لا — الفحص بـ !value كان يقلب نص 'false' إلى
+  // مرتجعة/محذوفة/موقوفة، و!== true كان يقلب نص 'true' إلى غير
+  // مرتجعة. نفس قاعدة boolOr في data-schema (بلا افتراضي هنا:
+  // الغائب يُعامل كـ false في isTrueFlag).
+  function isTrueFlag(value) {
+    return value === true || value === 1 || value === '1'
+      || (typeof value === 'string' && value.trim().toLowerCase() === 'true');
+  }
+  function isFalseFlag(value) {
+    return value === false || value === 0 || value === '0'
+      || (typeof value === 'string' && value.trim().toLowerCase() === 'false');
+  }
+  // مرتجعة/محذوفة صارمة: نص 'false' ليست مرتجعة ولا محذوفة،
+  // ونص 'true' مرتجعة/محذوفة.
+  function isReturned(value) { return isTrueFlag(value); }
+  function isDeletedFlag(value) { return isTrueFlag(value); }
+  // نشط: الغائب نشط (سجل قديم)، والإيقاف صريح فقط.
+  function isActiveFlag(value) { return !isFalseFlag(value); }
+
   // تطبيع الباركود نصيًا: Excel قد يحوّل 001234 إلى الرقم 1234، أو يعرض
   // باركودًا طويلًا بصيغة علمية مثل 6.29123456789E+12. نحافظ على الأصفار
   // البادئة إن وصلت كنص، ونفك الصيغة العلمية، ونحوّل الأرقام العربية.
@@ -233,27 +253,89 @@
   // خيارات منتقي الطاولات: الطاولات الظاهرة في مبيعات الصالة (الأحدث
   // أولًا لتحديد المشغول) + 12 طاولة افتراضية عند غياب أي مرجع.
   // نفس منطق شاشة الطاولات حرفيًا حتى لا يختلف المنتقي عنها.
+  // عيب 32: المشغول يُحسب من كل فواتير الطاولة المعلقة، لا من أحدثها
+  // فقط — فاتورة أقدم غير مسلَّمة كانت تختفي خلف أحدث فاتورة مسلَّمة
+  // فتظهر الطاولة متاحة وهي مشغولة. المعروض (رقم الفاتورة/الحالة)
+  // من أقدم فاتورة معلقة، وإلا من الأحدث.
   function tablePickerOptions(sales) {
     const dineIn = (Array.isArray(sales) ? sales : [])
-      .filter(sale => sale && !sale.returned && sale.restaurantOrder
+      .filter(sale => sale && !isReturned(sale.returned) && sale.restaurantOrder
         && sale.restaurantOrder.orderType === 'dine_in' && sale.restaurantOrder.reference)
       .sort((a, b) => Number(b.date || 0) - Number(a.date || 0));
-    const latest = new Map();
+    const byTable = new Map();
     dineIn.forEach(sale => {
       const key = String(sale.restaurantOrder.reference).trim();
-      if (key && !latest.has(key)) latest.set(key, sale);
+      if (!key) return;
+      if (!byTable.has(key)) byTable.set(key, []);
+      byTable.get(key).push(sale);
     });
-    const names = [...latest.keys()].sort((a, b) => a.localeCompare(b, 'ar', { numeric: true }));
+    const names = [...byTable.keys()].sort((a, b) => a.localeCompare(b, 'ar', { numeric: true }));
     const tableNames = names.length ? names : Array.from({ length: 12 }, (_, i) => `طاولة ${i + 1}`);
     return tableNames.map(name => {
-      const sale = latest.get(name);
+      const tableSales = byTable.get(name) || [];
+      // الأقدم غير المسلَّم أولًا (الأحدث أولًا في القائمة، فالأقدم آخرها).
+      const oldestPending = [...tableSales].reverse()
+        .find(sale => sale.kitchenStatus !== 'served');
+      const sale = oldestPending || tableSales[0];
       return {
         name,
-        busy: !!sale && sale.kitchenStatus !== 'served',
+        busy: !!oldestPending,
         invoiceNo: sale ? (sale.invoiceNo ?? '') : '',
         kitchenStatus: sale ? (sale.kitchenStatus || 'new') : ''
       };
     });
+  }
+  // مرجع طاولة جديد يُكتب من المنتقي (عيب 8): «طاولة VIP» أو رقم
+  // خارج الاثنتي عشرة الافتراضية. تحقق بسيط فقط — قصّ الفراغات
+  // ودمجها، ورفض الفارغ والطويل جدًا والرموز التي تكسر العرض.
+  // لا يفرض تنسيق «طاولة N» حتى تبقى التسميات الحرة (VIP) ممكنة.
+  const TABLE_REFERENCE_MAX_LENGTH = 40;
+  function normalizeTableReference(value) {
+    const name = String(value ?? '').trim().replace(/\s+/g, ' ');
+    if (!name) return { ok: false, name: '', error: 'اكتب اسم الطاولة أولًا' };
+    if (name.length > TABLE_REFERENCE_MAX_LENGTH) return { ok: false, name: '', error: 'اسم الطاولة طويل — 40 حرفًا كحد أقصى' };
+    if (/[<>"'\\\/]/.test(name)) return { ok: false, name: '', error: 'اسم الطاولة لا يقبل الرموز < > " \' \\ /' };
+    return { ok: true, name, error: '' };
+  }
+  // ورديات مفتوحة لغير المستخدم الحالي (عيب 11): يراها المدير فقط
+  // في لوحة الصحة ليغلق وردية كاشير آخر. وردية المستخدم نفسه
+  // مستثناة — تُدار من شارة الوردية كالمعتاد. وردية قديمة بلا مالك
+  // مسجَّل تُعرض أيضًا حتى لا تبقى مفتوحة بلا من يغلقها.
+  function otherOpenShifts(shifts, userId) {
+    return (Array.isArray(shifts) ? shifts : [])
+      .filter(shift => shift && shift.status === 'open'
+        && String(shift.openedById || '') !== String(userId || ''))
+      .sort((a, b) => Number(a.openedAt || 0) - Number(b.openedAt || 0));
+  }
+  // رقم الوردية التالية من أعلى رقم موجود فعلًا، لا من طول القائمة:
+  // قراءة الدخول تقصّ الورديات (100 للكاشير) فيكرر length+1 رقمًا
+  // قديمًا؛ وقيم نصية/ناقصة قديمة تُقرأ رقميًا أو تُتجاهل.
+  function nextShiftNo(shifts) {
+    let max = 0;
+    (Array.isArray(shifts) ? shifts : []).forEach(shift => {
+      const n = Math.floor(Number(shift && shift.shiftNo));
+      if (Number.isFinite(n) && n > max) max = n;
+    });
+    return max + 1;
+  }
+  // دمج ورديات المستخدم الطازجة من الخادم في الحالة المحلية: وردياته
+  // تُستبدل بالنسخة الطازجة (المغلقة في جهاز آخر تختفي من «المفتوحة»)
+  // وورديات غيره تُحفظ كما هي — بلا تكرار وبلا فقد. الأحدث أولًا.
+  function mergeOwnShifts(existing, fresh, userId) {
+    const owner = String(userId || '');
+    const freshIds = new Set((Array.isArray(fresh) ? fresh : [])
+      .filter(item => item && item.id !== undefined)
+      .map(item => String(item.id)));
+    // تُستبدل نسخة المالك الطازجة، وتُسقَط نسخته المفتوحة القديمة
+    // الغائبة عن الطازج (أُغلقت في جهاز آخر — وهي التي كانت تُبقي
+    // الكاشير عالقًا على وردية مغلقة يراها مفتوحة). نسخته المغلقة
+    // القديمة الغائبة عن الطازج (قصّ السقف) تُحفظ: مغلقة فلا تضلّل.
+    const kept = (Array.isArray(existing) ? existing : [])
+      .filter(item => item && item.id !== undefined
+        && !freshIds.has(String(item.id))
+        && (String(item.openedById || '') !== owner || item.status !== 'open'));
+    const merged = [...(Array.isArray(fresh) ? fresh : []), ...kept];
+    return merged.sort((a, b) => Number(b.openedAt || 0) - Number(a.openedAt || 0));
   }
 
   function formatMoney(value, currency = 'ج.م') {
@@ -619,7 +701,7 @@
         updated += 1;
         accepted.push({
           rowNumber: entry.rowNumber, name, action: 'updated',
-          restored: existing.deleted === true, matchedBy,
+          restored: isDeletedFlag(existing.deleted), matchedBy,
           previousName: norm(previousName) !== nameKey ? previousName : '',
           barcode: updatedProduct.barcode || '',
           hasBarcode: Boolean(importedBarcodeKey)
@@ -774,27 +856,27 @@
   // − مصروفات الوردية (تاريخها داخل زمن الوردية). النقد المتوقع القديم
   // كان يتجاهل المصروفات فيضخّم الدرج.
   function shiftCashSummary(shift, sales, expenses, nowMs) {
-    const openedAt = Number(shift.openedAt || 0);
-    const closedAt = Number(shift.closedAt || nowMs || Date.now());
+    const openedAt = overviewTimestamp(shift.openedAt);
+    const closedAt = shift.closedAt ? overviewTimestamp(shift.closedAt) : (Number(nowMs) || Date.now());
     // النقد الفعلي في الدرج: جزء النقدي فقط من كل فاتورة (المقسّمة
     // لا تدخل بكامل إجماليها)، والقديمة الأحادية كما كانت.
     const cashSales = (Array.isArray(sales) ? sales : [])
-      .filter(s => String(s.shiftId ?? '') === String(shift.id ?? '') && s.shiftId != null && !s.returned)
+      .filter(s => String(s.shiftId ?? '') === String(shift.id ?? '') && s.shiftId != null && !isReturned(s.returned))
       .reduce((sum, s) => sum + paymentCashAmount(s), 0);
     const shiftExpenses = (Array.isArray(expenses) ? expenses : [])
-      .filter(e => e.deleted !== true && Number(e.date || 0) >= openedAt && Number(e.date || 0) <= closedAt)
+      .filter(e => !isDeletedFlag(e.deleted) && overviewTimestamp(e.date) >= openedAt && overviewTimestamp(e.date) <= closedAt)
       .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
     // رسوم التوصيل في الوردية: من فواتيرها غير المرتجعة،
     // للعرض في ملخص الوردية (النقد نفسه محسوب من أجزاء الدفع أعلاه،
     // والرسوم داخلة في الإجمالي فلا تُضاف للنقد مرة ثانية).
     const ownSales = (Array.isArray(sales) ? sales : [])
-      .filter(sale => sale.shiftId != null && String(sale.shiftId) === String(shift.id ?? '') && !sale.returned);
+      .filter(sale => sale.shiftId != null && String(sale.shiftId) === String(shift.id ?? '') && !isReturned(sale.returned));
     // فواتير قديمة بلا shiftId ضمن زمن الوردية: لا تُنسب لها، لكن
     // تُحسب وتُعرض كتحذير عند الإغلاق بدل إسقاطها بصمت من النقد
     // المتوقع (تظهر كفارق موجب في الدرج بلا تفسير).
     const unassigned = (Array.isArray(sales) ? sales : [])
-      .filter(sale => (sale.shiftId == null || sale.shiftId === '') && !sale.returned
-        && Number(sale.date || 0) >= openedAt && Number(sale.date || 0) <= closedAt);
+      .filter(sale => (sale.shiftId == null || sale.shiftId === '') && !isReturned(sale.returned)
+        && overviewTimestamp(sale.date) >= openedAt && overviewTimestamp(sale.date) <= closedAt);
     return {
       cashSales: roundMoney(cashSales),
       shiftExpenses: roundMoney(shiftExpenses),
@@ -817,14 +899,14 @@
   // وخامة مخفية عن البيع لكنها مكون وصفة تدخل التنبيه، والمخفي
   // العادي لا يدخل. servings هي الرقم المعروض، وqty كمية المستند.
   function lowStockProducts(products) {
-    const list = (Array.isArray(products) ? products : []).filter(product => product && product.deleted !== true);
+    const list = (Array.isArray(products) ? products : []).filter(product => product && !isDeletedFlag(product.deleted));
     const ingredientIds = new Set();
     list.forEach(product => {
       normalizeRecipe(product.recipe, product.id)
         .forEach(entry => ingredientIds.add(entry.productId));
     });
     return list
-      .filter(product => product.active !== false || ingredientIds.has(String(product.id)))
+      .filter(product => isActiveFlag(product.active) || ingredientIds.has(String(product.id)))
       .map(product => ({
         id: product.id,
         name: String(product.name || ''),
@@ -863,7 +945,7 @@
       .filter(sale => sale && (isAdmin || String(sale.cashierId || '') === String(user.id || '')))
       .map(sale => ({ ...sale, _overviewTime: overviewTimestamp(sale.date || sale.createdAt) }))
       .sort((a, b) => b._overviewTime - a._overviewTime);
-    const activeSales = visibleSales.filter(sale => !sale.returned);
+    const activeSales = visibleSales.filter(sale => !isReturned(sale.returned));
     const inRange = (sale, start, end) => sale._overviewTime >= start && sale._overviewTime < end;
     const todaySales = activeSales.filter(sale => inRange(sale, todayStart, tomorrowStart));
     const yesterdaySales = activeSales.filter(sale => inRange(sale, yesterdayStart, todayStart));
@@ -891,7 +973,7 @@
       .slice(0, 5);
 
     const openShifts = (Array.isArray(data.shifts) ? data.shifts : [])
-      .filter(shift => shift && shift.deleted !== true && shift.status === 'open'
+      .filter(shift => shift && !isDeletedFlag(shift.deleted) && shift.status === 'open'
         && (isAdmin || String(shift.openedById || '') === String(user.id || '')))
       .sort((a, b) => overviewTimestamp(b.openedAt) - overviewTimestamp(a.openedAt));
     const openShift = openShifts[0] || null;
@@ -901,10 +983,10 @@
 
     const kitchenStatuses = ['new', 'preparing', 'ready'];
     const kitchenPending = visibleSales
-      .filter(sale => !sale.returned && kitchenStatuses.includes(sale.kitchenStatus || 'new'))
+      .filter(sale => !isReturned(sale.returned) && kitchenStatuses.includes(sale.kitchenStatus))
       .sort((a, b) => a._overviewTime - b._overviewTime);
     const kitchenCounts = { new: 0, preparing: 0, ready: 0 };
-    kitchenPending.forEach(sale => { kitchenCounts[sale.kitchenStatus || 'new'] += 1; });
+    kitchenPending.forEach(sale => { kitchenCounts[sale.kitchenStatus] += 1; });
     const oldestKitchen = kitchenPending[0] || null;
 
     const lowStock = isAdmin ? lowStockProducts(data.products) : [];
@@ -924,10 +1006,10 @@
         openedAtMs: overviewTimestamp(openShift.openedAt),
         // مبيعات الوردية حيًا من فواتيرها لا من عدّادات مخزنة قديمة
         // قد تبقى صفرًا في الوضع المحلي/التجريبي أو خاطئة النوع.
-        salesCount: visibleSales.filter(sale => !sale.returned && sale.shiftId != null
+        salesCount: visibleSales.filter(sale => !isReturned(sale.returned) && sale.shiftId != null
           && String(sale.shiftId) === String(openShift.id ?? '')).length,
         salesTotal: roundMoney(visibleSales
-          .filter(sale => !sale.returned && sale.shiftId != null
+          .filter(sale => !isReturned(sale.returned) && sale.shiftId != null
             && String(sale.shiftId) === String(openShift.id ?? ''))
           .reduce((sum, sale) => sum + (Number(sale.total) || 0), 0)),
         expectedCash: shiftCash.expectedCash,
@@ -954,7 +1036,7 @@
         date: sale._overviewTime,
         total: Number(sale.total) || 0,
         paymentMethod: paymentLabel(sale),
-        returned: !!sale.returned
+        returned: isReturned(sale.returned)
       }))
     };
   }
@@ -999,7 +1081,7 @@
       .filter(Boolean)
       .map(sale => ({ ...sale, _reportTime: overviewTimestamp(sale.date || sale.createdAt) }));
     const allExpenses = (Array.isArray(data.expenses) ? data.expenses : [])
-      .filter(expense => expense && expense.deleted !== true)
+      .filter(expense => expense && !isDeletedFlag(expense.deleted))
       .map(expense => ({ ...expense, _reportTime: overviewTimestamp(expense.date) }));
     const inPeriod = (time, from, to) => time >= from && time < to;
 
@@ -1020,7 +1102,7 @@
       let deliveryFees = 0, deliveryCount = 0, loyaltyDiscountTotal = 0;
       for (const sale of allSales) {
         if (!inPeriod(sale._reportTime, from, to)) continue;
-        if (sale.returned) {
+        if (isReturned(sale.returned)) {
           returnsCount += 1;
           returnsTotal += Number(sale.total) || 0;
           continue;
@@ -1091,7 +1173,7 @@
     };
 
     const periodSales = allSales.filter(sale => inPeriod(sale._reportTime, startMs, endMs));
-    const activeSales = periodSales.filter(sale => !sale.returned);
+    const activeSales = periodSales.filter(sale => !isReturned(sale.returned));
     const periodExpenses = allExpenses
       .filter(expense => inPeriod(expense._reportTime, startMs, endMs))
       .sort((a, b) => b._reportTime - a._reportTime);
@@ -1139,7 +1221,7 @@
     };
     for (const sale of periodSales) {
       const bucket = bucketFor(sale._reportTime);
-      if (sale.returned) bucket.returnsCount += 1;
+      if (isReturned(sale.returned)) bucket.returnsCount += 1;
       else { bucket.revenue += Number(sale.total) || 0; bucket.invoiceCount += 1; }
     }
     for (const expense of periodExpenses) {
@@ -1167,12 +1249,12 @@
     // تجميع المبيعات بالوردية مرة واحدة بدل ترشيح الكل لكل وردية.
     const salesByShift = new Map();
     for (const sale of allSales) {
-      if (sale.returned || sale.shiftId === undefined || sale.shiftId === null) continue;
+      if (isReturned(sale.returned) || sale.shiftId === undefined || sale.shiftId === null) continue;
       const own = salesByShift.get(sale.shiftId);
       if (own) own.push(sale); else salesByShift.set(sale.shiftId, [sale]);
     }
     const shifts = (Array.isArray(data.shifts) ? data.shifts : [])
-      .filter(shift => shift && shift.deleted !== true)
+      .filter(shift => shift && !isDeletedFlag(shift.deleted))
       .map(shift => {
         const openedAt = overviewTimestamp(shift.openedAt);
         const closedAt = shift.closedAt ? overviewTimestamp(shift.closedAt) : null;
@@ -1343,7 +1425,7 @@
     const num = value => Number.isFinite(Number(value)) ? Number(value) : '';
     for (const sale of (Array.isArray(data.sales) ? data.sales : [])) {
       if (!sale) { mix('sale:null'); continue; }
-      mix(['sale', sale.id, overviewTimestamp(sale.date || sale.createdAt), num(sale.total), sale.returned ? 1 : 0,
+      mix(['sale', sale.id, overviewTimestamp(sale.date || sale.createdAt), num(sale.total), isReturned(sale.returned) ? 1 : 0,
         sale.shiftId, num(sale.discount), num(sale.tax), num(sale.deliveryFee),
         sale.deliveryStatus, sale.restaurantOrder?.orderType,
         num(sale.loyaltyDiscount), sale.paymentMethod,
@@ -1925,7 +2007,7 @@
     const shifts = Array.isArray(data.shifts) ? data.shifts : [];
     const expenses = Array.isArray(data.expenses) ? data.expenses : [];
     const customers = Array.isArray(data.customers) ? data.customers : [];
-    const totalRevenue = sales.filter(sale => sale && sale.returned !== true)
+    const totalRevenue = sales.filter(sale => sale && !isReturned(sale.returned))
       .reduce((sum, sale) => sum + num(sale.total), 0);
     const totalExpenses = expenses.reduce((sum, expense) => sum + num(expense.amount), 0);
     const summaryRows = [
@@ -2137,15 +2219,34 @@
       latestAt: items.reduce((max, item) => Math.max(max, Number(item.lastAt || item.at) || 0), 0)
     };
   }
-  // تصنيف أخطاء السجل بالنسبة لآخر مزامنة سحابية ناجحة: خطأ وقع قبلها
-  // ولم يتكرر بعدها غالبًا من قبل إصلاح سببه (مثل permission-denied
-  // القديمة قبل إصلاح القواعد) — يُعرض كمعلومة قديمة لا كتحذير يصرخ
-  // في الشارة للأبد. بلا مزامنة ناجحة مسجلة لا دليل على الإصلاح،
-  // فكل الأخطاء «حديثة» ويبقى التحذير كما هو.
-  function healthErrorFreshness(list, lastSyncAt) {
+  // تصنيف أخطاء السجل بالنسبة لآخر نجاح للعملية نفسها قدر الإمكان:
+  // مزامنة سحابية عامة لا تثبت أن عملية أخرى (مثل حفظ الإعدادات)
+  // عادت تعمل — فخطأ حفظ إعدادات لا يُوسم «قديمًا» لمجرد أن مزامنة
+  // مبيعات نجحت بعده. المعامل الثالث خريطة اختيارية
+  // {مصدر الخطأ: آخر نجاح موثّق له بالمللي ثانية}؛ إن وُجدت فهي
+  // الحَكَم: الخطأ قديم فقط إن نجحت عمليته نفسها بعد آخر وقوع له،
+  // وبلا نجاح موثّق لعمليته يبقى حديثًا مهما نجحت عمليات أخرى.
+  // بلا الخريطة (متصلون قدامى) يبقى السلوك القديم: آخر مزامنة
+  // عامة هي الحَكَم، لأن markCloudSyncSuccess تُسجَّل عند التحميل
+  // والحفظ والاشتراكات أيضًا لا عند مزامنة الأوفلاين وحدها.
+  // لا فحص استباقي لكتابة العدّاد هنا: التحقق من كتابة عدّاد
+  // الفواتير يتطلب كتابة فعلية تستهلك رقم فاتورة وتخاطر بتكراره؛
+  // دليله بدلًا من ذلك نجاح البيع نفسه (تقدّم أرقام الفواتير)
+  // وآخر مزامنة ناجحة، وهما ظاهران في اللوحة أصلًا.
+  function healthErrorFreshness(list, lastSyncAt, lastSuccessBySource) {
     const items = (Array.isArray(list) ? list : []).filter(Boolean);
     const syncAt = Number(lastSyncAt) || 0;
-    const isStale = item => syncAt > 0 && (Number(item.lastAt || item.at) || 0) <= syncAt;
+    const perSource = lastSuccessBySource && typeof lastSuccessBySource === 'object'
+      ? lastSuccessBySource : null;
+    const hasPerSource = !!perSource && Object.keys(perSource).length > 0;
+    const isStale = item => {
+      const lastAt = Number(item.lastAt || item.at) || 0;
+      if (hasPerSource) {
+        const ownSuccess = Number(perSource[item.source]) || 0;
+        return ownSuccess > 0 && lastAt <= ownSuccess;
+      }
+      return syncAt > 0 && lastAt <= syncAt;
+    };
     const stale = items.filter(isStale);
     const fresh = items.filter(item => !isStale(item));
     const count = rows => rows.reduce((sum, item) => sum + (Number(item.count) || 1), 0);
@@ -2270,7 +2371,7 @@
     }
 
     const openShifts = (Array.isArray(data.shifts) ? data.shifts : [])
-      .filter(shift => shift && shift.deleted !== true && shift.status === 'open'
+      .filter(shift => shift && !isDeletedFlag(shift.deleted) && shift.status === 'open'
         && (isAdmin || String(shift.openedById || '') === userId))
       .sort((a, b) => overviewTimestamp(a.openedAt) - overviewTimestamp(b.openedAt));
     if (!openShifts.length) {
@@ -2298,13 +2399,13 @@
       .filter(sale => sale && (isAdmin || String(sale.cashierId || '') === userId));
     const kitchenStatuses = ['new', 'preparing', 'ready'];
     const kitchenPending = visibleSales
-      .filter(sale => !sale.returned && kitchenStatuses.includes(sale.kitchenStatus || 'new'))
+      .filter(sale => !isReturned(sale.returned) && kitchenStatuses.includes(sale.kitchenStatus))
       .sort((a, b) => overviewTimestamp(a.date || a.createdAt) - overviewTimestamp(b.date || b.createdAt));
     if (!kitchenPending.length) {
       add('kitchen', 'طلبات المطبخ', 'ok', 'لا طلبات مطبخ معلقة');
     } else {
       const counts = { new: 0, preparing: 0, ready: 0 };
-      kitchenPending.forEach(sale => { counts[sale.kitchenStatus || 'new'] += 1; });
+      kitchenPending.forEach(sale => { counts[sale.kitchenStatus] += 1; });
       const oldest = kitchenPending[0];
       const oldestAt = overviewTimestamp(oldest.date || oldest.createdAt);
       const waitMinutes = oldestAt ? Math.max(0, Math.floor((nowMs - oldestAt) / 60000)) : 0;
@@ -2341,7 +2442,7 @@
     }
 
     const productCount = (Array.isArray(data.products) ? data.products : [])
-      .filter(product => product && product.deleted !== true).length;
+      .filter(product => product && !isDeletedFlag(product.deleted)).length;
     if (data.dataLoadFailed) {
       add('data', 'بيانات المحل', 'bad',
         'فشل تحميل بيانات المحل — المعروض قد لا يكون كاملًا',
@@ -2405,19 +2506,30 @@
     }
 
     const errorSummary = healthErrorSummary(data.errorLog);
-    const freshness = healthErrorFreshness(data.errorLog, lastSyncAt);
+    // نجاحات كل عملية على حدة (إن وفّرها المتصل) تحكم التصنيف بدل
+    // المزامنة العامة؛ بلا خريطة يبقى الحُكم القديم بالمزامنة العامة.
+    const perSource = data.lastSuccessBySource
+      && typeof data.lastSuccessBySource === 'object'
+      && Object.keys(data.lastSuccessBySource).length > 0
+      ? data.lastSuccessBySource : null;
+    const freshness = healthErrorFreshness(data.errorLog, lastSyncAt, perSource);
     if (!errorSummary.distinct) {
       add('errors', 'سجل الأخطاء', 'ok', 'لا أخطاء مسجلة على هذا الجهاز');
     } else if (!freshness.fresh.length) {
-      // كل المسجل قبل آخر مزامنة ناجحة ولم يتكرر بعدها: أثر قديم
-      // (غالبًا قبل إصلاح سببه) لا مشكلة قائمة — معلومة لا تحذير،
-      // فلا تبقى شارة الصحة تصرخ بعد أن عاد العمل سليمًا.
+      // كل المسجل قبل آخر نجاح لعمليته (أو آخر مزامنة عامة بلا
+      // خريطة) ولم يتكرر بعدها: أثر قديم (غالبًا قبل إصلاح سببه)
+      // لا مشكلة قائمة — معلومة لا تحذير، فلا تبقى شارة الصحة
+      // تصرخ بعد أن عاد العمل سليمًا.
       add('errors', 'سجل الأخطاء', 'info',
-        `${freshness.staleOccurrences} خطأ قديم (${freshness.stale.length} نوعًا) وقع قبل آخر مزامنة ناجحة ولم يتكرر بعدها — غالبًا من قبل إصلاح سببه`,
+        perSource
+          ? `${freshness.staleOccurrences} خطأ قديم (${freshness.stale.length} نوعًا) وقع قبل آخر نجاح موثَّق للعملية نفسها ولم يتكرر بعدها — غالبًا من قبل إصلاح سببه`
+          : `${freshness.staleOccurrences} خطأ قديم (${freshness.stale.length} نوعًا) وقع قبل آخر مزامنة ناجحة ولم يتكرر بعدها — غالبًا من قبل إصلاح سببه`,
         isAdmin ? 'امسح السجل من الأسفل لبدء صفحة نظيفة؛ أي خطأ جديد سيظهر هنا فورًا' : 'لا إجراء مطلوبًا منك');
     } else {
       add('errors', 'سجل الأخطاء', 'warn',
-        `${freshness.freshOccurrences} خطأ مسجل بعد آخر مزامنة ناجحة (${freshness.fresh.length} نوعًا)، أحدثها ${healthAgeLabel(freshness.freshLatestAt, nowMs)}${freshness.stale.length ? ` · و${freshness.staleOccurrences} خطأ قديم قبلها لم يتكرر` : ''}`,
+        perSource
+          ? `${freshness.freshOccurrences} خطأ مسجل لم ينجح بعده حفظ العملية نفسها (${freshness.fresh.length} نوعًا)، أحدثها ${healthAgeLabel(freshness.freshLatestAt, nowMs)}${freshness.stale.length ? ` · و${freshness.staleOccurrences} خطأ قديم قبلها لم يتكرر` : ''}`
+          : `${freshness.freshOccurrences} خطأ مسجل بعد آخر مزامنة ناجحة (${freshness.fresh.length} نوعًا)، أحدثها ${healthAgeLabel(freshness.freshLatestAt, nowMs)}${freshness.stale.length ? ` · و${freshness.staleOccurrences} خطأ قديم قبلها لم يتكرر` : ''}`,
         isAdmin ? 'راجع سجل الأخطاء بالأسفل؛ امسحه بعد معالجة السبب' : 'أخبر المدير بوجود أخطاء مسجلة');
     }
 
@@ -2462,13 +2574,34 @@
     const moneyText = amount => formatMoney(amount, currency);
 
     const todaySales = (Array.isArray(data.sales) ? data.sales : [])
-      .filter(sale => sale && !sale.returned
+      .filter(sale => sale && !isReturned(sale.returned)
         && inToday(overviewTimestamp(sale.date || sale.createdAt)));
     const salesTotal = roundMoney(todaySales.reduce((sum, sale) => sum + (Number(sale.total) || 0), 0));
     const invoiceCount = todaySales.length;
+    // فواتير معلقة في طابور الأوفلاين: محفوظة محليًا ولم تصل للسحابة
+    // بعد، فلا تدخل في مبيعات اليوم المزامَنة أعلاه — لكن إخفاءها
+    // كان يجعل الملخص ناقصًا بصمت. تُعدّ وتُجمع هنا (جزئية حتى
+    // المزامنة) وتُذكر صراحة في الرسالة. شكل الطابور: عناصر
+    // {type:'SALE', status:'pending'|'syncing', createdAt,
+    //  payload:{total, items, soldAtMs}}؛ ويُقبل أيضًا مصفوفة
+    // pendingSales بفاتورات عادية {total, date} لمنادٍ آخر.
+    const queueSales = [
+      ...(Array.isArray(data.queueItems) ? data.queueItems : [])
+        .filter(item => item && (item.type === 'SALE' || !item.type)
+          && (item.status === 'pending' || item.status === 'syncing'))
+        .map(item => item.payload || {}),
+      ...(Array.isArray(data.pendingSales) ? data.pendingSales : [])
+    ];
+    const todayPending = queueSales
+      .filter(sale => sale && !isReturned(sale.returned)
+        && inToday(overviewTimestamp(
+          sale.soldAtMs || sale.date || sale.createdAt)));
+    const pendingCount = todayPending.length;
+    const pendingTotal = roundMoney(todayPending.reduce(
+      (sum, sale) => sum + (Number(sale.total) || 0), 0));
     const average = invoiceCount ? roundMoney(salesTotal / invoiceCount) : 0;
     const expensesTotal = roundMoney((Array.isArray(data.expenses) ? data.expenses : [])
-      .filter(expense => expense && expense.deleted !== true
+      .filter(expense => expense && !isDeletedFlag(expense.deleted)
         && inToday(overviewTimestamp(expense.date)))
       .reduce((sum, expense) => sum + (Number(expense.amount) || 0), 0));
     const net = roundMoney(salesTotal - expensesTotal);
@@ -2493,7 +2626,7 @@
       }));
 
     const shifts = (Array.isArray(data.shifts) ? data.shifts : [])
-      .filter(shift => shift && shift.deleted !== true)
+      .filter(shift => shift && !isDeletedFlag(shift.deleted))
       .sort((a, b) => overviewTimestamp(b.openedAt) - overviewTimestamp(a.openedAt));
     const openShift = shifts.find(shift => shift.status === 'open') || null;
     const lastShift = shifts[0] || null;
@@ -2506,6 +2639,9 @@
       dateLabel,
       `المبيعات: ${moneyText(salesTotal)}`,
       `عدد الفواتير: ${invoiceCount}`,
+      pendingCount
+        ? `فواتير معلقة في طابور الأوفلاين (جزئية حتى المزامنة): ${pendingCount} فاتورة · ${moneyText(pendingTotal)} — غير محسوبة في المبيعات أعلاه`
+        : 'فواتير معلقة في طابور الأوفلاين: لا يوجد',
       `متوسط الفاتورة: ${moneyText(average)}`,
       `مصاريف اليوم: ${moneyText(expensesTotal)}`,
       `الصافي (مبيعات - مصاريف): ${moneyText(net)}`,
@@ -2523,6 +2659,7 @@
     ];
     return {
       salesTotal, invoiceCount, average, expensesTotal, net,
+      pendingCount, pendingTotal,
       topItem, lowStock, openShift, message: lines.join('\n')
     };
   }
@@ -2663,6 +2800,107 @@
     }
     return costValueOf(productCosts, item.productId);
   }
+  // تسمية سطر فاتورة: الاسم + الحجم/الإضافات المحفوظة فيه.
+  // بنود الفواتير لها صيغتان: القديمة {name, price} (كائن محلي
+  // لحظة البيع) والجديدة {nameSnapshot, unitPrice} (مخزنة في
+  // Firestore) — وكل عرض يقبل الصيغتين. الإضافات قد تكون كائنات
+  // {name} أو نصوصًا في سطور قديمة، فيُقبل الشكلان.
+  function saleItemLabel(item) {
+    const base = (item && (item.name || item.nameSnapshot)) || '';
+    const modifiers = (item && Array.isArray(item.modifiers) ? item.modifiers : [])
+      .map(m => (m && (m.name || m)) || '')
+      .filter(value => value !== '' && value !== null && value !== undefined)
+      .join(' + ');
+    const detail = [item && item.size, modifiers].filter(Boolean).join(' · ');
+    return detail ? `${base} · ${detail}` : base;
+  }
+  // فحص مخزون محلي قبل بيع دون اتصال: يجمّع الخصومات لكل مستند
+  // كما يفعل الخادم في processSaleRequest، ويرجع رسالة عربية
+  // بنفس صيغ رسائل الخادم أو null إن كان المخزون كافيًا.
+  // lines: [{ productId, qty, recipe?, factor?, name? }]، وproducts
+  // مصفوفة أصناف محلية تشمل المحذوفة ليُميَّز سبب الرفض.
+  function checkLocalSaleStock(lines, products) {
+    const byId = new Map((Array.isArray(products) ? products : [])
+      .filter(p => p && p.id !== undefined && p.id !== null)
+      .map(p => [String(p.id), p]));
+    const deductions = new Map();
+    const add = (id, qty, forName, isIngredient) => {
+      const entry = deductions.get(String(id))
+        || { totalQty: 0, forName: '', isIngredient: false };
+      entry.totalQty = roundQty(entry.totalQty + qty);
+      if (forName && !entry.forName) entry.forName = forName;
+      entry.isIngredient = entry.isIngredient || isIngredient;
+      deductions.set(String(id), entry);
+    };
+    for (const line of (Array.isArray(lines) ? lines : [])) {
+      const productId = String((line && line.productId) || '');
+      if (!productId) return 'معرف المنتج مطلوب';
+      const qty = Number(line && line.qty);
+      if (!Number.isInteger(qty) || qty <= 0) return 'كمية المنتج غير صالحة';
+      const product = byId.get(productId);
+      if (!product) return 'أحد المنتجات غير موجود';
+      if (isDeletedFlag(product.deleted)) return 'أحد المنتجات محذوف';
+      if (product.active === false) return 'المنتج غير متاح للبيع: ' + String(product.name || '');
+      const soldName = String((line && (line.baseName || line.name)) || product.name || '');
+      const recipe = normalizeRecipe(line && line.recipe);
+      if (recipe.length) {
+        const factor = Number(line && line.factor) > 0 ? Number(line.factor) : 1;
+        recipeDeductions([{ qty, recipe, factor }])
+          .forEach(deduction => add(deduction.productId, deduction.qty, soldName, true));
+      } else {
+        add(productId, qty, '', false);
+      }
+    }
+    for (const [id, entry] of deductions) {
+      const product = byId.get(id);
+      if (!product) {
+        return entry.isIngredient
+          ? `مكون الوصفة غير موجود أو محذوف (لازم لصنف: ${entry.forName})`
+          : 'أحد المنتجات غير موجود';
+      }
+      if (isDeletedFlag(product.deleted)) {
+        return entry.isIngredient
+          ? `مكون الوصفة غير موجود أو محذوف (لازم لصنف: ${entry.forName})`
+          : 'أحد المنتجات محذوف';
+      }
+      if (typeof product.qty !== 'number' || !Number.isFinite(product.qty)) {
+        return entry.isIngredient
+          ? `كمية مخزون المكوّن ناقصة (لازم لصنف: ${entry.forName})`
+          : 'كمية المخزون ناقصة لهذا الصنف: ' + String(product.name || '');
+      }
+      if (roundQty(product.qty) < entry.totalQty) {
+        return entry.isIngredient
+          ? `مخزون المكون غير كافٍ: ${String(product.name || '')} (لازم لصنف: ${entry.forName}، المتاح ${roundQty(product.qty)} والمطلوب ${entry.totalQty})`
+          : 'المخزون غير كافٍ للمنتج: ' + String(product.name || '');
+      }
+    }
+    return null;
+  }
+  // أخطاء مزامنة دائمة: إعادة المحاولة لن تصلحها (5 محاولات بلا
+  // داعٍ)، فتُعلَّم فاشلة من أول مرة وتبقى للمراجعة اليدوية.
+  // القائمة الصريحة لرسائل ثابتة، والبادئات لرسائل الخادم التي
+  // تحمل اسم صنف أو أرقامًا (نفاد المخزون في processSaleRequest).
+  const PERMANENT_SYNC_ERROR_MESSAGES = ['insufficient-stock', 'insufficient-payment',
+    'insufficient-wallet-balance', 'payment-parts-mismatch', 'invalid-payment-parts',
+    'طلب التوصيل يحتاج اسم العميل وتليفونه وعنوانه',
+    'طلب تاريخي بخصم نقاط يحتاج عميلًا معروفًا بالتليفون',
+    'طلب تاريخي بخصم نقاط غير مفعّل في إعداداته',
+    'إكمال طلب تاريخي بخصم نقاط للمدير فقط',
+    'رصيد نقاط العميل لا يكفي لإكمال الطلب التاريخي',
+    'خصم النقاط في الطلب التاريخي يتجاوز حده الأقصى'];
+  const PERMANENT_SYNC_ERROR_PREFIXES = ['المخزون غير كافٍ', 'مخزون المكون غير كافٍ',
+    'كمية المخزون ناقصة', 'كمية مخزون المكوّن ناقصة',
+    'مكون الوصفة غير موجود أو محذوف', 'المنتج غير متاح للبيع',
+    'وصفة الصنف ناقصة كمية مكون', 'بيانات الصنف ناقصة',
+    'لقطة البيع دون اتصال غير متطابقة مع الطلب',
+    'أحد المنتجات غير موجود', 'أحد المنتجات محذوف',
+    'معرف المنتج مطلوب', 'كمية المنتج غير صالحة'];
+  function isPermanentSyncError(message) {
+    const text = String(message || '');
+    if (!text) return false;
+    if (PERMANENT_SYNC_ERROR_MESSAGES.includes(text)) return true;
+    return PERMANENT_SYNC_ERROR_PREFIXES.some(prefix => text.startsWith(prefix));
+  }
   // المتاح للبيع فعليًا: صنف بوصفة يتحدد بأضيق مكوناته، وغيره بكمية
   // مخزونه. productsById خريطة أو مصفوفة أصناف.
   function availableServings(product, products) {
@@ -2676,7 +2914,7 @@
       const stock = byId && typeof byId.get === 'function'
         ? byId.get(ingredient.productId)
         : (byId || {})[ingredient.productId];
-      const qty = stock && stock.deleted !== true && stock.deleted !== 'true' && stock.deleted !== 1
+      const qty = stock && !isDeletedFlag(stock.deleted)
         ? Math.max(0, Number(stock.qty) || 0) : 0;
       servings = Math.min(servings, Math.floor(qty / ingredient.qty));
     });
@@ -2746,7 +2984,7 @@
   function stockCountLines(products, counted, productCosts) {
     const counts = counted || {};
     return (Array.isArray(products) ? products : [])
-      .filter(product => product && product.deleted !== true
+      .filter(product => product && !isDeletedFlag(product.deleted)
         && counts[String(product.id)] !== undefined
         && counts[String(product.id)] !== null
         && String(counts[String(product.id)]).trim() !== '')
@@ -2934,18 +3172,19 @@
   }
 
   global.MatgarUtils = Object.freeze({
-    escapeHtml, isAdminRole, normalizeBarcode, barcodeKey, roundMoney, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
+    escapeHtml, isAdminRole, isTrueFlag, isFalseFlag, isReturned, isDeletedFlag, isActiveFlag, normalizeBarcode, barcodeKey, roundMoney, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
     csvCells, mapCsvHeader, parseCSV, parseCSVWithMeta, prepareMenuImport, importNumber,
     csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary, storeOverviewSummary, lowStockProducts,
     PAYMENT_METHODS, paymentPartsOf, paymentAmountOf, paymentCashAmount, paymentLabel,
     normalizeWhatsappNumber, dailyWhatsappSummary, whatsappDailyLink, whatsappExcelSharePlan,
     normalizeCustomerPhone, deliverySettings, ORDER_TYPES, orderTypeMeta,
-    normalizeOrderType, orderLabelForSale, tablePickerOptions, resolveOfflineShiftId,
+    normalizeOrderType, orderLabelForSale, tablePickerOptions, normalizeTableReference, otherOpenShifts, nextShiftNo, mergeOwnShifts, resolveOfflineShiftId,
     MENU_SECTIONS, menuSectionOf, menuSectionLabel, groupMenuBySection,
     describeFirestoreError,
     withTimeout, OPERATION_TIMEOUT_MS,
     normalizeRecipe, hasRecipe, recipeDeductions, costMapOf, costValueOf,
-    recipeUnitCost, productUnitCost, saleItemUnitCost, availableServings,
+    recipeUnitCost, productUnitCost, saleItemUnitCost, saleItemLabel,
+    checkLocalSaleStock, isPermanentSyncError, availableServings,
     PURCHASE_STATUS_LABELS, purchaseOrderTotals,
     applyPurchaseReceipt, stockCountLines, stockCountTotals, stockCountXlsxSheets,
     storePeriodReport, storePeriodReportCached, periodReportFingerprint,

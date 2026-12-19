@@ -197,7 +197,7 @@ test('offline snapshot preserves original price/tax/date and return is full/idem
   const sale = fake.get('sales', result.saleId);
   assert.equal(sale.total, 42);
   assert.equal(sale.date, soldAtMs);
-  assert.equal(sale.kitchenStatus, 'served');
+  assert.equal(sale.kitchenStatus, 'new'); // v59: offline sale shows in kitchen on sync
 
   await repo.createReturnRequest({
     cashierId: 'cashier1', saleId: result.saleId,

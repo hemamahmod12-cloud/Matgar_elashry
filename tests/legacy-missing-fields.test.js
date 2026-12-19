@@ -331,13 +331,16 @@ test('استرجاع فاتورة قديمة بلا returned يتم في الع�
 });
 
 /* ---------- 5) عميل قديم بلا updatedAt ---------- */
-test('عميل قديم بلا updatedAt يظهر في قائمة المدير بعد إلغاء orderBy', async () => {
+// عيب 16 (v59): القائمة «أحدث 500» فعلًا بترتيب خادمي، لكن عميلًا
+// قديمًا بلا updatedAt يستبعده orderBy بصمت — فتُدمج مستنداته
+// بقراءة ثانية بلا ترتيب (إن لم يمتلئ السقف) بدل إخفائه.
+test('عميل قديم بلا updatedAt يظهر في قائمة المدير رغم orderBy الخادمي', async () => {
   const fake = makeFakeFirestore(seedStore({
     'stores/main/customers/01000000001': {
       name: 'عميل قديم', phone: '01000000001', address: '',
       points: 5, ordersCount: 2, totalSpent: 100, lastSaleId: '',
       createdAt: { seconds: 1000 }
-      // بلا updatedAt: الاستعلام القديم كان يستبعده بصمت
+      // بلا updatedAt: الاستعلام المرتب وحده كان يستبعده بصمت
     },
     'stores/main/customers/01000000002': {
       name: 'عميل جديد', phone: '01000000002', address: '',
@@ -347,19 +350,20 @@ test('عميل قديم بلا updatedAt يظهر في قائمة المدير �
     }
   }), 'admin1');
   const repo = loadRepository(fake);
-  // الاستعلام القديم نفسه (للإثبات): orderBy يستبعد القديم.
+  // الاستعلام المرتب وحده (للإثبات): orderBy يستبعد القديم.
   const oldQuery = await fake.firebase.firestore()
     .collection('stores').doc('main').collection('customers')
     .orderBy('updatedAt', 'desc').limit(500).get();
   assert.deepEqual(oldQuery.docs.map(d => d.id), ['01000000002']);
   // القائمة الجديدة ترجع الاثنين، الأحدث أولًا.
   const list = await repo.listCustomers(200);
-  assert.deepEqual(list.map(c => c.id), ['01000000002', '01000000001']);
+  assert.deepEqual(Array.from(list, c => c.id), ['01000000002', '01000000001']);
 });
 
-test('قائمة العملاء لم تعد تستخدم orderBy على updatedAt (فحص مصدري)', () => {
+test('قائمة العملاء تستخدم orderBy على updatedAt مع دمج القديم بلا الحقل (فحص مصدري)', () => {
   const fn = repoSrc.slice(repoSrc.indexOf('async function listCustomers'));
   const body = fn.slice(0, fn.indexOf('async function deleteCustomer'));
-  assert.equal(body.includes("orderBy('updatedAt'"), false);
-  assert.match(body, /\.sort\(/);
+  assert.match(body, /orderBy\('updatedAt', 'desc'\)/);
+  assert.match(body, /ordered\.length >= capped/);
+  assert.match(body, /\.sort\(byTime\)/);
 });

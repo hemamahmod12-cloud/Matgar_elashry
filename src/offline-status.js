@@ -1,4 +1,4 @@
-/* شريط الاتصال وعدّاد الفواتير المعلقة — يعمل مع state.parked وIndexedDB الحاليين. */
+/* شريط الاتصال وعدّاد الطلبات المعلقة (parked) — يعمل مع state.parked وIndexedDB الحاليين. */
 (function (global) {
   'use strict';
 
@@ -79,7 +79,7 @@
     text.textContent = demo ? 'وضع تجريبي — بلا اتصال ببيانات المحل' : connectionText(online);
     const total = await pendingCount();
     count.textContent = String(total);
-    count.setAttribute('aria-label', `${total} فواتير معلقة`);
+    count.setAttribute('aria-label', `${total} طلبات معلقة`);
     if (salesCount && !demo && global.MatgarOfflineQueue) {
       const queued = await global.MatgarOfflineQueue.count().catch(() => 0);
       salesCount.hidden = queued === 0;
