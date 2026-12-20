@@ -22,9 +22,9 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Node.js
-          uses: actions/setup-node@v4
-          with:
-            node-version: 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
 
       - name: Install Firebase CLI
         run: npm install --global firebase-tools@16.0.1
