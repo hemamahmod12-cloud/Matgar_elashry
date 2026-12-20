@@ -65,7 +65,7 @@ assert.ok(!app.includes('عددًا كبيرًا غير معروف'), 'رسال�
 let confirmCalls = [];
 const context = {
   MatgarCollections: { LARGE_HISTORY_FETCH_THRESHOLD: 5000 },
-  confirm: message => { confirmCalls.push(message); return true; }
+  confirmInApp: (title, message) => { confirmCalls.push(message); return Promise.resolve(true); }
 };
 vm.createContext(context);
 vm.runInContext(fnMatch[0] + '\nthis.confirmLargeHistoryFetch = confirmLargeHistoryFetch;', context);
@@ -99,5 +99,5 @@ assert.match(cashier, /aria-label="إنقاص الكمية"/);
 assert.match(cashier, /aria-label="حذف من السلة"/);
 assert.match(app, /aria-label="حذف المصروف"/);
 
-assert.match(sw, /matgar-elashry-shell-v63/);
+assert.match(sw, /matgar-elashry-shell-v64/);
 console.log(`buttons-audit: ${totalButtons} button tags inventoried, all bound`);

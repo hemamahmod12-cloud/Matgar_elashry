@@ -1,4 +1,4 @@
-import { state, save, currentUser, db, isDemoMode, demoCustomers, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, syncDirtyLocalData, dispatchOfflineQueueChanged, markCloudSyncSuccess, recordHealthError, updateShiftBadge, currentOpenShift, refreshOwnShifts, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, availableServingsFor, setSaleInProgress, setOfflineSyncInProgress, setActiveOfflineOperationId } from './app.js';
+import { state, save, currentUser, db, isDemoMode, demoCustomers, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, syncDirtyLocalData, dispatchOfflineQueueChanged, markCloudSyncSuccess, recordHealthError, updateShiftBadge, currentOpenShift, refreshOwnShifts, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, availableServingsFor, confirmInApp, promptInApp, setSaleInProgress, setOfflineSyncInProgress, setActiveOfflineOperationId } from './app.js';
 /* ---------------- cart state (in-memory only) ---------------- */
 let cart = []; // {productId, name, price, qty, discount, size, factor, modifiers} — بلا أي تكلفة: سرية للمدير
 export function setCart(value){ cart = value; }
@@ -724,7 +724,7 @@ document.getElementById('parkedSection').addEventListener('click', async e => {
     const orderItems = (Array.isArray(order.items) ? order.items : [])
       .filter(i => i && typeof i === 'object' && i.productId != null);
     if(!orderItems.length){ toast('الفاتورة المعلّقة بلا أصناف صالحة'); return; }
-    if(cart.length && !confirm('في سلة حالية مفتوحة، هل تريد استبدالها بالفاتورة المعلّقة؟')) return;
+    if(cart.length && !await confirmInApp('استرجاع فاتورة معلّقة', 'في سلة حالية مفتوحة، هل تريد استبدالها بالفاتورة المعلّقة؟', 'استبدال السلة')) return;
     // التجميع عبر السطور: نفس الصنف بحجمين قد يجتاز كل سطر وحده
     // ويتجاوز المتاح بمجموعه (مع معامل الحجم)، فالفحص على المجموع.
     const neededByProduct = new Map();
@@ -773,7 +773,7 @@ document.getElementById('parkedSection').addEventListener('click', async e => {
     renderParkedSection(); renderCart();
   }
   if(drop){
-    if(!confirm('حذف هذه الفاتورة المعلّقة نهائيًا؟')) return;
+    if(!await confirmInApp('حذف فاتورة معلّقة', 'حذف هذه الفاتورة المعلّقة نهائيًا؟', 'حذف')) return;
     const order = (state.parked || []).find(o => o && String(o.id) === String(drop.getAttribute('data-dropparked')));
     if(order) order.deleted = true;
     if(order && !await save('parked')){
@@ -787,7 +787,7 @@ document.getElementById('parkedSection').addEventListener('click', async e => {
 });
 document.getElementById('holdBtn').addEventListener('click', async () => {
   if(cart.length === 0) return;
-  const name = prompt('اسم أو ملاحظة للفاتورة المعلّقة (مثال: طاولة 3 أو اسم العميل):', '');
+  const name = await promptInApp('تعليق الفاتورة', 'اسم أو ملاحظة للفاتورة المعلّقة (مثال: طاولة 3 أو اسم العميل):', 'تعليق');
   if(name === null) return;
   // قفل ضد الضغط المزدوج حتى لا تتكرر الفاتورة المعلّقة.
   const holdBtn = document.getElementById('holdBtn');

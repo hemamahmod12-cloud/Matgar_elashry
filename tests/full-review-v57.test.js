@@ -83,7 +83,7 @@ test('كاشير: فئة فارغة/مسافات، إعادة مزامنة، س�
 });
 
 test('تأكيد داخل المنصة يحسم عند الإغلاق، وحركات الاستلام لا تتكرر', () => {
-  assert.match(app, /setModalCloseOverride\(\(\) => finish\(false\)\)/);
+  assert.match(app, /e\.key === 'Escape'[^}]*finish\(withInput \? null : false\)/);
   assert.match(app, /if\(!state\.moves\.some\(existing => String\(existing\.id\) === String\(move\.id\)\)\)/);
 });
 

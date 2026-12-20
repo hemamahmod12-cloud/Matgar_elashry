@@ -25,6 +25,15 @@
     return (Number(now) || Date.now()) - HISTORY_WINDOW_MS;
   }
 
+  // مهلة لكل دفعة كتابة: commit بلا مهلة يعلّق الزر صامتًا إن علّقت
+  // الشبكة (نفس فئة تعليق المطبخ v63). المهلة لا تلغي الكتابة على
+  // الخادم؛ الحفظ التفاضلي لا يحدّث لقطته إلا بعد نجاح مؤكد، فإعادة
+  // المحاولة آمنة وتعيد كتابة نفس القيم.
+  function commitBatch(batch) {
+    return withTimeout(batch.commit(), 30000,
+      'انتهت مهلة حفظ البيانات — تحقق من الاتصال وحاول مرة أخرى');
+  }
+
   // حارس الوضع التجريبي: آخر خط دفاع — أي وصول Firestore أثناء
   // المتجر التجريبي يُرفض هنا قبل لمس Firebase أصلًا، فلا قراءة
   // ولا كتابة لبيانات المحل الحقيقية مهما كان المسار المنادي.
@@ -247,7 +256,7 @@
     for (let start = 0; start < ops.length; start += 400) {
       const batch = db().batch();
       ops.slice(start, start + 400).forEach(op => batch.set(op.ref, op.data, { merge: true }));
-      await batch.commit();
+      await commitBatch(batch);
     }
   }
 
@@ -1009,7 +1018,7 @@
         if (op.type === 'set') batch.set(op.ref, op.data, { merge: true });
         else batch.update(op.ref, op.data);
       });
-      await batch.commit();
+      await commitBatch(batch);
     }
     if (ops.length) {
       // لقطة الحفظ التفاضلي تتبع الواقع الجديد حتى لا يعيد save كتابة
@@ -1750,7 +1759,7 @@
     const batch = db().batch();
     batch.delete(collection('products').doc(id));
     batch.delete(collection('productCosts').doc(id));
-    await batch.commit();
+    await commitBatch(batch);
     const snapshot = lastWritten.get('products');
     if (snapshot) snapshot.delete(id);
     const costSnapshot = lastWritten.get('productCosts');
@@ -1829,7 +1838,7 @@
         if (op.type === 'delete') batch.delete(op.ref);
         else batch.update(op.ref, op.data);
       });
-      await batch.commit();
+      await commitBatch(batch);
     }
     if (ops.length) {
       const removed = new Set(removedDuplicateIds);
@@ -1859,7 +1868,7 @@
     if (oldId && String(oldId) !== newId) {
       batch.delete(collection('users').doc(String(oldId)));
     }
-    await batch.commit();
+    await commitBatch(batch);
     const verify = await collection('users').doc(newId).get();
     if (!verify.exists) throw new Error('تعذر التحقق من حفظ سجل المستخدم');
     const snapshot = lastWritten.get('users') || new Map();
@@ -1903,7 +1912,7 @@
       lastCashierId: uid,
       updatedAt: serverTimestamp()
     }, { merge: false });
-    await batch.commit();
+    await commitBatch(batch);
     const verify = await collection('users').doc(uid).get();
     if (!verify.exists) throw new Error('تعذر التحقق من إنشاء حساب المدير');
     seedSnapshot('users', [{ id: uid, ...verify.data() }]);
@@ -2431,7 +2440,7 @@
           if (op.type === 'delete') batch.delete(op.ref);
           else batch.set(op.ref, op.data, { merge: false });
         });
-        await batch.commit();
+        await commitBatch(batch);
       }
     };
     // حركات المخزون تحديثها ممنوع بالقواعد (allow update: if false):
@@ -2481,7 +2490,7 @@
     settingsBatch.set(collection('settings').doc('main'), settingsPatch, { merge: true });
     settingsBatch.set(counterRef, { nextInvoiceNo, updatedAt: serverTimestamp() }, { merge: true });
     settingsBatch.set(shiftCounterRef, { nextShiftNo, updatedAt: serverTimestamp() }, { merge: true });
-    await settingsBatch.commit();
+    await commitBatch(settingsBatch);
 
     // التحقق بعد الاستعادة بعدّ التجميع بدل قراءة المستندات كلها مرة
     // أخرى: نسخة كبيرة كانت تكلّف قراءة تاريخ المتجر كاملًا ثانيةً
@@ -3555,13 +3564,13 @@
           batch.delete(docSnap.ref);
           ops += 1;
           if (ops >= 400) {
-            await batch.commit();
+            await commitBatch(batch);
             batch = db().batch();
             ops = 0;
           }
         }
         if (ops > 0) {
-          await batch.commit();
+          await commitBatch(batch);
         }
       }
       // تصفير العدّادين بحذف ثم إنشاء (لا تحديث): القواعد تمنع

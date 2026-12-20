@@ -686,7 +686,7 @@ async function confirmLargeHistoryFetch(estimate, actionLabel){
   const threshold = MatgarCollections.LARGE_HISTORY_FETCH_THRESHOLD || 5000;
   if(!estimate || !Number.isFinite(estimate.documents)) return true;
   if(estimate.documents <= threshold) return true;
-  return confirm(`${actionLabel}: سيتم جلب حوالي ${estimate.documents.toLocaleString('ar-EG')} مستند (${estimate.estimatedReads.toLocaleString('ar-EG')} قراءة تقريبًا من حصة Firebase اليومية).\n\nالمتابعة الآن؟`);
+  return confirmInApp('جلب تاريخ كبير', `${actionLabel}: سيتم جلب حوالي ${estimate.documents.toLocaleString('ar-EG')} مستند (${estimate.estimatedReads.toLocaleString('ar-EG')} قراءة تقريبًا من حصة Firebase اليومية).\n\nالمتابعة الآن؟`, 'متابعة');
 }
 
 // جلب مبيعات فترة تقرير عند الطلب فقط إن قصّها السقف العددي عند الدخول.
@@ -1066,7 +1066,7 @@ async function createCloudBackup(){
       toast(`النسخة الكاملة (${sizeMb} ميجابايت) أكبر من حد المستند السحابي — نزّلها كملف من زر «تنزيل نسخة احتياطية» بدلًا من ذلك`);
       return;
     }
-    if(decision === 'warn' && !confirm(`حجم النسخة ${sizeMb} ميجابايت ويقترب من حد المستند السحابي (1 ميجابايت). المتابعة؟`)) return;
+    if(decision === 'warn' && !await confirmInApp('حجم النسخة السحابية', `حجم النسخة ${sizeMb} ميجابايت ويقترب من حد المستند السحابي (1 ميجابايت). المتابعة؟`, 'متابعة')) return;
     backup.sizeBytes = bytes;
     await backupsCollection().add(backup);
     const settingsRef = (typeof MatgarCollections !== 'undefined' && MatgarCollections.collection)
@@ -1514,7 +1514,7 @@ async function importProductsCsv(e){
     const addedPreview = summary.accepted.filter(row => row.action === 'added');
     const updatedPreview = summary.accepted.filter(row => row.action === 'updated');
     const warningPreview = (summary.warnings || []).map(warning => `\n⚠ ${warning}`).join('');
-    if(!confirm(`مراجعة الملف قبل التنفيذ:\n• أصناف جديدة ستُضاف (${summary.added}):${addedPreview.length ? '\n' + namesPreview(addedPreview) : ' لا شيء'}\n• أصناف موجودة ستُحدّث (${summary.updated}):${updatedPreview.length ? '\n' + namesPreview(updatedPreview) : ' لا شيء'}\n• ${summary.rejected.length} صف مرفوض${rejectedPreview ? '\n' + rejectedPreview : ''}${warningPreview}\n\nسيتم تنفيذ العملية دفعة واحدة. متابعة؟`)){
+    if(!await confirmInApp('استيراد المنيو', `مراجعة الملف قبل التنفيذ:\n• أصناف جديدة ستُضاف (${summary.added}):${addedPreview.length ? '\n' + namesPreview(addedPreview) : ' لا شيء'}\n• أصناف موجودة ستُحدّث (${summary.updated}):${updatedPreview.length ? '\n' + namesPreview(updatedPreview) : ' لا شيء'}\n• ${summary.rejected.length} صف مرفوض${rejectedPreview ? '\n' + rejectedPreview : ''}${warningPreview}\n\nسيتم تنفيذ العملية دفعة واحدة. متابعة؟`, 'تنفيذ الاستيراد')){
       e.target.value = '';
       return;
     }
@@ -1720,7 +1720,7 @@ document.getElementById('prodMgmtList').addEventListener('click', async e => {
   }
   if(purgeBtn){
     if(purgeBtn.disabled) return;
-    if(!confirm('حذف الصنف نهائيًا من غير رجعة؟ (النسخة الاحتياطية هتفضل فيها لو محتجته تاني)')) return;
+    if(!await confirmInApp('حذف الصنف نهائيًا', 'حذف الصنف نهائيًا من غير رجعة؟ (النسخة الاحتياطية هتفضل فيها لو محتجته تاني)', 'حذف نهائي')) return;
     const p = findDeletedProduct(purgeBtn.getAttribute('data-purge'));
     if(!p) return;
     purgeBtn.disabled = true; purgeBtn.textContent = 'جاري الحذف...';
@@ -1940,7 +1940,7 @@ function openProductForm(p, overrides){
       if(derived === 'drink' || derived === 'dessert') typeSelect.value = derived;
     }
     if(e.target.value === '__new__'){
-      const nc = prompt('اسم الفئة الجديدة:');
+      const nc = await promptInApp('فئة جديدة', 'اسم الفئة الجديدة:', 'إضافة الفئة');
       if(nc && nc.trim()){
         const name = nc.trim();
         state.categories.push(name);
@@ -1979,9 +1979,9 @@ function openProductForm(p, overrides){
     const recipeCost = MatgarUtils.recipeUnitCost(recipe, state.productCosts);
     const effectiveCost = recipe.length ? recipeCost : buyPrice;
     if(sellPrice <= 0){
-      if(!confirm('سعر البيع صفر — الصنف هيتباع مجانًا. متأكد عايز تكمل؟')){ failSave(''); return; }
+      if(!await confirmInApp('سعر البيع صفر', 'سعر البيع صفر — الصنف هيتباع مجانًا. متأكد عايز تكمل؟', 'حفظ بسعر صفر')){ failSave(''); return; }
     } else if(sellPrice < effectiveCost){
-      if(!confirm('سعر البيع أقل من تكلفة الصنف — هيبقى بيع بخسارة، متأكد عايز تكمل؟')){ failSave(''); return; }
+      if(!await confirmInApp('بيع بخسارة', 'سعر البيع أقل من تكلفة الصنف — هيبقى بيع بخسارة، متأكد عايز تكمل؟', 'حفظ رغم الخسارة')){ failSave(''); return; }
     }
     const data = {
       name,
@@ -2101,7 +2101,7 @@ function openProductForm(p, overrides){
   });
   if(editing){
     document.getElementById('delProdBtn').addEventListener('click', async () => {
-      if(!confirm('نقل هذا الصنف لسلة المحذوفات؟ (تقدر ترجعه تاني في أي وقت)')) return;
+      if(!await confirmInApp('حذف الصنف', 'نقل هذا الصنف لسلة المحذوفات؟ (تقدر ترجعه تاني في أي وقت)', 'نقل للسلة')) return;
       // الاشتراك اللحظي قد يستبدل كائنات state.products أثناء فتح
       // النموذج، فمرجع p القديم خارج الحالة: حذفه كان ينجح ظاهريًا
       // ثم يعود الصنف بعد إعادة التحميل. نحذف الكائن الحالي بالمعرّف.
@@ -2691,7 +2691,7 @@ function openStockCountDetail(count){
   `);
   document.getElementById('downloadCountSheetBtn').addEventListener('click', () => downloadStockCountSheet(count));
   document.getElementById('confirmCountBtn')?.addEventListener('click', async () => {
-    if(!confirm(`تسوية الجرد الآن؟ ستتعدل كميات ${totals.diffItems} صنف بحركات موثقة بسبب «جرد» ولا يمكن التراجع من هنا.`)) return;
+    if(!await confirmInApp('تسوية الجرد', `تسوية الجرد الآن؟ ستتعدل كميات ${totals.diffItems} صنف بحركات موثقة بسبب «جرد» ولا يمكن التراجع من هنا.`, 'تسوية الجرد')) return;
     const btn = document.getElementById('confirmCountBtn');
     btn.disabled = true; btn.textContent = 'جاري التسوية...';
     try{
@@ -3277,9 +3277,9 @@ async function downloadReportSheet(report, range, label, partial, filenameBase, 
   // جزئية المقارنة لا تختفي خلف «بيانات مكتملة»: الفترة قد تكتمل
   // والفترة السابقة لا، فيُعلَّم الشيت والملف والتنبيه بذلك صراحة.
   const anyPartial = partial || comparisonPartial;
-  if (anyPartial && !confirm(partial
+  if (anyPartial && !await confirmInApp('بيانات جزئية', partial
     ? 'بيانات هذه الفترة جزئية — لم تُجلب كل فواتيرها بعد. تنزيل الشيت معلَّمًا جزئيًا بوضوح؟'
-    : 'بيانات الفترة مكتملة، لكن المقارنة بالفترة السابقة جزئية — لم تُجلب كل فواتيرها. تنزيل الشيت معلَّمًا بذلك بوضوح؟')) {
+    : 'بيانات الفترة مكتملة، لكن المقارنة بالفترة السابقة جزئية — لم تُجلب كل فواتيرها. تنزيل الشيت معلَّمًا بذلك بوضوح؟', 'تنزيل الشيت')) {
     toast('أُلغي تنزيل الشيت — البيانات غير مكتملة');
     return false;
   }
@@ -3398,7 +3398,7 @@ function renderExpensesList(){
 document.getElementById('expensesList').addEventListener('click', async e => {
   const del = e.target.closest('[data-delexpense]');
   if(!del) return;
-  if(!confirm('حذف هذا المصروف نهائيًا؟')) return;
+  if(!await confirmInApp('حذف مصروف', 'حذف هذا المصروف نهائيًا؟', 'حذف')) return;
   const id = del.getAttribute('data-delexpense');
   const exp = (state.expenses||[]).find(x => x.id === id);
   const previousExpenses = state.expenses;
@@ -3491,7 +3491,7 @@ function openSaleDetail(saleId){
     document.getElementById('returnSaleBtn').addEventListener('click', async () => {
       if(returnInProgress) return;
       if(!requireCloudForSensitiveWrite()) return;
-      if(!confirm('سيتم إرجاع كل الأصناف للمخزون وتعليم الفاتورة كمرتجعة. متأكد؟')) return;
+      if(!await confirmInApp('إرجاع فاتورة', 'سيتم إرجاع كل الأصناف للمخزون وتعليم الفاتورة كمرتجعة. متأكد؟', 'إرجاع الفاتورة')) return;
       returnInProgress = true;
       const btn = document.getElementById('returnSaleBtn');
       if(btn){ btn.disabled = true; btn.textContent = 'جاري الاسترجاع...'; }
@@ -3986,7 +3986,7 @@ document.getElementById('customersList')?.addEventListener('click', async e => {
   if(deleteBtn){
     const id = deleteBtn.getAttribute('data-customer-delete');
     const customer = (demoMode ? demoCustomers : customersCache).find(c => c.id === id);
-    if(!confirm(`حذف العميل ${customer?.name || id} نهائيًا؟ فواتيره القديمة تبقى كما هي.`)) return;
+    if(!await confirmInApp('حذف عميل', `حذف العميل ${customer?.name || id} نهائيًا؟ فواتيره القديمة تبقى كما هي.`, 'حذف العميل')) return;
     try{
       if(demoMode) demoCustomers = demoCustomers.filter(c => c.id !== id);
       else await MatgarCollections.deleteCustomer(id);
@@ -5860,7 +5860,7 @@ function openSettings(){
     });
     const removeLogoBtn = document.getElementById('removeLogoBtn');
     if(removeLogoBtn) removeLogoBtn.addEventListener('click', async () => {
-      if(!confirm('إزالة الشعار المرفوع واستعادة شعار المنصة الافتراضي؟')) return;
+      if(!await confirmInApp('إزالة الشعار', 'إزالة الشعار المرفوع واستعادة شعار المنصة الافتراضي؟', 'إزالة الشعار')) return;
       const previousLogo = state.settings.logoDataUrl;
       delete state.settings.logoDataUrl;
       const saved = await save('settings');
@@ -5955,8 +5955,8 @@ function openSettings(){
     const createCloudBackupBtn = document.getElementById('createCloudBackupBtn');
     if(createCloudBackupBtn) createCloudBackupBtn.addEventListener('click', createCloudBackup);
     document.getElementById('resetAllBtn')?.addEventListener('click', async () => {
-      if(!confirm('سيتم حذف كل البيانات نهائيًا، هل أنت متأكد؟')) return;
-      if(prompt('اكتب كلمة "تأكيد" بالظبط عشان تكمل المسح:') !== 'تأكيد'){ toast('اتلغت العملية'); return; }
+      if(!await confirmInApp('مسح كل البيانات', 'سيتم حذف كل البيانات نهائيًا، هل أنت متأكد؟', 'متابعة المسح')) return;
+      if(await promptInApp('مسح كل البيانات', 'اكتب كلمة "تأكيد" بالظبط عشان تكمل المسح:', 'مسح نهائي') !== 'تأكيد'){ toast('اتلغت العملية'); return; }
       // النموذج الجديد: المسح الجماعي من المتصفح ممنوع بالقواعد (الفواتير والمخزون
       // بيد الخادم فقط) — مسح الحالة المحلية فقط كان سيعيد كل شيء عند إعادة التحميل.
       if(COLLECTIONS_BACKEND_ENABLED){ toast('المسح الكامل غير متاح في النموذج الجديد — احذف المنتجات من شاشة المنتجات، والفواتير محفوظة عند الخادم'); return; }
@@ -5995,7 +5995,7 @@ function renderUsersList(){
   wrap.querySelectorAll('[data-deluser]').forEach(btn => {
     btn.addEventListener('click', async () => {
       if(demoMode){ toast('حذف المستخدمين غير متاح في الوضع التجريبي'); return; }
-      if(!confirm('حذف هذا المستخدم؟')) return;
+      if(!await confirmInApp('حذف مستخدم', 'حذف هذا المستخدم؟', 'حذف المستخدم')) return;
       const targetId = btn.getAttribute('data-deluser');
       const u = state.users.find(x => x.id === targetId);
       if(!u) return;
@@ -6419,31 +6419,54 @@ async function exportBackupJson(){
   recordWeeklyBackupSuccess(backup);
 }
 let normalizeRecordsInProgress = false;
-// تأكيد داخل المنصة نفسها: حوارات المتصفح الأصلية (confirm/alert)
-// لا تظهر لبعض المتصفحات/الأدوات فيبدو الزر معطّلًا؛ النافذة هنا
-// ظاهرة دائمًا بأزرار واضحة.
-function confirmInApp(title, message, confirmLabel){
+// تأكيد داخل المنصة نفسها: حوارات المتصفح الأصلية (confirm/prompt)
+// لا تظهر لبعض المتصفحات/الأدوات فيبدو الزر معطّلًا؛ والطبقة هنا
+// مكدّسة فوق أي نافذة مفتوحة بلا استبدال محتواها — تأكيد فوق
+// نموذج صنف مفتوح لا يدمر النموذج تحته (كان سبب بقاء confirm
+// الأصلي في مواضع النماذج حتى v63).
+function confirmOverlay(title, message, confirmLabel, withInput, inputLabel){
   return new Promise(resolve => {
     let settled = false;
+    const overlay = document.createElement('div');
+    overlay.className = 'confirm-overlay';
+    overlay.innerHTML = `<div class="confirm-card" role="alertdialog" aria-modal="true" aria-label="${esc(title)}">
+      <div class="modal-title">${esc(title)}</div>
+      <p style="line-height:1.9;white-space:pre-line;">${esc(message)}</p>
+      ${withInput ? `<label class="field"><span>${esc(inputLabel || '')}</span><input id="confirmOverlayInput" type="text" autocomplete="off"></label>` : ''}
+      <div class="row" style="gap:8px;justify-content:flex-end;">
+        <button class="btn btn-outline" id="confirmOverlayCancel" type="button">إلغاء</button>
+        <button class="btn btn-primary" id="confirmOverlayOk" type="button">${esc(confirmLabel || 'تأكيد')}</button>
+      </div></div>`;
     const finish = value => {
       if(settled) return;
       settled = true;
-      setModalCloseOverride(null);
-      closeModal();
+      document.removeEventListener('keydown', onKey, true);
+      overlay.remove();
       resolve(value);
     };
-    openModal(`<div class="modal-title">${esc(title)}</div>
-      <p style="line-height:1.9;white-space:pre-line;">${esc(message)}</p>
-      <div class="row" style="gap:8px;justify-content:flex-end;">
-        <button class="btn btn-outline" id="confirmInAppCancel" type="button">إلغاء</button>
-        <button class="btn btn-primary" id="confirmInAppOk" type="button">${esc(confirmLabel || 'تأكيد')}</button>
-      </div>`);
-    // إغلاق بـ X/Escape/الخلفية يحسم الوعد كإلغاء، وإلا علق
-    // التدفق وعلم التقدم حتى إعادة التحميل.
-    setModalCloseOverride(() => finish(false));
-    document.getElementById('confirmInAppOk')?.addEventListener('click', () => finish(true));
-    document.getElementById('confirmInAppCancel')?.addEventListener('click', () => finish(false));
+    const onKey = e => {
+      if(e.key === 'Escape'){ e.stopPropagation(); finish(withInput ? null : false); }
+      if(e.key === 'Enter' && withInput && e.target.id === 'confirmOverlayInput'){
+        finish(document.getElementById('confirmOverlayInput')?.value ?? '');
+      }
+    };
+    document.addEventListener('keydown', onKey, true);
+    overlay.addEventListener('click', e => { if(e.target === overlay) finish(withInput ? null : false); });
+    document.body.appendChild(overlay);
+    document.getElementById('confirmOverlayOk')?.addEventListener('click', () =>
+      finish(withInput ? (document.getElementById('confirmOverlayInput')?.value ?? '') : true));
+    document.getElementById('confirmOverlayCancel')?.addEventListener('click', () =>
+      finish(withInput ? null : false));
+    (withInput ? document.getElementById('confirmOverlayInput')
+      : document.getElementById('confirmOverlayCancel'))?.focus({ preventScroll: true });
   });
+}
+function confirmInApp(title, message, confirmLabel){
+  return confirmOverlay(title, message, confirmLabel, false);
+}
+// بديل prompt الأصلي: يرجع النص أو null عند الإلغاء كالأصلي تمامًا.
+function promptInApp(title, message, confirmLabel){
+  return confirmOverlay(title, message, confirmLabel || 'تأكيد', true, message);
 }
 async function normalizeRecordsFlow(){
   if(demoMode){ toast('تنظيف وتطبيع السجلات غير متاح في الوضع التجريبي'); return; }
@@ -6522,7 +6545,7 @@ function importBackup(e){
         toast('استعادة النسخة الاحتياطية للمدير فقط');
         return;
       }
-      if(!confirm('سيتم استبدال المنتجات والمبيعات والحركات والمصروفات والورديات والطلبات المعلقة بالنسخة المستوردة، مع التحقق من الأعداد بعدها. حسابات المستخدمين لن تُستبدل وعدّاد الفواتير لن يرجع للخلف. متأكد؟')) return;
+      if(!await confirmInApp('استعادة النسخة الاحتياطية', 'سيتم استبدال المنتجات والمبيعات والحركات والمصروفات والورديات والطلبات المعلقة بالنسخة المستوردة، مع التحقق من الأعداد بعدها. حسابات المستخدمين لن تُستبدل وعدّاد الفواتير لن يرجع للخلف. متأكد؟', 'استعادة النسخة')) return;
       toast('جاري استعادة النسخة والتحقق منها...');
       if(COLLECTIONS_BACKEND_ENABLED){
         const result = await MatgarCollections.restoreBackup(data, currentUser);
@@ -6853,4 +6876,4 @@ export function setSaleInProgress(value){ saleInProgress = value; }
 export function setOfflineSyncInProgress(value){ offlineSyncInProgress = value; }
 export function setActiveOfflineOperationId(value){ activeOfflineOperationId = value; }
 
-export { state, save, currentUser, db, isDemoMode, demoCustomers, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemName, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, syncDirtyLocalData, dispatchOfflineQueueChanged, markCloudSyncSuccess, recordHealthError, updateShiftBadge, currentOpenShift, refreshOwnShifts, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, availableServingsFor };
+export { state, save, currentUser, db, isDemoMode, demoCustomers, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemName, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, syncDirtyLocalData, dispatchOfflineQueueChanged, markCloudSyncSuccess, recordHealthError, updateShiftBadge, currentOpenShift, refreshOwnShifts, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, availableServingsFor, confirmInApp, promptInApp };

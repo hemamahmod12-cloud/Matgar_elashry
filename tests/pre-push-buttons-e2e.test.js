@@ -377,7 +377,28 @@ async function loadPlatform(){
   vm.runInContext(strip(read('src/app.js')), ctx, { filename:'src/app.js' });
   vm.runInContext(strip(read('src/cashier.js')), ctx, { filename:'src/cashier.js' });
   const run = code => vm.runInContext(code, ctx);
-  const tick = async (ms = 0) => { await new Promise(r => setTimeout(r, ms)); flushRaf(); };
+  // طبقة التأكيد داخل المنصة (v64) تُجاب من نفس طوابير confirm/prompt
+  // القديمة: قيمة promptQueue لحقل الإدخال، وfalse في confirmQueue إلغاء.
+  const answerConfirmOverlay = () => {
+    const ok = doc.getElementById('confirmOverlayOk');
+    if(!ok) return false;
+    const input = doc.getElementById('confirmOverlayInput');
+    if(input){ input.value = promptQueue.length ? promptQueue.shift() : ''; ok.click(); return true; }
+    const answer = confirmQueue.length ? confirmQueue.shift() : true;
+    (answer ? ok : doc.getElementById('confirmOverlayCancel')).click();
+    return true;
+  };
+  const tick = async (ms = 0) => {
+    // الانتظار مقسّمًا حتى تُجاب طبقة التأكيد فور ظهورها ويكمل
+    // التدفق داخل نفس المهلة، لا بعد انتهائها.
+    const step = Math.max(1, Math.min(10, ms || 1));
+    for(let waited = 0; waited < Math.max(ms, 1); waited += step){
+      await new Promise(r => setTimeout(r, step)); flushRaf();
+      while(answerConfirmOverlay()){
+        await new Promise(r => setTimeout(r, 0)); flushRaf();
+      }
+    }
+  };
   function flushRaf(){ while(rafQueue.length){ const fn = rafQueue.shift(); fn(); } }
   // download capture: anchor clicks with download attr
   const origDispatch = dispatch;
