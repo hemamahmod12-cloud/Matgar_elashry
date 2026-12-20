@@ -22,12 +22,12 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: functions/package.json
 
       - name: Install Firebase CLI
-        run: npm install --global firebase-tools@latest
+        run: npm install --global firebase-tools@16.0.1
 
       - name: Install function dependencies
         working-directory: functions
