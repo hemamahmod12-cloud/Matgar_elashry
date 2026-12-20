@@ -16,7 +16,7 @@ test('لا بقايا للميت المحذوف ولا وثائق منتهية',
   assert.doesNotMatch(read('style.css'), /topbar-logo-fallback/);
   assert.doesNotMatch(read('src/cashier.js'), /saleItemName/);
   assert.deepEqual(fs.readdirSync(path.join(root, 'docs')).sort(),
-    ['DATA-SCHEMA.md', 'DESIGN.md', 'PLATFORM-MAP.md']);
+    ['DATA-SCHEMA.md', 'DESIGN.md', 'PLATFORM-MAP.md', 'PRE-PUSH-GATE.md']);
   assert.match(read('sw.js'), /matgar-elashry-shell-v62/);
 });
 
