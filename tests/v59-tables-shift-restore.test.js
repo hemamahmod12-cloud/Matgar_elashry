@@ -253,7 +253,7 @@ test('عيب 11: لوحة الصحة فيها قسم مدير فقط لوردي�
   assert.match(appSrc, /closeOtherCashierShift\(btn\.getAttribute\('data-close-other-shift'\)\)/);
   assert.match(appSrc, /function closeOtherCashierShift\(shiftId, afterClose\)/);
   assert.match(appSrc, /currentUser\.role !== 'admin'\)\{ toast\('إغلاق وردية كاشير آخر للمدير فقط'\)/);
-  assert.match(appSrc, /confirm\(`إغلاق وردية #\$\{shift\.shiftNo\}/);
+  assert.match(appSrc, /confirmInApp\('إغلاق وردية كاشير آخر', `إغلاق وردية #\$\{shift\.shiftNo\}/);
   assert.match(appSrc, /MatgarCollections\.closeShift\(shift\.id, \{\s*closedAt: Date\.now\(\), closingCash: expectedCash, expectedCash/);
   assert.match(appSrc, /هذه ورديتك — أغلقها من شارة الوردية/);
 });

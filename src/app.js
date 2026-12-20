@@ -3678,7 +3678,9 @@ async function serveStaleKitchenOrders(){
   const stale = MatgarUtils.staleKitchenOrders(state.sales || [], Date.now());
   if(!stale.length){ toast('لا توجد طلبات أقدم من 12 ساعة الآن'); renderKitchen(); return; }
   const invoiceNos = stale.map(sale => sale.invoiceNo ?? '—');
-  if(!confirm(`تسليم ${stale.length} طلب مطبخ قديم (أقدم من 12 ساعة)؟\nأرقام الفواتير: ${invoiceNos.join('، ')}\nستتغير حالتها إلى «تم التسليم» فقط، بلا حذف أي بيانات.`)) return;
+  // تأكيد داخل المنصة لا حوار متصفح أصلي: الأصلي لا يظهر لبعض
+  // المتصفحات/الأدوات فيبدو الزر معطّلًا (ثبت حيًا 2026-12-20).
+  if(!await confirmInApp('تسليم طلبات المطبخ القديمة', `تسليم ${stale.length} طلب مطبخ قديم (أقدم من 12 ساعة)؟\nأرقام الفواتير: ${invoiceNos.join('، ')}\nستتغير حالتها إلى «تم التسليم» فقط، بلا حذف أي بيانات.`, 'تسليم القديم')) return;
   // إعادة فحص الدور بعد التأكيد: الدور قد يتغير أثناء النافذة.
   if(!currentUser || currentUser.role !== 'admin'){ toast('تسليم الطلبات القديمة للمدير فقط'); return; }
   kitchenBulkServing = true;
@@ -5083,7 +5085,8 @@ async function closeOtherCashierShift(shiftId, afterClose){
   if(!shift){ toast('الوردية غير مفتوحة الآن — أعد فتح اللوحة للتحقق'); return; }
   if(String(shift.openedById || '') === String(currentUser.id || '')){ toast('هذه ورديتك — أغلقها من شارة الوردية'); return; }
   const expectedCash = MatgarUtils.shiftCashSummary(shift, state.sales, state.expenses).expectedCash;
-  if(!confirm(`إغلاق وردية #${shift.shiftNo} للكاشير ${shift.openedByName || ''}؟\nسيُغلق بالنقد المتوقع ${money(expectedCash)} لأن الكاشير لم يعدّ الدرج.`)) return;
+  // تأكيد داخل المنصة لا حوار متصفح أصلي (نفس سبب تسليم القديم).
+  if(!await confirmInApp('إغلاق وردية كاشير آخر', `إغلاق وردية #${shift.shiftNo} للكاشير ${shift.openedByName || ''}؟\nسيُغلق بالنقد المتوقع ${money(expectedCash)} لأن الكاشير لم يعدّ الدرج.`, 'إغلاق الوردية')){ if(typeof afterClose === 'function') afterClose(); else openSystemHealth(); return; }
   if(!demoMode && COLLECTIONS_BACKEND_ENABLED && !navigator.onLine){
     toast('لا يوجد اتصال بالإنترنت — أغلق الوردية بعد عودة الاتصال');
     return;
@@ -5507,8 +5510,8 @@ async function openSystemHealth(){
   panel.querySelectorAll('[data-close-other-shift]').forEach(btn => {
     btn.addEventListener('click', () => closeOtherCashierShift(btn.getAttribute('data-close-other-shift')));
   });
-  document.getElementById('healthClearErrorsBtn')?.addEventListener('click', () => {
-    if(!confirm('مسح سجل الأخطاء من هذا الجهاز؟')) return;
+  document.getElementById('healthClearErrorsBtn')?.addEventListener('click', async () => {
+    if(!await confirmInApp('مسح سجل الأخطاء', 'مسح سجل الأخطاء من هذا الجهاز؟ أي خطأ جديد سيظهر هنا فورًا بعد المسح.', 'مسح السجل')){ openSystemHealth(); return; }
     clearHealthErrorLog();
     toast('تم مسح سجل الأخطاء');
     openSystemHealth();
