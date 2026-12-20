@@ -21,17 +21,27 @@
           outbox.createIndex('createdAt', 'createdAt', { unique: false });
         }
       };
-      request.onsuccess = () => resolve(request.result);
+      request.onsuccess = () => {
+        const db = request.result;
+        // تبويب آخر يرقّي الإصدار: أغلق بدل منع الترقية.
+        db.onversionchange = () => db.close();
+        resolve(db);
+      };
       request.onerror = () => reject(request.error || new Error('indexeddb-open-failed'));
     });
   }
 
   function readLocal(key) {
+    // اتصال لكل قراءة يُغلق بعدها: تركه مفتوحًا كان يمنع ترقية
+    // الإصدار ويغلق اتصالات غيره (connection closing).
     return openDb().then(db => new Promise((resolve, reject) => {
-      const transaction = db.transaction(STORE_NAME, 'readonly');
+      const done = (fn, value) => { try { db.close(); } catch (_) {} fn(value); };
+      let transaction;
+      try { transaction = db.transaction(STORE_NAME, 'readonly'); }
+      catch (error) { done(reject, error); return; }
       const request = transaction.objectStore(STORE_NAME).get(key);
-      request.onsuccess = () => resolve(request.result == null ? null : request.result);
-      request.onerror = () => reject(request.error || new Error('indexeddb-read-failed'));
+      request.onsuccess = () => done(resolve, request.result == null ? null : request.result);
+      request.onerror = () => done(reject, request.error || new Error('indexeddb-read-failed'));
     }));
   }
 

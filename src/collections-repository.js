@@ -6,7 +6,6 @@
     ? new URLSearchParams(global.location.search).get('store')
     : '';
   const STORE_ID = String(global.__MATGAR_STORE_ID__ || queryStore || 'main').trim() || 'main';
-  const TIMEOUT_MS = 30000;
   // نافذة التاريخ الافتراضية لقراءة المبيعات وحركات المخزون: آخر 90 يومًا
   // تغطي تشغيل المطعم اليومي وتقارير اليوم/الأسبوع/الشهر وربع سنة كامل
   // دون جلب إضافي، والأقدم يُجلب عند الطلب (تقرير «الكل» أو نسخة احتياطية
@@ -2165,7 +2164,18 @@
         doc.subtotal = numberOrZero(doc.subtotal ?? doc.total);
         doc.discount = Math.max(0, numberOrZero(doc.discount));
         doc.tax = Math.max(0, numberOrZero(doc.tax));
+        doc.loyaltyDiscount = Math.max(0, numberOrZero(doc.loyaltyDiscount));
+        doc.deliveryFee = Math.max(0, numberOrZero(doc.deliveryFee));
         doc.received = Math.max(0, numberOrZero(doc.received));
+        // سطور فاسدة (كمية صفر/سالبة أو سعر سالب) تُرفض بدل تلويث
+        // التقارير والمخزون.
+        doc.items.forEach((line, lineIndex) => {
+          if (!line || typeof line !== 'object') throw new Error(`فاتورة بسطر غير صالح في النسخة (السطر ${lineIndex + 1})`);
+          const lineQty = numberOrZero(line.qty ?? line.quantity);
+          const linePrice = numberOrZero(line.price ?? line.unitPrice ?? line.total);
+          if (!(lineQty > 0)) throw new Error(`فاتورة بكمية غير صالحة في النسخة (السطر ${lineIndex + 1})`);
+          if (linePrice < 0) throw new Error(`فاتورة بسعر سالب في النسخة (السطر ${lineIndex + 1})`);
+        });
         if (Array.isArray(doc.paymentParts) && doc.paymentParts.length > 0) {
           // فاتورة مقسّمة في النسخة: أجزاؤها يجب أن تكون صالحة
           // ومجموعها الإجمالي، وإلا تُرفض النسخة بدل تحويلها نقدًا صامتًا.
@@ -2188,6 +2198,13 @@
           if (!['نقدي', 'بطاقة', 'محفظة'].includes(doc.paymentMethod)) doc.paymentMethod = 'نقدي';
         }
         if (!doc.createdAt) doc.createdAt = timestampFromMillis(Number(doc.date) || 0);
+        // معادلة الإجمالي: الفرعي − الخصم − النقاط + الضريبة +
+        // التوصيل = الإجمالي. فاتورة مخالفة تُرفض بدل كتابتها فوق
+        // فواتير حية وتلويث الإيرادات.
+        const expectedTotal = doc.subtotal - doc.discount - doc.loyaltyDiscount + doc.tax + doc.deliveryFee;
+        if (Math.abs(expectedTotal - doc.total) > 0.011) {
+          throw new Error(`فاتورة #${doc.invoiceNo} بإجمالي غير مطابق لمعادلتها في النسخة`);
+        }
         // فاتورة بلا أي تاريخ لا تُختم بتاريخ اليوم (كان يضخّم
         // إيرادات اليوم والتقارير) — تبقى بلا تاريخ وتُعدّ في
         // نتيجة الاستعادة.
@@ -2240,8 +2257,24 @@
           doc.shiftNo = Number.isInteger(fromId) && fromId >= 1 ? fromId : 1;
         }
         doc.openingCash = roundCents(Math.max(0, numberOrZero(doc.openingCash)));
+        // مجاميع الوردية تُطبع رقميًا: قيمة نصية («500») كانت تُقبل
+        // ثم يكسر كل تحديث مجاميع لاحق في القواعد فيُرفض البيع.
+        doc.totalSales = Math.max(0, numberOrZero(doc.totalSales));
+        doc.cashSales = Math.max(0, numberOrZero(doc.cashSales));
+        doc.cardSales = Math.max(0, numberOrZero(doc.cardSales));
+        doc.walletSales = Math.max(0, numberOrZero(doc.walletSales));
+        doc.salesCount = Math.max(0, Math.floor(numberOrZero(doc.salesCount)));
+        doc.deliveryFees = Math.max(0, numberOrZero(doc.deliveryFees));
+        doc.closingCash = Math.max(0, numberOrZero(doc.closingCash));
+        doc.expectedCash = Math.max(0, numberOrZero(doc.expectedCash));
+        doc.cashDifference = numberOrZero(doc.cashDifference);
       })
     };
+    // نسخة فارغة تُرفض قبل أي كتابة: ملف بلا منتجات ولا مبيعات كان
+    // يجتاز الفحوص فيمسح المتجر كله ثم «ينجح» لأن المتوقع صفر.
+    if (prepared.products.length === 0 && prepared.sales.length === 0) {
+      throw new Error('النسخة فارغة: لا منتجات ولا مبيعات فيها — لن تُستعاد');
+    }
     // العملاء: نسخة قديمة بلا حقل customers لا تمس العملاء الحاليين
     // أبدًا؛ تُستعاد فقط إن وُجد الحقل في النسخة صراحة.
     if (Array.isArray(data.customers)) {
@@ -3527,7 +3560,11 @@
           await batch.commit();
         }
       }
+      // تصفير العدّادين بحذف ثم إنشاء (لا تحديث): القواعد تمنع
+      // رجوع العدّاد بالتحديث، والحذف+الإنشاء مسار صريح للمسح.
+      await collection('invoiceCounters').doc('main').delete();
       await collection('invoiceCounters').doc('main').set({ nextInvoiceNo: 1000, lastSaleId: '', lastCashierId: currentUid() }, { merge: true });
+      await collection('invoiceCounters').doc('shift').delete();
       await collection('invoiceCounters').doc('shift').set({ nextShiftNo: 1, lastShiftId: '', lastCashierId: currentUid() }, { merge: true });
       // لقطات الكتابة تصف بيانات ممسوحة: بلا تصفيرها يبعث حفظ
       // لاحق هياكل {deleted:true} للممسوح فيعود كأشباح.

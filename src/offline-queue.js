@@ -9,9 +9,12 @@
   const STALE_SYNCING_MS = 5 * 60 * 1000;
   let dbPromise = null;
 
+  // إصدار موحد 2 لكل فاتحي storeSystemDB_v1 (الشعار، التطبيق،
+  // الطابور، شريط الاتصال) بترقية محروسة بـ objectStoreNames.contains:
+  // اختلاف الإصدارات كان يغلق الاتصالات (connection closing ×13).
   function openDb() {
     if (dbPromise) return dbPromise;
-    dbPromise = new Promise((resolve, reject) => {
+    const promise = new Promise((resolve, reject) => {
       if (!global.indexedDB) return reject(new Error('indexeddb-unavailable'));
       const request = global.indexedDB.open(DB_NAME, DB_VERSION);
       request.onupgradeneeded = () => {
@@ -25,18 +28,44 @@
       };
       request.onsuccess = () => {
         const db = request.result;
-        // تبويب آخر يرقّي الإصدار: أغلق اتصالنا بدل منع الترقية للأبد.
-        db.onversionchange = () => { db.close(); dbPromise = null; };
+        // إغلاق الاتصال (ترقية تبويب آخر/إغلاق قسري) يصفّر الوعد
+        // المخزن بفحص الهوية، وإلا بقي وعد اتصال ميت للأبد وكل
+        // عملية بعده ترمي InvalidStateError.
+        const forget = () => { if (dbPromise === promise) dbPromise = null; };
+        db.onclose = forget;
+        db.onversionchange = () => { db.close(); forget(); };
         resolve(db);
       };
-      request.onblocked = () => { dbPromise = null; reject(new Error('indexeddb-blocked')); };
-      request.onerror = () => { dbPromise = null; reject(request.error || new Error('indexeddb-open-failed')); };
+      request.onblocked = () => { if (dbPromise === promise) dbPromise = null; reject(new Error('indexeddb-blocked')); };
+      request.onerror = () => { if (dbPromise === promise) dbPromise = null; reject(request.error || new Error('indexeddb-open-failed')); };
     });
-    return dbPromise;
+    dbPromise = promise;
+    return promise;
+  }
+
+  function isClosingError(error) {
+    return !!error && (error.name === 'InvalidStateError'
+      || /closing|connection.*closed|database.*closed/i.test(String(error.message || error)));
+  }
+
+  // غلاف معاملة: عند خطأ إغلاق يعيد الفتح ويحاول مرة واحدة فقط،
+  // ولا يُسجَّل خطأ صحة إلا بعد فشل إعادة المحاولة نفسها.
+  function withDb(operation) {
+    return openDb().then(operation).catch(error => {
+      if (!isClosingError(error)) throw error;
+      dbPromise = null;
+      return openDb().then(operation).catch(retryError => {
+        if (typeof global.__matgarRecordHealthError === 'function') {
+          global.__matgarRecordHealthError('طابور المبيعات دون اتصال',
+            (retryError && retryError.message) || String(retryError));
+        }
+        throw retryError;
+      });
+    });
   }
 
   function allRecords() {
-    return openDb().then(db => new Promise((resolve, reject) => {
+    return withDb(db => new Promise((resolve, reject) => {
       const tx = db.transaction(OUTBOX, 'readonly');
       const request = tx.objectStore(OUTBOX).getAll();
       request.onsuccess = () => resolve(request.result || []);
@@ -45,7 +74,7 @@
   }
 
   function getRecord(clientOperationId) {
-    return openDb().then(db => new Promise((resolve, reject) => {
+    return withDb(db => new Promise((resolve, reject) => {
       const tx = db.transaction(OUTBOX, 'readonly');
       const request = tx.objectStore(OUTBOX).get(clientOperationId);
       request.onsuccess = () => resolve(request.result || null);
@@ -54,7 +83,7 @@
   }
 
   function put(record) {
-    return openDb().then(db => new Promise((resolve, reject) => {
+    return withDb(db => new Promise((resolve, reject) => {
       const tx = db.transaction(OUTBOX, 'readwrite');
       tx.objectStore(OUTBOX).put(record);
       tx.oncomplete = () => resolve(record);
@@ -65,7 +94,7 @@
 
   function putMany(records) {
     if (!records.length) return Promise.resolve(0);
-    return openDb().then(db => new Promise((resolve, reject) => {
+    return withDb(db => new Promise((resolve, reject) => {
       const tx = db.transaction(OUTBOX, 'readwrite');
       const store = tx.objectStore(OUTBOX);
       records.forEach(record => store.put(record));
@@ -108,15 +137,14 @@
       if (!item) return null;
       return put(Object.assign({}, item, patch, { updatedAt: Date.now() }));
     },
-    async remove(clientOperationId) {
-      const db = await openDb();
-      return new Promise((resolve, reject) => {
+    remove(clientOperationId) {
+      return withDb(db => new Promise((resolve, reject) => {
         const tx = db.transaction(OUTBOX, 'readwrite');
         tx.objectStore(OUTBOX).delete(clientOperationId);
         tx.oncomplete = () => resolve(true);
         tx.onerror = () => reject(tx.error || new Error('indexeddb-delete-failed'));
         tx.onabort = () => reject(tx.error || new Error('indexeddb-delete-aborted'));
-      });
+      }));
     },
     async canRetry(clientOperationId) {
       const item = await getRecord(clientOperationId);

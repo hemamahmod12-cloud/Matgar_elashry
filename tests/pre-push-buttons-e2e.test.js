@@ -405,13 +405,13 @@ const nav = async view => {
   assert.equal($('view-' + view).classList.contains('active'), true, `شاشة ${view} لم تُفتح`);
 };
 
-test('جرد الأزرار: 166 قالب زر + 3 عناصر role=button، وكل زر ثابت مربوط فعليًا', () => {
+test('جرد الأزرار: 168 قالب زر + 3 عناصر role=button، وكل زر ثابت مربوط فعليًا', () => {
   const counts = {};
   for (const f of ['index.html', 'src/app.js', 'src/cashier.js', 'src/demo-store.js', 'src/thermal-print.js']) {
     counts[f] = (read(f).match(/<button\b/g) || []).length;
   }
   assert.deepEqual(counts, {
-    'index.html': 55, 'src/app.js': 87, 'src/cashier.js': 26,
+    'index.html': 55, 'src/app.js': 89, 'src/cashier.js': 26,
     'src/demo-store.js': 0, 'src/thermal-print.js': 0
   }, 'تغيّر جرد الأزرار — حدّث الجرد والاختبار معًا');
   const roleButtons = (read('src/app.js').match(/role="button"/g) || []).length;
@@ -501,9 +501,12 @@ test('حساب البيع خلف زر تأكيد البيع: تقسيم/توصي
   assert.equal(S.validateLoyalty, undefined);
 });
 
-test('أقسام المنيو النقية: نوع أولًا ثم فئة قديمة، وترتيب ثابت', () => {
+test('أقسام المنيو النقية: قاعدة غير متماثلة، وترتيب ثابت', () => {
   const U = p.window.MatgarUtils;
-  assert.equal(U.menuSectionOf({ type: 'food', category: 'حلويات' }), 'food');
+  // فئة حلويات صريحة تتقدم على ختم food الافتراضي (كان يكرّس العيب).
+  assert.equal(U.menuSectionOf({ type: 'food', category: 'حلويات' }), 'desserts');
+  assert.equal(U.menuSectionOf({ type: 'food', category: 'مشروبات باردة' }), 'drinks');
+  assert.equal(U.menuSectionOf({ type: 'food', category: 'إضافات' }), 'food');
   assert.equal(U.menuSectionOf({ type: 'drink' }), 'drinks');
   assert.equal(U.menuSectionOf({ type: 'dessert' }), 'desserts');
   assert.equal(U.menuSectionOf({ category: 'مشروبات ساخنة' }), 'drinks');

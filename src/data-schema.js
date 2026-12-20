@@ -244,7 +244,9 @@
       // كهاتف؛ وإن كان التليفون الحاضر صالحًا يُترك كما هو، وإلا
       // يُبلَّغ العميل بلا تليفون صالح بدل اختراع رقم (عيب 19).
       const idPhone = phoneKeyFromId(id);
-      if (idPhone) p.ensure('phone', idPhone);
+      // يُكتب هاتف المعرّف فقط إن كان الهاتف الحاضر غائبًا أو غير
+      // صالح؛ هاتف صالح مختلف (تغيّر بعد التسجيل) يُترك كما هو.
+      if (idPhone && (!has(data, 'phone') || !phoneKeyFromId(data.phone))) p.ensure('phone', idPhone);
       else if (!has(data, 'phone') || !phoneKeyFromId(data.phone)) {
         unfixable.push('عميل بلا تليفون صالح — معرّفه مولّد وليس رقم تليفون، تُرك بلا تليفون');
       }
@@ -276,7 +278,12 @@
       p.ensure('name', name || username || 'مستخدم');
       // دور غائب/غير معروف: أقل صلاحية (كاشير) ولا يُخمَّن مديرًا
       // أبدًا — المدير يرفعه من شاشة المستخدمين إن كان مديرًا.
-      if (data.role !== 'admin' && data.role !== 'cashier') {
+      // استثناء: صيغ المدير القديمة (manager/مدير/Admin) مدير فعلًا،
+      // فتُطبع «admin» بدل خفضه لكاشير وفقدان صلاحياته.
+      const roleRaw = String(data.role || '').trim().toLowerCase();
+      if (roleRaw === 'admin' || roleRaw === 'manager' || roleRaw === 'administrator' || roleRaw === 'مدير') {
+        p.set('role', 'admin');
+      } else if (roleRaw !== 'cashier') {
         p.set('role', 'cashier');
         unfixable.push('دور غير معروف جُعل «كاشير» — ارفعه من شاشة المستخدمين إن كان مديرًا');
       }

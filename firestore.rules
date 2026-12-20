@@ -10,6 +10,9 @@ rules_version = '2';
 // (لا يكتبها بيع جديد بعد إلغاء النقاط، بلا أثر مالي). لم يُخفف:
 // منع التزوير، العدّاد، الخصم اليدوي للمدير، الملكية، معادلة
 // الإجمالي، فروق مجاميع الوردية النقدية/البطاقة/المحفظة/التوصيل.
+// v60: طلب جديد بخصم نقاط مرفوض (باب الكاشير للخصم باسم آخر)،
+// عدّاد المدير لا يرجع للخلف (المسح يصفّر بحذف+إنشاء)، وإغلاق
+// الوردية بأرقام ملزمة ومتوقع مربوط بالافتتاحي + مبيعات النقدي.
 // حدود Spark الصريحة: لا يمكن حساب مجموع أصناف فاتورة داخل القواعد، ولا
 // منع مدير شرعي من إساءة صلاحياته؛ لذلك تُحسب الأسعار/الضريبة/الخصم في
 // معاملة العميل من مستندات المنتج والإعدادات، وتمنع القواعد المسارات
@@ -385,6 +388,11 @@ service cloud.firestore {
         && (!('deliveryFee' in data) || money(data.deliveryFee))
         && (!('loyaltyRedeemPoints' in data)
             || (data.loyaltyRedeemPoints is int && data.loyaltyRedeemPoints >= 0))
+        // النقاط أُلغيت: طلب جديد بخصم نقاط مرفوض — خصم النقاط
+        // كان بابًا للكاشير يخفّض به الفاتورة باسم آخر (الخصم
+        // اليدوي ممنوع عليه أصلًا). الطلبات التاريخية المدفوعة
+        // قبل الإلغاء موجودة أصلًا ولا يمسها هذا القيد.
+        && (!('loyaltyDiscount' in data) || data.loyaltyDiscount == 0)
         && (!('customer' in data) || (cust is map
             && cust.keys().hasOnly(['name', 'phone', 'address'])
             && cust.keys().hasAll(['name', 'phone', 'address'])
@@ -858,7 +866,15 @@ service cloud.firestore {
                 == resource.data.nextShiftNo
             && getAfter(docRef(storeId, 'shifts', request.resource.data.lastShiftId)).data.get('openedById', '')
                 == request.auth.uid)
-          || isAdmin(storeId);
+          // فرع المدير: ضبط العدّاد مسموح بشرط عدم الرجوع أبدًا —
+          // كتابة مباشرة كانت تستطيع إرجاعه فيتكرر رقم فاتورة/وردية.
+          // مسح بيانات التجربة يصفّر العدّاد بحذف ثم إنشاء (لا تحديث)
+          // فلا يكسره هذا الحارس.
+          || (isAdmin(storeId)
+            && (!('nextInvoiceNo' in resource.data) || !('nextInvoiceNo' in request.resource.data)
+                || request.resource.data.nextInvoiceNo >= resource.data.nextInvoiceNo)
+            && (!('nextShiftNo' in resource.data) || !('nextShiftNo' in request.resource.data)
+                || request.resource.data.nextShiftNo >= resource.data.nextShiftNo));
         allow delete: if isAdmin(storeId);
       }
 
@@ -896,13 +912,21 @@ service cloud.firestore {
               // إغلاق ورديته فقط مع إخلاء مؤشره ومعادلة فارق الكاش.
               (resource.data.status == 'open' && request.resource.data.status == 'closed'
                 && changedOnly(['status', 'closedAt', 'closingCash', 'expectedCash', 'cashDifference', 'updatedAt', 'deleted'])
-                && (!('cashDifference' in request.resource.data)
-                    || !(request.resource.data.cashDifference is number)
-                    || !(request.resource.data.closingCash is number)
-                    || !(request.resource.data.expectedCash is number)
-                    || math.abs(request.resource.data.cashDifference
-                        - (request.resource.data.closingCash
-                            - request.resource.data.expectedCash)) <= 0.011)
+                // القيم الثلاث أرقام إجباريًا ومعادلة الفارق ملزمة —
+                // النوع غير الرقمي كان يمرّ من الثغرة فيمرّ الإغلاق.
+                && ('cashDifference' in request.resource.data)
+                && request.resource.data.cashDifference is number
+                && request.resource.data.closingCash is number
+                && request.resource.data.expectedCash is number
+                && math.abs(request.resource.data.cashDifference
+                    - (request.resource.data.closingCash
+                        - request.resource.data.expectedCash)) <= 0.011
+                // المتوقع مربوط: لا يتجاوز الافتتاحي + مبيعات النقدي
+                // (المصروفات تطرح منه فقط) ولا يكون سالبًا — كاشير
+                // كان يكتب أي متوقع يساوي الدرج فيظهر الفارق صفرًا.
+                && request.resource.data.expectedCash >= 0
+                && request.resource.data.expectedCash
+                    <= oldNum(resource.data, 'openingCash') + oldNum(resource.data, 'cashSales')
                 && getAfter(docRef(storeId, 'users', request.auth.uid)).data.get('activeShiftId', null) != shiftId)
               // تحديث مجاميع بيع/استرجاعه، فروقها مطابقة لنصيب فاتورته.
               || (resource.data.status == 'open' && request.resource.data.status == 'open'

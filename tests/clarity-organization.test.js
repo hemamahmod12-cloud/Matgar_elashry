@@ -40,8 +40,8 @@ test('متابعة المحل: مبيعات الوردية حيًا رغم عد�
   assert.equal(coffee.revenue, 115); // 2×40 نصي + 1×40 − خصم سطر 5
 });
 
-test('الواجهة: شارة الوردية رقم فقط وملخص التقارير حي لا عدّادات مخزنة', () => {
-  assert.match(app, /badge\.textContent = shift \? `وردية #\$\{shift\.shiftNo\}`/);
+test('الواجهة: شارة الوردية ورديتي وورديات الغير وملخص التقارير حي لا عدّادات مخزنة', () => {
+  assert.match(app, /badge\.textContent = shift/);  // + ورديات الغير للمدير (مراجعة 2026-12-20)
   assert.doesNotMatch(app, /money\(shift\.totalSales/);
   assert.doesNotMatch(app, /currentShift\.salesCount/);
   assert.match(app, /currentShiftSales\.length/);
@@ -148,6 +148,6 @@ test('بحث الكاشير لا يبيع المخفي والإدارة تراه
   assert.match(cashier, /هذا الصنف مخفي عن البيع أو محذوف/);
   assert.match(cashier, /capturePayDraft/);
   const sw = fs.readFileSync('sw.js', 'utf8');
-  assert.match(sw, /matgar-elashry-shell-v59/);
+  assert.match(sw, /matgar-elashry-shell-v61/);
   assert.match(sw, /status: 504/);
 });

@@ -41,6 +41,17 @@ let activeOfflineOperationId = null;
 let offlineSyncInProgress = false;
 const OFFLINE_SESSION_KEY = 'matgar-offline-session-v2';
 const OFFLINE_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // أسبوع من آخر دخول ناجح بالإنترنت
+// آخر استخدام ناجح أونلاين (يُختم عند كل دخول ناجح للتطبيق):
+// lastSignInTime في Auth يتحدّث عند إدخال كلمة المرور فقط لا عند
+// تجديد التوكن الصامت، فمستخدم يومي كان يُطرد بعد 7 أيام من آخر
+// إدخال كلمة مرور رغم استخدامه اليومي. الختم هنا هو الحكم.
+const LAST_ONLINE_USE_KEY = 'matgar-last-online-use';
+function stampLastOnlineUse(){
+  try{ localStorage.setItem(LAST_ONLINE_USE_KEY, String(Date.now())); }catch(_e){}
+}
+function lastOnlineUseMs(){
+  try{ const v = Number(localStorage.getItem(LAST_ONLINE_USE_KEY) || 0); return Number.isFinite(v) ? v : 0; }catch(_e){ return 0; }
+}
 // عيب 24: جلسة أوفلاين بمحقّق PBKDF2 تعيش الأسبوع كاملًا؛ أما بديل
 // simpleHash (32-bit غير مشفّر، عند غياب WebCrypto فقط) فتُقصَّر
 // صلاحيته لـ 24 ساعة — هاش ضعيف مسروق من localStorage لا يبقى
@@ -391,28 +402,47 @@ async function fsSet(key, value){
 
 /* ---- IndexedDB fallback — used automatically when Firebase/Claude storage aren't reachable ---- */
 function idbOpen(){
+  // إصدار موحد 2 مع كل فاتحي storeSystemDB_v1 وبترقية محروسة:
+  // فتح بإصدار 1 بعد ترقية الطابور لـ2 كان يغلق الاتصالات.
   return new Promise((resolve, reject) => {
     if(!('indexedDB' in window)){ reject(new Error('no indexedDB')); return; }
-    const req = indexedDB.open('storeSystemDB_v1', 1);
-    req.onupgradeneeded = () => { req.result.createObjectStore('kv'); };
-    req.onsuccess = () => resolve(req.result);
+    const req = indexedDB.open('storeSystemDB_v1', 2);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if(!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
+      if(!db.objectStoreNames.contains('outbox')){
+        const outbox = db.createObjectStore('outbox', { keyPath: 'clientOperationId' });
+        outbox.createIndex('status', 'status', { unique: false });
+        outbox.createIndex('createdAt', 'createdAt', { unique: false });
+      }
+    };
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
     req.onerror = () => reject(req.error);
   });
 }
 function idbGet(key){
   return idbOpen().then(db => new Promise((resolve, reject) => {
-    const tx = db.transaction('kv', 'readonly');
+    const done = (fn, value) => { try { db.close(); } catch(_e) {} fn(value); };
+    let tx;
+    try { tx = db.transaction('kv', 'readonly'); } catch(e) { done(reject, e); return; }
     const req = tx.objectStore('kv').get(key);
-    req.onsuccess = () => resolve(req.result === undefined ? null : req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => done(resolve, req.result === undefined ? null : req.result);
+    req.onerror = () => done(reject, req.error);
   }));
 }
 function idbSet(key, value){
   return idbOpen().then(db => new Promise((resolve, reject) => {
-    const tx = db.transaction('kv', 'readwrite');
+    const done = (fn, value2) => { try { db.close(); } catch(_e) {} fn(value2); };
+    let tx;
+    try { tx = db.transaction('kv', 'readwrite'); } catch(e) { done(reject, e); return; }
     tx.objectStore('kv').put(value, key);
-    tx.oncomplete = () => resolve(true);
-    tx.onerror = () => reject(tx.error);
+    tx.oncomplete = () => done(resolve, true);
+    tx.onerror = () => done(reject, tx.error);
+    tx.onabort = () => done(reject, tx.error || new Error('indexeddb-write-aborted'));
   }));
 }
 
@@ -1351,7 +1381,7 @@ async function exportProductsCsv(){
   const headers = ['اسم الصنف','الباركود','الفئة','تكلفة الصنف','سعر البيع','الكمية','حد التنبيه','الوحدة','نوع الصنف في المنيو','الوصف','الأحجام','الإضافات','مدة التحضير','محطة التحضير','ظاهر للبيع'];
   // التكلفة من المجموعة السرية (شاشة مدير فقط)؛ لا تكلفة على مستند
   // المنتج ولا في أي تصدير يصل للكاشير.
-  const rows = products.map(p => [p.name,MatgarUtils.normalizeBarcode(p.barcode),p.category||'عام',MatgarUtils.costValueOf(state.productCosts, p.id),p.sellPrice??0,p.qty??0,p.minQty??0,p.unit||'قطعة',p.type||'food',p.description||'',JSON.stringify(p.sizes||[]),JSON.stringify(p.modifiers||[]),p.preparationTime||0,p.kitchenStation||'main',p.active === false ? 'لا' : 'نعم']);
+  const rows = products.map(p => [p.name,MatgarUtils.normalizeBarcode(p.barcode),p.category||'عام',MatgarUtils.costValueOf(state.productCosts, p.id),p.sellPrice??0,p.qty??0,p.minQty??0,p.unit||'قطعة',MatgarUtils.menuTypeOf(p),p.description||'',JSON.stringify(p.sizes||[]),JSON.stringify(p.modifiers||[]),p.preparationTime||0,p.kitchenStation||'main',p.active === false ? 'لا' : 'نعم']);
   // ملف Excel احترافي منسق بهوية المنصة؛ الباركود نص دائمًا حتى لا تضيع
   // الأصفار البادئة عند الفتح وإعادة الاستيراد، والأرقام أرقام بتنسيق مالي.
   const bytes = MatgarUtils.buildStyledXlsx([{
@@ -1770,7 +1800,7 @@ function openProductForm(p, overrides){
     unit: editing?p.unit:unitOptions[0],
     supplier: editing?(p.supplier||''):'',
     expiryDate: editing?(p.expiryDate||''):'',
-    type: editing?(p.type||'food'):'food',
+    type: editing?MatgarUtils.menuTypeOf(p):MatgarUtils.menuTypeOf({category:state.categories[0]}),
     description: editing?(p.description||''):'',
     active: editing?MatgarUtils.isActiveFlag(p.active):true,
     sizes: editing?JSON.stringify(p.sizes||[], null, 0):'',
@@ -1901,6 +1931,14 @@ function openProductForm(p, overrides){
     );
   });
   document.getElementById('f_category').addEventListener('change', async (e) => {
+    // تغيير الفئة لمشروبات/حلويات يشتق النوع منها ما دام النوع على
+    // الافتراضي food — وإلا خُتم المشروب «وجبة» عند الحفظ. اختيار
+    // صريح آخر (مشروب/حلوى/إضافة) لا يُمس.
+    const typeSelect = document.getElementById('f_type');
+    if(typeSelect && typeSelect.value === 'food' && e.target.value !== '__new__'){
+      const derived = MatgarUtils.menuTypeOf({ category: e.target.value, type: 'food' });
+      if(derived === 'drink' || derived === 'dessert') typeSelect.value = derived;
+    }
     if(e.target.value === '__new__'){
       const nc = prompt('اسم الفئة الجديدة:');
       if(nc && nc.trim()){
@@ -2136,6 +2174,20 @@ function renderStockView(){
     </div>`;
   }
   banner.innerHTML = bannerHtml;
+  // الكميات الحالية قبل الحركات وقبل الرجوع المبكر عند غيابها:
+  // شاشة بلا حركات كانت تخفي الكميات كلها.
+  const stockWrap = document.getElementById('currentStockList');
+  if(stockWrap){
+    const rows = MatgarUtils.currentStockRows(state.products);
+    const statusMeta = { out:['نافد','pill-bad'], low:['منخفض','pill-warn'], ok:['متوفر','pill-ok'] };
+    stockWrap.innerHTML = rows.length ? rows.map(row => `
+      <div class="period-list-row">
+        <span>${esc(row.name)}${row.isIngredient ? ' <span class="pill">مكون</span>' : ''}${row.hidden ? ' <span class="pill pill-warn">مخفي</span>' : ''}${row.usedByCount ? `<br><small class="muted">يُستخدم في ${row.usedByCount} صنف</small>` : ''}</span>
+        <span class="muted" style="font-size:12px;">حد التنبيه ${row.minQty}</span>
+        <strong class="num">${row.qty} ${esc(row.unit)} <span class="pill ${statusMeta[row.status][1]}">${statusMeta[row.status][0]}</span></strong>
+      </div>`).join('')
+      : '<div class="empty">لا توجد أصناف في المخزون بعد.</div>';
+  }
   const wrap = document.getElementById('movesList');
   const recent = state.moves.slice(0, 25);
   renderPurchaseOrders();
@@ -3168,7 +3220,10 @@ function renderPeriodReport() {
             <span>وردية #${esc(shift.shiftNo ?? '—')} · ${esc(shift.openedByName || '')}</span>
             <span class="muted">${shift.status === 'open' ? 'مفتوحة' : `فارق ${money(shift.cashDifference || 0)}`}</span>
             <strong class="num">${shift.invoiceCount} فاتورة · ${money(shift.salesTotal)}</strong>
-          </div>`).join('') + (report.shiftTotals.closedCount ? `<div class="period-note">إجمالي الورديات المغلقة: متوقع ${money(report.shiftTotals.expectedCash)} · فعلي ${money(report.shiftTotals.actualCash)} · فارق ${money(report.shiftTotals.cashDifference)}</div>` : '') : '<div class="empty">لا توجد ورديات في هذه الفترة.</div>'}
+          </div>`).join('') + `<div class="period-note">مجموع مبيعات الورديات المعروضة: ${report.shiftTotals.invoiceCount} فاتورة · ${money(report.shiftTotals.salesTotal)} (مغلقة ${money(report.shiftTotals.closedSalesTotal)} · مفتوحة ${money(report.shiftTotals.openSalesTotal)})</div>`
+          + (report.shiftTotals.closedCount ? `<div class="period-note">نقد الورديات المغلقة فقط (لا يقارن بإيراد الفترة): متوقع ${money(report.shiftTotals.expectedCash)} · فعلي ${money(report.shiftTotals.actualCash)} · فارق ${money(report.shiftTotals.cashDifference)}</div>` : '')
+          : '<div class="empty">لا توجد ورديات في هذه الفترة.</div>'}
+        <div class="period-note">تسوية إيراد الفترة ${money(report.reconciliation.total)} (${report.reconciliation.invoiceCount} فاتورة) = ورديات مغلقة ${money(report.reconciliation.closed.total)} (${report.reconciliation.closed.count}) + ورديات مفتوحة ${money(report.reconciliation.open.total)} (${report.reconciliation.open.count}) + بلا وردية أو غير معروفة ${money(report.reconciliation.unknown.total)} (${report.reconciliation.unknown.count})</div>
       </section>
       <section class="card period-panel">
         <div class="h2">الأصناف الشغالة حلو</div>
@@ -3549,13 +3604,25 @@ function renderKitchen(){
     (groups[station] ||= []).push({sale:s,item});
   }));
   renderDeliveryBoard();
-  wrap.innerHTML = (pendingAll.length > pending.length
+  const nowMs = Date.now();
+  const ageBySaleId = new Map(pending.map(sale => [String(sale.id), MatgarUtils.kitchenOrderAge(sale, nowMs)]));
+  // تسليم جماعي للقديم: للمدير فقط، وعند طلبات أقدم من 12 ساعة فقط.
+  const bulkStale = currentUser && currentUser.role === 'admin'
+    ? MatgarUtils.staleKitchenOrders(pendingAll, nowMs) : [];
+  const bulkBar = bulkStale.length
+    ? `<div class="card" style="margin-bottom:8px;background:var(--amber-soft);border-color:var(--line);">
+        <div class="row between" style="gap:8px;flex-wrap:wrap;align-items:center;">
+          <span><b>طلبات قديمة عالقة:</b> ${bulkStale.length} طلب أقدم من 12 ساعة</span>
+          <button class="btn btn-primary btn-sm" type="button" data-kitchen-bulk-serve="1">تسليم القديم (${bulkStale.length})</button>
+        </div>
+      </div>` : '';
+  wrap.innerHTML = bulkBar + (pendingAll.length > pending.length
     ? `<div class="muted" style="margin-bottom:8px;">يُعرض أحدث ${pending.length} طلبًا من ${pendingAll.length} معلقًا — سلّم الأحدث لتظهر الأقدم.</div>` : '')
     + Object.entries(groups).map(([station, entries]) => `
     <div class="insight-card" data-kitchen-station="${esc(station)}">
       <div class="row between" style="margin-bottom:10px;"><div class="h2" style="margin:0;">${esc(kitchenStationLabel(station))}</div><span class="pill pill-warn">${entries.length} صنف</span></div>
-      ${entries.map(({sale,item}) => { const meta=KITCHEN_STATUS[sale.kitchenStatus||'new']||KITCHEN_STATUS.new; return `<div class="card" style="margin-bottom:8px;padding:10px;border-right:4px solid var(--primary);">
-        <div class="row between"><b>طلب #${esc(sale.invoiceNo)}</b><span class="pill ${sale.kitchenStatus==='ready'?'pill-ok':'pill-warn'}">${meta.label}</span></div>
+      ${entries.map(({sale,item}) => { const meta=KITCHEN_STATUS[sale.kitchenStatus||'new']||KITCHEN_STATUS.new; const age=ageBySaleId.get(String(sale.id)); return `<div class="card" style="margin-bottom:8px;padding:10px;border-right:4px solid ${age && age.stale ? 'var(--danger)' : 'var(--primary)'};">
+        <div class="row between"><b>طلب #${esc(sale.invoiceNo)}</b><span>${age ? `<span class="pill ${age.stale?'pill-bad':''}">${age.stale?'⚠️ ':''}${esc(age.label)}</span> ` : ''}<span class="pill ${sale.kitchenStatus==='ready'?'pill-ok':'pill-warn'}">${meta.label}</span></span></div>
         <div style="font-size:15px;font-weight:900;margin:7px 0;">${esc(saleItemLabel(item))} × ${esc(item.qty)}</div>
         <div class="muted" style="font-size:12px;">${esc(MatgarUtils.orderLabelForSale(sale))} · ${esc(sale.restaurantOrder?.note || 'بدون ملاحظات')}</div>
         <div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap;">
@@ -3600,7 +3667,56 @@ async function advanceKitchenOrder(saleId){
   renderKitchen(); renderTables();
   toast(`تم تحديث الطلب إلى: ${KITCHEN_STATUS[sale.kitchenStatus].label}`);
 }
+let kitchenBulkServing = false;
+// تسليم جماعي لطلبات المطبخ الأقدم من 12 ساعة (للمدير فقط): تأكيد
+// بأرقام الفواتير، ثم تنفيذ تسلسلي خطوة-خطوة عبر
+// updateSaleKitchenStatus، وإبلاغ بالناجح والفاشل. لا حذف لأي
+// بيانات — تتغير حالة المطبخ فقط إلى «تم التسليم».
+async function serveStaleKitchenOrders(){
+  if(kitchenBulkServing) return;
+  if(!currentUser || currentUser.role !== 'admin'){ toast('تسليم الطلبات القديمة للمدير فقط'); return; }
+  const stale = MatgarUtils.staleKitchenOrders(state.sales || [], Date.now());
+  if(!stale.length){ toast('لا توجد طلبات أقدم من 12 ساعة الآن'); renderKitchen(); return; }
+  const invoiceNos = stale.map(sale => sale.invoiceNo ?? '—');
+  if(!confirm(`تسليم ${stale.length} طلب مطبخ قديم (أقدم من 12 ساعة)؟\nأرقام الفواتير: ${invoiceNos.join('، ')}\nستتغير حالتها إلى «تم التسليم» فقط، بلا حذف أي بيانات.`)) return;
+  // إعادة فحص الدور بعد التأكيد: الدور قد يتغير أثناء النافذة.
+  if(!currentUser || currentUser.role !== 'admin'){ toast('تسليم الطلبات القديمة للمدير فقط'); return; }
+  kitchenBulkServing = true;
+  const servedNos = [];
+  const failedNos = [];
+  try{
+    for(const sale of stale){
+      const previousStatus = sale.kitchenStatus;
+      const previousUpdatedAt = sale.kitchenUpdatedAt;
+      sale.kitchenStatus = 'served';
+      sale.kitchenUpdatedAt = Date.now();
+      try{
+        if(!demoMode && COLLECTIONS_BACKEND_ENABLED && typeof MatgarCollections !== 'undefined' && MatgarCollections.updateSaleKitchenStatus){
+          await MatgarCollections.updateSaleKitchenStatus(sale.id, { kitchenStatus: 'served', kitchenUpdatedAt: sale.kitchenUpdatedAt });
+        } else if(!await save('sales')){
+          throw new Error('تعذر الحفظ المحلي');
+        }
+        servedNos.push(sale.invoiceNo ?? '—');
+      }catch(e){
+        sale.kitchenStatus = previousStatus;
+        sale.kitchenUpdatedAt = previousUpdatedAt;
+        failedNos.push(sale.invoiceNo ?? '—');
+      }
+    }
+  } finally {
+    kitchenBulkServing = false;
+  }
+  logAudit('تسليم جماعي لطلبات مطبخ قديمة', 'sales', {
+    servedCount: servedNos.length, servedInvoiceNos: servedNos,
+    failedCount: failedNos.length, failedInvoiceNos: failedNos
+  });
+  renderKitchen(); renderTables();
+  toast(failedNos.length
+    ? `تم تسليم ${servedNos.length} طلب، وتعذر تسليم ${failedNos.length} (فواتير: ${failedNos.join('، ')}) — حاول مرة أخرى`
+    : `تم تسليم ${servedNos.length} طلب قديم`);
+}
 document.getElementById('kitchenBoard')?.addEventListener('click', e => {
+  if(e.target.closest('[data-kitchen-bulk-serve]')){ serveStaleKitchenOrders(); return; }
   const printBtn = e.target.closest('[data-kitchen-print]');
   if(printBtn){
     const sale = (state.sales || []).find(s => String(s.id) === printBtn.getAttribute('data-kitchen-print'));
@@ -4390,6 +4506,9 @@ function showApp(){
   updateDemoBadge();
   if(currentUser){
     logAudit('تسجيل دخول', 'session', { username: currentUser.username });
+    // دخول ناجح أونلاين: يُختم الآن حتى لا يُطرد المستخدم اليومي
+    // بعد 7 أيام من آخر إدخال كلمة مرور.
+    if(!demoMode && navigator.onLine) stampLastOnlineUse();
     resetIdleTimer();
     if(!demoMode) restoreStashedCart();
   }
@@ -4545,7 +4664,7 @@ document.getElementById('loginForm').addEventListener('submit', async (event) =>
         currentUser = admin;
         if(!await save('users')) throw Object.assign(new Error('users-save-failed'), { code:'store/users-save-failed' });
       }
-      await loadAll(); // إعادة تحميل كل بيانات المتجر دلوقتي وإحنا مسجلين دخول فعليًا
+      await MatgarUtils.withTimeout(loadAll(), 10000, 'انتهت مهلة تحميل بيانات المحل');
       currentUser = state.users.find(u => u.id === admin.id) || currentUser;
       if(!isActiveUser(currentUser)){
         try{ if(auth) await auth.signOut(); }catch(_e){}
@@ -4643,7 +4762,7 @@ document.getElementById('loginForm').addEventListener('submit', async (event) =>
     }
     clearAttempts(username);
     currentUser = user;
-    await loadAll(); // إعادة تحميل كل بيانات المتجر دلوقتي وإحنا مسجلين دخول فعليًا (بعد ما كانت اتمنعت قبل الدخول)
+    await MatgarUtils.withTimeout(loadAll(), 10000, 'انتهت مهلة تحميل بيانات المحل');
     currentUser = state.users.find(u => u.id === user.id) || user; // loadAll() بتستبدل state.users، فبنعيد إيجاد نفس المستخدم
     if(!isActiveUser(currentUser)){
       try{ await auth.signOut(); }catch(_e){}
@@ -4660,7 +4779,9 @@ document.getElementById('loginForm').addEventListener('submit', async (event) =>
     if(!['auth/user-inactive','auth/user-record-missing','auth/username-changed','auth/user-role-missing','auth/record-check-failed'].includes(e.code)){
       recordFailedAttempt(username);
     }
-    errEl.textContent = e.code === 'auth/username-changed'
+    errEl.textContent = (e && e.message && String(e.message).includes('مهلة'))
+      ? 'انتهت مهلة تحميل بيانات المحل — تحقق من الاتصال وحاول مرة أخرى.'
+      : e.code === 'auth/username-changed'
       ? 'اسم المستخدم القديم لم يعد صالحًا. استخدم اسم المستخدم الجديد.'
       : e.code === 'auth/user-record-missing'
       ? 'هذا الحساب محذوف من سجل المتجر. تواصل مع المدير.'
@@ -4755,18 +4876,54 @@ async function refreshOwnShifts(){
   }catch(e){ return false; }
 }
 function currentOpenShift(){
-  const userId = currentUser?.id;
-  return (state.shifts || []).find(shift => shift.status === 'open' && (!userId || shift.openedById === userId)) || null;
+  const userId = String(currentUser?.id || '');
+  const open = (state.shifts || []).filter(shift => shift && shift.status === 'open'
+    && !MatgarUtils.isDeletedFlag(shift.deleted));
+  // ورديتي أولًا (مقارنة نصية لمعرّفات قديمة رقمية)، ثم وردية
+  // قديمة بلا openedById فهي وردية المشغّل الحالي.
+  return open.find(shift => userId && String(shift.openedById || '') === userId)
+    || open.find(shift => !String(shift.openedById || ''))
+    || null;
+}
+// قسم «ورديات مفتوحة لكاشير آخر» داخل مدير الوردية نفسه (كان مدفونًا
+// في لوحة الصحة): للمدير فقط، وبنفس إغلاق closeOtherCashierShift.
+function otherShiftsSectionHtml(){
+  if(!currentUser || currentUser.role !== 'admin') return '';
+  const otherShifts = MatgarUtils.otherOpenShifts(state.shifts, currentUser.id);
+  if(!otherShifts.length) return '';
+  return `<div class="card" style="margin-top:12px;background:var(--amber-soft);border-color:var(--line);">
+    <b>ورديات مفتوحة لكاشير آخر (${otherShifts.length})</b>
+    <div class="muted" style="margin:6px 0;">تُغلق بالنقد المتوقع لأن الكاشير صاحب الوردية لم يعدّ الدرج — الفارق صفر صراحةً.</div>
+    ${otherShifts.map(shift => {
+      const cash = MatgarUtils.shiftCashSummary(shift, state.sales, state.expenses);
+      return `<div class="rline"><span>وردية #${esc(shift.shiftNo ?? '—')} · ${esc(shift.openedByName || 'كاشير')}</span><span class="muted">${esc(fmtDateShort(shift.openedAt))} · متوقع ${esc(money(cash.expectedCash))}</span><button class="btn btn-danger btn-sm" type="button" data-close-other-shift="${esc(shift.id)}">إغلاق</button></div>`;
+    }).join('')}
+  </div>`;
+}
+function bindOtherShiftButtons(){
+  document.querySelectorAll('#modalBody [data-close-other-shift]').forEach(btn => {
+    btn.addEventListener('click', () => closeOtherCashierShift(
+      btn.getAttribute('data-close-other-shift'), () => openShiftManager()));
+  });
 }
 function updateShiftBadge(){
   const badge = document.getElementById('shiftBadge');
   if(!badge) return;
   const shift = currentOpenShift();
-  badge.classList.toggle('open', !!shift);
-  badge.textContent = shift ? `وردية #${shift.shiftNo}` : 'وردية غير مفتوحة';
-  badge.title = shift
+  // شارة المدير تقول الحقيقة كاملة: ورديته هو + ورديات الغير
+  // المفتوحة، بلون تحذيري — «وردية غير مفتوحة» وحدها كانت توحي
+  // أن لا وردية مفتوحة في المحل أصلًا.
+  const otherCount = currentUser && currentUser.role === 'admin'
+    ? MatgarUtils.otherOpenShifts(state.shifts, currentUser.id).length : 0;
+  badge.classList.toggle('open', !!shift && !otherCount);
+  badge.classList.toggle('warn', otherCount > 0);
+  badge.textContent = shift
+    ? `وردية #${shift.shiftNo ?? '—'}${otherCount ? ` · +${otherCount} للغير` : ''}`
+    : (otherCount ? `ورديتك غير مفتوحة · ${otherCount} للغير` : 'وردية غير مفتوحة');
+  badge.title = (shift
     ? `إدارة الوردية الحالية · مبيعاتها ${money(shiftSales(shift).reduce((n,x)=>n+(Number(x.total)||0),0))}`
-    : 'فتح وردية جديدة';
+    : 'فتح وردية جديدة')
+    + (otherCount ? ` · ${otherCount} وردية مفتوحة لكاشير آخر — اضغط لإدارتها` : '');
 }
 function shiftSales(shift){ return (state.sales||[]).filter(s => s.shiftId === shift.id && !MatgarUtils.isReturned(s.returned)); }
 async function openShiftManager(){
@@ -4780,7 +4937,9 @@ async function openShiftManager(){
       <div class="muted" style="margin-bottom:12px;">سجّل رصيد بداية الدرج حتى يظهر لك النقد المتوقع عند الإغلاق.</div>
       <div class="field"><label for="shiftOpeningCash">الرصيد الافتتاحي</label><input id="shiftOpeningCash" type="number" inputmode="decimal" value="0"></div>
       <div class="field"><label for="shiftOpeningNote">ملاحظة (اختياري)</label><input id="shiftOpeningNote" placeholder="وردية الصباح"></div>
-      <button class="btn btn-primary btn-block" id="openShiftBtn">فتح الوردية</button>`);
+      <button class="btn btn-primary btn-block" id="openShiftBtn">فتح الوردية</button>
+      ${otherShiftsSectionHtml()}`);
+    bindOtherShiftButtons();
     document.getElementById('openShiftBtn').addEventListener('click', async () => {
       const openShiftBtn = document.getElementById('openShiftBtn');
       if(openShiftBtn.disabled) return;
@@ -4851,7 +5010,9 @@ async function openShiftManager(){
     </div>
     <div class="field"><label for="shiftClosingCash">النقد الفعلي عند الإغلاق</label><input id="shiftClosingCash" type="number" inputmode="decimal" value="${expectedCash}"></div>
     <div class="rline" id="shiftCashDiffLine"><span>الفارق عن المتوقع</span><b class="num" id="shiftCashDiff">${money(0)}</b></div>
-    <button class="btn btn-danger btn-block" id="closeShiftBtn">إغلاق الوردية وطباعة ملخصها</button>`);
+    <button class="btn btn-danger btn-block" id="closeShiftBtn">إغلاق الوردية وطباعة ملخصها</button>
+    ${otherShiftsSectionHtml()}`);
+  bindOtherShiftButtons();
   // الفارق حي أثناء عدّ الدرج، قبل تأكيد الإغلاق — لا بعده في الطباعة.
   const closingCashInput = document.getElementById('shiftClosingCash');
   const cashDiffEl = document.getElementById('shiftCashDiff');
@@ -4916,9 +5077,9 @@ async function openShiftManager(){
 // العادي (مهلة + رفض بلا إنترنت + مسار محلي/تجريبي)، لكن الوردية
 // تُغلق بالنقد المتوقع لأن الكاشير صاحبها لم يعدّ الدرج — الفارق
 // صفر صراحةً. تأكيد قبل التنفيذ، والمدير فقط يصل هنا أصلًا.
-async function closeOtherCashierShift(shiftId){
+async function closeOtherCashierShift(shiftId, afterClose){
   if(!currentUser || currentUser.role !== 'admin'){ toast('إغلاق وردية كاشير آخر للمدير فقط'); return; }
-  const shift = (state.shifts || []).find(s => String(s.id) === String(shiftId) && s.status === 'open');
+  const shift = (state.shifts || []).find(s => String(s.id) === String(shiftId) && s.status === 'open' && !MatgarUtils.isDeletedFlag(s.deleted));
   if(!shift){ toast('الوردية غير مفتوحة الآن — أعد فتح اللوحة للتحقق'); return; }
   if(String(shift.openedById || '') === String(currentUser.id || '')){ toast('هذه ورديتك — أغلقها من شارة الوردية'); return; }
   const expectedCash = MatgarUtils.shiftCashSummary(shift, state.sales, state.expenses).expectedCash;
@@ -4945,8 +5106,8 @@ async function closeOtherCashierShift(shiftId){
       return shift;
     })(), MatgarUtils.OPERATION_TIMEOUT_MS, 'انتهت مهلة إغلاق الوردية');
     updateShiftBadge();
-    toast(`تم إغلاق وردية #${closedShift.shiftNo} للكاشير ${closedShift.openedByName || ''}`);
-    openSystemHealth();
+    toast(`تم إغلاق وردية #${closedShift.shiftNo ?? '—'} للكاشير ${closedShift.openedByName || ''}`);
+    if(typeof afterClose === 'function') afterClose(); else openSystemHealth();
   }catch(e){
     toast(e && e.code === 'operation-timeout'
       ? 'انتهت مهلة إغلاق الوردية — قد تكون أُغلقت بالفعل؛ أعد فتح اللوحة للتحقق قبل إعادة المحاولة'
@@ -6603,7 +6764,10 @@ async function tryRestoreAuthSession(){
     });
     if(!user || demoMode) return false;
     const lastSignIn = Date.parse(user.metadata?.lastSignInTime || '');
-    if(!Number.isFinite(lastSignIn) || Date.now() - lastSignIn > OFFLINE_SESSION_TTL_MS){
+    // الحكم: أحدث نشاط أونلاين حقيقي (ختم الدخول الناجح) أو آخر
+    // دخول بكلمة مرور — أيهما أحدث. بلا ختم ولا تاريخ صالح نطرد.
+    const lastActivity = Math.max(Number.isFinite(lastSignIn) ? lastSignIn : 0, lastOnlineUseMs());
+    if(!lastActivity || Date.now() - lastActivity > OFFLINE_SESSION_TTL_MS){
       try{ await auth.signOut(); }catch(_e){}
       return false;
     }

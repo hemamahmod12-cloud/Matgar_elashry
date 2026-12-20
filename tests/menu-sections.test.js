@@ -43,10 +43,15 @@ test('صنف قديم بلا type يُصنف من فئته: عصير بفئة م
   assert.equal(MatgarUtils.menuSectionOf({ name: 'تشيز كيك', category: 'حلويات' }), 'desserts');
 });
 
-test('حقل type يتقدم على الفئة عند التعارض', () => {
+test('قاعدة غير متماثلة: drink/dessert الصريحان يتقدمان، وفئة مشروبات/حلويات تتقدم على ختم food الافتراضي', () => {
   assert.equal(MatgarUtils.menuSectionOf({ name: 'x', category: 'وجبات', type: 'drink' }), 'drinks');
-  assert.equal(MatgarUtils.menuSectionOf({ name: 'x', category: 'مشروبات باردة', type: 'food' }), 'food');
+  // كان هذا الاختبار يكرّس العيب (المنيو كله «أكل»): type:'food'
+  // ختم افتراضي من الاستيراد/النموذج، وفئة «مشروبات باردة» أصدق.
+  assert.equal(MatgarUtils.menuSectionOf({ name: 'x', category: 'مشروبات باردة', type: 'food' }), 'drinks');
+  assert.equal(MatgarUtils.menuSectionOf({ name: 'x', category: 'حلويات', type: 'food' }), 'desserts');
   assert.equal(MatgarUtils.menuSectionOf({ name: 'x', category: 'مشروبات ساخنة', type: 'dessert' }), 'desserts');
+  // فئة إضافات مع food تبقى أكلًا كما هي.
+  assert.equal(MatgarUtils.menuSectionOf({ name: 'x', category: 'إضافات', type: 'food' }), 'food');
 });
 
 test('غير المصنف يذهب لقسم «أخرى» الظاهر فقط عند وجود أصناف فيه', () => {

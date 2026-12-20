@@ -17,7 +17,7 @@ test('لا بقايا للميت المحذوف ولا وثائق منتهية',
   assert.doesNotMatch(read('src/cashier.js'), /saleItemName/);
   assert.deepEqual(fs.readdirSync(path.join(root, 'docs')).sort(),
     ['DATA-SCHEMA.md', 'DESIGN.md', 'PLATFORM-MAP.md']);
-  assert.match(read('sw.js'), /matgar-elashry-shell-v59/);
+  assert.match(read('sw.js'), /matgar-elashry-shell-v61/);
 });
 
 test('التكرار الموحّد: مساعد واحد لكل نمط', () => {

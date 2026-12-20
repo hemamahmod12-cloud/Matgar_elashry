@@ -110,6 +110,9 @@ test('الورديات: متوقع وفعلي وفارق، والمفتوحة ب
   assert.equal(open.expectedCash, 300);
   assert.deepEqual(plain(result.shiftTotals), {
     count: 2, closedCount: 1, openCount: 1,
+    salesTotal: 600, invoiceCount: 3,
+    closedSalesTotal: 500, closedInvoiceCount: 2,
+    openSalesTotal: 100, openInvoiceCount: 1,
     expectedCash: 250, actualCash: 240, cashDifference: -10
   });
 });

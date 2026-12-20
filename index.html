@@ -122,13 +122,25 @@
   // نعرض آخر شعار محفوظ محليًا فورًا قبل تحميل Firebase، ثم تحدّثه updateBranding بعد القراءة السحابية.
   (function showCachedSplashLogo(){
     try{
-      const req = indexedDB.open('storeSystemDB_v1', 1);
+      const req = indexedDB.open('storeSystemDB_v1', 2);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if(!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
+        if(!db.objectStoreNames.contains('outbox')){
+          const outbox = db.createObjectStore('outbox', { keyPath: 'clientOperationId' });
+          outbox.createIndex('status', 'status', { unique: false });
+          outbox.createIndex('createdAt', 'createdAt', { unique: false });
+        }
+      };
       req.onsuccess = () => {
         const db = req.result;
-        if(!db.objectStoreNames.contains('kv')) return;
+        db.onversionchange = () => db.close();
+        if(!db.objectStoreNames.contains('kv')){ db.close(); return; }
         const tx = db.transaction('kv', 'readonly');
         const get = tx.objectStore('kv').get('settings');
+        get.onerror = () => db.close();
         get.onsuccess = () => {
+          db.close();
           try{
             const settings = JSON.parse(get.result || '{}');
             const src = String(settings.logoDataUrl || '');
@@ -288,6 +300,10 @@
     <section class="view" id="view-stock">
       <div class="page-head"><div><h1>مخزون المكونات والحركات</h1><p>تابع مخزون المكونات وسجل التوريد والهالك والتسويات</p></div><div class="page-mark">📦</div></div>
       <div id="lowStockBanner"></div>
+      <div class="card" style="margin-bottom:12px;">
+        <div class="h2">الكميات الحالية</div>
+        <div id="currentStockList" style="max-height:340px;overflow-y:auto;"></div>
+      </div>
       <div class="row between" style="margin-bottom:10px;">
         <div class="h2" style="margin:0;">حركة المكونات</div>
         <button class="btn btn-primary btn-sm" id="openMoveBtn">+ تسجيل حركة</button>

@@ -165,39 +165,56 @@
     return String(payloadShiftId);
   }
   /* ============ فصل المنيو: أكل / مشروبات / حلويات / أخرى ============
-     قاعدة التصنيف (قراءة فقط — لا ترحيل بيانات ولا تغيير أي قيمة
-     مخزنة في type أو category):
-     1) حقل type أولًا إن كان مسجلًا: drink → مشروبات، dessert →
-        حلويات، food → أكل. (type هو ما يختاره المدير في نموذج
-        الصنف: «نوع الصنف في المنيو».)
-     2) إن غاب type أو كان addon/other/غير معروف، تُقرأ الفئة
-        category بالكلمات المفتاحية العربية أدناه — وهذا يغطي
-        البيانات القديمة المستوردة قبل تسجيل type (مثلًا عصير بفئة
-        «مشروبات باردة» وبلا type يذهب للمشروبات).
-     3) إن لم يطابق شيء: قسم «أخرى» — يظهر فقط عند وجود أصناف
-        فيه، حتى لا يتلوث قسم الأكل أو المشروبات بصنف غير مصنف.
-     الترتيب الثابت للعرض: أكل، مشروبات، حلويات، أخرى. */
+     قاعدة غير متماثلة (مراجعة حية 2026-12-20: المنيو كله ظهر «أكل»
+     لأن الاستيراد/النموذج/التصدير ختموا type:'food' افتراضيًا على
+     كل صنف، فتقدّم الختم على فئة «مشروبات» الصريحة):
+     1) type صريح drink/dessert يتقدم دائمًا (اختيار مدير مقصود).
+     2) فئة مشروبات/حلويات صريحة تتقدم على type:'food' — فهو غالبًا
+        ختم افتراضي قديم لا اختيارًا، والفئة الصريحة أصدق منه.
+     3) type:'food' بلا فئة مشروبات/حلويات → أكل (فئة «إضافات» مع
+        food تبقى أكلًا كما هي).
+     4) بلا type معروف تُقرأ بقية الفئات بالكلمات أدناه، وإن لم
+        يطابق شيء: «أخرى». الفئة تُطبَّع: [-_]+ تصبح مسافة
+        («مشروبات-باردة» = «مشروبات باردة»). قراءة فقط — لا ترحيل
+        بيانات ولا تغيير أي قيمة مخزنة. */
   const MENU_SECTIONS = [
     { key: 'food', label: '🍽️ الأكل' },
     { key: 'drinks', label: '🥤 المشروبات' },
     { key: 'desserts', label: '🍰 الحلويات' },
     { key: 'other', label: '📦 أخرى' }
   ];
-  const MENU_SECTION_BY_TYPE = { food: 'food', drink: 'drinks', dessert: 'desserts' };
   const MENU_SECTION_CATEGORY_WORDS = [
-    [/مشروب|عصير|قهوة|شاي|كافيه|لاتيه|كابتشينو|نسكافيه|موكا|سموذي|ميلك\s*شيك|شاي|مثلج|فرابيه/, 'drinks'],
+    [/مشروب|عصير|قهوة|شاي|كافيه|لاتيه|كابتشينو|نسكافيه|موكا|سموذي|ميلك\s*شيك|مثلج|فرابيه/, 'drinks'],
     [/حلو|حلويات|كيك|تشيز|آيس|ايس|كنافة|بسبوسة|دونات|كوكيز|بودينج|تيراميسو|مهلبية|أم\s*علي/, 'desserts'],
     [/وجبات|أكل|طعام|برجر|شاورما|بيتزا|بطاطس|ساندوتش|ساندويتش|مشويات|فراخ|لحوم|سلطة|شوربة|مكرونة|أرز|فول|طعمية|كشري|كبدة|سجق|فطير|حواوشي/, 'food'],
     [/إضافة|إضافات/, 'other']
   ];
+  function menuCategorySection(category) {
+    const text = String(category || '').trim().replace(/[-_]+/g, ' ').replace(/\s+/g, ' ');
+    for (const [pattern, section] of MENU_SECTION_CATEGORY_WORDS) {
+      if (pattern.test(text)) return section;
+    }
+    return null;
+  }
   function menuSectionOf(product) {
     const type = String((product && product.type) || '').trim().toLowerCase();
-    if (MENU_SECTION_BY_TYPE[type]) return MENU_SECTION_BY_TYPE[type];
-    const category = String((product && product.category) || '').trim();
-    for (const [pattern, section] of MENU_SECTION_CATEGORY_WORDS) {
-      if (pattern.test(category)) return section;
-    }
-    return 'other';
+    if (type === 'drink') return 'drinks';
+    if (type === 'dessert') return 'desserts';
+    const fromCategory = menuCategorySection(product && product.category);
+    if (fromCategory === 'drinks' || fromCategory === 'desserts') return fromCategory;
+    if (type === 'food') return 'food';
+    return fromCategory || 'other';
+  }
+  // النوع المشتق من القسم الفعلي: يُستخدم عند الاستيراد والتصدير
+  // وافتراضي نموذج الصنف حتى لا يُعاد ختم مشروب بـ food. «أخرى»
+  // تحفظ addon/other الصريحين، وغيابهما يرجع other لا food.
+  function menuTypeOf(product) {
+    const section = menuSectionOf(product);
+    if (section === 'drinks') return 'drink';
+    if (section === 'desserts') return 'dessert';
+    if (section === 'food') return 'food';
+    const type = String((product && product.type) || '').trim().toLowerCase();
+    return type === 'addon' || type === 'other' ? type : 'other';
   }
   function menuSectionLabel(key) {
     const found = MENU_SECTIONS.find(section => section.key === key);
@@ -297,15 +314,69 @@
     if (/[<>"'\\\/]/.test(name)) return { ok: false, name: '', error: 'اسم الطاولة لا يقبل الرموز < > " \' \\ /' };
     return { ok: true, name, error: '' };
   }
-  // ورديات مفتوحة لغير المستخدم الحالي (عيب 11): يراها المدير فقط
-  // في لوحة الصحة ليغلق وردية كاشير آخر. وردية المستخدم نفسه
-  // مستثناة — تُدار من شارة الوردية كالمعتاد. وردية قديمة بلا مالك
-  // مسجَّل تُعرض أيضًا حتى لا تبقى مفتوحة بلا من يغلقها.
+  // ورديات مفتوحة لغير المستخدم الحالي: يراها المدير ليغلق وردية
+  // كاشير آخر (من مدير الوردية نفسه ولوحة الصحة). المحذوفة بكل
+  // صيغ deleted القديمة مستبعدة. وردية قديمة بلا openedById هي
+  // وردية المشغّل الحالي (currentOpenShift) فلا تظهر «للغير» إلا
+  // إن كان للمستخدم ورديته الخاصة مفتوحة أيضًا — عندها تبقى بلا
+  // من يغلقها إن لم تظهر. openedAt النصي يُرتَّب بتاريخه الحقيقي.
   function otherOpenShifts(shifts, userId) {
-    return (Array.isArray(shifts) ? shifts : [])
-      .filter(shift => shift && shift.status === 'open'
-        && String(shift.openedById || '') !== String(userId || ''))
-      .sort((a, b) => Number(a.openedAt || 0) - Number(b.openedAt || 0));
+    const open = (Array.isArray(shifts) ? shifts : [])
+      .filter(shift => shift && shift.status === 'open' && !isDeletedFlag(shift.deleted));
+    const hasOwn = open.some(shift => String(shift.openedById || '') === String(userId || '')
+      && String(shift.openedById || '') !== '');
+    return open
+      .filter(shift => {
+        const owner = String(shift.openedById || '');
+        if (owner === String(userId || '')) return false;
+        if (owner === '') return hasOwn;
+        return true;
+      })
+      .sort((a, b) => kitchenTimestampMs(a.openedAt) - kitchenTimestampMs(b.openedAt));
+  }
+  /* عمر طلب المطبخ (مراجعة 2026-12-20: طلبات قديمة عالقة بلا عمر
+     ولا تسليم جماعي). المصدر kitchenCreatedAt مع رجوع لـ date،
+     ويقبل رقمًا/نصًا رقميًا/نص تاريخ/ختم Firestore. غيابهما أو
+     فسادهما = لا شارة (null) ولا أهلية تسليم جماعي — لا نخترع عمرًا.
+     تحذير بعد 4 ساعات، وتسليم جماعي للمدير بعد 12 ساعة. */
+  const KITCHEN_WARN_MS = 4 * 60 * 60 * 1000;
+  const KITCHEN_BULK_SERVE_MS = 12 * 60 * 60 * 1000;
+  function kitchenTimestampMs(value) {
+    if (value && typeof value.toMillis === 'function') return Number(value.toMillis()) || 0;
+    if (value && Number.isFinite(Number(value.seconds))) return Number(value.seconds) * 1000;
+    const numeric = Number(value);
+    if (Number.isFinite(numeric) && numeric > 0) return numeric;
+    const parsed = typeof value === 'string' ? Date.parse(value) : NaN;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  }
+  function kitchenOrderAge(sale, nowMs) {
+    const createdAtMs = kitchenTimestampMs(sale && sale.kitchenCreatedAt)
+      || kitchenTimestampMs(sale && sale.date);
+    if (!createdAtMs) return null;
+    const ageMs = Math.max(0, (Number(nowMs) || Date.now()) - createdAtMs);
+    const minutes = Math.floor(ageMs / 60000);
+    const hours = Math.floor(minutes / 60);
+    const days = Math.floor(hours / 24);
+    const label = minutes < 1 ? 'منذ الآن'
+      : minutes < 60 ? `منذ ${minutes} دقيقة`
+      : hours < 24 ? `منذ ${hours} ساعة`
+      : `منذ ${days} يوم`;
+    return {
+      createdAtMs, ageMs, label,
+      stale: ageMs > KITCHEN_WARN_MS,
+      bulkEligible: ageMs > KITCHEN_BULK_SERVE_MS
+    };
+  }
+  // طلبات المطبخ المعلقة المؤهلة للتسليم الجماعي: غير مرتجعة بكل
+  // صيغ returned القديمة، حالة معلقة، وعمر معروف فوق 12 ساعة.
+  function staleKitchenOrders(sales, nowMs) {
+    return (Array.isArray(sales) ? sales : [])
+      .filter(sale => sale && !isReturned(sale.returned)
+        && ['new', 'preparing', 'ready'].includes(sale.kitchenStatus))
+      .map(sale => ({ sale, age: kitchenOrderAge(sale, nowMs) }))
+      .filter(entry => entry.age && entry.age.bulkEligible)
+      .sort((a, b) => a.age.createdAtMs - b.age.createdAtMs)
+      .map(entry => entry.sale);
   }
   // رقم الوردية التالية من أعلى رقم موجود فعلًا، لا من طول القائمة:
   // قراءة الدخول تقصّ الورديات (100 للكاشير) فيكرر length+1 رقمًا
@@ -617,6 +688,15 @@
         else { reject(entry, 'قيمة «ظاهر للبيع» غير مفهومة'); continue; }
       }
 
+      // منع إعادة الختم: فئة مشروبات/حلويات صريحة تشتق النوع منها
+      // إن غاب type أو جاء food (الختم الافتراضي القديم في الملفات
+      // المصدَّرة) — وإلا عاد المشروب «وجبة» بعد كل استيراد.
+      if (patch.category && (patch.type === undefined || patch.type === 'food')) {
+        const derivedType = menuTypeOf({ category: patch.category, type: patch.type });
+        if (derivedType === 'drink' || derivedType === 'dessert') patch.type = derivedType;
+        else if (patch.type === undefined && derivedType === 'food') patch.type = 'food';
+      }
+
       const barcodeIndex = importedBarcodeKey && byBarcode.has(importedBarcodeKey) ? byBarcode.get(importedBarcodeKey) : undefined;
       const nameIndex = byName.has(nameKey) ? byName.get(nameKey) : undefined;
       if (barcodeIndex !== undefined && nameIndex !== undefined && barcodeIndex !== nameIndex) {
@@ -920,6 +1000,46 @@
       .sort((a, b) => (a.servings <= 0 ? 0 : 1) - (b.servings <= 0 ? 0 : 1)
         || (a.servings - a.minQty) - (b.servings - b.minQty)
         || a.name.localeCompare(b.name, 'ar'));
+  }
+  // الكميات الحالية للمخزون (مراجعة 2026-12-20: الشاشة كانت حركات
+  // فقط فلا تُرى الكميات). صف لكل صنف غير محذوف بكل صيغ deleted
+  // القديمة. المكون: مُشار إليه في وصفة صنف حي، أو type ingredient،
+  // أو فئة خامات. صنف بوصفة يعرض حصصه المتاحة لا كميته (غالبًا صفر).
+  // كمية/حد نصيان أو غائبان يُقرآن رقميًا أو صفرًا بلا كسر.
+  function currentStockRows(products) {
+    const list = (Array.isArray(products) ? products : [])
+      .filter(product => product && !isDeletedFlag(product.deleted));
+    const usedBy = new Map();
+    list.forEach(product => {
+      normalizeRecipe(product.recipe, product.id).forEach(entry => {
+        usedBy.set(entry.productId, (usedBy.get(entry.productId) || 0) + 1);
+      });
+    });
+    const statusRank = { out: 0, low: 1, ok: 2 };
+    return list.map(product => {
+      const recipe = hasRecipe(product);
+      const qty = recipe
+        ? availableServings(product, list)
+        : Math.max(0, Number(product.qty) || 0);
+      const minQty = Math.max(0, Number(product.minQty) || 0);
+      const category = String(product.category || '').replace(/[-_]+/g, ' ');
+      const usedByCount = usedBy.get(String(product.id)) || 0;
+      return {
+        id: product.id,
+        name: String(product.name || ''),
+        qty,
+        unit: recipe ? 'حصة' : String(product.unit || ''),
+        minQty,
+        status: qty <= 0 ? 'out' : (qty <= minQty ? 'low' : 'ok'),
+        isIngredient: usedByCount > 0
+          || String(product.type || '').trim().toLowerCase() === 'ingredient'
+          || /خامات|خام|مكونات/.test(category),
+        usedByCount,
+        hasRecipe: recipe,
+        hidden: !isActiveFlag(product.active)
+      };
+    }).sort((a, b) => statusRank[a.status] - statusRank[b.status]
+      || a.name.localeCompare(b.name, 'ar'));
   }
   function overviewTimestamp(value) {
     if (value && typeof value.toMillis === 'function') return Number(value.toMillis()) || 0;
@@ -1249,9 +1369,14 @@
     // تجميع المبيعات بالوردية مرة واحدة بدل ترشيح الكل لكل وردية.
     const salesByShift = new Map();
     for (const sale of allSales) {
-      if (isReturned(sale.returned) || sale.shiftId === undefined || sale.shiftId === null) continue;
-      const own = salesByShift.get(sale.shiftId);
-      if (own) own.push(sale); else salesByShift.set(sale.shiftId, [sale]);
+      // تطبيع shiftId نصيًا: فاتورة قديمة بـ shiftId رقمي ووردية
+      // بمعرّف نصي (أو العكس) كانتا لا تلتقيان فتختفي مبيعاتها من
+      // الوردية. الفارغ بلا وردية صراحة.
+      if (isReturned(sale.returned) || sale.shiftId === undefined
+        || sale.shiftId === null || String(sale.shiftId).trim() === '') continue;
+      const key = String(sale.shiftId);
+      const own = salesByShift.get(key);
+      if (own) own.push(sale); else salesByShift.set(key, [sale]);
     }
     const shifts = (Array.isArray(data.shifts) ? data.shifts : [])
       .filter(shift => shift && !isDeletedFlag(shift.deleted))
@@ -1263,7 +1388,7 @@
       .filter(({ openedAt, closedAt }) => openedAt < endMs && (closedAt === null || closedAt >= startMs))
       .sort((a, b) => a.openedAt - b.openedAt)
       .map(({ shift, openedAt, closedAt }) => {
-        const ownSales = salesByShift.get(shift.id) || [];
+        const ownSales = salesByShift.get(String(shift.id)) || [];
         const cash = shiftCashSummary(shift, ownSales, allExpenses, endMs);
         const expectedCash = closedAt !== null && Number.isFinite(Number(shift.expectedCash)) && shift.expectedCash !== undefined && shift.expectedCash !== null
           ? Number(shift.expectedCash)
@@ -1294,13 +1419,67 @@
         };
       });
     const closedShifts = shifts.filter(shift => shift.status === 'closed');
+    const openShifts = shifts.filter(shift => shift.status === 'open');
+    const sumShiftField = (list, field) => roundMoney(list.reduce((sum, shift) => sum + (shift[field] || 0), 0));
     const shiftTotals = {
       count: shifts.length,
       closedCount: closedShifts.length,
-      openCount: shifts.length - closedShifts.length,
+      openCount: openShifts.length,
+      // مجموع مبيعات/فواتير الورديات المعروضة (كل مبيعاتها المحمّلة،
+      // لا فترة التقرير فقط) حتى لا يُقارن نقد المغلقة بإيراد الفترة.
+      salesTotal: sumShiftField(shifts, 'salesTotal'),
+      invoiceCount: shifts.reduce((sum, shift) => sum + shift.invoiceCount, 0),
+      closedSalesTotal: sumShiftField(closedShifts, 'salesTotal'),
+      closedInvoiceCount: closedShifts.reduce((sum, shift) => sum + shift.invoiceCount, 0),
+      openSalesTotal: sumShiftField(openShifts, 'salesTotal'),
+      openInvoiceCount: openShifts.reduce((sum, shift) => sum + shift.invoiceCount, 0),
       expectedCash: roundMoney(closedShifts.reduce((sum, shift) => sum + shift.expectedCash, 0)),
       actualCash: roundMoney(closedShifts.reduce((sum, shift) => sum + (shift.actualCash || 0), 0)),
       cashDifference: roundMoney(closedShifts.reduce((sum, shift) => sum + (shift.cashDifference || 0), 0))
+    };
+
+    /* سطر تسوية (مراجعة 2026-12-20: إيراد 475 مقابل نقد ورديات
+       مغلقة 50 بدا تناقضًا وهو عرض مضلل): مبيعات الفترة نفسها
+       مقسمة ورديات مغلقة/مفتوحة/بلا وردية أو غير معروفة (shiftId
+       فارغ، أو وردية محذوفة/غير محمّلة)، بعدد ومبلغ، ومجموعها
+       يساوي إيراد الفترة حرفيًا (فرق تقريب القرش على أكبر قسم). */
+    const shiftStatusById = new Map();
+    (Array.isArray(data.shifts) ? data.shifts : []).forEach(shift => {
+      if (shift && shift.id !== undefined && shift.id !== null && !isDeletedFlag(shift.deleted)) {
+        shiftStatusById.set(String(shift.id), shift.status === 'open' ? 'open' : 'closed');
+      }
+    });
+    const reconciliationRaw = {
+      closed: { count: 0, total: 0 },
+      open: { count: 0, total: 0 },
+      unknown: { count: 0, total: 0 }
+    };
+    activeSales.forEach(sale => {
+      const key = sale.shiftId === undefined || sale.shiftId === null
+        || String(sale.shiftId).trim() === ''
+        ? 'unknown'
+        : (shiftStatusById.get(String(sale.shiftId)) || 'unknown');
+      reconciliationRaw[key].count += 1;
+      reconciliationRaw[key].total += Number(sale.total) || 0;
+    });
+    const reconciliationCents = {};
+    let reconciliationSumCents = 0;
+    for (const key of Object.keys(reconciliationRaw)) {
+      reconciliationCents[key] = Math.round(reconciliationRaw[key].total * 100);
+      reconciliationSumCents += reconciliationCents[key];
+    }
+    const reconciliationDiffCents = Math.round(totals.revenue * 100) - reconciliationSumCents;
+    if (reconciliationDiffCents !== 0) {
+      const largestKey = Object.keys(reconciliationRaw)
+        .sort((a, b) => Math.abs(reconciliationRaw[b].total) - Math.abs(reconciliationRaw[a].total))[0];
+      reconciliationCents[largestKey] += reconciliationDiffCents;
+    }
+    const reconciliation = {
+      closed: { count: reconciliationRaw.closed.count, total: reconciliationCents.closed / 100 },
+      open: { count: reconciliationRaw.open.count, total: reconciliationCents.open / 100 },
+      unknown: { count: reconciliationRaw.unknown.count, total: reconciliationCents.unknown / 100 },
+      total: totals.revenue,
+      invoiceCount: totals.invoiceCount
     };
 
     // تحليل المنيو: كل صنف حالي (ظاهر أو مخفي) يبدأ من صفر حتى تظهر
@@ -1397,6 +1576,7 @@
       daily,
       shifts,
       shiftTotals,
+      reconciliation,
       items,
       topItems,
       slowItems,
@@ -1451,7 +1631,7 @@
         overviewTimestamp(shift.openedAt), overviewTimestamp(shift.closedAt),
         shift.openedByName, num(shift.openingCash), num(shift.closingCash),
         shift.expectedCash ?? '', shift.cashDifference ?? '',
-        shift.deleted === true ? 1 : 0].join('|'));
+        isDeletedFlag(shift.deleted) ? 1 : 0].join('|'));
     }
     for (const product of [...(Array.isArray(data.products) ? data.products : []),
       ...(Array.isArray(data.deletedProducts) ? data.deletedProducts : [])]) {
@@ -3174,12 +3354,12 @@
   global.MatgarUtils = Object.freeze({
     escapeHtml, isAdminRole, isTrueFlag, isFalseFlag, isReturned, isDeletedFlag, isActiveFlag, normalizeBarcode, barcodeKey, roundMoney, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
     csvCells, mapCsvHeader, parseCSV, parseCSVWithMeta, prepareMenuImport, importNumber,
-    csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary, storeOverviewSummary, lowStockProducts,
+    csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary, storeOverviewSummary, lowStockProducts, currentStockRows,
     PAYMENT_METHODS, paymentPartsOf, paymentAmountOf, paymentCashAmount, paymentLabel,
     normalizeWhatsappNumber, dailyWhatsappSummary, whatsappDailyLink, whatsappExcelSharePlan,
     normalizeCustomerPhone, deliverySettings, ORDER_TYPES, orderTypeMeta,
-    normalizeOrderType, orderLabelForSale, tablePickerOptions, normalizeTableReference, otherOpenShifts, nextShiftNo, mergeOwnShifts, resolveOfflineShiftId,
-    MENU_SECTIONS, menuSectionOf, menuSectionLabel, groupMenuBySection,
+    normalizeOrderType, orderLabelForSale, tablePickerOptions, normalizeTableReference, otherOpenShifts, kitchenOrderAge, staleKitchenOrders, KITCHEN_WARN_MS, KITCHEN_BULK_SERVE_MS, nextShiftNo, mergeOwnShifts, resolveOfflineShiftId,
+    MENU_SECTIONS, menuSectionOf, menuTypeOf, menuSectionLabel, groupMenuBySection,
     describeFirestoreError,
     withTimeout, OPERATION_TIMEOUT_MS,
     normalizeRecipe, hasRecipe, recipeDeductions, costMapOf, costValueOf,
