@@ -1527,7 +1527,10 @@
     if (patch.kitchenStatus !== undefined) allowed.kitchenStatus = patch.kitchenStatus;
     if (patch.kitchenUpdatedAt !== undefined) allowed.kitchenUpdatedAt = patch.kitchenUpdatedAt;
     if (patch.kitchenCreatedAt !== undefined) allowed.kitchenCreatedAt = patch.kitchenCreatedAt;
-    await collection('sales').doc(String(saleId)).update(allowed);
+    // مهلة صريحة: بلا مهلة، تعليق الشبكة يعلّق الزر للأبد بلا رسالة
+    // (حارس kitchenAdvancing لا يتحرر) — «المنصة بتقف» 2026-12-20.
+    await withTimeout(collection('sales').doc(String(saleId)).update(allowed),
+      15000, 'انتهت مهلة تحديث حالة المطبخ — تحقق من الاتصال وحاول مرة أخرى');
     return true;
   }
 
@@ -1720,10 +1723,11 @@
     if (!['on_way', 'delivered'].includes(status)) {
       throw new Error('حالة توصيل غير صالحة');
     }
-    await collection('sales').doc(String(saleId)).update({
+    // نفس مهلة المطبخ: طلب «في الطريق» لا يعلق بلا مخرج عند تعليق الشبكة.
+    await withTimeout(collection('sales').doc(String(saleId)).update({
       deliveryStatus: status,
       deliveryUpdatedAt: serverTimestamp()
-    });
+    }), 15000, 'انتهت مهلة تحديث حالة التوصيل — تحقق من الاتصال وحاول مرة أخرى');
     return true;
   }
 
@@ -3606,11 +3610,17 @@
   }
 
   function withTimeout(promise, ms, label) {
+    // مؤقّت من global: بعض بيئات الاختبار (vm) بلا setTimeout عارٍ.
+    const setTimer = typeof global.setTimeout === 'function' ? global.setTimeout
+      : (typeof setTimeout === 'function' ? setTimeout : null);
+    const clearTimer = typeof global.clearTimeout === 'function' ? global.clearTimeout
+      : (typeof clearTimeout === 'function' ? clearTimeout : () => {});
+    if (!setTimer) return Promise.resolve(promise);
     let timer = null;
     return Promise.race([
-      Promise.resolve(promise).finally(() => clearTimeout(timer)),
+      Promise.resolve(promise).finally(() => clearTimer(timer)),
       new Promise((_resolve, reject) => {
-        timer = setTimeout(() => reject(new Error(label || 'انتهت مهلة العملية')), ms);
+        timer = setTimer(() => reject(new Error(label || 'انتهت مهلة العملية')), ms);
       })
     ]);
   }

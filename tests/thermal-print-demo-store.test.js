@@ -327,7 +327,7 @@ test('المتجر التجريبي للمدير فقط: لا دخول من شا
 test('تحميل الملفين الجديدين وكاش SW v38 يشملهما', () => {
   assert.ok(index.includes('src/thermal-print.js'));
   assert.ok(index.includes('src/demo-store.js'));
-  assert.ok(sw.includes('matgar-elashry-shell-v62'));
+  assert.ok(sw.includes('matgar-elashry-shell-v63'));
   assert.ok(sw.includes('src/thermal-print.js'));
   assert.ok(sw.includes('src/demo-store.js'));
 });

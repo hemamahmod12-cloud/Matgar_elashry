@@ -3644,6 +3644,7 @@ async function advanceKitchenOrder(saleId){
   const previousUpdatedAt = sale.kitchenUpdatedAt;
   sale.kitchenStatus = current.next;
   sale.kitchenUpdatedAt = Date.now();
+  renderKitchen(); // رد فعل فوري: بلا رسم يبدو الزر ميتًا أثناء انتظار الحفظ
   // النموذج الجديد: تحديث حقول المطبخ فقط (القواعد تمنع أي تعديل آخر على الفاتورة).
   if(!demoMode && COLLECTIONS_BACKEND_ENABLED && typeof MatgarCollections !== 'undefined' && MatgarCollections.updateSaleKitchenStatus){
     try{ await MatgarCollections.updateSaleKitchenStatus(sale.id, { kitchenStatus: sale.kitchenStatus, kitchenUpdatedAt: sale.kitchenUpdatedAt }); }
@@ -3788,6 +3789,7 @@ async function advanceDeliveryOrder(saleId){
   deliveryAdvancing.add(String(saleId));
   const previous = sale.deliveryStatus;
   sale.deliveryStatus = current.next;
+  renderDeliveryBoard(); // رد فعل فوري أثناء انتظار الحفظ
   try{
     if(!demoMode && COLLECTIONS_BACKEND_ENABLED){
       await MatgarCollections.updateDeliveryStatus(sale.id, current.next);

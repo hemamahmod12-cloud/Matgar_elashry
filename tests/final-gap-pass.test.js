@@ -159,7 +159,7 @@ test('PWA: أيقونات maskable معتمة وSW v38 بنواة صريحة ا�
   }
   assert.ok(manifest.display_override.includes('standalone'));
   const sw = read('sw.js');
-  assert.match(sw, /matgar-elashry-shell-v62/);
+  assert.match(sw, /matgar-elashry-shell-v63/);
   assert.match(sw, /CORE_SHELL/);
   assert.match(sw, /allSettled/);
   assert.match(sw, /startsWith\(CACHE_PREFIX\)/, 'حذف كاشات المنصة فقط');
