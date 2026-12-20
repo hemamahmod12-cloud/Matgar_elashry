@@ -64,6 +64,9 @@ jobs:
           console.log(`inline JavaScript blocks validated: ${blocks.length}`);
           NODE
 
+      - name: Run full test suite
+        run: node --test tests/*.test.js
+              
       - name: Run smoke and performance tests
         run: |
           node tests/phase1-smoke.test.js
