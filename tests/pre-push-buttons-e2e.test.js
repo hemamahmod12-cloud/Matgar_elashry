@@ -433,11 +433,12 @@ test('جرد الأزرار: 172 قالب زر + 3 عناصر role=button، وك
   }
   assert.deepEqual(counts, {
     // +4 أزرار المساعد الذكاء الاصطناعي 2026-12-21 (حفظ/مسح مفتاح، فتح، سؤال)
-    'index.html': 55, 'src/app.js': 93, 'src/cashier.js': 26,
+    // +3 أزرار نافذة تفاصيل طلب الطاولة 2026-12-21 (طباعة تذكرة، عرض في المطبخ، إغلاق)
+    'index.html': 55, 'src/app.js': 96, 'src/cashier.js': 26,
     'src/demo-store.js': 0, 'src/thermal-print.js': 0
   }, 'تغيّر جرد الأزرار — حدّث الجرد والاختبار معًا');
   const roleButtons = (read('src/app.js').match(/role="button"/g) || []).length;
-  assert.equal(roleButtons, 3, 'بطاقة صنف + اختيار حركة + صف فاتورة');
+  assert.equal(roleButtons, 4, 'بطاقة صنف + اختيار حركة + صف فاتورة + بطاقة طاولة');
   // كل زر ثابت في index.html له معالج نقر مسجل فعلًا بعد تحميل المنصة،
   // عدا: دخول (إرسال نموذج)، سمات (تفويض document)، تنقل/رقائق (تفويض حاوية)،
   // إغلاق إشعار (querySelector بالفئة — يُنفَّذ لاحقًا في اختباره).

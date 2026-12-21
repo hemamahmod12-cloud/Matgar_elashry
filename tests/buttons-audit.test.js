@@ -83,9 +83,10 @@ vm.runInContext(fnMatch[0] + '\nthis.confirmLargeHistoryFetch = confirmLargeHist
 assert.match(app, /COLLECTIONS_BACKEND_ENABLED\s*\n?\s*\? '<div class="muted"[^>]*>مسح كل البيانات دفعة واحدة غير متاح/);
 assert.match(app, /getElementById\('resetAllBtn'\)\?\.addEventListener/);
 
-// بطاقات الطاولات للعرض فقط: لا مؤشر نقر مضلل.
+// بطاقات الطاولات قابلة للضغط: تفتح طلب الطاولة الجاري أو فاتورتها
+// المعلّقة، أو تبدأ طلبًا جديدًا عليها — فالمؤشر pointer لا مضلل.
 assert.match(app, /admin-product-card table-card/);
-assert.match(style, /\.admin-product-card\.table-card\{cursor:default\}/);
+assert.match(style, /\.admin-product-card\.table-card\{cursor:pointer\}/);
 
 // أقفال الضغط المزدوج لأزرار قد تكرر بيانات.
 for (const id of ['saveExpenseBtn', 'saveUserBtn', 'openShiftBtn', 'closeShiftBtn']) {

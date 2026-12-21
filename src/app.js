@@ -1,6 +1,6 @@
 // ES module: was the inline <script> in index.html (IIFE removed;
 // module scope replaces it). No logic changes, only import/export.
-import { cart, toast, openModal, closeModal, setModalCloseOverride, renderPosChips, renderPosList, renderCart, renderParkedSection, printSale, printKitchenTicket, restoreRestaurantOrder, openBarcodeScanner, barcodeSuccessFeedback, openOfflineSalesViewer, retryOfflineQueue, setCart, receiptCustomerLines, receiptTotalsLines } from './cashier.js';
+import { cart, toast, openModal, closeModal, setModalCloseOverride, renderPosChips, renderPosList, renderCart, renderParkedSection, resumeParkedInvoice, printSale, printKitchenTicket, restoreRestaurantOrder, openBarcodeScanner, barcodeSuccessFeedback, openOfflineSalesViewer, retryOfflineQueue, setCart, receiptCustomerLines, receiptTotalsLines } from './cashier.js';
 
 
 /* ---------------- storage layer ---------------- */
@@ -3760,13 +3760,81 @@ document.getElementById('kitchenBoard')?.addEventListener('click', e => {
 function renderTables(){
   const wrap = document.getElementById('tablesBoard');
   if(!wrap) return;
-  // نفس مصدر منتقي الطاولات في الكاشير حتى تتطابق الشاشتان.
-  const options = MatgarUtils.tablePickerOptions(state.sales || []);
-  wrap.innerHTML = options.map(table => `<article class="admin-product-card table-card ${table.busy?'is-low':''}">
-    <div class="admin-product-top"><span class="product-avatar">🪑</span><div class="admin-product-heading"><h3>${esc(table.name)}</h3><span>${table.busy ? `طلب #${esc(table.invoiceNo)} · ${esc(KITCHEN_STATUS[table.kitchenStatus||'new']?.label||'جديد')}` : 'متاحة'}</span></div></div>
-    <div class="admin-product-status"><span class="pill ${table.busy?'pill-warn':'pill-ok'}">${table.busy?'مشغولة':'متاحة'}</span></div>
-  </article>`).join('');
+  // نفس مصدر منتقي الطاولات في الكاشير حتى تتطابق الشاشتان، ومع
+  // الفواتير المعلّقة حتى تظهر «بتنتظر الحساب» من بيانات فعلية.
+  const options = MatgarUtils.tablePickerOptions(state.sales || [], state.parked || []);
+  wrap.innerHTML = options.map(table => {
+    const meta = MatgarUtils.TABLE_STATUS[table.status] || MatgarUtils.TABLE_STATUS.free;
+    const statusClass = table.status === 'busy' ? 'is-busy' : table.status === 'awaiting_payment' ? 'is-awaiting' : '';
+    const pillClass = table.status === 'busy' ? 'pill-warn' : table.status === 'awaiting_payment' ? 'pill-bad' : 'pill-ok';
+    const sub = table.status === 'busy'
+      ? `طلب #${esc(table.invoiceNo)} · ${esc(KITCHEN_STATUS[table.kitchenStatus||'new']?.label||'جديد')} · ${table.itemCount} صنف · ${esc(MatgarUtils.formatMoney(table.total, state.settings.currency || 'ج.م'))}`
+      : table.status === 'awaiting_payment'
+      ? `فاتورة معلّقة · ${table.itemCount} صنف · ${esc(MatgarUtils.formatMoney(table.total, state.settings.currency || 'ج.م'))}`
+      : 'متاحة — اضغط لبدء طلب';
+    return `<article class="admin-product-card table-card ${statusClass}" data-table-name="${esc(table.name)}" data-table-status="${table.status}" data-table-sale="${esc(table.saleId)}" data-table-parked="${esc(table.parkedId)}" tabindex="0" role="button" aria-label="${esc(table.name)} — ${esc(meta.label)}">
+    <div class="admin-product-top"><span class="product-avatar">🪑</span><div class="admin-product-heading"><h3>${esc(table.name)}</h3><span>${sub}</span></div></div>
+    <div class="admin-product-status"><span class="pill ${pillClass}">${esc(meta.label)}</span></div>
+  </article>`;
+  }).join('');
 }
+/* الضغطة على الطاولة بلمسة واحدة (تعمل أوفلاين — كلها من البيانات
+   المحلية، بلا تغيير في مسار البيع أو الصلاحيات):
+   - متاحة: طلب صالة جديد عليها في الكاشير (نفس ما يفعله منتقي
+     الطاولة، بلا مساس بالسلة الحالية).
+   - مشغولة: نافذة بتفاصيل طلبها الجاري (أصناف/إجمالي/حالة المطبخ)
+     مع طباعة تذكرة المطبخ أو الانتقال لشاشة المطبخ.
+   - بتنتظر الحساب: استرجاع فاتورتها المعلّقة إلى الكاشير مباشرة. */
+async function handleTableCard(card){
+  const name = card.dataset.tableName;
+  const status = card.dataset.tableStatus;
+  if(!name) return;
+  if(status === 'awaiting_payment'){
+    const parkedId = card.dataset.tableParked;
+    if(!parkedId){ toast('الفاتورة المعلّقة غير موجودة — حدّث الشاشة'); return; }
+    if(await resumeParkedInvoice(parkedId)){ renderTables(); selectView('cashier'); }
+    return;
+  }
+  if(status === 'busy'){
+    const sale = (state.sales || []).find(s => String(s.id) === String(card.dataset.tableSale));
+    if(!sale){ toast('طلب الطاولة غير موجود — حدّث الشاشة'); return; }
+    openTableOrderDetail(sale);
+    return;
+  }
+  restoreRestaurantOrder({ orderType: 'dine_in', reference: name });
+  selectView('cashier');
+}
+function openTableOrderDetail(sale){
+  const items = (Array.isArray(sale.items) ? sale.items : []).filter(i => i && typeof i === 'object');
+  const meta = KITCHEN_STATUS[sale.kitchenStatus || 'new'] || KITCHEN_STATUS.new;
+  const computed = items.reduce((s, i) => s + Math.max(0, (Number(i.price ?? i.unitPrice) || 0) * (Number(i.qty) || 0) - (Number(i.discount ?? i.lineDiscount) || 0)), 0);
+  const total = Number(sale.total) > 0 ? Number(sale.total) : computed;
+  const currency = state.settings.currency || 'ج.م';
+  openModal(`
+    <div class="modal-title">طلب ${esc(sale.restaurantOrder?.reference || 'صالة')} — فاتورة #${esc(sale.invoiceNo)}</div>
+    <div class="muted" style="margin-bottom:10px;">${esc(meta.label)} · ${items.length} صنف · الإجمالي ${esc(MatgarUtils.formatMoney(total, currency))}</div>
+    <div style="max-height:40vh;overflow:auto;margin-bottom:12px;">
+      ${items.length ? items.map(i => `<div class="row between" style="padding:5px 0;border-bottom:1px solid var(--line-soft);"><span>${esc(i.name || i.baseName || 'صنف')}</span><span>${Number(i.qty) || 0} × ${esc(MatgarUtils.formatMoney(i.price ?? i.unitPrice, currency))}</span></div>`).join('') : '<div class="muted">بلا أصناف</div>'}
+    </div>
+    <div class="row">
+      <button class="btn btn-primary" type="button" data-table-print="1">طباعة تذكرة المطبخ</button>
+      <button class="btn btn-outline" type="button" data-table-goto-kitchen="1">عرض في المطبخ</button>
+      <button class="btn btn-ghost" type="button" data-close>إغلاق</button>
+    </div>
+  `);
+  const body = document.getElementById('modalBody');
+  body?.querySelectorAll('[data-table-print]')?.forEach(btn => btn.addEventListener('click', () => printKitchenTicket(sale)));
+  body?.querySelectorAll('[data-table-goto-kitchen]')?.forEach(btn => btn.addEventListener('click', () => { closeModal(); selectView('kitchen'); }));
+}
+document.getElementById('tablesBoard')?.addEventListener('click', e => {
+  const card = e.target.closest('[data-table-name]');
+  if(card) handleTableCard(card);
+});
+document.getElementById('tablesBoard')?.addEventListener('keydown', e => {
+  if(e.key !== 'Enter' && e.key !== ' ') return;
+  const card = e.target.closest('[data-table-name]');
+  if(card){ e.preventDefault(); handleTableCard(card); }
+});
 
 /* ================= العملاء والتوصيل =================
    شاشة العملاء للمدير فقط وتُحمَّل عند فتحها بسقف صريح (لا قراءة

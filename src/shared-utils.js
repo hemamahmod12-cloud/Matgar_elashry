@@ -305,6 +305,20 @@
     if (meta.value === 'pickup') return name ? `استلام · ${name}` : 'استلام';
     return 'سفري';
   }
+  // حالات الطاولة الحية (شاشة الطاولات والمنتقي): تُحسب من بيانات
+  // الطلبات الفعلية فقط، بلا مصدر خارجي:
+  // - مشغولة: فاتورة صالة مدفوعة ولسه في المطبخ (لم تُسلَّم بعد).
+  // - بتنتظر الحساب: فاتورة معلّقة (مسودة سلة لم تُدفع ولم تروح
+  //   للمطبخ) على الطاولة ولا فاتورة مطبخ مفتوحة عليها. الفاتورة
+  //   في المنصة بتتخلق عند الدفع، فالمسلَّمة مدفوعة أصلًا والطاولة
+  //   ترجع متاحة؛ والمحجوزة بلا بيانات حجوزات في المنصة أصلًا فلا
+  //   حالة رابعة لها هنا.
+  // - متاحة: لا هذا ولا ذاك.
+  const TABLE_STATUS = {
+    free: { label: 'متاحة' },
+    busy: { label: 'مشغولة' },
+    awaiting_payment: { label: 'بتنتظر الحساب' }
+  };
   // خيارات منتقي الطاولات: الطاولات الظاهرة في مبيعات الصالة (الأحدث
   // أولًا لتحديد المشغول) + 12 طاولة افتراضية عند غياب أي مرجع.
   // نفس منطق شاشة الطاولات حرفيًا حتى لا يختلف المنتقي عنها.
@@ -312,7 +326,10 @@
   // فقط — فاتورة أقدم غير مسلَّمة كانت تختفي خلف أحدث فاتورة مسلَّمة
   // فتظهر الطاولة متاحة وهي مشغولة. المعروض (رقم الفاتورة/الحالة)
   // من أقدم فاتورة معلقة، وإلا من الأحدث.
-  function tablePickerOptions(sales) {
+  // المعامل الثاني اختياري: الفواتير المعلّقة (parked) — طاولة بلا
+  // فاتورة مطبخ مفتوحة لكن عليها مسودة معلّقة «بتنتظر الحساب»،
+  // والمعروض منها عدد الأصناف وإجمالي المسودة.
+  function tablePickerOptions(sales, parked) {
     const dineIn = (Array.isArray(sales) ? sales : [])
       .filter(sale => sale && !isReturned(sale.returned) && sale.restaurantOrder
         && sale.restaurantOrder.orderType === 'dine_in' && sale.restaurantOrder.reference)
@@ -324,7 +341,19 @@
       if (!byTable.has(key)) byTable.set(key, []);
       byTable.get(key).push(sale);
     });
-    const names = [...byTable.keys()].sort((a, b) => a.localeCompare(b, 'ar', { numeric: true }));
+    const parkedByTable = new Map();
+    (Array.isArray(parked) ? parked : [])
+      .filter(o => o && typeof o === 'object' && o.deleted !== true && o.restaurantOrder
+        && o.restaurantOrder.orderType === 'dine_in' && o.restaurantOrder.reference)
+      .sort((a, b) => Number(b.date || 0) - Number(a.date || 0))
+      .forEach(o => {
+        const key = String(o.restaurantOrder.reference).trim();
+        if (!key) return;
+        if (!parkedByTable.has(key)) parkedByTable.set(key, []);
+        parkedByTable.get(key).push(o);
+      });
+    const names = [...new Set([...byTable.keys(), ...parkedByTable.keys()])]
+      .sort((a, b) => a.localeCompare(b, 'ar', { numeric: true }));
     const tableNames = names.length ? names : Array.from({ length: 12 }, (_, i) => `طاولة ${i + 1}`);
     return tableNames.map(name => {
       const tableSales = byTable.get(name) || [];
@@ -332,11 +361,26 @@
       const oldestPending = [...tableSales].reverse()
         .find(sale => sale.kitchenStatus !== 'served');
       const sale = oldestPending || tableSales[0];
+      const parkedOrder = (parkedByTable.get(name) || [])[0] || null;
+      const status = oldestPending ? 'busy' : (parkedOrder ? 'awaiting_payment' : 'free');
+      // المعروض: الطلب الجاري في المطبخ أولًا، وإلا الفاتورة المعلّقة.
+      const display = oldestPending || parkedOrder || null;
+      const items = display && Array.isArray(display.items)
+        ? display.items.filter(i => i && typeof i === 'object') : [];
+      const itemCount = items.reduce((s, i) => s + Math.max(0, Number(i.qty) || 0), 0);
+      const total = Math.round(items.reduce((s, i) =>
+        s + Math.max(0, (Number(i.price ?? i.unitPrice) || 0) * (Number(i.qty) || 0)
+          - (Number(i.discount ?? i.lineDiscount) || 0)), 0) * 100) / 100;
       return {
         name,
+        status,
         busy: !!oldestPending,
         invoiceNo: sale ? (sale.invoiceNo ?? '') : '',
-        kitchenStatus: sale ? (sale.kitchenStatus || 'new') : ''
+        kitchenStatus: sale ? (sale.kitchenStatus || 'new') : '',
+        itemCount,
+        total,
+        saleId: oldestPending ? (oldestPending.id ?? '') : '',
+        parkedId: parkedOrder ? (parkedOrder.id ?? '') : ''
       };
     });
   }
@@ -3427,7 +3471,7 @@
     PAYMENT_METHODS, paymentPartsOf, paymentAmountOf, paymentCashAmount, paymentLabel,
     normalizeWhatsappNumber, dailyWhatsappSummary, whatsappDailyLink, whatsappExcelSharePlan,
     normalizeCustomerPhone, deliverySettings, ORDER_TYPES, orderTypeMeta,
-    normalizeOrderType, orderLabelForSale, tablePickerOptions, normalizeTableReference, otherOpenShifts, kitchenOrderAge, staleKitchenOrders, KITCHEN_WARN_MS, KITCHEN_BULK_SERVE_MS, kitchenLateSettings, kitchenOrderLate, kitchenStageStartMs, KITCHEN_LATE_DEFAULT_MINUTES, nextShiftNo, mergeOwnShifts, resolveOfflineShiftId,
+    normalizeOrderType, orderLabelForSale, TABLE_STATUS, tablePickerOptions, normalizeTableReference, otherOpenShifts, kitchenOrderAge, staleKitchenOrders, KITCHEN_WARN_MS, KITCHEN_BULK_SERVE_MS, kitchenLateSettings, kitchenOrderLate, kitchenStageStartMs, KITCHEN_LATE_DEFAULT_MINUTES, nextShiftNo, mergeOwnShifts, resolveOfflineShiftId,
     MENU_SECTIONS, menuSectionOf, menuTypeOf, menuSectionLabel, groupMenuBySection, rankProductsBySales,
     describeFirestoreError,
     withTimeout, OPERATION_TIMEOUT_MS,
