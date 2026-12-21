@@ -1288,7 +1288,10 @@ async function confirmSaleViaCollections(payment, shiftId, payload){
   // منهما بوابات قواعد مختلفة — التحديد يوجه التشخيص مباشرة.
   let requestId;
   try{
-    requestId = await MatgarCollections.createSaleRequest({
+    // مهلة صريحة: وعد Firestore العالق كان يجمّد البيع والمزامنة
+    // بلا نهاية. إعادة المحاولة آمنة — نفس operationId يرجع نفس
+    // الطلب/الفاتورة بدل بيع مكرر.
+    requestId = await MatgarUtils.withTimeout(MatgarCollections.createSaleRequest({
     cashierId: currentUser.id,
     cashierName: currentUser.name,
     shiftId: shiftId || null,
@@ -1323,7 +1326,8 @@ async function confirmSaleViaCollections(payment, shiftId, payload){
       ? { loyaltyRedeemPoints: Number(payment.loyaltyPointsRedeemed) } : {}),
     offlineSnapshot,
     clientOperationId: operationId
-    }, operationId);
+    }, operationId),
+    MatgarUtils.OPERATION_TIMEOUT_MS, 'انتهت مهلة إنشاء طلب البيع — تحقق من الاتصال وحاول مرة أخرى');
   }catch(e){
     if(String(e?.code || '').includes('permission-denied')){
       throw Object.assign(new Error('رفضت قاعدة البيانات إنشاء طلب البيع — راجع بيانات العميل ونوع الطلب ثم حاول مرة أخرى'), { code: e.code });
@@ -1332,7 +1336,8 @@ async function confirmSaleViaCollections(payment, shiftId, payload){
   }
   let result;
   try{
-    result = await MatgarCollections.processSaleRequest(requestId);
+    result = await MatgarUtils.withTimeout(MatgarCollections.processSaleRequest(requestId),
+      MatgarUtils.OPERATION_TIMEOUT_MS, 'انتهت مهلة حفظ الفاتورة — تحقق من الاتصال وحاول مرة أخرى، لن يتكرر البيع');
   }catch(e){
     if(String(e?.code || '').includes('permission-denied')){
       throw Object.assign(new Error('رفضت قاعدة البيانات حفظ الفاتورة داخل معاملة البيع — لم يُخصم مخزون ولم تُحفظ فاتورة، حاول مرة أخرى'), { code: e.code });

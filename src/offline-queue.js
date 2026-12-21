@@ -146,10 +146,6 @@
         tx.onabort = () => reject(tx.error || new Error('indexeddb-delete-aborted'));
       }));
     },
-    async canRetry(clientOperationId) {
-      const item = await getRecord(clientOperationId);
-      return item && item.attempts < MAX_ATTEMPTS;
-    },
     async recoverStaleSyncing() {
       const cutoff = Date.now() - STALE_SYNCING_MS;
       const stale = (await allRecords()).filter(item => item.status === 'syncing' && Number(item.updatedAt || item.createdAt || 0) <= cutoff);

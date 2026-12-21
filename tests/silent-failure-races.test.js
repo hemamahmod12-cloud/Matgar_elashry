@@ -105,7 +105,7 @@ test('اكتمال البيع يمسح المعرّف المعلق من التخ
   assert.match(cashier, /clearPendingOnlineSaleOperation\(typeof localStorage !== 'undefined' \? localStorage : null\)/);
   // المسح داخل فرع النجاح فقط (بعد processSaleRequest)، لا في مسار الأوفلاين.
   const clearAt = cashier.indexOf('clearPendingOnlineSaleOperation');
-  const processAt = cashier.indexOf('await MatgarCollections.processSaleRequest(requestId)');
+  const processAt = cashier.indexOf('MatgarCollections.processSaleRequest(requestId)');
   assert.ok(processAt !== -1 && clearAt > processAt, 'المسح يأتي بعد نجاح processSaleRequest');
 });
 

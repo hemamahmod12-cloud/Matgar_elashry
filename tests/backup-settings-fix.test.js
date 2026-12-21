@@ -138,7 +138,7 @@ const repo = read('src/collections-repository.js');
 assert.match(repo, /async function writeState/);
 assert.match(repo, /collection\('settings'\)\.doc\('main'\)/);
 assert.match(repo, /تحقق قراءة بعد الكتابة/);
-assert.match(repo, /const snap = await ref\.get\(\)/);
+assert.match(repo, /const snap = await withTimeout\(ref\.get\(\)/);
 
 // --- 5) بطاقة الإصدار + زر تحديث النسخة + SW v47 ---
 assert.match(app, /id="settingsVersionPill"/);

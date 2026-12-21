@@ -33,10 +33,10 @@
     { name: 'stockCounts', label: 'جلسات الجرد' },
     { name: 'invoiceCounters', label: 'العدّادات' }
   ];
-  // مجموعات لا تُطبَّع كتابةً: حركات المخزون سجل محاسبي ثابت
-  // (القواعد تمنع تحديثها أصلًا)، وطلبات البيع/الاسترجاع سجل
-  // معاملات مكتملة، وسجل المراجعة والنسخ السحابية أرشيف.
-  const IMMUTABLE_COLLECTIONS = ['stockMoves', 'saleRequests', 'returnRequests', 'auditLog', 'backups'];
+  // مجموعات لا تُطبَّع كتابةً فليست في القائمة أعلاه: حركات المخزون
+  // سجل محاسبي ثابت (القواعد تمنع تحديثها أصلًا)، وطلبات
+  // البيع/الاسترجاع سجل معاملات مكتملة، وسجل المراجعة والنسخ
+  // السحابية أرشيف. (stockMoves/saleRequests/returnRequests/auditLog/backups)
 
   const has = (data, field) => !!data && Object.prototype.hasOwnProperty.call(data, field)
     && data[field] !== undefined;
@@ -561,7 +561,7 @@
   }
 
   const api = Object.freeze({
-    SCHEMA_VERSION, DELETE_FIELD, COLLECTIONS, IMMUTABLE_COLLECTIONS,
+    SCHEMA_VERSION, DELETE_FIELD, COLLECTIONS,
     normalizeRecord, normalizeAll, withDefaults, num, tsMillis
   });
   global.MatgarSchema = api;

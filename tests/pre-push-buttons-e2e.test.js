@@ -577,7 +577,6 @@ test('طابور الأوفلاين خلف أزرار المزامنة: إدرا
     assert.equal(await Q.recoverStaleSyncing(), 1, 'عملية عالقة لم تُسترد');
   } finally { run('Date.now = __realNow;'); }
   assert.equal((await Q.pending()).length, 1);
-  assert.equal(await Q.canRetry('op-e2e-1'), true);
   await Q.remove('op-e2e-1');
   assert.equal(await Q.count(), 0);
 });

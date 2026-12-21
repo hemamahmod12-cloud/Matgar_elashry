@@ -492,15 +492,6 @@
     return docs.filter(item => Number(item.date || 0) >= fromMs && Number(item.date || 0) < untilMs);
   }
 
-  async function fetchMovesBetween(startMs, beforeMs) {
-    const fromMs = Math.max(0, Number(startMs) || 0);
-    const untilMs = Number.isFinite(beforeMs) ? Number(beforeMs) : Infinity;
-    const snapshots = await Promise.all(
-      movesHistoryQueries(fromMs, untilMs, 0).map(query => query.get()));
-    return sortByDateDesc(mergeById(...snapshots.map(docsFromSnapshot)))
-      .filter(item => Number(item.date || 0) >= fromMs && Number(item.date || 0) < untilMs);
-  }
-
   // تقدير حجم جلب تاريخي قبل تنفيذه، بعدّ التجميع (count) بدل قراءة
   // المستندات: كل استعلام عدّ يُحسب قراءة لكل 1000 مدخل فهرس مطابق
   // بحد أدنى قراءة واحدة. العدد حد أعلى لأن مستندًا يحمل الحقلين معًا
@@ -562,15 +553,6 @@
       exact: false, // حد أعلى: مستند بالحقلين قد يُعد مرتين
       threshold: LARGE_HISTORY_FETCH_THRESHOLD
     };
-  }
-
-  // التاريخ الأقدم من حد معين عند الطلب (توافق مع المستدعين القدامى).
-  async function fetchOlderHistory(currentUser, beforeMs) {
-    const [sales, moves] = await Promise.all([
-      fetchSalesBetween(currentUser, 0, beforeMs),
-      fetchMovesBetween(0, beforeMs)
-    ]);
-    return { sales, moves };
   }
 
   // التاريخ الكامل عند الطلب للنسخ الاحتياطي فقط — النسخة يجب أن تكون
@@ -821,17 +803,19 @@
       if (legacyCounter > 0) {
         try {
           const counterRef = collection('invoiceCounters').doc('main');
-          const [counterSnap, settingsSnap] = await Promise.all([
+          // مهلة صريحة في كل خطوات حفظ الإعدادات: وعد عالق هنا كان
+          // يجمّد الحفظ ويحجب كل حفظ لاحق لنفس المفتاح للأبد.
+          const [counterSnap, settingsSnap] = await withTimeout(Promise.all([
             counterRef.get(), collection('settings').doc('main').get()
-          ]);
+          ]), 30000, 'انتهت مهلة حفظ الإعدادات — تحقق من الاتصال وحاول مرة أخرى');
           const storedLegacy = settingsSnap.exists
             ? Math.floor(numberOrZero(settingsSnap.data().invoiceCounter)) : 0;
           const currentNext = counterSnap.exists
             ? Math.floor(numberOrZero(counterSnap.data().nextInvoiceNo)) : 0;
           const target = Math.max(currentNext, storedLegacy, 1000);
           if (!counterSnap.exists || target > currentNext) {
-            await counterRef.set({ nextInvoiceNo: target, updatedAt: serverTimestamp() },
-              { merge: true });
+            await withTimeout(counterRef.set({ nextInvoiceNo: target, updatedAt: serverTimestamp() },
+              { merge: true }), 30000, 'انتهت مهلة حفظ الإعدادات — تحقق من الاتصال وحاول مرة أخرى');
           }
           counterFloorSafe = true;
         } catch (_e) { /* فشل الرفع: لا حذف للحقل هذه المرة */ }
@@ -849,13 +833,20 @@
         // لا يحذف، فكان الشعار المحذوف يعود بعد إعادة التحميل.
         const patch = { ...data };
         removed.forEach((key) => { patch[key] = global.firebase.firestore.FieldValue.delete(); });
-        try { await ref.update(patch); }
+        try {
+          await withTimeout(ref.update(patch), 30000,
+            'انتهت مهلة حفظ الإعدادات — تحقق من الاتصال وحاول مرة أخرى');
+        }
         catch (error) {
-          if (error && error.code === 'not-found') await ref.set(data);
+          if (error && error.code === 'not-found') {
+            await withTimeout(ref.set(data), 30000,
+              'انتهت مهلة حفظ الإعدادات — تحقق من الاتصال وحاول مرة أخرى');
+          }
           else throw error;
         }
       } else {
-        await ref.set(data, { merge: true });
+        await withTimeout(ref.set(data, { merge: true }), 30000,
+          'انتهت مهلة حفظ الإعدادات — تحقق من الاتصال وحاول مرة أخرى');
       }
       // تحقق قراءة بعد الكتابة: إعدادات (تليفون/واتساب/عنوان) ضاعت
       // بصمت قبلًا لأن الحفظ كان يفشل بقواعد isStaff ويُتجاهل
@@ -864,7 +855,8 @@
       // بدل إغلاق النافذة على وهم. كتابة الإعدادات نادرة، فقراءة
       // التحقق الواحدة لا تؤثر في الحصة.
       try {
-        const snap = await ref.get();
+        const snap = await withTimeout(ref.get(), 30000,
+          'انتهت مهلة التحقق من حفظ الإعدادات — تحقق من الاتصال وحاول مرة أخرى');
         const stored = snap.exists ? snap.data() : null;
         const same = (a, b) => JSON.stringify(a === undefined ? null : a)
           === JSON.stringify(b === undefined ? null : b);
@@ -1700,7 +1692,8 @@
   async function deleteCustomer(customerId) {
     const id = customerPhoneKey(customerId);
     if (!id) throw new Error('معرّف العميل غير صالح');
-    await collection('customers').doc(id).delete();
+    await withTimeout(collection('customers').doc(id).delete(), 30000,
+      'انتهت مهلة حذف العميل — تحقق من الاتصال وحاول مرة أخرى');
     return true;
   }
 
@@ -3527,7 +3520,8 @@
   // للتطبيق أصلًا (فحص الموظف يرفضه). القواعد تسمح بالحذف للمدير فقط.
   async function adminDeleteUserAccount(targetUid) {
     try {
-      await collection('users').doc(String(targetUid)).delete();
+      await withTimeout(collection('users').doc(String(targetUid)).delete(), 30000,
+        'انتهت مهلة حذف المستخدم — تحقق من الاتصال وحاول مرة أخرى');
       return { status: 'deleted', targetUid, authDeleted: false };
     } catch (err) {
       console.error('خطأ حذف المستخدم:', err);
@@ -3814,10 +3808,8 @@
     subscribeCollection,
     subscribeWindowedCollection,
     subscribeProducts,
-    fetchOlderHistory,
     fetchSalesBetween,
     fetchExpensesBetween,
-    fetchMovesBetween,
     estimateHistoryFetch,
     fetchFullHistory,
     fetchMovesWindow: readMovesWindow,

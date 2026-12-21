@@ -46,8 +46,5 @@
     });
     return result;
   }
-  function reset() {
-    starts.clear(); durations.clear(); counts.clear();
-  }
-  global.MatgarPerf = Object.freeze({ start, end, increment, snapshot, reset });
+  global.MatgarPerf = Object.freeze({ start, end, increment, snapshot });
 }(window));

@@ -1068,12 +1068,19 @@ async function createCloudBackup(){
     }
     if(decision === 'warn' && !await confirmInApp('حجم النسخة السحابية', `حجم النسخة ${sizeMb} ميجابايت ويقترب من حد المستند السحابي (1 ميجابايت). المتابعة؟`, 'متابعة')) return;
     backup.sizeBytes = bytes;
-    await backupsCollection().add(backup);
+    // مهلة صريحة: كتابة عالقة كانت تترك «جاري تجهيز النسخة» بلا
+    // نهاية ولا رسالة فشل. 30 ثانية كمهلة دفعات الحفظ.
+    await MatgarUtils.withTimeout(backupsCollection().add(backup), 30000,
+      'انتهت مهلة رفع النسخة السحابية — تحقق من الاتصال وحاول مرة أخرى');
     const settingsRef = (typeof MatgarCollections !== 'undefined' && MatgarCollections.collection)
       ? MatgarCollections.collection('settings').doc('main')
       : null;
-    if(settingsRef) await settingsRef.set({ lastCloudBackupAt: Date.now(), lastAutoBackupAt: Date.now() }, { merge: true });
-    await pruneOldBackups(30);
+    if(settingsRef) await MatgarUtils.withTimeout(
+      settingsRef.set({ lastCloudBackupAt: Date.now(), lastAutoBackupAt: Date.now() }, { merge: true }),
+      30000, 'انتهت مهلة تحديث وقت النسخة السحابية — تحقق من الاتصال وحاول مرة أخرى');
+    // التقليم غير حرج: مهلته لا تُفشل نسخة نجحت فعلًا.
+    await MatgarUtils.withTimeout(pruneOldBackups(30), 30000,
+      'انتهت مهلة تقليم النسخ القديمة').catch(() => {});
     // النسخة السحابية نسخة ناجحة أيضًا — تُصفّر عدّاد الأسبوعية.
     saveWeeklyBackupState({ lastSuccessAt: Date.now(), lastSizeBytes: bytes, lastSalesCount: backup.sales.length });
     logAudit('إنشاء نسخة احتياطية سحابية', 'backups', { sizeBytes: bytes, sales: backup.sales.length });
@@ -3497,12 +3504,16 @@ function openSaleDetail(saleId){
       if(btn){ btn.disabled = true; btn.textContent = 'جاري الاسترجاع...'; }
       try{
         if(!demoMode && COLLECTIONS_BACKEND_ENABLED){
-          const requestId = await MatgarCollections.createReturnRequest({
+          // مهلة صريحة كما في البيع: وعد عالق كان يجمّد الاسترجاع،
+          // وإعادة المحاولة بنفس requestId آمنة لا تكرر الإرجاع.
+          const requestId = await MatgarUtils.withTimeout(MatgarCollections.createReturnRequest({
             cashierId: currentUser.id,
             saleId: s.id,
             items: (Array.isArray(s.items) ? s.items : []).map(item => ({ productId: item.productId, qty: item.qty }))
-          }, `return_${s.id}`);
-          await MatgarCollections.processReturnRequest(requestId);
+          }, `return_${s.id}`),
+          MatgarUtils.OPERATION_TIMEOUT_MS, 'انتهت مهلة إنشاء طلب الاسترجاع — تحقق من الاتصال وحاول مرة أخرى');
+          await MatgarUtils.withTimeout(MatgarCollections.processReturnRequest(requestId),
+            MatgarUtils.OPERATION_TIMEOUT_MS, 'انتهت مهلة تنفيذ الاسترجاع — تحقق من الاتصال وحاول مرة أخرى، لن يتكرر الإرجاع');
           customersLoadedAt = 0; // مجاميع العميل تغيرت، لا تعرض نسخة قديمة
           // تحديث محلي فوري بدل إعادة تحميل المتجر كله بعد كل استرجاع:
           // الفاتورة مرتجعة، الكميات رجعت، وحركات الدخول ظاهرة في
@@ -4571,7 +4582,9 @@ function lockoutRemainingMs(username){
   return Math.max(0, info.lockUntil - Date.now());
 }
 
-document.getElementById('loginForm').addEventListener('submit', async (event) => {
+// معالج الدخول نفسه؛ التسجيل أسفله يعطّل الزر أثناء المحاولة حتى لا
+// يرسل النقر المزدوج محاولتين متزامنتين (نفس نمط زر نسيت كلمة المرور).
+async function handleLoginSubmit(event){
   event.preventDefault();
   const hasUsers = state.users.length > 0;
   const setupMode = new URLSearchParams(location.search).get('setup') === '1';
@@ -4797,6 +4810,21 @@ document.getElementById('loginForm').addEventListener('submit', async (event) =>
       ? 'تعذر التحقق من سجل المتجر — تحقق من الاتصال وحاول مرة أخرى.'
       : 'اسم المستخدم أو كلمة المرور غير صحيحة';
     errEl.style.display = 'block';
+  }
+}
+
+document.getElementById('loginForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const btn = document.getElementById('loginSubmitBtn');
+  if(btn.disabled) return;
+  const originalText = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'جاري الدخول...';
+  try{
+    await handleLoginSubmit(event);
+  }finally{
+    btn.disabled = false;
+    btn.textContent = originalText;
   }
 });
 
@@ -5764,7 +5792,7 @@ function openSettings(){
     window.MatgarOfflineQueue.count().then(count => {
       const label = document.getElementById('offlineSettingsCount');
       if(label) label.textContent = count ? `${count} معلقة` : 'لا توجد عمليات';
-    });
+    }).catch(() => {});
   }
   if(isAdmin){
     renderUsersList();
