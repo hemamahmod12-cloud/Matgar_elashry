@@ -1376,14 +1376,20 @@ function downloadXlsxFile(bytes, filename){
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 let xlsxLoadPromise = null;
+// مهلة تحميل مكوّن Excel: شبكة معلّقة لا تعلّق الاستيراد بلا نهاية.
+const XLSX_LOAD_TIMEOUT_MS = 20000;
 function ensureXlsx(){
   if(typeof XLSX !== 'undefined') return Promise.resolve(XLSX);
   if(xlsxLoadPromise) return xlsxLoadPromise;
   xlsxLoadPromise = new Promise((resolve, reject) => {
     const script = document.createElement('script');
     script.src = 'src/xlsx.full.min.js';
-    script.onload = () => typeof XLSX !== 'undefined' ? resolve(XLSX) : reject(new Error('xlsx-global-missing'));
-    script.onerror = () => reject(new Error('xlsx-load-failed'));
+    let timer = setTimeout(() => {
+      script.remove();
+      reject(new Error('xlsx-load-timeout'));
+    }, XLSX_LOAD_TIMEOUT_MS);
+    script.onload = () => { clearTimeout(timer); typeof XLSX !== 'undefined' ? resolve(XLSX) : reject(new Error('xlsx-global-missing')); };
+    script.onerror = () => { clearTimeout(timer); reject(new Error('xlsx-load-failed')); };
     document.head.appendChild(script);
   }).catch(error => { xlsxLoadPromise = null; throw error; });
   return xlsxLoadPromise;
@@ -1475,6 +1481,7 @@ async function importProductsCsv(e){
     let rowEntries;
     const isXlsx = /\.xlsx?$/i.test(file.name || '');
     if(isXlsx){
+      toast('جاري تجهيز مكوّن Excel...');
       try{ await ensureXlsx(); }catch(_e){ toast('تعذر تحميل مكوّن Excel؛ استخدم CSV أو جرّب مرة أخرى'); e.target.value = ''; return; }
       try{
         const book = XLSX.read(bytes, { type:'array', cellDates:false });

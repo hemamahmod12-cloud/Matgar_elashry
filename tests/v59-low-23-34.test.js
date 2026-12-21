@@ -13,7 +13,8 @@
    31 عدّ غير رقمي في الجرد يصبح صفرًا بصمت.
    32 طاولة تظهر متاحة رغم فاتورة أقدم معلقة عليها.
    33 فاتورة قديمة بلا kitchenStatus: نية/سلوك متناقضان في المطبخ.
-   34 عدّادات (مزامنة/معلقة) وprecache للـxlsx وتاريخ UTC لملخص اليوم.
+   34 عدّادات (مزامنة/معلقة) وxlsx كسول بلا precache وتاريخ UTC لملخص اليوم
+      (xlsx خرج من التخزين المسبق 2026-12-21: 882KB عند أول استيراد فقط).
    ملاحظة: عيب 30 كان قد عولج في الشجرة نفسها بمساعد isActiveFlag
    (يستبعد 'false' النصية) قبل هذا الملف — الاختبار يثبت السلوك الحالي. */
 const assert = require('node:assert/strict');
@@ -239,9 +240,12 @@ test('عيب 34: «فواتير معلقة» أعيدت تسميتها «طلب�
   assert.ok(appSrc.includes("'طلبات معلقة':'Parked orders'"));
 });
 
-test('عيب 34: xlsx مخزّن مسبقًا في SW فيعيش أول استيراد أوفلاين', () => {
-  assert.ok(swSrc.includes("'./src/xlsx.full.min.js'"),
-    'xlsx.full.min.js ضمن SAME_ORIGIN_SHELL');
+test('عيب 34 (تحديث 2026-12-21): xlsx خارج التخزين المسبق — يُحمَّل كسولًا ويُخزَّن وقتها', () => {
+  const precache = swSrc.slice(0, swSrc.indexOf('const THIRD_PARTY_SHELL'));
+  assert.ok(!precache.includes('xlsx.full.min.js'),
+    'xlsx.full.min.js ليس في CORE_SHELL ولا SAME_ORIGIN_SHELL — لا يدفع التثبيت ثمن 882KB');
+  assert.ok(swSrc.includes('cache.put(request, response.clone())'),
+    'معالج fetch يخزّن ملفات التطبيق وقت استخدامها — أول استيراد أونلاين يخزّن xlsx للمرة التالية أوفلاين');
 });
 
 test('عيب 34: اسم ملف ملخص اليوم بتاريخ محلي لا UTC', () => {
