@@ -5624,6 +5624,47 @@ function installCardHtml(){
 window.addEventListener('offline-queue-changed', () => updateHealthBadge(true));
 window.addEventListener('online', () => updateHealthBadge(true));
 window.addEventListener('offline', () => updateHealthBadge(true));
+/* ===== المساعد الذكاء الاصطناعي: للمدير فقط =====
+   حارس صلاحية داخل الدالة نفسها لا إخفاء زر فقط. المفتاح على
+   الجهاز (localStorage) ويدخّله المدير من الإعدادات؛ السياق
+   المرسل ملخص مبيعات/مخزون من state بلا بيانات عملاء. */
+function openAiAssistant(){
+  if(!currentUser || currentUser.role !== 'admin'){ toast('المساعد الذكاء الاصطناعي للمدير فقط'); return; }
+  if(!window.MatgarAI){ toast('المساعد غير متاح الآن — أعد فتح الصفحة'); return; }
+  const hasKey = !!window.MatgarAI.getKey();
+  openModal(`
+    <div class="modal-title">🤖 المساعد الذكاء الاصطناعي</div>
+    <div class="muted" style="margin-bottom:10px;line-height:1.7;">اسأل عن محلك، مثل: «مبيعات اليوم كام؟» أو «إيه الأصناف اللي قربت تخلص؟» أو «إيه الأكثر مبيعًا الأسبوع ده؟» — الرد من بيانات المنصة نفسها.</div>
+    ${hasKey ? '' : '<div class="card" style="margin-bottom:10px;line-height:1.7;">لسه ما دخلتش مفتاح Gemini — ادخله من الإعدادات الأول عشان المساعد يشتغل. المفتاح مجاني من aistudio.google.com ويتحفظ على الجهاز ده بس.</div>'}
+    <div class="field"><label for="aiQuestionInput">سؤالك</label><textarea id="aiQuestionInput" rows="3" placeholder="اكتب سؤالك هنا..."></textarea></div>
+    <button class="btn btn-primary btn-block" id="aiAskBtn" type="button" style="margin-bottom:10px;">اسأل المساعد</button>
+    <div class="card" id="aiAnswerBox" style="display:none;line-height:1.8;white-space:normal;"></div>
+  `);
+  document.getElementById('aiAskBtn')?.addEventListener('click', async () => {
+    const askBtn = document.getElementById('aiAskBtn');
+    const answerBox = document.getElementById('aiAnswerBox');
+    const question = document.getElementById('aiQuestionInput')?.value.trim() || '';
+    if(askBtn.disabled) return;
+    if(!question){ toast('اكتب سؤالك الأول'); return; }
+    askBtn.disabled = true;
+    const originalText = askBtn.textContent;
+    askBtn.textContent = 'جاري التفكير...';
+    try{
+      const result = await window.MatgarAI.askGemini({
+        key: window.MatgarAI.getKey(),
+        question,
+        contextText: window.MatgarAI.buildStoreContext(state, Date.now(), window.MatgarUtils)
+      });
+      if(answerBox){
+        answerBox.style.display = 'block';
+        answerBox.innerHTML = esc(result.ok ? result.answer : result.message).replace(/\n/g, '<br>');
+      }
+    }finally{
+      askBtn.disabled = false;
+      askBtn.textContent = originalText;
+    }
+  });
+}
 function openSettings(){
   const isAdmin = currentUser && currentUser.role === 'admin';
   const initial = esc((currentUser.name||'?').trim().charAt(0));
@@ -5758,6 +5799,15 @@ function openSettings(){
     <div class="muted" style="margin-bottom:8px;">مين عمل إيه وإمتى — إضافة/تعديل/حذف منتجات، تعديل إعدادات أو مستخدمين.</div>
     <button class="btn btn-outline btn-block" id="auditLogBtn" style="margin-bottom:16px;">📋 عرض سجل المراجعة</button>
     ` : ''}
+    <hr class="line">
+    <div class="h2" style="margin:12px 0 8px;">المساعد الذكاء الاصطناعي</div>
+    <div class="muted" style="margin-bottom:8px;line-height:1.7;">اسأله عن المبيعات والمخزون ويرد من بيانات محلك نفسها. بيشتغل بمفتاح Gemini المجاني: اعمله بنفسك من aistudio.google.com والصقه هنا — يتحفظ على الجهاز ده بس، عمره ما يتحط في الكود ولا يطلع لحد غير Google. الخطة المجانية محدودة الطلبات يوميًا، وGoogle قد تستخدم محتواها لتحسين منتجاتها، فاللي بيتبعت ملخص أرقام وأسماء أصناف فقط بلا بيانات عملاء.</div>
+    <div class="field"><label for="aiKeyInput">مفتاح Gemini (على هذا الجهاز فقط)</label><input id="aiKeyInput" type="password" autocomplete="off" placeholder="${window.MatgarAI && window.MatgarAI.getKey() ? 'محفوظ على هذا الجهاز — الصق مفتاحًا جديدًا للتغيير' : 'الصق المفتاح هنا'}"></div>
+    <div class="row" style="gap:8px;margin-bottom:8px;">
+      <button class="btn btn-outline" id="aiSaveKeyBtn" type="button" style="flex:1;">حفظ المفتاح</button>
+      <button class="btn btn-ghost" id="aiClearKeyBtn" type="button" style="flex:0 0 auto;">مسح المفتاح</button>
+    </div>
+    <button class="btn btn-primary btn-block" id="aiOpenAssistantBtn" type="button" style="margin-bottom:16px;">🤖 افتح المساعد واسأله</button>
     <hr class="line">
     ${COLLECTIONS_BACKEND_ENABLED
       ? '<div class="muted" style="margin:12px 0 8px;">مسح كل البيانات دفعة واحدة غير متاح في النموذج الحالي حمايةً للفواتير والمخزون عند الخادم — احذف الأصناف من شاشة المنيو، والفواتير تبقى محفوظة في السجل.</div>'
@@ -5978,6 +6028,28 @@ function openSettings(){
     document.getElementById('importFile').addEventListener('change', importBackup);
     const auditBtn = document.getElementById('auditLogBtn');
     if(auditBtn) auditBtn.addEventListener('click', openAuditLogViewer);
+    document.getElementById('aiSaveKeyBtn')?.addEventListener('click', () => {
+      const input = document.getElementById('aiKeyInput');
+      const value = input?.value.trim() || '';
+      if(!value){ toast('الصق مفتاح Gemini الأول'); return; }
+      if(!window.MatgarAI || !window.MatgarAI.saveKey(value)){
+        toast('تعذر حفظ المفتاح على هذا الجهاز — تأكد أن المتصفح يسمح بالتخزين المحلي');
+        return;
+      }
+      input.value = '';
+      input.placeholder = 'محفوظ على هذا الجهاز — الصق مفتاحًا جديدًا للتغيير';
+      toast('اتحفظ المفتاح على الجهاز ده بس ✅');
+    });
+    document.getElementById('aiClearKeyBtn')?.addEventListener('click', () => {
+      if(!window.MatgarAI || !window.MatgarAI.clearKey()){
+        toast('تعذر مسح المفتاح من هذا الجهاز');
+        return;
+      }
+      const input = document.getElementById('aiKeyInput');
+      if(input){ input.value = ''; input.placeholder = 'الصق المفتاح هنا'; }
+      toast('اتمسح المفتاح من الجهاز ده');
+    });
+    document.getElementById('aiOpenAssistantBtn')?.addEventListener('click', openAiAssistant);
     const backupsBtn = document.getElementById('viewBackupsBtn');
     if(backupsBtn) backupsBtn.addEventListener('click', openAutoBackupsViewer);
     const createCloudBackupBtn = document.getElementById('createCloudBackupBtn');

@@ -34,6 +34,9 @@ const SAME_ORIGIN_SHELL = [
   './assets/fonts/ibm-plex-sans-arabic-600-arabic.woff2',
   './assets/fonts/ibm-plex-sans-arabic-700-arabic.woff2',
   './src/demo-store.js',
+  // المساعد الذكاء الاصطناعي للمدير: المنصة تعمل بدونه، فتخزينه
+  // أفضل جهد هنا لا في النواة — فشله لا يوقف التثبيت.
+  './src/ai-assistant.js',
   // عيب 34: مكتبة xlsx تُحمَّل كسولًا عند أول استيراد/تصدير، فكانت
   // تفشل أوفلاين؛ تخزينها مسبقًا (أفضل جهد) يجعل أول استيراد
   // أوفلاين يعمل بعد تثبيت هذه النسخة.
