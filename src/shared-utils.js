@@ -1274,6 +1274,11 @@
       .map(([name, entry]) => ({ name, qty: entry.qty, revenue: roundMoney(entry.revenue) }))
       .sort((a, b) => b.qty - a.qty || a.name.localeCompare(b.name, 'ar'))
       .slice(0, 5);
+    // أقل صنف مبيعًا اليوم (من الأصناف اللي اتباعت فعلًا فقط): أقل كمية،
+    // والتعادل يُحسم بالاسم ليبقى ثابتًا. بلا مبيعات اليوم = لا صنف.
+    const worstItem = [...soldMap.entries()]
+      .map(([name, entry]) => ({ name, qty: entry.qty, revenue: roundMoney(entry.revenue) }))
+      .sort((a, b) => a.qty - b.qty || a.name.localeCompare(b.name, 'ar'))[0] || null;
 
     const openShifts = (Array.isArray(data.shifts) ? data.shifts : [])
       .filter(shift => shift && !isDeletedFlag(shift.deleted) && shift.status === 'open'
@@ -1333,6 +1338,7 @@
       },
       lowStock,
       topItems,
+      worstItem,
       latestSales: visibleSales.slice(0, 5).map(sale => ({
         id: sale.id,
         invoiceNo: sale.invoiceNo,

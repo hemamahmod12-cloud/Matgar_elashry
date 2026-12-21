@@ -2879,7 +2879,50 @@ function rangeStart(){
 function reportRangeLabel(){
   return ({ today:'اليوم', week:'آخر 7 أيام', month:'آخر 30 يومًا', all:'كل الفترات' })[currentRange] || 'الفترة الحالية';
 }
+/* ================= بطاقة ملخص اليوم في التقارير (2026-12-21) ================
+   بطاقة واحدة في أول شاشة التقارير: مبيعات اليوم وعدد فواتيرها،
+   المقارنة بأمس، وأفضل/أقل صنف مبيعًا اليوم (من اللي اتباع فعلًا).
+   الأرقام من نفس الحساب النقي storeOverviewSummary — بلا قراءات
+   إضافية وبلا تغيير في مسار البيع أو الصلاحيات (مدير فقط، مثل باقي
+   التقارير). يوم بلا مبيعات أمس = «بلا بيانات أمس للمقارنة». */
+function renderDailySummaryCard(){
+  const card = document.getElementById('dailySummaryCard');
+  if(!card) return;
+  if(!currentUser || currentUser.role !== 'admin'){ card.innerHTML = ''; return; }
+  const nowMs = Date.now();
+  const summary = MatgarUtils.storeOverviewSummary({
+    sales: state.sales, products: state.products, shifts: state.shifts,
+    expenses: state.expenses, currentUser, nowMs
+  });
+  const today = summary.today;
+  const best = summary.topItems[0] || null;
+  const worst = summary.worstItem || null;
+  const change = today.changePercent;
+  const changeText = change === null || !Number.isFinite(change)
+    ? 'بلا بيانات أمس للمقارنة'
+    : `${change >= 0 ? 'أعلى' : 'أقل'} من أمس بنسبة ${Math.abs(change).toFixed(1)}٪ · أمس ${money(today.yesterdayTotal)}`;
+  const todayStart = new Date(nowMs); todayStart.setHours(0, 0, 0, 0);
+  const partial = !isHistoryCompleteFromMs(todayStart.getTime());
+  card.innerHTML = `
+    <section class="card" style="margin-bottom:12px;border-color:var(--accent);" aria-label="ملخص اليوم">
+      <div class="row between" style="gap:10px;flex-wrap:wrap;align-items:center;">
+        <div>
+          <div class="h2" style="margin:0;">📅 ملخص اليوم ${esc(new Date(nowMs).toLocaleDateString('ar-EG'))}${partial ? ' <span class="pill pill-warn">بيانات جزئية</span>' : ''}</div>
+          <div class="muted" style="font-size:13px;margin-top:3px;">${esc(changeText)}</div>
+        </div>
+        <div class="row" style="gap:16px;flex-wrap:wrap;">
+          <div><strong class="num" style="font-size:20px;">${money(today.total)}</strong><div class="muted" style="font-size:12px;">مبيعات اليوم</div></div>
+          <div><strong class="num" style="font-size:20px;">${today.count}</strong><div class="muted" style="font-size:12px;">فاتورة اليوم</div></div>
+        </div>
+      </div>
+      <div class="row" style="gap:16px;flex-wrap:wrap;margin-top:10px;font-size:13.5px;">
+        <span>🏆 أفضل صنف: <strong>${best ? esc(best.name) : '—'}</strong>${best ? ` <span class="num muted">${best.qty} · ${money(best.revenue)}</span>` : ''}</span>
+        <span>📉 أقل صنف: <strong>${worst ? esc(worst.name) : '—'}</strong>${worst ? ` <span class="num muted">${worst.qty} · ${money(worst.revenue)}</span>` : ''}</span>
+      </div>
+    </section>`;
+}
 function renderReports(){
+  renderDailySummaryCard();
   const start = rangeStart();
   const sales = (state.sales || []).filter(s => s && (Number(s.date) || 0) >= start && (Number(s.date) || 0) <= Date.now() + 300000);
   const activeSales = sales.filter(s => !MatgarUtils.isReturned(s.returned));
