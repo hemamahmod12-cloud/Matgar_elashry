@@ -300,6 +300,41 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     await ok('owner closes shift with correct cash equation',
       assertSucceeds(closeBatch.commit()));
 
+    // سبب فرق الوردية (2026-12-21): يُكتب مع الإغلاق نصًا قصيرًا،
+    // وإجباري عند فرق غير صفر؛ ولا يفتح تعديل حقول أخرى.
+    await ok('admin creates second open shift for cashier',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/shifts', 'shift-2'), {
+        shiftNo: 2, status: 'open', openedAt: 1700000000000, openedById: CASHIER_UID,
+        openingCash: 500, deleted: false
+      })));
+    await ok('owner closes shift with difference + note',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/shifts', 'shift-2'), {
+        status: 'closed', closedAt: serverTimestamp(), closingCash: 510,
+        expectedCash: 500, cashDifference: 10, cashDifferenceNote: 'فرق عدّ',
+        updatedAt: serverTimestamp()
+      }, { merge: true })));
+    await ok('admin creates third open shift for cashier',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/shifts', 'shift-3'), {
+        shiftNo: 3, status: 'open', openedAt: 1700000000000, openedById: CASHIER_UID,
+        openingCash: 500, deleted: false
+      })));
+    await ok('close with difference but no note is denied',
+      assertFails(setDoc(doc(cashier, 'stores/main/shifts', 'shift-3'), {
+        status: 'closed', closedAt: serverTimestamp(), closingCash: 510,
+        expectedCash: 500, cashDifference: 10, updatedAt: serverTimestamp()
+      }, { merge: true })));
+    await ok('admin creates fourth open shift for cashier',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/shifts', 'shift-4'), {
+        shiftNo: 4, status: 'open', openedAt: 1700000000000, openedById: CASHIER_UID,
+        openingCash: 500, deleted: false
+      })));
+    await ok('close cannot change other fields (openedById)',
+      assertFails(setDoc(doc(cashier, 'stores/main/shifts', 'shift-4'), {
+        status: 'closed', closedAt: serverTimestamp(), closingCash: 500,
+        expectedCash: 500, cashDifference: 0, openedById: OTHER_CASHIER_UID,
+        updatedAt: serverTimestamp()
+      }, { merge: true })));
+
     assert.ok(passed >= 40, `expected at least 40 checks, got ${passed}`);
     console.log(`firestore rules emulator tests: OK (${passed} checks)`);
   } finally {

@@ -282,7 +282,9 @@ test('5) ملخص الوردية: returned نصي \'false\' نقد داخل، و
 test('5) اللوحة تستعمل الفحص الصارم نفسه (مصدر app.js)', () => {
   assert.match(appSrc, /!MatgarUtils\.isReturned\(s\.returned\)/);
   assert.doesNotMatch(appSrc, /!\(s\.returned === true \|\| s\.returned === 'true'/);
-  assert.match(appSrc, /MatgarUtils\.isReturned\(liveSale\.returned\)/);
+  // حارس الاسترجاع المزدوج يعيش في المسار الحي لا في فرع storeData
+  // المحذوف: processReturnRequest يرفض فاتورة مرتجعة أصلًا.
+  assert.match(repoSrc, /if \(isTrueFlag\(sale\.returned\)\) throw new Error\('الفاتورة مرتجعة بالفعل'\)/);
 });
 
 /* ---------- 6) deleted/active النصيان ---------- */

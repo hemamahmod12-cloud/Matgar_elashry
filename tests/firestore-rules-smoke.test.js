@@ -55,6 +55,13 @@ for (const collection of ['users', 'products', 'categories', 'suppliers', 'sales
 }
 assert.match(rules, /match \/\{document=\*\*\}/);
 assert.match(rules, /allow read, write: if false;/);
+// إغلاق الوردية: سبب الفارق مسموح نصًا قصيرًا وإجباري عند فرق غير صفر،
+// ولا يفتح بابًا لحقول أخرى — changedOnly يبقى مقفلًا على حقول الإغلاق.
+assert.match(rules, /changedOnly\(\['status', 'closedAt', 'closingCash', 'expectedCash', 'cashDifference', 'cashDifferenceNote', 'updatedAt', 'deleted'\]\)/);
+assert.match(rules, /request\.resource\.data\.cashDifferenceNote is string/);
+assert.match(rules, /request\.resource\.data\.cashDifferenceNote\.size\(\) <= 200/);
+assert.match(rules, /request\.resource\.data\.cashDifference == 0/);
+assert.match(rules, /cashDifferenceNote/);
 assert.ok(fs.existsSync('firestore.rules.legacy'));
 assert.ok(!fs.existsSync('firestore.rules.next'));
 assert.match(fs.readFileSync('tests/firestore-rules-emulator.test.cjs', 'utf8'), /initializeTestEnvironment/);

@@ -87,13 +87,14 @@ test('الواجهة: تأكيد بالملخص قبل الإغلاق، وسبب
   assert.match(appJs, /اكتب سبب الفرق المختصر أولًا — لا يُغلق الفرق بلا سبب/, 'سبب فارغ يوقف الإغلاق');
   assert.match(appJs, /shiftCloseSummary\(shift, state\.sales, state\.expenses, closingCash\)/, 'الملخص من الدالة النقية');
   assert.match(appJs, /cashDifferenceNote = String\(reason \|\| ''\)\.trim\(\)\.slice\(0, 200\)/, 'السبب يُقصّ ويُحفظ');
+  assert.match(appJs, /cashDifferenceNote \? \{ cashDifferenceNote \} : \{\}/, 'السبب يُمرَّر لمعاملة الإغلاق');
   assert.match(appJs, /سبب الفارق<\/span><b>\$\{esc\(shift\.cashDifferenceNote\)\}<\/b>/, 'السبب يُطبع في ملخص الوردية');
   assert.match(appJs, /إغلاق وردية كاشير آخر[\s\S]{0,600}عدد الفواتير: \$\{otherSummary\.invoiceCount\}/, 'إغلاق وردية الغير بملخص أيضًا');
 });
 
-test('المستودع: سبب الفارق لا يُكتب في معاملة الإغلاق — القواعد ترفضه', () => {
-  assert.match(repoJs, /قواعد Firestore تسمح لإغلاق الكاشير ورديته فقط بالحقول/, 'التعليل موثق في الكود');
-  assert.match(repoJs, /لا تضفه هنا قبل تعديل القواعد/, 'تحذير صريح بعدم إضافة الحقل');
+test('المستودع: سبب الفارق يُكتب في معاملة الإغلاق — القواعد تسمح به', () => {
+  assert.match(repoJs, /سمحت القواعد بالحقل في قائمة حقول الإغلاق/, 'التعليل موثّق في الكود');
+  assert.match(repoJs, /cashDifferenceNote: String\(patch\.cashDifferenceNote\)\.slice\(0, 200\)/, 'السبب يُكتب مقصوصًا في المعاملة');
   const closeBlock = repoJs.slice(repoJs.indexOf('async function closeShift'));
-  assert.doesNotMatch(closeBlock.slice(0, 2500), /cashDifferenceNote:/, 'لا كتابة للحقل في المعاملة');
+  assert.match(closeBlock.slice(0, 3000), /cashDifferenceNote:/, 'كتابة الحقل في المعاملة');
 });

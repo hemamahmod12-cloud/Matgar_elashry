@@ -2035,13 +2035,9 @@
       if (shift.status !== 'open') throw new Error('الوردية مغلقة بالفعل');
       const closingCash = Math.max(0, numberOrZero(patch && patch.closingCash));
       const expectedCash = numberOrZero(patch && patch.expectedCash);
-      // سبب الفارق (patch.cashDifferenceNote) لا يُكتب هنا عمدًا:
-      // قواعد Firestore تسمح لإغلاق الكاشير ورديته فقط بالحقول
-      // ['status','closedAt','closingCash','expectedCash','cashDifference',
-      // 'updatedAt','deleted']، فأي حقل إضافي يرفض المعاملة كلها بـ
-      // permission-denied. السبب يُحفظ محليًا ويُطبع في ملخص الوردية،
-      // وكتابته سحابيًا تنتظر مرحلة قواعد Firebase (إضافة الحقل لقائمة
-      // الإغلاق) — لا تضفه هنا قبل تعديل القواعد.
+      // سبب الفارق (patch.cashDifferenceNote): يُكتب هنا منذ 2026-12-21
+      // بعد أن سمحت القواعد بالحقل في قائمة حقول الإغلاق (نص ≤200 حرف،
+      // وإجباري عند فرق غير صفر). يُقصّ دفاعيًا قبل الكتابة.
       const updated = {
         status: 'closed',
         deleted: false, // شفاء وردية قديمة بلا deleted (القواعد تشترطه)
@@ -2049,6 +2045,8 @@
         closingCash,
         expectedCash,
         cashDifference: roundCents(closingCash - expectedCash),
+        ...(patch && patch.cashDifferenceNote
+          ? { cashDifferenceNote: String(patch.cashDifferenceNote).slice(0, 200) } : {}),
         updatedAt: serverTimestamp()
       };
       // مدير يغلق وردية كاشير: مؤشر المالك يُخلى أيضًا وإلا بقي
@@ -2281,6 +2279,11 @@
         doc.closingCash = Math.max(0, numberOrZero(doc.closingCash));
         doc.expectedCash = Math.max(0, numberOrZero(doc.expectedCash));
         doc.cashDifference = numberOrZero(doc.cashDifference);
+        // سبب الفارق نص قصير فقط: قيمة غير نصية/طويلة في نسخة قديمة
+        // كانت ترفض الإغلاق لاحقًا عند كتابة الحقل كما هو.
+        if (doc.cashDifferenceNote !== undefined) {
+          doc.cashDifferenceNote = String(doc.cashDifferenceNote).slice(0, 200);
+        }
       })
     };
     // نسخة فارغة تُرفض قبل أي كتابة: ملف بلا منتجات ولا مبيعات كان
@@ -3536,89 +3539,6 @@
     }
   }
 
-  // مسح بيانات التجربة نهائيًا من المتصفح (مدير فقط).
-  // الخطة المجانية (Spark) بدون دوال سحابية: الحذف يتم مباشرة من المتصفح
-  // على دفعات (400 عملية للدفعة الواحدة)، ثم يُصفَّر عدّاد الفواتير إلى
-  // 1000 ويُسجَّل المسح في سجل التدقيق. المستخدمون والإعدادات (اسم المتجر
-  // واللوجو) لا تُمس. القواعد تسمح بالحذف للمدير فقط.
-  // ملاحظة: النموذج القديم storeData لا يمسحه التطبيق (القواعد تمنعه) —
-  // يُحذف يدويًا من Firebase console.
-  async function wipeTestData() {
-    // فحص مدير صريح داخل الدالة المدمّرة، لا اعتماد على القواعد
-    // وحدها لرفض كاشير في منتصف الحذف.
-    const wipeUid = currentUid();
-    if (!wipeUid) throw new Error('يجب تسجيل الدخول أولًا');
-    const wipeUserSnap = await collection('users').doc(wipeUid).get();
-    if (!wipeUserSnap.exists || wipeUserSnap.data().role !== 'admin'
-        || !accountActive(wipeUserSnap.data())) {
-      throw new Error('مسح بيانات التجربة للمدير فقط');
-    }
-    const wipeCollections = ['products', 'sales', 'stockMoves', 'categories', 'suppliers', 'expenses', 'shifts', 'parkedOrders', 'saleRequests', 'returnRequests', 'auditLog', 'backups', 'customers', 'productCosts', 'purchaseOrders', 'stockCounts'];
-    const counts = {};
-    try {
-      for (const name of wipeCollections) {
-        const snapshot = await collection(name).get();
-        counts[name] = snapshot.size;
-        let batch = db().batch();
-        let ops = 0;
-        for (const docSnap of snapshot.docs) {
-          batch.delete(docSnap.ref);
-          ops += 1;
-          if (ops >= 400) {
-            await commitBatch(batch);
-            batch = db().batch();
-            ops = 0;
-          }
-        }
-        if (ops > 0) {
-          await commitBatch(batch);
-        }
-      }
-      // تصفير العدّادين بحذف ثم إنشاء (لا تحديث): القواعد تمنع
-      // رجوع العدّاد بالتحديث، والحذف+الإنشاء مسار صريح للمسح.
-      await collection('invoiceCounters').doc('main').delete();
-      await collection('invoiceCounters').doc('main').set({ nextInvoiceNo: 1000, lastSaleId: '', lastCashierId: currentUid() }, { merge: true });
-      await collection('invoiceCounters').doc('shift').delete();
-      await collection('invoiceCounters').doc('shift').set({ nextShiftNo: 1, lastShiftId: '', lastCashierId: currentUid() }, { merge: true });
-      // لقطات الكتابة تصف بيانات ممسوحة: بلا تصفيرها يبعث حفظ
-      // لاحق هياكل {deleted:true} للممسوح فيعود كأشباح.
-      lastWritten.clear();
-      lastSettingsKeys = null;
-      // مصدر الترقيم واحد (invoiceCounters/main): النسخة المكررة
-      // في الإعدادات تُحذف ولا تُعاد كتابتها بعد المسح.
-      if (global.firebase && global.firebase.firestore
-          && global.firebase.firestore.FieldValue) {
-        await collection('settings').doc('main').set(
-          { invoiceCounter: global.firebase.firestore.FieldValue.delete() },
-          { merge: true });
-      }
-      try {
-        const auth = global.firebase && global.firebase.auth ? global.firebase.auth() : null;
-        const uid = auth && auth.currentUser ? auth.currentUser.uid : '';
-        let byUserName = '';
-        try {
-          const userSnap = await collection('users').doc(uid).get();
-          if (userSnap.exists) byUserName = String(userSnap.data().name || '');
-        } catch (_e) { /* الاسم أفضل جهد */ }
-        await collection('auditLog').doc(createId()).set({
-          byUserId: uid,
-          byUserName,
-          action: 'wipe-test-data',
-          targetType: 'store',
-          details: { counts },
-          createdAt: global.firebase.firestore.FieldValue.serverTimestamp()
-        });
-      } catch (auditErr) {
-        console.warn('تعذر تسجيل المسح في سجل التدقيق:', auditErr);
-      }
-      const total = Object.values(counts).reduce((sum, n) => sum + Number(n || 0), 0);
-      return { status: 'completed', storeId: STORE_ID, counts, total };
-    } catch (err) {
-      console.error('خطأ مسح بيانات التجربة:', err);
-      throw err;
-    }
-  }
-
   function withTimeout(promise, ms, label) {
     // مؤقّت من global: بعض بيئات الاختبار (vm) بلا setTimeout عارٍ.
     const setTimer = typeof global.setTimeout === 'function' ? global.setTimeout
@@ -3848,7 +3768,6 @@
     getProduct,
     cleanupLegacyPasswordHashes,
     adminDeleteUserAccount,
-    wipeTestData,
     subscribeOwnSales,
     updateSaleKitchenStatus,
     getCustomerByPhone,

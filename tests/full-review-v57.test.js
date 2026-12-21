@@ -70,10 +70,10 @@ test('استعادة: حركات تُحذف قبل كتابتها ولا حذف 
   assert.match(repo, /nextShiftNo = Math\.max\(1, currentNextShift, maxShiftNo \+ 1\)/);
 });
 
-test('مسح التجربة: فحص مدير وتصفير عدّاد الورديات واللقطات', () => {
-  assert.match(repo, /مسح بيانات التجربة للمدير فقط/);
-  assert.match(repo, /invoiceCounters'\)\.doc\('shift'\)\.set\(\{ nextShiftNo: 1/);
-  assert.match(repo, /lastWritten\.clear\(\)/);
+test('مسح التجربة محذوف: لا دالة مسح في المتصفح (المسح من Firebase Console)', () => {
+  assert.doesNotMatch(repo, /wipeTestData/);
+  assert.doesNotMatch(repo, /مسح بيانات التجربة للمدير فقط/);
+  assert.doesNotMatch(repo, /wipe-test-data/);
 });
 
 test('كاشير: فئة فارغة/مسافات، إعادة مزامنة، سعر NaN', () => {

@@ -7,7 +7,8 @@
       أوفلاين قديمة بسببها.
    3) كود ميت محذوف بعد التحقق من غياب أي مرجع: fetchOlderHistory
       وfetchMovesBetween وcanRetry وIMMUTABLE_COLLECTIONS وreset.
-      wipeTestData بقيت كما هي — حذفها قرار صاحب المنصة. */
+      wipeTestData حُذفت 2026-12-21 بقرار صاحب المنصة — المسح عند
+      الحاجة من Firebase Console فقط، لا من المتصفح. */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -71,10 +72,11 @@ test('مهلة معلّقة ترفض برسالة عربية وليست خطأ �
     'انتهت مهلة إنشاء طلب البيع — تحقق من الاتصال وحاول مرة أخرى'), false);
 });
 
-test('كود ميت محذوف، وwipeTestData لم تُمس (قرار صاحب المنصة)', () => {
+test('كود ميت محذوف، وwipeTestData محذوفة (قرار صاحب المنصة)', () => {
   const repo = read('src/collections-repository.js');
   assert.doesNotMatch(repo, /fetchOlderHistory|fetchMovesBetween/);
-  assert.match(repo, /async function wipeTestData\(\)/);
+  assert.doesNotMatch(repo, /wipeTestData/);
+  assert.doesNotMatch(repo, /مسح بيانات التجربة للمدير فقط/);
   assert.doesNotMatch(read('src/offline-queue.js'), /canRetry/);
   assert.doesNotMatch(read('src/data-schema.js'), /IMMUTABLE_COLLECTIONS/);
   assert.doesNotMatch(read('src/performance-metrics.js'), /function reset/);

@@ -22,7 +22,7 @@ assert.ok(html.indexOf('src/offline-status.js') < html.indexOf('type="module" sr
 // الكود الميت المؤكد محذوف، والمقصود بقاؤه باقٍ.
 assert.doesNotMatch(repo, /function functionsApi/);
 assert.ok(!fs.existsSync('category-filter-patch.js'), 'stub فحص CI حُذف مع إصلاح ci.yml');
-assert.ok(fs.existsSync('functions/README.md'), 'functions موثقة كغير منشورة');
+assert.ok(!fs.existsSync('functions'), 'مجلد functions حُذف 2026-12-21 — دوال لم تُنشر قط');
 
 // لا متغير CSS معرّف بلا استخدام، ولا مستخدم بلا تعريف.
 const defined = new Set([...css.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]));

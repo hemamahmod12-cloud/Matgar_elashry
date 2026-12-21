@@ -1,4 +1,4 @@
-import { state, save, currentUser, db, isDemoMode, demoCustomers, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, syncDirtyLocalData, dispatchOfflineQueueChanged, markCloudSyncSuccess, recordHealthError, updateShiftBadge, currentOpenShift, refreshOwnShifts, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, availableServingsFor, confirmInApp, promptInApp, setSaleInProgress, setOfflineSyncInProgress, setActiveOfflineOperationId } from './app.js';
+import { state, save, currentUser, isDemoMode, demoCustomers, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, syncDirtyLocalData, dispatchOfflineQueueChanged, markCloudSyncSuccess, recordHealthError, updateShiftBadge, currentOpenShift, refreshOwnShifts, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, availableServingsFor, confirmInApp, promptInApp, setSaleInProgress, setOfflineSyncInProgress, setActiveOfflineOperationId } from './app.js';
 /* ---------------- cart state (in-memory only) ---------------- */
 let cart = []; // {productId, name, price, qty, discount, size, factor, modifiers} — بلا أي تكلفة: سرية للمدير
 export function setCart(value){ cart = value; }
@@ -1690,73 +1690,6 @@ async function confirmSale(options = {}){
           state.moves.unshift({ id: uid(), date: Date.now(), productId, productName: group.name, type:'out', qty: group.qty, reason:'بيع فاتورة #'+sale.invoiceNo });
         });
       }
-    } else if(db){
-      // معاملة ذرية (transaction): بتقرأ أحدث نسخة من المخزون والفواتير في
-      // نفس لحظة الحفظ، مش النسخة القديمة المخزّنة عندك في المتصفح.
-      // فلو كاشيرين اتنين بيبيعوا في نفس اللحظة بالظبط، Firebase بيعيد
-      // المحاولة تلقائيًا عشان محدش يمسح بيانات التاني أو المخزون يبقى غلط.
-      // ملحوظة: عداد الفواتير متخزن في مستند منفصل عن الإعدادات (مش جوه
-      // settings) عشان الكاشير يقدر يزوّده وقت البيع من غير ما يحتاج
-      // صلاحية كتابة على إعدادات المتجر نفسها (اللي المفروض للمدير بس).
-      await db.runTransaction(async (tx) => {
-        const prodRef = db.collection('storeData').doc('products');
-        const salesRef = db.collection('storeData').doc('sales');
-        const movesRef = db.collection('storeData').doc('moves');
-        const counterRef = db.collection('storeData').doc('invoiceCounter');
-        // Firestore على بعض إصدارات WebView لا يتعامل بثبات مع tx.get المتوازي؛
-        // كل القراءات تظل قبل أي كتابة، لكن بشكل متسلسل وآمن.
-        const prodSnap = await tx.get(prodRef);
-        const salesSnap = await tx.get(salesRef);
-        const movesSnap = await tx.get(movesRef);
-        const counterSnap = await tx.get(counterRef);
-        const liveProducts = prodSnap.exists ? JSON.parse(prodSnap.data().value) : [];
-        const liveSales   = salesSnap.exists ? JSON.parse(salesSnap.data().value) : [];
-        const liveMoves   = movesSnap.exists ? JSON.parse(movesSnap.data().value) : [];
-        if(activeOfflineOperationId){
-          const existing = liveSales.find(item => item.clientOperationId === activeOfflineOperationId);
-          if(existing){ sale = existing; saleAlreadyPresent = true; return; }
-        }
-        const invoiceNo = counterSnap.exists ? (counterSnap.data().value || 1000) : 1000;
-
-        // تحقق نهائي من الكمية المتاحة على أحدث بيانات وقت الحفظ نفسه —
-        // مهم جدًا لأن السلة ممكن تكون جاية من فاتورة معلّقة (Hold) اتعملت
-        // من زمان، وممكن الكمية تكون نفدت من ساعتها على جهاز تاني.
-        const deductions = stockDeductionsForCart(cartLines);
-        const insufficient = [];
-        deductions.forEach((group, productId) => {
-          const p = liveProducts.find(x => String(x.id) === productId);
-          const available = p ? (Number(p.qty) || 0) : 0;
-          if(available < group.qty) insufficient.push({ name:group.name, available, requested:group.qty });
-        });
-        if(insufficient.length) throw Object.assign(new Error('insufficient-stock'), { insufficient });
-
-        sale = {
-          id: uid(), invoiceNo, date: Date.now(), clientOperationId: activeOfflineOperationId || null,
-          items: saleItemsFromCart(cartLines),
-          subtotal, discount, tax, total, paymentMethod, paymentParts: payment.paymentParts, cashReceived: payment.cashReceived, received, walletBalance: payment.walletBalance, change, shiftId:saleShiftId,
-          cashierName: currentUser ? currentUser.name : '', restaurantOrder: orderMeta, returned:false,
-          ...saleCustomerFields(orderMeta, payment, null)
-        };
-        deductions.forEach((group, productId) => {
-          const p = liveProducts.find(x => String(x.id) === productId);
-          if(p){
-            // عيب 29: كمية نصية "abc" كانت تمر فحص الكفاية بـ (p.qty||0)
-            // خامًا ثم تصبح NaN عند الطرح؛ Number هنا يحوّلها 0 فيُرفض
-            // البيع بنفاد المخزون بدل إفساد الكمية. المسار غير حي
-            // (COLLECTIONS_BACKEND_ENABLED = true) لكنه يبقى احتياطيًا.
-            p.qty = Math.round(Math.max(0, (Number(p.qty) || 0) - group.qty) * 1000000) / 1000000;
-            liveMoves.unshift({ id: uid(), date: Date.now(), productId:p.id, productName:p.name, type:'out', qty:group.qty, reason:'بيع فاتورة #'+invoiceNo });
-          }
-        });
-        liveSales.unshift(sale);
-        tx.set(prodRef, { value: JSON.stringify(liveProducts), updatedAt: Date.now() });
-        tx.set(salesRef, { value: JSON.stringify(liveSales), updatedAt: Date.now() });
-        tx.set(movesRef, { value: JSON.stringify(liveMoves), updatedAt: Date.now() });
-        tx.set(counterRef, { value: invoiceNo + 1, updatedAt: Date.now() });
-        state.products = liveProducts;
-        state.moves = liveMoves;
-      });
-      if(!saleAlreadyPresent) state.sales = [sale, ...state.sales];
     } else {
       // من غير Firebase (تخزين محلي بس على نفس الجهاز) — مفيش خطر تعارض بين أجهزة
       const existingLocal = activeOfflineOperationId && state.sales.find(item => item.clientOperationId === activeOfflineOperationId);

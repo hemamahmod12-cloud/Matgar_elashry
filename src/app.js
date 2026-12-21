@@ -3590,38 +3590,6 @@ function openSaleDetail(saleId){
             state.moves.unshift({ id: uid(), date: Date.now(), productId, productName: group.name, type:'in', qty: group.qty, reason:'استرجاع فاتورة #'+s.invoiceNo });
           });
           invalidateProductIndex();
-        } else if(db && storageMode === 'firebase'){
-          // نفس أسلوب الحماية المستخدم في عملية البيع: معاملة ذرية تقرأ
-          // أحدث نسخة من المستندات وقت التنفيذ، عشان لو حركة مخزون أو بيع
-          // تاني حصل في نفس اللحظة على جهاز تاني، محدش يمسح تعديل التاني.
-          await db.runTransaction(async (tx) => {
-            const prodRef = db.collection('storeData').doc('products');
-            const salesRef = db.collection('storeData').doc('sales');
-            const movesRef = db.collection('storeData').doc('moves');
-            const [prodSnap, salesSnap, movesSnap] = await Promise.all([
-              tx.get(prodRef), tx.get(salesRef), tx.get(movesRef)
-            ]);
-            const liveProducts = prodSnap.exists ? JSON.parse(prodSnap.data().value) : [];
-            const liveSales   = salesSnap.exists ? JSON.parse(salesSnap.data().value) : [];
-            const liveMoves   = movesSnap.exists ? JSON.parse(movesSnap.data().value) : [];
-            const liveSale = liveSales.find(x => x.id === s.id);
-            if(!liveSale) throw new Error('sale-not-found');
-            if(MatgarUtils.isReturned(liveSale.returned)) throw new Error('already-returned'); // حماية من استرجاع مزدوج لو حد ضغط الزر من جهازين
-            returnGroupsOf(liveSale.items).forEach((group, productId) => {
-              const p = liveProducts.find(x => String(x.id) === productId);
-              if(p){
-                p.qty = Math.round(((p.qty||0) + group.qty) * 1000000) / 1000000;
-                liveMoves.unshift({ id: uid(), date: Date.now(), productId:p.id, productName:p.name, type:'in', qty:group.qty, reason:'مرتجع فاتورة #'+liveSale.invoiceNo });
-              }
-            });
-            liveSale.returned = true;
-            tx.set(prodRef, { value: JSON.stringify(liveProducts), updatedAt: Date.now() });
-            tx.set(salesRef, { value: JSON.stringify(liveSales), updatedAt: Date.now() });
-            tx.set(movesRef, { value: JSON.stringify(liveMoves), updatedAt: Date.now() });
-            state.products = liveProducts;
-            state.moves = liveMoves;
-            state.sales = liveSales;
-          });
         } else {
           returnGroupsOf(s.items).forEach((group, productId) => {
             const p = findProduct(productId);
@@ -5252,7 +5220,8 @@ async function openShiftManager(){
       const closedShift = await MatgarUtils.withTimeout((async () => {
         if(!demoMode && COLLECTIONS_BACKEND_ENABLED){
           const closed = await MatgarCollections.closeShift(shift.id, {
-            closedAt: Date.now(), closingCash, expectedCash: freshExpectedCash
+            closedAt: Date.now(), closingCash, expectedCash: freshExpectedCash,
+            ...(cashDifferenceNote ? { cashDifferenceNote } : {})
           });
           Object.assign(shift, closed);
           if(cashDifferenceNote){ shift.cashDifferenceNote = cashDifferenceNote; closed.cashDifferenceNote = cashDifferenceNote; }

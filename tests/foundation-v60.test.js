@@ -92,9 +92,13 @@ test('الاستعادة: مجاميع الوردية تُطبع رقميًا ق
     'فارق الدرج يبقى سالبًا إن كان سالبًا — قيمة حقيقية');
 });
 
-test('المسح: تصفير العدّادين بحذف ثم إنشاء لا بتحديث راجع', () => {
-  assert.match(repoSrc, /await collection\('invoiceCounters'\)\.doc\('main'\)\.delete\(\);\n\s+await collection\('invoiceCounters'\)\.doc\('main'\)\.set\(\{ nextInvoiceNo: 1000/);
-  assert.match(repoSrc, /await collection\('invoiceCounters'\)\.doc\('shift'\)\.delete\(\);\n\s+await collection\('invoiceCounters'\)\.doc\('shift'\)\.set\(\{ nextShiftNo: 1/);
+test('المسح محذوف: لا تصفير عدّاد من المتصفح، وقاعدة عدم الرجوع باقية', () => {
+  assert.doesNotMatch(repoSrc, /wipeTestData/,
+    'دالة المسح حُذفت 2026-12-21 — المسح من Firebase Console فقط');
+  // المسح الآن يدوي من Firebase Console (حذف+إنشاء)؛ والقاعدة التي
+  // تمنع رجوع العدّاد بالتحديث ما زالت تحرس المسار المباشر.
+  assert.match(rules, /request\.resource\.data\.nextInvoiceNo >= resource\.data\.nextInvoiceNo/);
+  assert.match(rules, /request\.resource\.data\.nextShiftNo >= resource\.data\.nextShiftNo/);
 });
 
 test('ثابت ميت: TIMEOUT_MS حُذف من المستودع', () => {

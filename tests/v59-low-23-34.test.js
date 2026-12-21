@@ -4,8 +4,11 @@
    25 معالج تنقل SW يعرض رد HTTP غير ناجح كما هو.
    26 مطابِق الجرد لا يطبّع حقل diff.
    27 normalizeSaleItems لا يطبّع lineDiscount/discount.
-   28 مرآة السيرفر validatePayment بلا تقسيم دفع.
-   29 مسار البيع القديم storeData يستخدم (p.qty||0) خامًا.
+   28 مرآة السيرفر validatePayment بلا تقسيم دفع — حُذفت مع مجلد
+      functions/ 2026-12-21 (دوال لم تُنشر قط)؛ التحقق من التقسيم
+      باقٍ في قواعد validSale وفي مسار البيع في العميل.
+   29 مسار البيع القديم storeData يستخدم (p.qty||0) خامًا — حُذف
+      الفرع كله 2026-12-21 (كود ميت غير حي: العلم true دائمًا).
    30 lowStockProducts يعامل active='false' النصية كنشطة.
    31 عدّ غير رقمي في الجرد يصبح صفرًا بصمت.
    32 طاولة تظهر متاحة رغم فاتورة أقدم معلقة عليها.
@@ -32,7 +35,6 @@ const rulesSrc = read('firestore.rules');
 const appSrc = read('src/app.js');
 const swSrc = read('sw.js');
 const schemaSrc = read('src/data-schema.js');
-const functionsSrc = read('functions/src/index.js');
 const cashierSrc = read('src/cashier.js');
 const queueSrc = read('src/offline-queue.js');
 const indexSrc = read('index.html');
@@ -102,82 +104,28 @@ test('عيب 27: normalizeSaleItems يطبّع lineDiscount وdiscount النص�
   assert.equal(patch.items[1].unitPrice, 30);
 });
 
-/* ---------- العيب 28: مرآة السيرفر للتقسيم ---------- */
+/* ---------- العيب 28: مرآة السيرفر حُذفت مع functions/ ---------- */
 
-// validatePayment داخلية في functions: تُستخرج مع مساعداتها وتُنفَّذ
-// كما هي مكتوبة، مع HttpsError بديلة — بلا Firebase حقيقي.
-function loadServerPayment() {
-  const sandbox = {
-    HttpsError: class HttpsError extends Error {
-      constructor(code, message) { super(message); this.code = code; }
-    },
-    console
-  };
-  vm.createContext(sandbox);
-  const take = (src, from, to) => src.slice(src.indexOf(from), src.indexOf(to, src.indexOf(from)));
-  const helpers = [
-    take(functionsSrc, 'function numberOrZero', 'function roundCents'),
-    take(functionsSrc, 'function roundCents', 'function assertRequestAuth'),
-    take(functionsSrc, "const SPLIT_METHODS", 'function resolveSalePayment'),
-    take(functionsSrc, 'function centsOf', 'function resolveSalePayment'),
-    take(functionsSrc, 'function resolveSalePayment', 'function validatePayment'),
-    take(functionsSrc, 'function validatePayment', 'exports.processSaleRequest')
-  ].join('\n');
-  // MONEY_EPSILON معرّف أعلى الملف.
-  vm.runInContext('const MONEY_EPSILON = 0.01;\n' + helpers, sandbox);
-  vm.runInContext('this.__validate = validatePayment;', sandbox);
-  return sandbox.__validate;
-}
-const serverValidatePayment = loadServerPayment();
-
-test('عيب 28: السيرفر يقبل تقسيمًا صحيحًا (نقدي+بطاقة = الإجمالي)', () => {
-  const payment = serverValidatePayment(
-    { paymentMethod: 'تقسيم', paymentParts: [{ method: 'نقدي', amount: 60 }, { method: 'بطاقة', amount: 40 }], cashReceived: 60 },
-    100);
-  assert.equal(payment.paymentMethod, 'تقسيم');
-  assert.equal(payment.change, 0);
-  assert.equal(payment.received, 100);
-  assert.equal(Array.from(payment.parts, p => p.method).join(','), 'نقدي,بطاقة');
-});
-
-test('عيب 28: السيرفر يرفض تقسيمًا مجموعه لا يساوي الإجمالي', () => {
-  assert.throws(() => serverValidatePayment(
-    { paymentMethod: 'تقسيم', paymentParts: [{ method: 'نقدي', amount: 60 }, { method: 'بطاقة', amount: 30 }], cashReceived: 60 },
-    100), /مجموع أجزاء الدفع/);
-});
-
-test('عيب 28: السيرفر يرفض تقسيمًا نقديه المسلَّم أقل من جزء النقدي', () => {
-  assert.throws(() => serverValidatePayment(
-    { paymentMethod: 'تقسيم', paymentParts: [{ method: 'نقدي', amount: 60 }, { method: 'بطاقة', amount: 40 }], cashReceived: 50 },
-    100), /جزء النقدي/);
-});
-
-test('عيب 28: السيرفر يقبل الدفع الأحادي كما قبل (نقدي/بطاقة)', () => {
-  const cash = serverValidatePayment({ paymentMethod: 'نقدي', received: 120, cashReceived: 120 }, 100);
-  assert.equal(cash.change, 20);
-  assert.equal(cash.received, 120);
-  const card = serverValidatePayment({ paymentMethod: 'بطاقة', received: 100 }, 100);
-  assert.equal(card.change, 0);
-  assert.throws(() => serverValidatePayment({ paymentMethod: 'آجل', received: 100 }, 100),
-    /طريقة الدفع غير صالحة/);
-});
-
-test('عيب 28: فاتورة السيرفر تحفظ paymentParts والباقي من التقسيم', () => {
-  assert.ok(functionsSrc.includes('paymentParts: payment.parts'),
-    'سجل البيع في processSaleRequest يجب أن يحفظ الأجزاء');
-  assert.ok(functionsSrc.includes('change: payment.change'),
-    'الباقي يجب أن يُحسب من التقسيم لا من نقدي فقط');
-  assert.ok(functionsSrc.includes('validatePayment(saleRequest, total)'),
-    'الاستدعاء يمرّر الطلب كاملًا لا الطريقة فقط');
+test('عيب 28: مجلد functions محذوف، والتحقق من التقسيم باقٍ في القواعد', () => {
+  assert.ok(!fs.existsSync(path.join(root, 'functions')),
+    'دوال سحابية لم تُنشر قط حُذفت — لا مرآة سيرفر بعد اليوم');
+  assert.match(rulesSrc, /function validPaymentParts\(data\)/,
+    'القواعد ما زالت تفحص أجزاء الدفع ومجموعها');
+  assert.match(rulesSrc, /math\.abs\(paymentPartsSum\(data\) - data\.total\) <= 0\.011/,
+    'مجموع الأجزاء يساوي الإجمالي في القواعد');
 });
 
 /* ---------- العيب 29: مسار البيع القديم ---------- */
 
-test('عيب 29: مسار storeData يطبّع الكمية بـ Number قبل الفحص والطرح', () => {
-  assert.ok(cashierSrc.includes('const available = p ? (Number(p.qty) || 0) : 0;'));
-  assert.ok(cashierSrc.includes('p.qty = Math.round(Math.max(0, (Number(p.qty) || 0) - group.qty)'));
-  const codeOnly = cashierSrc.split('\n').filter(line => !line.trim().startsWith('//')).join('\n');
-  assert.ok(!codeOnly.includes('(p.qty||0)'), 'لا يبقى استخدام خام (p.qty||0) في الكود');
+test('عيب 29: مسار البيع القديم storeData محذوف كله (كود ميت)', () => {
+  assert.doesNotMatch(cashierSrc, /db\.runTransaction/,
+    'لا معاملة storeData في البيع بعد اليوم');
+  assert.doesNotMatch(cashierSrc, /collection\('storeData'\)/,
+    'لا قراءة/كتابة storeData في الكاشير');
+  assert.doesNotMatch(appSrc, /collection\('storeData'\)\.doc\('(products|sales|moves)'\)/,
+    'لا معاملة استرجاع storeData في app.js');
+  assert.match(cashierSrc, /if\(COLLECTIONS_BACKEND_ENABLED\)\{/,
+    'البيع يمر بمسار المجموعات، والفرع المحلي فقط بعده');
 });
 
 /* ---------- العيب 30: active نصية 'false' ---------- */

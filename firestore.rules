@@ -13,6 +13,10 @@ rules_version = '2';
 // v60: طلب جديد بخصم نقاط مرفوض (باب الكاشير للخصم باسم آخر)،
 // عدّاد المدير لا يرجع للخلف (المسح يصفّر بحذف+إنشاء)، وإغلاق
 // الوردية بأرقام ملزمة ومتوقع مربوط بالافتتاحي + مبيعات النقدي.
+// 2026-12-21: سبب فرق الوردية (cashDifferenceNote) مسموح في الإغلاق
+// نصًا قصيرًا (≤200 حرف) وإجباريًا عند فرق غير صفر؛ وحُذفت دالة مسح
+// المتصفح wipeTestData من الكود — المسح عند الحاجة من Firebase
+// Console فقط (حذف+إنشاء للعدّاد)، لا من التطبيق.
 // حدود Spark الصريحة: لا يمكن حساب مجموع أصناف فاتورة داخل القواعد، ولا
 // منع مدير شرعي من إساءة صلاحياته؛ لذلك تُحسب الأسعار/الضريبة/الخصم في
 // معاملة العميل من مستندات المنتج والإعدادات، وتمنع القواعد المسارات
@@ -849,8 +853,8 @@ service cloud.firestore {
           || (isStaff(storeId) && counterId == 'main'
             && validCounterSaleLink(storeId));
         // العدّاد يتقدم خطوة واحدة فقط ويرتبط بفاتورة/وردية بعد المعاملة؛
-        // المدير يستطيع ضبطه في الاستعادة/المسح بشرط عدم الرجوع في main
-        // إلا عند مسح بيانات التجربة الموثق في الكود.
+        // المدير يستطيع ضبطه في الاستعادة بشرط عدم الرجوع في main أبدًا؛
+        // والمسح (من Firebase Console) يصفّر بحذف+إنشاء لا تحديث.
         allow update: if (isStaff(storeId) && counterId == 'main'
             && validCounterSaleLink(storeId))
           || (isStaff(storeId) && counterId == 'shift'
@@ -868,8 +872,8 @@ service cloud.firestore {
                 == request.auth.uid)
           // فرع المدير: ضبط العدّاد مسموح بشرط عدم الرجوع أبدًا —
           // كتابة مباشرة كانت تستطيع إرجاعه فيتكرر رقم فاتورة/وردية.
-          // مسح بيانات التجربة يصفّر العدّاد بحذف ثم إنشاء (لا تحديث)
-          // فلا يكسره هذا الحارس.
+          // المسح من Firebase Console يصفّر العدّاد بحذف ثم إنشاء
+          // (لا تحديث) فلا يكسره هذا الحارس.
           || (isAdmin(storeId)
             && (!('nextInvoiceNo' in resource.data) || !('nextInvoiceNo' in request.resource.data)
                 || request.resource.data.nextInvoiceNo >= resource.data.nextInvoiceNo)
@@ -911,7 +915,7 @@ service cloud.firestore {
             && (
               // إغلاق ورديته فقط مع إخلاء مؤشره ومعادلة فارق الكاش.
               (resource.data.status == 'open' && request.resource.data.status == 'closed'
-                && changedOnly(['status', 'closedAt', 'closingCash', 'expectedCash', 'cashDifference', 'updatedAt', 'deleted'])
+                && changedOnly(['status', 'closedAt', 'closingCash', 'expectedCash', 'cashDifference', 'cashDifferenceNote', 'updatedAt', 'deleted'])
                 // القيم الثلاث أرقام إجباريًا ومعادلة الفارق ملزمة —
                 // النوع غير الرقمي كان يمرّ من الثغرة فيمرّ الإغلاق.
                 && ('cashDifference' in request.resource.data)
@@ -927,6 +931,17 @@ service cloud.firestore {
                 && request.resource.data.expectedCash >= 0
                 && request.resource.data.expectedCash
                     <= oldNum(resource.data, 'openingCash') + oldNum(resource.data, 'cashSales')
+                // سبب الفارق (2026-12-21): نص قصير فقط (≤200 حرف)،
+                // وإجباري حين يكون الفارق غير صفر — لا يُغلق الفرق
+                // بصمت. changedOnly أعلاه يمنع الكاشير من كتابة أي
+                // حقل آخر مع الإغلاق، فالسبب هو وحده المسموح إضافته.
+                && (!('cashDifferenceNote' in request.resource.data)
+                    || (request.resource.data.cashDifferenceNote is string
+                        && request.resource.data.cashDifferenceNote.size() <= 200))
+                && (request.resource.data.cashDifference == 0
+                    || (('cashDifferenceNote' in request.resource.data)
+                        && request.resource.data.cashDifferenceNote is string
+                        && request.resource.data.cashDifferenceNote.size() > 0))
                 && getAfter(docRef(storeId, 'users', request.auth.uid)).data.get('activeShiftId', null) != shiftId)
               // تحديث مجاميع بيع/استرجاعه، فروقها مطابقة لنصيب فاتورته.
               || (resource.data.status == 'open' && request.resource.data.status == 'open'
