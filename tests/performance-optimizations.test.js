@@ -29,7 +29,8 @@ assert.match(html, /لم يتم إغلاق النموذج/);
 assert.match(html, /originalFields = \['paymentMethod','cashReceived','walletBalance','discountInput','splitCashAmount','splitCardAmount','splitWalletAmount'\]/);
 assert.match(queue, /let dbPromise = null;/);
 assert.match(queue, /if \(dbPromise\) return dbPromise;/);
-assert.match(queue, /status === 'pending' && Number\(item\.attempts \|\| 0\) < MAX_ATTEMPTS && Number\(item\.nextAttemptAt \|\| 0\) <= now/);
+// سجل قديم بلا حالة يُعامل كمعلّق (2026-12-21): يُزامَن ولا يكسر المؤشر.
+assert.match(queue, /\(item\.status === 'pending' \|\| !item\.status\) && Number\(item\.attempts \|\| 0\) < MAX_ATTEMPTS && Number\(item\.nextAttemptAt \|\| 0\) <= now/);
 assert.match(queue, /recoverStaleSyncing/);
 assert.match(queue, /status === 'syncing'/);
 assert.match(html, /status:'syncing', attempts:attempt/);

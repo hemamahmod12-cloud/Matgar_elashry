@@ -2728,10 +2728,12 @@
     }
 
     const queueItems = (Array.isArray(data.queueItems) ? data.queueItems : []).filter(Boolean);
-    const queuePending = queueItems.filter(item => item.status === 'pending' || item.status === 'syncing');
+    // سجل قديم بلا حالة يُعامل كمعلّق (2026-12-21) مثل المؤشر والعدّاد؛
+    // «غير معروف» تبقى للحالة النصية الغريبة فقط، لا للسجل بلا حالة.
+    const queuePending = queueItems.filter(item => item.status === 'pending' || item.status === 'syncing' || !item.status);
     const queueFailed = queueItems.filter(item => item.status === 'failed');
     const queueUnknown = queueItems.filter(item =>
-      !['pending', 'syncing', 'failed'].includes(item.status));
+      item.status && !['pending', 'syncing', 'failed'].includes(item.status));
     const queueOldest = [...queuePending, ...queueFailed]
       .reduce((oldest, item) => Math.min(oldest, Number(item.createdAt) || Infinity), Infinity);
     const queueAge = Number.isFinite(queueOldest) ? `، أقدمها ${healthAgeLabel(queueOldest, nowMs)}` : '';

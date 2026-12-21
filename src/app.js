@@ -7026,7 +7026,7 @@ function toggleWelcomeLanguage(){
 const PLATFORM_TRANSLATIONS = {
   'نقطة البيع':'Point of Sale','اختر المنيو وأتمم الفاتورة من شاشة واحدة':'Select products and complete the invoice from one screen',
   'إنشاء الفواتير وإتمام البيع بسرعة':'Create invoices and complete sales quickly','وردية غير مفتوحة':'Shift not open','جارٍ فحص الاتصال...':'Checking connection...',
-  'طلبات معلقة':'Parked orders','مبيعات بانتظار المزامنة: 0':'Sales waiting to sync: 0','لم تتم المزامنة بعد':'Not synced yet','إخفاء الإشعار':'Hide notification',
+  'طلبات معلقة':'Parked orders','↻ زامن دلوقتي':'↻ Sync now','مبيعات بانتظار المزامنة: 0':'Sales waiting to sync: 0','لم تتم المزامنة بعد':'Not synced yet','إخفاء الإشعار':'Hide notification',
   'ابحث بالاسم أو الباركود':'Search by name or barcode','نوع الطلب':'Order type','صالة':'Dine-in','سفري':'Takeaway','توصيل':'Delivery','استلام':'Pickup',
   'رقم الطاولة / العميل':'Table / customer reference','مثال: طاولة 4 أو اسم العميل':'Example: Table 4 or customer name','ملاحظات الطلب':'Order notes','بدون بصل، إضافات، ملاحظات للمطبخ...':'No onions, extras, kitchen notes...',
   'مخزون المكونات والحركات':'Inventory & movements','تابع مخزون المكونات وسجل التوريد والهالك والتسويات':'Track quantities and record additions and shortages','حركة المكونات':'Inventory movement','+ تسجيل حركة':'+ Record movement','آخر حركات المخزون':'Recent movements',

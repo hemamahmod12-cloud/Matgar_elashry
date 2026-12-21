@@ -2015,6 +2015,14 @@ async function openOfflineSalesViewer(){
 }
 
 window.addEventListener('matgar:sync-offline-queue', () => { syncOfflineSales(false); });
+// المزامنة اليدوية من شريط الحالة: نفس مسار الإرسال لكن بنتيجة
+// معلنة (toast)؛ إشعار الانتهاء يعيد زر الشريط لحالته، والنتيجة
+// نفسها تظهر للمستخدم سواء نجحت أو فشلت.
+window.addEventListener('matgar:manual-sync-request', async () => {
+  try { await retryOfflineQueue(); }
+  catch (error) { console.error('manual sync failed', error); }
+  finally { window.dispatchEvent(new CustomEvent('matgar:manual-sync-done')); }
+});
 window.addEventListener('online', async () => {
   if(isDemoMode()) return;
   await syncDirtyLocalData();

@@ -186,8 +186,14 @@ header.topbar .date{color:var(--muted);font-size:12px;line-height:1.45;white-spa
 .connection-state,.pending-invoices{display:inline-flex;align-items:center;gap:7px;font-size:.88rem;font-weight:600}
 .connection-dot{width:9px;height:9px;flex:0 0 9px;border-radius:50%;background:var(--warn)}
 .offline-status-bar.is-online .connection-dot{background:var(--live);box-shadow:0 0 0 4px color-mix(in srgb,var(--live) 18%,transparent)}
-.offline-status-bar.is-offline .connection-dot{background:var(--bad)}
-.offline-status-bar.is-offline{color:var(--bad);background:var(--bad-soft);border-color:var(--danger-border)}
+.offline-status-bar.is-offline .connection-dot{background:var(--muted)}
+.offline-status-bar.is-offline{color:var(--muted);background:var(--surface-2);border-color:var(--line-soft)}
+.offline-status-bar.is-pending .connection-dot{background:var(--warn);box-shadow:0 0 0 4px color-mix(in srgb,var(--warn) 18%,transparent)}
+.offline-status-bar.is-pending{color:var(--warn);background:var(--warn-soft);border-color:color-mix(in srgb,var(--warn) 34%,var(--surface))}
+.sync-now-btn{min-height:44px;padding:5px 12px;border:1px solid var(--line-soft);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink);font-size:.88rem;font-weight:600;cursor:pointer}
+.sync-now-btn:hover{background:var(--surface-2)}
+.sync-now-btn:disabled{opacity:.6;cursor:wait}
+.sync-now-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .offline-status-separator{width:1px;height:22px;background:var(--line-soft)}
 .pending-invoices{min-height:44px;padding:5px 9px;border:0;border-radius:var(--radius-sm);background:transparent;color:var(--accent-strong)}
 .pending-invoices:hover{background:var(--accent-soft)}

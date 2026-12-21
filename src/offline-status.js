@@ -70,8 +70,13 @@
     }
   }
 
-  function connectionText(online) {
-    return online ? 'متصل بالإنترنت' : 'وضع العمل بدون إنترنت';
+  // حالة الشريط في ثلاث حالات واضحة: متزامن (أخضر)، أوفلاين (رمادي)،
+  // عمليات معلّقة (برتقالي مع العدد). دالة نقية قابلة للاختبار لوحدها.
+  function syncBarState({ online, queued, demo }) {
+    if (demo) return { cls: '', text: 'وضع تجريبي — بلا اتصال ببيانات المحل' };
+    if (!online) return { cls: 'is-offline', text: 'وضع العمل بدون إنترنت' };
+    if (queued > 0) return { cls: 'is-pending', text: `متصل — ${queued} عمليات بانتظار المزامنة` };
+    return { cls: 'is-online', text: 'متصل — متزامن' };
   }
 
   async function refresh() {
@@ -84,15 +89,19 @@
 
     const online = global.navigator.onLine;
     const demo = global.__MATGAR_DEMO_MODE__ === true;
-    bar.classList.toggle('is-online', online);
-    bar.classList.toggle('is-offline', !online);
-    text.textContent = demo ? 'وضع تجريبي — بلا اتصال ببيانات المحل' : connectionText(online);
+    const queued = (!demo && global.MatgarOfflineQueue)
+      ? await global.MatgarOfflineQueue.count().catch(() => 0)
+      : 0;
+    const state = syncBarState({ online, queued, demo });
+    bar.classList.toggle('is-online', state.cls === 'is-online');
+    bar.classList.toggle('is-offline', state.cls === 'is-offline');
+    bar.classList.toggle('is-pending', state.cls === 'is-pending');
+    text.textContent = state.text;
     const total = await pendingCount();
     count.textContent = String(total);
     count.setAttribute('aria-label', `${total} طلبات معلقة`);
-    if (salesCount && !demo && global.MatgarOfflineQueue) {
-      const queued = await global.MatgarOfflineQueue.count().catch(() => 0);
-      salesCount.hidden = queued === 0;
+    if (salesCount) {
+      salesCount.hidden = demo || queued === 0;
       salesCount.textContent = `مبيعات تحتاج مزامنة: ${queued}`;
     }
     if (sync && demo) {
@@ -106,6 +115,7 @@
 
   function init() {
     global.refreshOfflineStatus = refresh;
+    global.MatgarSyncBarState = syncBarState;
     global.addEventListener('online', refresh);
     global.addEventListener('offline', refresh);
     global.addEventListener('parked-invoices-changed', refresh);
@@ -118,6 +128,36 @@
       if (cashierNav && !cashierNav.classList.contains('active')) cashierNav.click();
       document.getElementById('parkedSection')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     });
+    // زر المزامنة اليدوية: يطلب المزامنة من وحدة الكاشير (صاحبة
+    // مسار الإرسال) ولا يبيع ولا يوقف البيع أثناءها؛ النتيجة تظهر
+    // برسالة واضحة من هناك. الزر يُعطَّل أثناء المزامنة فقط.
+    const syncBtn = document.getElementById('syncNowButton');
+    const syncBtnLabel = '↻ زامن دلوقتي';
+    let syncing = false;
+    let syncTimer = null;
+    const restoreSyncBtn = () => {
+      syncing = false;
+      if (syncTimer) { clearTimeout(syncTimer); syncTimer = null; }
+      if (!syncBtn) return;
+      syncBtn.disabled = false;
+      syncBtn.textContent = syncBtnLabel;
+    };
+    syncBtn?.addEventListener('click', () => {
+      if (syncing) return;
+      if (!global.navigator.onLine) {
+        const sync = document.getElementById('lastSyncText');
+        if (sync) sync.textContent = 'لا يوجد اتصال بالإنترنت حاليًا';
+        return;
+      }
+      syncing = true;
+      syncBtn.disabled = true;
+      syncBtn.textContent = 'جارٍ المزامنة...';
+      global.dispatchEvent(new CustomEvent('matgar:manual-sync-request'));
+      // أمان: إن لم يصل الطلب لوحدة الكاشير (لم تُحمَّل) يُستعاد الزر.
+      syncTimer = setTimeout(restoreSyncBtn, 120000);
+      if (typeof syncTimer.unref === 'function') syncTimer.unref();
+    });
+    global.addEventListener('matgar:manual-sync-done', () => { restoreSyncBtn(); refresh(); });
     refresh();
   }
 

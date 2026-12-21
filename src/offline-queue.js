@@ -104,6 +104,14 @@
     }));
   }
 
+  // حالة «منتظرة» تعني لم تُزامَن بعد: معلّقة أو قيد الإرسال أو
+  // بلا حالة أصلًا (سجل قديم من قبل إضافة حقل الحالة) — الفاشلة
+  // وحدها نهائية وتحتاج تدخلًا يدويًا، فلا تُحسب معلّقة.
+  function isWaitingStatus(status) {
+    if (!status) return true;
+    return status !== 'failed' && status !== 'done' && status !== 'synced' && status !== 'completed';
+  }
+
   const api = {
     async enqueue(payload) {
       if (!payload || !payload.clientOperationId) throw new Error('invalid-payload');
@@ -125,13 +133,15 @@
     pending() {
       const now = Date.now();
       return allRecords().then(items => items
-        .filter(item => item.status === 'pending' && Number(item.attempts || 0) < MAX_ATTEMPTS && Number(item.nextAttemptAt || 0) <= now)
+        .filter(item => (item.status === 'pending' || !item.status) && Number(item.attempts || 0) < MAX_ATTEMPTS && Number(item.nextAttemptAt || 0) <= now)
         .sort((a, b) => Number(a.createdAt || 0) - Number(b.createdAt || 0)));
     },
     // عيب 34: العدّاد كان يحسب كل سجلات الطابور بما فيها failed
-    // (فشل نهائي يحتاج تدخلًا يدويًا، لا مزامنة)؛ يُحسب الآن المعلّق
-    // فقط. list() يبقى للعرض الكامل (بما فيه الفاشل في شاشة الكاشير).
-    count() { return allRecords().then(items => items.filter(item => item.status === 'pending').length); },
+    // (فشل نهائي يحتاج تدخلًا يدويًا، لا مزامنة)؛ يُحسب الآن المنتظر
+    // فقط — معلّق أو قيد إرسال أو بلا حالة (سجل قديم). list() يبقى
+    // للعرض الكامل (بما فيه الفاشل في شاشة الكاشير).
+    count() { return allRecords().then(items => items.filter(item => isWaitingStatus(item.status)).length); },
+    isWaitingStatus,
     async update(clientOperationId, patch) {
       const item = await getRecord(clientOperationId);
       if (!item) return null;
