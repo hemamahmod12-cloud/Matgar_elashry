@@ -231,6 +231,44 @@
       .filter(section => byKey.get(section.key).length > 0)
       .map(section => ({ key: section.key, label: section.label, items: byKey.get(section.key) }));
   }
+  // ترتيب أصناف الكاشير حسب الأكثر مبيعًا من فواتير المحل المحمّلة
+  // فعلًا: المباع أكثر أولًا، وبلا مبيعات يبقى الترتيب الأصلي كما هو.
+  // يتحمل البيانات القديمة: فواتير مرتجعة/محذوفة تُستبعد، سطور بلا
+  // أصناف أو بكميات نصية تُتخطى، وصنف بلا productId يُطابَق باسمه.
+  // ترجع { sorted, topIds } — topIds معرّفات أول N صنف له مبيعات
+  // فعلية، لشارة «الأكثر مبيعًا» على بلاطة الكاشير.
+  function rankProductsBySales(products, sales, topLimit) {
+    const qtyByKey = new Map();
+    (Array.isArray(sales) ? sales : []).forEach(sale => {
+      if (!sale || typeof sale !== 'object' || isReturned(sale.returned) || isDeletedFlag(sale.deleted)) return;
+      (Array.isArray(sale.items) ? sale.items : []).forEach(item => {
+        if (!item || typeof item !== 'object') return;
+        const qty = Math.max(0, Number(item.qty) || 0);
+        if (qty <= 0) return;
+        const idKey = item.productId != null ? String(item.productId).trim() : '';
+        const nameKey = String(item.name || item.nameSnapshot || '').trim();
+        const key = idKey ? `id:${idKey}` : (nameKey ? `name:${nameKey}` : '');
+        if (!key) return;
+        qtyByKey.set(key, (qtyByKey.get(key) || 0) + qty);
+      });
+    });
+    const qtyOf = product => {
+      if (!product || typeof product !== 'object') return 0;
+      const idKey = product.id != null ? String(product.id).trim() : '';
+      if (idKey && qtyByKey.has(`id:${idKey}`)) return qtyByKey.get(`id:${idKey}`);
+      const nameKey = String(product.name || '').trim();
+      return nameKey ? (qtyByKey.get(`name:${nameKey}`) || 0) : 0;
+    };
+    const sorted = (Array.isArray(products) ? products : [])
+      .map((product, index) => ({ product, index, qty: qtyOf(product) }))
+      .sort((a, b) => (b.qty - a.qty) || (a.index - b.index))
+      .map(entry => entry.product);
+    const limit = Math.max(0, Math.floor(Number(topLimit) || 0));
+    const topIds = limit > 0
+      ? sorted.filter(product => qtyOf(product) > 0).slice(0, limit).map(product => String(product.id))
+      : [];
+    return { sorted, topIds };
+  }
   /* تشخيص حي لفشل الحذف/الحفظ: بدل رسالة عامة («تعذر... تحقق من
      الاتصال») تُظهر الواجهة سبب الرفض الفعلي من الخطأ نفسه، حتى
      يعرف صاحب المنصة إن كان الرفض من القواعد (ليس مديرًا)، أم
@@ -3359,7 +3397,7 @@
     normalizeWhatsappNumber, dailyWhatsappSummary, whatsappDailyLink, whatsappExcelSharePlan,
     normalizeCustomerPhone, deliverySettings, ORDER_TYPES, orderTypeMeta,
     normalizeOrderType, orderLabelForSale, tablePickerOptions, normalizeTableReference, otherOpenShifts, kitchenOrderAge, staleKitchenOrders, KITCHEN_WARN_MS, KITCHEN_BULK_SERVE_MS, nextShiftNo, mergeOwnShifts, resolveOfflineShiftId,
-    MENU_SECTIONS, menuSectionOf, menuTypeOf, menuSectionLabel, groupMenuBySection,
+    MENU_SECTIONS, menuSectionOf, menuTypeOf, menuSectionLabel, groupMenuBySection, rankProductsBySales,
     describeFirestoreError,
     withTimeout, OPERATION_TIMEOUT_MS,
     normalizeRecipe, hasRecipe, recipeDeductions, costMapOf, costValueOf,

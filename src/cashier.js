@@ -520,6 +520,7 @@ let posFilterCat = 'الكل';
 let posSearchTerm = '';
 let posRenderLimit = 60;
 let posMenuSection = 'all'; // 'all' | 'food' | 'drinks' | 'desserts' | 'other'
+let bestSellerTopIds = new Set(); // معرّفات أول 5 أصناف مبيعًا لشارة البلاطة
 
 function renderPosSectionTabs(){
   // تبويبات أقسام المنيو فوق فئات الكاشير: الأكل وحده والمشروبات
@@ -574,7 +575,7 @@ function posTileHtml(p){
         <span class="product-category">${esc(p.category || 'عام')}</span>
       </span>
       <span class="product-tile-name">${esc(p.name)}</span>
-      <span class="menu-meta">${(()=>{const section=MatgarUtils.menuSectionOf(p); return `<span class="menu-badge">${section==='drinks'?'مشروب':section==='desserts'?'حلوى':section==='food'?'وجبة':'أخرى'}</span>`;})()}${cleanMenuOptions(p.sizes).length ? `<span class="menu-badge">${cleanMenuOptions(p.sizes).length} أحجام</span>` : ''}${cleanMenuOptions(p.modifiers).length ? `<span class="menu-badge">${cleanMenuOptions(p.modifiers).length} إضافات</span>` : ''}${Number(p.preparationTime) > 0 ? `<span class="menu-badge">${Number(p.preparationTime)} د</span>` : ''}</span>
+      <span class="menu-meta">${(()=>{const section=MatgarUtils.menuSectionOf(p); return `<span class="menu-badge">${section==='drinks'?'مشروب':section==='desserts'?'حلوى':section==='food'?'وجبة':'أخرى'}</span>`;})()}${bestSellerTopIds.has(String(p.id)) ? '<span class="menu-badge">الأكثر مبيعًا</span>' : ''}${cleanMenuOptions(p.sizes).length ? `<span class="menu-badge">${cleanMenuOptions(p.sizes).length} أحجام</span>` : ''}${cleanMenuOptions(p.modifiers).length ? `<span class="menu-badge">${cleanMenuOptions(p.modifiers).length} إضافات</span>` : ''}${Number(p.preparationTime) > 0 ? `<span class="menu-badge">${Number(p.preparationTime)} د</span>` : ''}</span>
       <span class="product-tile-footer">
         <span class="product-stock ${low ? 'is-low' : ''}">${qty > 0 ? `متاح ${qty} ${MatgarUtils.hasRecipe(p) ? 'حصة' : esc(p.unit || '')}` : 'نفد المخزون'}</span>
         <strong class="product-price num">${money(p.sellPrice)}</strong>
@@ -590,6 +591,12 @@ function renderPosList(){
   let list = (term ? searchProducts(term) : activeProducts())
     .filter(p => posMenuSection === 'all' || MatgarUtils.menuSectionOf(p) === posMenuSection)
     .filter(p => posFilterCat === 'الكل' || (String(p.category || 'عام').trim() || 'عام') === posFilterCat);
+  // الأكثر مبيعًا أولًا من فواتير المحل الفعلية؛ بلا مبيعات يبقى
+  // ترتيب المنيو العادي. الضغطة الواحدة على البلاطة تضيف للسلة
+  // فورًا (معالج data-add موجود أصلًا) — فالفاتورة أسرع بلا كتابة.
+  const ranked = MatgarUtils.rankProductsBySales(list, state.sales, 5);
+  list = ranked.sorted;
+  bestSellerTopIds = new Set(ranked.topIds);
   const wrap = document.getElementById('posList');
   const moreWrap = document.getElementById('posLoadMoreWrap');
   if(list.length === 0){
