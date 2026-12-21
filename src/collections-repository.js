@@ -2035,6 +2035,13 @@
       if (shift.status !== 'open') throw new Error('الوردية مغلقة بالفعل');
       const closingCash = Math.max(0, numberOrZero(patch && patch.closingCash));
       const expectedCash = numberOrZero(patch && patch.expectedCash);
+      // سبب الفارق (patch.cashDifferenceNote) لا يُكتب هنا عمدًا:
+      // قواعد Firestore تسمح لإغلاق الكاشير ورديته فقط بالحقول
+      // ['status','closedAt','closingCash','expectedCash','cashDifference',
+      // 'updatedAt','deleted']، فأي حقل إضافي يرفض المعاملة كلها بـ
+      // permission-denied. السبب يُحفظ محليًا ويُطبع في ملخص الوردية،
+      // وكتابته سحابيًا تنتظر مرحلة قواعد Firebase (إضافة الحقل لقائمة
+      // الإغلاق) — لا تضفه هنا قبل تعديل القواعد.
       const updated = {
         status: 'closed',
         deleted: false, // شفاء وردية قديمة بلا deleted (القواعد تشترطه)

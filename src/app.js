@@ -5175,8 +5175,21 @@ async function openShiftManager(){
     // مبيعات وصلت بعد فتح المدير كانت تُحسب بمتوقع قديم فيُسجَّل
     // فارق وهمي. النقد الفعلي المُدخل لا يتغير — هو عدّ الدرج —
     // إنما المتوقع والفارق يُحسبان من أحدث حالة (عيب 20).
-    const freshExpectedCash = MatgarUtils.shiftCashSummary(shift, state.sales, state.expenses).expectedCash;
+    // ملخص إغلاق الوردية (2026-12-21): تأكيد صريح بالملخص قبل
+    // التنفيذ، وفرق بلا سبب لا يُغلق — يطلب سببًا مختصرًا إجباريًا.
+    const summary = MatgarUtils.shiftCloseSummary(shift, state.sales, state.expenses, closingCash);
+    const freshExpectedCash = summary.expectedCash;
     const expectedChanged = freshExpectedCash !== expectedCash;
+    const summaryText = `عدد الفواتير: ${summary.invoiceCount}\nإجمالي المبيعات: ${money(summary.salesTotal)}\nنقدي: ${money(summary.cashSales)} · بطاقة: ${money(summary.cardSales)} · محفظة: ${money(summary.walletSales)}\nالنقد المتوقع في الدرج: ${money(summary.expectedCash)}\nالنقد الفعلي (عدّ الدرج): ${money(summary.actualCash)}\nالفارق: ${money(summary.cashDifference)}`;
+    let cashDifferenceNote = '';
+    if(summary.hasDifference){
+      const reason = await confirmOverlay('⚠️ فارق في الدرج — راجع قبل الإغلاق', summaryText + `\n\nيوجد فارق ${money(summary.cashDifference)} عن المتوقع. اكتب سببًا مختصرًا للفارق — لا يُغلق الفرق بصمت.`, 'إغلاق مع الفارق', true, 'سبب الفارق (مختصر، إجباري)');
+      if(reason === null){ closeShiftBtn.disabled = false; closeShiftBtn.textContent = originalText; return; }
+      cashDifferenceNote = String(reason || '').trim().slice(0, 200);
+      if(!cashDifferenceNote){ toast('اكتب سبب الفرق المختصر أولًا — لا يُغلق الفرق بلا سبب'); closeShiftBtn.disabled = false; closeShiftBtn.textContent = originalText; return; }
+    }else if(!await confirmInApp(`تأكيد إغلاق الوردية #${shift.shiftNo}`, summaryText + '\n\nأغلق الوردية بهذا الملخص؟', 'إغلاق الوردية')){
+      closeShiftBtn.disabled = false; closeShiftBtn.textContent = originalText; return;
+    }
     try{
       // مهلة 20 ثانية: المعاملة قد تُتمّ على الخادم بعد المهلة، فعند
       // انتهائها نطلب التحقق قبل إعادة المحاولة؛ وإعادة إغلاق وردية
@@ -5187,10 +5200,12 @@ async function openShiftManager(){
             closedAt: Date.now(), closingCash, expectedCash: freshExpectedCash
           });
           Object.assign(shift, closed);
+          if(cashDifferenceNote){ shift.cashDifferenceNote = cashDifferenceNote; closed.cashDifferenceNote = cashDifferenceNote; }
           return closed;
         }
         const previousShift = { ...shift };
         shift.status = 'closed'; shift.closedAt = Date.now(); shift.closingCash = closingCash; shift.expectedCash = freshExpectedCash; shift.cashDifference = closingCash - freshExpectedCash;
+        if(cashDifferenceNote) shift.cashDifferenceNote = cashDifferenceNote;
         if(!await save('shifts')){
           Object.assign(shift, previousShift); // تبقى مفتوحة وقابلة لإعادة المحاولة
           throw new Error('تعذر حفظ إغلاق الوردية');
@@ -5198,6 +5213,9 @@ async function openShiftManager(){
         return shift;
       })(), MatgarUtils.OPERATION_TIMEOUT_MS, 'انتهت مهلة إغلاق الوردية');
       closeModal(); updateShiftBadge(); printShift(closedShift, sales); toast('تم إغلاق الوردية وحفظ ملخصها' + (expectedChanged ? ` — أُعيد حساب النقد المتوقع لحظة الإغلاق (${money(freshExpectedCash)} بدل ${money(expectedCash)})` : ''));
+      // قيد مراجعة للفارق عند المدير فقط: قواعد سجل المراجعة تسمح
+      // للكاشير بأفعال محددة ليس منها إغلاق وردية، فكتابته منه مرفوضة.
+      if(cashDifferenceNote && currentUser && currentUser.role === 'admin'){ logAudit('إغلاق وردية بفارق', 'shifts', { shiftNo: shift.shiftNo, cashDifference: summary.cashDifference, reason: cashDifferenceNote }); }
     }catch(e){
       closeShiftBtn.disabled = false;
       closeShiftBtn.textContent = originalText;
@@ -5217,8 +5235,9 @@ async function closeOtherCashierShift(shiftId, afterClose){
   if(!shift){ toast('الوردية غير مفتوحة الآن — أعد فتح اللوحة للتحقق'); return; }
   if(String(shift.openedById || '') === String(currentUser.id || '')){ toast('هذه ورديتك — أغلقها من شارة الوردية'); return; }
   const expectedCash = MatgarUtils.shiftCashSummary(shift, state.sales, state.expenses).expectedCash;
+  const otherSummary = MatgarUtils.shiftCloseSummary(shift, state.sales, state.expenses, expectedCash);
   // تأكيد داخل المنصة لا حوار متصفح أصلي (نفس سبب تسليم القديم).
-  if(!await confirmInApp('إغلاق وردية كاشير آخر', `إغلاق وردية #${shift.shiftNo} للكاشير ${shift.openedByName || ''}؟\nسيُغلق بالنقد المتوقع ${money(expectedCash)} لأن الكاشير لم يعدّ الدرج.`, 'إغلاق الوردية')){ if(typeof afterClose === 'function') afterClose(); else openSystemHealth(); return; }
+  if(!await confirmInApp('إغلاق وردية كاشير آخر', `إغلاق وردية #${shift.shiftNo} للكاشير ${shift.openedByName || ''}؟\nعدد الفواتير: ${otherSummary.invoiceCount} · إجمالي المبيعات: ${money(otherSummary.salesTotal)}\nنقدي: ${money(otherSummary.cashSales)} · بطاقة: ${money(otherSummary.cardSales)}\nسيُغلق بالنقد المتوقع ${money(expectedCash)} لأن الكاشير لم يعدّ الدرج.`, 'إغلاق الوردية')){ if(typeof afterClose === 'function') afterClose(); else openSystemHealth(); return; }
   if(!demoMode && COLLECTIONS_BACKEND_ENABLED && !navigator.onLine){
     toast('لا يوجد اتصال بالإنترنت — أغلق الوردية بعد عودة الاتصال');
     return;
@@ -5256,7 +5275,7 @@ function printShift(shift, sales){
   const shiftCash = MatgarUtils.shiftCashSummary(shift, sales, state.expenses);
   const cardSales = sales.reduce((n,s)=>n+MatgarUtils.paymentAmountOf(s,'بطاقة'),0);
   const walletSales = sales.reduce((n,s)=>n+MatgarUtils.paymentAmountOf(s,'محفظة'),0);
-  popup.document.write(`<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>ملخص الوردية #${esc(shift.shiftNo)}</title><style>body{font-family:Arial;margin:18px;color:#111}.line{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:8px 0}h2{text-align:center}</style><h2>${esc(state.settings.storeName||'مطعم وكافيه العشري')}</h2><h3>ملخص الوردية #${esc(shift.shiftNo)}${demoMode ? ' — وضع تجريبي' : ''}</h3><div class="line"><span>الكاشير</span><b>${esc(shift.openedByName)}</b></div><div class="line"><span>عدد الفواتير</span><b>${sales.length}</b></div><div class="line"><span>إجمالي المبيعات</span><b>${money(total)}</b></div><div class="line"><span>نقدي (في الدرج)</span><b>${money(shiftCash.cashSales)}</b></div><div class="line"><span>بطاقة</span><b>${money(cardSales)}</b></div><div class="line"><span>محفظة</span><b>${money(walletSales)}</b></div><div class="line"><span>رسوم توصيل (ضمن الإجمالي)</span><b>${money(sales.reduce((n,s)=>n+(Number(s.deliveryFee)||0),0))}</b></div><div class="line"><span>الرصيد الافتتاحي</span><b>${money(Number(shift.openingCash)||0)}</b></div><div class="line"><span>مصروفات الوردية</span><b>-${money(shiftCash.shiftExpenses)}</b></div><div class="line"><span>النقد المتوقع</span><b>${money(shiftCash.expectedCash)}</b></div><div class="line"><span>النقد الفعلي</span><b>${money(shift.closingCash)}</b></div><div class="line"><span>الفارق</span><b>${money(shift.cashDifference)}</b></div><script>onload=()=>{print();onafterprint=()=>close()}<\/script>`); popup.document.close();
+  popup.document.write(`<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>ملخص الوردية #${esc(shift.shiftNo)}</title><style>body{font-family:Arial;margin:18px;color:#111}.line{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:8px 0}h2{text-align:center}</style><h2>${esc(state.settings.storeName||'مطعم وكافيه العشري')}</h2><h3>ملخص الوردية #${esc(shift.shiftNo)}${demoMode ? ' — وضع تجريبي' : ''}</h3><div class="line"><span>الكاشير</span><b>${esc(shift.openedByName)}</b></div><div class="line"><span>عدد الفواتير</span><b>${sales.length}</b></div><div class="line"><span>إجمالي المبيعات</span><b>${money(total)}</b></div><div class="line"><span>نقدي (في الدرج)</span><b>${money(shiftCash.cashSales)}</b></div><div class="line"><span>بطاقة</span><b>${money(cardSales)}</b></div><div class="line"><span>محفظة</span><b>${money(walletSales)}</b></div><div class="line"><span>رسوم توصيل (ضمن الإجمالي)</span><b>${money(sales.reduce((n,s)=>n+(Number(s.deliveryFee)||0),0))}</b></div><div class="line"><span>الرصيد الافتتاحي</span><b>${money(Number(shift.openingCash)||0)}</b></div><div class="line"><span>مصروفات الوردية</span><b>-${money(shiftCash.shiftExpenses)}</b></div><div class="line"><span>النقد المتوقع</span><b>${money(shiftCash.expectedCash)}</b></div><div class="line"><span>النقد الفعلي</span><b>${money(shift.closingCash)}</b></div><div class="line"><span>الفارق</span><b>${money(shift.cashDifference)}</b></div>${shift.cashDifferenceNote ? `<div class="line"><span>سبب الفارق</span><b>${esc(shift.cashDifferenceNote)}</b></div>` : ''}<script>onload=()=>{print();onafterprint=()=>close()}<\/script>`); popup.document.close();
 }
 document.getElementById('shiftBadge').addEventListener('click', openShiftManager);
 

@@ -1162,10 +1162,18 @@ test('إغلاق وردية من الشارة وطباعة ملخصها وفتح
   assert.ok($('closeShiftBtn'), 'نافذة إدارة الوردية لم تُفتح');
   const counted = $('shiftClosingCash');
   if (counted) counted.value = '500';
+  // تأكيد الإغلاق (2026-12-21): فرق عن المتوقع يطلب سببًا مختصرًا.
+  p.promptQueue.push('فرق عدّ تجريبي');
   p.click('closeShiftBtn'); await p.tick(80);
+  p.promptQueue.length = 0; // السبب لا يُستهلك إن كان الفارق صفرًا
   assert.equal(run("state.shifts.some(s => s.status === 'open' && s.openedById === currentUser.id)"), false,
     'الوردية لم تُغلق');
   assert.match(p.toast(), /تم إغلاق الوردية/);
+  const closedDiff = run("state.shifts.filter(s=>s.status==='closed').at(-1)?.cashDifference ?? 0");
+  if(Math.abs(closedDiff) >= 0.005){
+    assert.equal(run("state.shifts.filter(s=>s.status==='closed').at(-1)?.cashDifferenceNote"), 'فرق عدّ تجريبي',
+      'سبب الفرق يُحفظ مع الوردية المغلقة');
+  }
   // إغلاق الوردية يطبع ملخصها مباشرة في نافذة
   assert.ok(p.popups.length > 0, 'ملخص إغلاق الوردية لم يُطبع');
   p.click('shiftBadge'); await p.tick(25);

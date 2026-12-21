@@ -1120,6 +1120,39 @@
     };
   }
 
+  // ملخص إغلاق الوردية (2026-12-21): كل رقم يُعرض في تأكيد الإغلاق
+  // من مصدر واحد حتى لا يختلف الملخص المعروض عن المحفوظ. فواتير
+  // الوردية فقط (غير المرتجعة)؛ النقدي من أجزاء الدفع لا من الإجمالي
+  // فالمقسّمة لا تدخل بكاملها؛ مبالغ نصية/ناقصة تُعامل كصفر؛ وردية
+  // بلا فواتير = ملخص أصفار. الفارق يُقاس بتسامح نصف قرش كالواجهة.
+  function shiftCloseSummary(shift, sales, expenses, closingCash, nowMs) {
+    const cash = shiftCashSummary(shift, sales, expenses, nowMs);
+    const ownSales = (Array.isArray(sales) ? sales : [])
+      .filter(s => s && s.shiftId != null && String(s.shiftId) === String(shift.id ?? '') && !isReturned(s.returned));
+    const cardSales = ownSales.reduce((sum, s) => sum + paymentAmountOf(s, 'بطاقة'), 0);
+    const walletSales = ownSales.reduce((sum, s) => sum + paymentAmountOf(s, 'محفظة'), 0);
+    const salesTotal = ownSales.reduce((sum, s) => sum + (Number(s.total) || 0), 0);
+    const actualCash = Math.max(0, Number(closingCash) || 0);
+    const cashDifference = roundMoney(actualCash - cash.expectedCash);
+    return {
+      invoiceCount: ownSales.length,
+      salesTotal: roundMoney(salesTotal),
+      cashSales: cash.cashSales,
+      cardSales: roundMoney(cardSales),
+      walletSales: roundMoney(walletSales),
+      deliveryFees: cash.deliveryFees,
+      deliveryCount: cash.deliveryCount,
+      openingCash: roundMoney(Number(shift.openingCash) || 0),
+      shiftExpenses: cash.shiftExpenses,
+      expectedCash: cash.expectedCash,
+      actualCash: roundMoney(actualCash),
+      cashDifference,
+      hasDifference: Math.abs(cashDifference) >= 0.005,
+      unassignedCount: cash.unassignedCount,
+      unassignedTotal: cash.unassignedTotal
+    };
+  }
+
   // ملخص «متابعة المحل» على الفون: حساب نقي من البيانات المحمّلة أصلًا في
   // state، بلا أي قراءة إضافية. الصلاحيات تُفرض هنا أيضًا كخط دفاع أخير:
   // المدير يرى كل ما حُمّل، وأي دور آخر لا يرى إلا مبيعاته وورديته هو،
@@ -3504,7 +3537,7 @@
   global.MatgarUtils = Object.freeze({
     escapeHtml, isAdminRole, isTrueFlag, isFalseFlag, isReturned, isDeletedFlag, isActiveFlag, normalizeBarcode, barcodeKey, roundMoney, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
     csvCells, mapCsvHeader, parseCSV, parseCSVWithMeta, prepareMenuImport, importNumber,
-    csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary, storeOverviewSummary, lowStockProducts, currentStockRows,
+    csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary, shiftCloseSummary, storeOverviewSummary, lowStockProducts, currentStockRows,
     PAYMENT_METHODS, paymentPartsOf, paymentAmountOf, paymentCashAmount, paymentLabel,
     normalizeWhatsappNumber, dailyWhatsappSummary, whatsappDailyLink, whatsappExcelSharePlan,
     normalizeCustomerPhone, deliverySettings, isDeliverySale, deliveryCustomerSummary, ORDER_TYPES, orderTypeMeta,
