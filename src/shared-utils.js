@@ -2565,6 +2565,28 @@
     if (size > CLOUD_BACKUP_WARN_BYTES) return 'warn';
     return 'ok';
   }
+  // ملخص نسخة قبل استعادتها للتأكيد الصريح: اسم الملف وتاريخها وعدد
+  // سجلاتها، حتى يعرف المدير ما الذي سيستبدل بياناته قبل الضغط.
+  // نسخة قديمة بلا exportedAt = «بلا تاريخ» لا تعطل التأكيد ولا
+  // القائمة؛ وحقول غير مصفوفات تُعدّ صفرًا لا تكسر الملخص.
+  function backupRestoreSummary(data, fileName) {
+    const name = String(fileName || '').trim() || 'نسخة احتياطية';
+    const ms = Number(data && data.exportedAt);
+    const dateText = Number.isFinite(ms) && ms > 0
+      ? new Date(ms).toLocaleString('ar-EG')
+      : 'بلا تاريخ';
+    const countOf = key => Array.isArray(data && data[key]) ? data[key].length : 0;
+    const parts = [`${countOf('products')} منتج`, `${countOf('sales')} فاتورة`];
+    const extra = [
+      ['moves', 'حركة مخزون'], ['shifts', 'وردية'],
+      ['expenses', 'مصروف'], ['customers', 'عميل']
+    ];
+    for (const [key, label] of extra) {
+      const count = countOf(key);
+      if (count) parts.push(`${count} ${label}`);
+    }
+    return { name, dateText, countsText: parts.join('، ') };
+  }
 
 
   /* ===== صحة النظام وسجل الأخطاء =====
@@ -3581,7 +3603,7 @@
     storePeriodReport, storePeriodReportCached, periodReportFingerprint,
     periodReportCsvRows, periodReportXlsxSheets, backupXlsxSheets, buildStyledXlsx, monthSummaryRange,
     createPasswordVerifier, verifyPasswordVerifier,
-    estimateJsonBytes, cloudBackupDecision, CLOUD_BACKUP_WARN_BYTES, CLOUD_BACKUP_MAX_BYTES,
+    estimateJsonBytes, cloudBackupDecision, CLOUD_BACKUP_WARN_BYTES, CLOUD_BACKUP_MAX_BYTES, backupRestoreSummary,
     weeklyBackupDue, WEEKLY_BACKUP_INTERVAL_MS,
     sanitizeHealthMessage, addHealthError, healthErrorSummary, healthErrorFreshness, healthAgeLabel,
     systemHealthChecks, HEALTH_ERROR_LOG_MAX,

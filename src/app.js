@@ -1205,15 +1205,16 @@ function downloadBackupFile(backup){
   downloadXlsxFile(bytes, 'نسخة-احتياطية-' + new Date().toISOString().slice(0,10) + '.xlsx');
   return bytes.length; // الحجم الفعلي للملف المنزَّل، لا تقدير JSON
 }
-function downloadBackupJsonFile(backup){
+function downloadBackupJsonFile(backup, fileName){
   // نسخة الاستعادة (JSON): نفس حمولة النسخة الكاملة، للاستعادة فقط —
   // الاستيراد لا يقبل ملف Excel. تُنزَّل صراحة من زر «تنزيل نسخة
-  // الاستعادة (JSON)» في الإعدادات حتى لا تختلط بالملف المقروء.
+  // الاستعادة (JSON)» في الإعدادات حتى لا تختلط بالملف المقروء، أو
+  // كنسخة أمان قبل استعادة (fileName صريح حينها).
   const blob = new Blob([JSON.stringify(backup, null, 2)], { type:'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'نسخة-استعادة-' + new Date().toISOString().slice(0,10) + '.json';
+  a.download = fileName || ('نسخة-استعادة-' + new Date().toISOString().slice(0,10) + '.json');
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -6862,7 +6863,22 @@ function importBackup(e){
         toast('استعادة النسخة الاحتياطية للمدير فقط');
         return;
       }
-      if(!await confirmInApp('استعادة النسخة الاحتياطية', 'سيتم استبدال المنتجات والمبيعات والحركات والمصروفات والورديات والطلبات المعلقة بالنسخة المستوردة، مع التحقق من الأعداد بعدها. حسابات المستخدمين لن تُستبدل وعدّاد الفواتير لن يرجع للخلف. متأكد؟', 'استعادة النسخة')) return;
+      // نسخة أمان تلقائية قبل أي استرجاع: نسخة JSON كاملة من البيانات
+      // الحالية تُنزَّل أولًا (نفس نمط التطبيع)، حتى لو النسخة
+      // المُسترجعة غلط أو فاضية تبقى بياناتك في ملف. تعمل أوفلاين
+      // لأن buildFullBackupPayload يعود لحالة الجهاز بلا شبكة، وأي
+      // فشل أو إلغاء في إنشائها يلغي الاستعادة كلها قبل أي كتابة.
+      const safetyBackup = await buildFullBackupPayload();
+      if(!safetyBackup){ toast('تعذّر إنشاء نسخة أمان من بياناتك الحالية — لم تتم الاستعادة'); return; }
+      try{
+        downloadBackupJsonFile(safetyBackup, 'نسخة-أمان-قبل-الاستعادة-' + new Date().toISOString().slice(0,10) + '.json');
+      }catch(_e){
+        toast('تعذّر تنزيل نسخة الأمان — لم تتم الاستعادة');
+        return;
+      }
+      // تأكيد صريح باسم النسخة وتاريخها وعدد سجلاتها، لا رسالة عامة.
+      const summary = MatgarUtils.backupRestoreSummary(data, file.name);
+      if(!await confirmInApp('استعادة النسخة الاحتياطية', `النسخة: ${summary.name}\nتاريخها: ${summary.dateText}\nمحتواها: ${summary.countsText}\n\nنُزّلت نسخة أمان من بياناتك الحالية قبل الاستعادة.\n\nسيتم استبدال المنتجات والمبيعات والحركات والمصروفات والورديات والطلبات المعلقة بالنسخة المستوردة، مع التحقق من الأعداد بعدها. حسابات المستخدمين لن تُستبدل وعدّاد الفواتير لن يرجع للخلف. متأكد؟`, 'استعادة النسخة')) return;
       toast('جاري استعادة النسخة والتحقق منها...');
       if(COLLECTIONS_BACKEND_ENABLED){
         const result = await MatgarCollections.restoreBackup(data, currentUser);

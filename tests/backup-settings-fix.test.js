@@ -92,7 +92,8 @@ assert.match(downloadFn, /backupXlsxSheets/);
 assert.match(downloadFn, /downloadXlsxFile/);
 assert.match(downloadFn, /\.xlsx/);
 assert.doesNotMatch(downloadFn, /application\/json/);
-assert.match(app, /function downloadBackupJsonFile\(backup\)/);
+assert.match(app, /function downloadBackupJsonFile\(backup, fileName\)\{/);
+assert.match(app, /a\.download = fileName \|\| \('نسخة-استعادة-' \+ new Date\(\)\.toISOString\(\)\.slice\(0,10\) \+ '\.json'\);/); // الافتراضي كما كان؛ fileName لنسخة الأمان قبل الاستعادة
 assert.match(app, /نسخة-استعادة-/);
 assert.match(app, /function exportBackupJson\(\)/);
 assert.match(app, /id="exportBackupJsonBtn"/);
