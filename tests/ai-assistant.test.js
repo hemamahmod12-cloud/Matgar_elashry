@@ -94,6 +94,29 @@ test('السؤال بلا مفتاح أو بلا نص يرد برسالة عرب
   assert.equal(called, false);
 });
 
+test('النموذج اسم حقيقي مجاني، و404 يجرب البديل مرة واحدة', async () => {
+  const { ai } = loadAssistant();
+  assert.equal(ai.MODEL, 'gemini-2.0-flash');
+  assert.equal(ai.FALLBACK_MODEL, 'gemini-2.5-flash');
+  const calls = [];
+  const fetchImpl = async (url) => {
+    calls.push(url);
+    if (calls.length === 1) return { ok: false, status: 404, json: async () => ({}) };
+    return {
+      ok: true, status: 200,
+      json: async () => ({ candidates: [{ content: { parts: [{ text: 'تمام.' }] } }] })
+    };
+  };
+  const result = await ai.askGemini({ key: 'k', question: 'س', fetchImpl });
+  assert.equal(result.ok, true);
+  assert.equal(result.answer, 'تمام.');
+  assert.match(calls[0], /gemini-2\.0-flash:generateContent/);
+  assert.match(calls[1], /gemini-2\.5-flash:generateContent/);
+  assert.equal(calls.length, 2);
+  const both404 = async () => ({ ok: false, status: 404, json: async () => ({}) });
+  assert.match((await ai.askGemini({ key: 'k', question: 'س', fetchImpl: both404 })).message, /غير متاح/);
+});
+
 test('نداء ناجح: المفتاح في الترويسة لا الرابط، والرد يُقرأ من candidates', async () => {
   const { ai } = loadAssistant();
   let seen = null;

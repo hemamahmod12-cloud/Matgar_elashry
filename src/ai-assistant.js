@@ -10,9 +10,9 @@
   'use strict';
 
   const KEY_STORAGE = 'matgar-gemini-key-v1';
-  const MODEL = 'gemini-3.8-flash';
-  const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models/'
-    + MODEL + ':generateContent';
+  const MODEL = 'gemini-2.0-flash';
+  const FALLBACK_MODEL = 'gemini-2.5-flash';
+  const ENDPOINT_BASE = 'https://generativelanguage.googleapis.com/v1beta/models/';
   const TIMEOUT_MS = 30000;
 
   /* ---------- المفتاح: على الجهاز فقط ---------- */
@@ -155,11 +155,26 @@
     if (status === 400 || status === 401 || status === 403) {
       return 'المفتاح غير صحيح أو غير مفعّل — راجع مفتاح Gemini في الإعدادات وحاول مرة أخرى.';
     }
+    if (status === 404) {
+      return 'نموذج Gemini غير متاح حاليًا — حاول مرة أخرى بعد قليل.';
+    }
     if (status === 429) {
       return 'وصلت لحد الخطة المجانية اليومي أو الدقيقة — استنى شوية وحاول تاني.';
     }
     if (status >= 500) return 'خدمة Gemini مشغولة حاليًا — حاول مرة أخرى بعد قليل.';
     return 'تعذر الحصول على رد من المساعد (خطأ ' + status + ') — حاول مرة أخرى.';
+  }
+
+  async function callModel(fetchImpl, model, key, question, contextText, controller) {
+    const url = ENDPOINT_BASE + model + ':generateContent';
+    return fetchImpl(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: buildPrompt(question, contextText) }] }]
+      }),
+      signal: controller ? controller.signal : undefined
+    });
   }
 
   async function askGemini(options) {
@@ -179,14 +194,11 @@
       ? setTimeout(() => controller.abort(), num(opts.timeoutMs) || TIMEOUT_MS)
       : null;
     try {
-      const response = await fetchImpl(ENDPOINT, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: buildPrompt(question, opts.contextText) }] }]
-        }),
-        signal: controller ? controller.signal : undefined
-      });
+      let response = await callModel(fetchImpl, MODEL, key, question, opts.contextText, controller);
+      if (response && !response.ok && response.status === 404) {
+        // النموذج الأساسي غير متاح — محاولة واحدة بالنموذج البديل.
+        response = await callModel(fetchImpl, FALLBACK_MODEL, key, question, opts.contextText, controller);
+      }
       if (!response || !response.ok) {
         return { ok: false, message: errorMessage(response ? response.status : 0) };
       }
@@ -210,7 +222,7 @@
   }
 
   global.MatgarAI = Object.freeze({
-    KEY_STORAGE, MODEL, getKey, saveKey, clearKey,
+    KEY_STORAGE, MODEL, FALLBACK_MODEL, getKey, saveKey, clearKey,
     buildStoreContext, buildPrompt, askGemini
   });
 }(window));
