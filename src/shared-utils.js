@@ -379,6 +379,44 @@
      تحذير بعد 4 ساعات، وتسليم جماعي للمدير بعد 12 ساعة. */
   const KITCHEN_WARN_MS = 4 * 60 * 60 * 1000;
   const KITCHEN_BULK_SERVE_MS = 12 * 60 * 60 * 1000;
+  // تنبيه الطلب المتأخر في المطبخ (2026-12-21): الوقت في المرحلة
+  // الحالية، من kitchenUpdatedAt مع رجوع لـ kitchenCreatedAt ثم
+  // date. بلا أي وقت = لا تنبيه (null) — لا نخترع تأخيرًا لطلب قديم.
+  // الحد الافتراضي 15 دقيقة، والمدير يغيّره من الإعدادات (1–1440).
+  const KITCHEN_LATE_DEFAULT_MINUTES = 15;
+  function kitchenAgeLabel(ageMs) {
+    const minutes = Math.floor(ageMs / 60000);
+    const hours = Math.floor(minutes / 60);
+    const days = Math.floor(hours / 24);
+    return minutes < 1 ? 'منذ الآن'
+      : minutes < 60 ? `منذ ${minutes} دقيقة`
+      : hours < 24 ? `منذ ${hours} ساعة`
+      : `منذ ${days} يوم`;
+  }
+  function kitchenLateSettings(settings) {
+    const s = settings || {};
+    const number = Number(s.kitchenLateMinutes);
+    const minutes = Number.isFinite(number)
+      ? Math.min(1440, Math.max(1, Math.floor(number)))
+      : KITCHEN_LATE_DEFAULT_MINUTES;
+    return { kitchenLateMinutes: minutes };
+  }
+  function kitchenStageStartMs(sale) {
+    return kitchenTimestampMs(sale && sale.kitchenUpdatedAt)
+      || kitchenTimestampMs(sale && sale.kitchenCreatedAt)
+      || kitchenTimestampMs(sale && sale.date);
+  }
+  function kitchenOrderLate(sale, nowMs, lateMs) {
+    const startMs = kitchenStageStartMs(sale);
+    if (!startMs) return null;
+    const threshold = Number.isFinite(Number(lateMs)) && Number(lateMs) > 0
+      ? Number(lateMs) : KITCHEN_LATE_DEFAULT_MINUTES * 60 * 1000;
+    const stageAgeMs = Math.max(0, (Number(nowMs) || Date.now()) - startMs);
+    return {
+      startMs, stageAgeMs, label: kitchenAgeLabel(stageAgeMs),
+      late: stageAgeMs > threshold
+    };
+  }
   function kitchenTimestampMs(value) {
     if (value && typeof value.toMillis === 'function') return Number(value.toMillis()) || 0;
     if (value && Number.isFinite(Number(value.seconds))) return Number(value.seconds) * 1000;
@@ -392,15 +430,8 @@
       || kitchenTimestampMs(sale && sale.date);
     if (!createdAtMs) return null;
     const ageMs = Math.max(0, (Number(nowMs) || Date.now()) - createdAtMs);
-    const minutes = Math.floor(ageMs / 60000);
-    const hours = Math.floor(minutes / 60);
-    const days = Math.floor(hours / 24);
-    const label = minutes < 1 ? 'منذ الآن'
-      : minutes < 60 ? `منذ ${minutes} دقيقة`
-      : hours < 24 ? `منذ ${hours} ساعة`
-      : `منذ ${days} يوم`;
     return {
-      createdAtMs, ageMs, label,
+      createdAtMs, ageMs, label: kitchenAgeLabel(ageMs),
       stale: ageMs > KITCHEN_WARN_MS,
       bulkEligible: ageMs > KITCHEN_BULK_SERVE_MS
     };
@@ -3396,7 +3427,7 @@
     PAYMENT_METHODS, paymentPartsOf, paymentAmountOf, paymentCashAmount, paymentLabel,
     normalizeWhatsappNumber, dailyWhatsappSummary, whatsappDailyLink, whatsappExcelSharePlan,
     normalizeCustomerPhone, deliverySettings, ORDER_TYPES, orderTypeMeta,
-    normalizeOrderType, orderLabelForSale, tablePickerOptions, normalizeTableReference, otherOpenShifts, kitchenOrderAge, staleKitchenOrders, KITCHEN_WARN_MS, KITCHEN_BULK_SERVE_MS, nextShiftNo, mergeOwnShifts, resolveOfflineShiftId,
+    normalizeOrderType, orderLabelForSale, tablePickerOptions, normalizeTableReference, otherOpenShifts, kitchenOrderAge, staleKitchenOrders, KITCHEN_WARN_MS, KITCHEN_BULK_SERVE_MS, kitchenLateSettings, kitchenOrderLate, kitchenStageStartMs, KITCHEN_LATE_DEFAULT_MINUTES, nextShiftNo, mergeOwnShifts, resolveOfflineShiftId,
     MENU_SECTIONS, menuSectionOf, menuTypeOf, menuSectionLabel, groupMenuBySection, rankProductsBySales,
     describeFirestoreError,
     withTimeout, OPERATION_TIMEOUT_MS,

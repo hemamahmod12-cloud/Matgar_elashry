@@ -9,7 +9,7 @@ import { cart, toast, openModal, closeModal, setModalCloseOverride, renderPosChi
 const KEYS = { products:'products', sales:'sales', moves:'moves', categories:'categories', settings:'settings', users:'users', suppliers:'suppliers', parked:'parked', expenses:'expenses', shifts:'shifts', productCosts:'productCosts', purchaseOrders:'purchaseOrders', stockCounts:'stockCounts' };
 // productCosts/purchaseOrders/stockCounts للمدير فقط: الكاشير يستلمها
 // فارغة دائمًا ولا يقرأها من Firestore (القواعد تمنعها عنه).
-let state = { products: [], deletedProducts: [], sales: [], moves: [], categories: [], settings: { storeName: 'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false }, users: [], suppliers: [], parked: [], expenses: [], shifts: [], productCosts: [], purchaseOrders: [], stockCounts: [], purchaseOrdersTruncated: false, stockCountsTruncated: false, parkedOrdersTruncated: false };
+let state = { products: [], deletedProducts: [], sales: [], moves: [], categories: [], settings: { storeName: 'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, kitchenLateMinutes:15, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false }, users: [], suppliers: [], parked: [], expenses: [], shifts: [], productCosts: [], purchaseOrders: [], stockCounts: [], purchaseOrdersTruncated: false, stockCountsTruncated: false, parkedOrdersTruncated: false };
 window.MatgarAppState = state;
 // مفاتيح نقاط الولاء في إعدادات تاريخية لا تدخل حالة التطبيق ولا
 // تُعاد كتابتها؛ حفظ الإعدادات التالي يحذفها من المستند نفسه.
@@ -594,7 +594,7 @@ async function loadAll(){
       state.sales = next.sales || [];
       state.moves = next.moves || [];
       state.categories = next.categories?.length ? next.categories : ['وجبات','مشروبات ساخنة','مشروبات باردة','حلويات','إضافات'];
-      state.settings = Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false }, stripLoyaltySettings(next.settings));
+      state.settings = Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, kitchenLateMinutes:15, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false }, stripLoyaltySettings(next.settings));
       state.users = next.users || [];
       state.suppliers = next.suppliers || [];
       state.parked = next.parked || [];
@@ -626,7 +626,7 @@ async function loadAll(){
     state.sales       = s  ? JSON.parse(s)  : [];
     state.moves       = m  ? JSON.parse(m)  : [];
     state.categories = c  ? JSON.parse(c)  : ['وجبات','مشروبات ساخنة','مشروبات باردة','حلويات','إضافات'];
-    state.settings   = st ? Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false }, stripLoyaltySettings(JSON.parse(st))) : { storeName: 'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false };
+    state.settings   = st ? Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, kitchenLateMinutes:15, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false }, stripLoyaltySettings(JSON.parse(st))) : { storeName: 'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, kitchenLateMinutes:15, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false };
     state.users       = u  ? JSON.parse(u)  : [];
     state.suppliers   = sup ? JSON.parse(sup) : [];
     state.parked       = pk ? JSON.parse(pk) : [];
@@ -883,7 +883,7 @@ function startRealtimeSync(){
       let parsed;
       try{ parsed = JSON.parse(raw); }catch(e){ return; }
       state[stateKey] = stateKey === 'settings'
-        ? Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false }, stripLoyaltySettings(parsed))
+        ? Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, kitchenLateMinutes:15, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false }, stripLoyaltySettings(parsed))
         : parsed;
       if(stateKey === 'settings') renderStartupNotice();
       const modalOpen = document.getElementById('modalBack').classList.contains('open');
@@ -3606,6 +3606,18 @@ function renderKitchen(){
   const pendingAll = (state.sales||[])
     .filter(s => !MatgarUtils.isReturned(s.returned) && ['new','preparing','ready'].includes(s.kitchenStatus) && Array.isArray(s.items))
     .sort((a,b) => Number(b.date || 0) - Number(a.date || 0));
+  // تنبيه الطلب المتأخر: الوقت في المرحلة الحالية (من آخر تحديث
+  // للحالة) فوق حد المدير (افتراضي 15 دقيقة). المتأخر أولًا قبل حد
+  // الـ 40 حتى لا يختفي طلب متأخر قديم خلف طلبات أحدث.
+  const nowMs = Date.now();
+  const lateMinutes = MatgarUtils.kitchenLateSettings(state.settings).kitchenLateMinutes;
+  const lateMs = lateMinutes * 60 * 1000;
+  const lateBySaleId = new Map(pendingAll.map(sale => [String(sale.id), MatgarUtils.kitchenOrderLate(sale, nowMs, lateMs)]));
+  const lateCount = [...lateBySaleId.values()].filter(entry => entry && entry.late).length;
+  pendingAll.sort((a,b) => {
+    const la = lateBySaleId.get(String(a.id)); const lb = lateBySaleId.get(String(b.id));
+    return ((lb && lb.late ? 1 : 0) - (la && la.late ? 1 : 0)) || (Number(b.date || 0) - Number(a.date || 0));
+  });
   const pending = pendingAll.slice(0,40);
   if(!pending.length){ wrap.innerHTML = '<div class="empty">لا توجد طلبات معلقة في المطبخ الآن.</div>'; renderDeliveryBoard(); return; }
   const groups = {};
@@ -3615,7 +3627,6 @@ function renderKitchen(){
     (groups[station] ||= []).push({sale:s,item});
   }));
   renderDeliveryBoard();
-  const nowMs = Date.now();
   const ageBySaleId = new Map(pending.map(sale => [String(sale.id), MatgarUtils.kitchenOrderAge(sale, nowMs)]));
   // تسليم جماعي للقديم: للمدير فقط، وعند طلبات أقدم من 12 ساعة فقط.
   const bulkStale = currentUser && currentUser.role === 'admin'
@@ -3627,13 +3638,19 @@ function renderKitchen(){
           <button class="btn btn-primary btn-sm" type="button" data-kitchen-bulk-serve="1">تسليم القديم (${bulkStale.length})</button>
         </div>
       </div>` : '';
-  wrap.innerHTML = bulkBar + (pendingAll.length > pending.length
+  const lateBar = lateCount
+    ? `<div class="card" style="margin-bottom:8px;background:var(--bad-soft);border-color:var(--danger);">
+        <div class="row between" style="gap:8px;flex-wrap:wrap;align-items:center;">
+          <span><b>⏰ ${lateCount} طلب متأخر</b> — واقف في مرحلته أكتر من ${lateMinutes} دقيقة، في أول الشاشة</span>
+        </div>
+      </div>` : '';
+  wrap.innerHTML = lateBar + bulkBar + (pendingAll.length > pending.length
     ? `<div class="muted" style="margin-bottom:8px;">يُعرض أحدث ${pending.length} طلبًا من ${pendingAll.length} معلقًا — سلّم الأحدث لتظهر الأقدم.</div>` : '')
     + Object.entries(groups).map(([station, entries]) => `
     <div class="insight-card" data-kitchen-station="${esc(station)}">
       <div class="row between" style="margin-bottom:10px;"><div class="h2" style="margin:0;">${esc(kitchenStationLabel(station))}</div><span class="pill pill-warn">${entries.length} صنف</span></div>
-      ${entries.map(({sale,item}) => { const meta=KITCHEN_STATUS[sale.kitchenStatus||'new']||KITCHEN_STATUS.new; const age=ageBySaleId.get(String(sale.id)); return `<div class="card" style="margin-bottom:8px;padding:10px;border-right:4px solid ${age && age.stale ? 'var(--danger)' : 'var(--primary)'};">
-        <div class="row between"><b>طلب #${esc(sale.invoiceNo)}</b><span>${age ? `<span class="pill ${age.stale?'pill-bad':''}">${age.stale?'⚠️ ':''}${esc(age.label)}</span> ` : ''}<span class="pill ${sale.kitchenStatus==='ready'?'pill-ok':'pill-warn'}">${meta.label}</span></span></div>
+      ${entries.map(({sale,item}) => { const meta=KITCHEN_STATUS[sale.kitchenStatus||'new']||KITCHEN_STATUS.new; const age=ageBySaleId.get(String(sale.id)); const late=lateBySaleId.get(String(sale.id)); const isLate = !!(late && late.late); return `<div class="card" style="margin-bottom:8px;padding:10px;border-right:4px solid ${(age && age.stale) || isLate ? 'var(--danger)' : 'var(--primary)'};">
+        <div class="row between"><b>طلب #${esc(sale.invoiceNo)}</b><span>${isLate ? `<span class="pill pill-bad">⏰ متأخر — ${esc(late.label)}</span> ` : ''}${age ? `<span class="pill ${age.stale?'pill-bad':''}">${age.stale?'⚠️ ':''}${esc(age.label)}</span> ` : ''}<span class="pill ${sale.kitchenStatus==='ready'?'pill-ok':'pill-warn'}">${meta.label}</span></span></div>
         <div style="font-size:15px;font-weight:900;margin:7px 0;">${esc(saleItemLabel(item))} × ${esc(item.qty)}</div>
         <div class="muted" style="font-size:12px;">${esc(MatgarUtils.orderLabelForSale(sale))} · ${esc(sale.restaurantOrder?.note || 'بدون ملاحظات')}</div>
         <div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap;">
@@ -5723,6 +5740,8 @@ function openSettings(){
     <div class="h2" style="margin:14px 0 8px;">التوصيل</div>
     <div class="muted" style="font-size:12px;margin-bottom:10px;line-height:1.7;">رسوم التوصيل تُضاف بعد الضريبة ولا تخضع لها ولا للخصم.</div>
     <div class="field"><label for="s_deliveryFee">رسوم التوصيل الافتراضية</label><input id="s_deliveryFee" type="number" inputmode="decimal" min="0" value="${esc(MatgarUtils.deliverySettings(state.settings).deliveryFee)}"></div>
+    <div class="h2" style="margin:14px 0 8px;">المطبخ</div>
+    <div class="field"><label for="s_kitchenLateMinutes">حد التأخير في المطبخ (دقائق)</label><input id="s_kitchenLateMinutes" type="number" inputmode="numeric" min="1" max="1440" value="${esc(MatgarUtils.kitchenLateSettings(state.settings).kitchenLateMinutes)}"><div class="muted" style="font-size:12px;margin-top:4px;line-height:1.6;">الطلب اللي يفضل في مرحلة أكتر من المدة دي يظهر أحمر في أول شاشة المطبخ مع شارة «متأخر». الافتراضي 15 دقيقة.</div></div>
     <button class="btn btn-outline btn-block" id="openCustomersSettingsBtn" type="button" style="margin-bottom:12px;">👥 فتح شاشة العملاء</button>
     <div class="h2" style="margin:14px 0 8px;">الطابعة الحرارية</div>
     <div class="muted" style="font-size:12px;margin-bottom:10px;line-height:1.7;">إيصال العميل وتذكرة المطبخ بعرض ورق الطابعة الحرارية (58 أو 80مم) عبر طباعة المتصفح. بصراحة: سيظهر حوار طباعة المتصفح وتختار منه الطابعة بنفسك — لا توجد طباعة صامتة مضمونة من صفحة ويب، ولا QR على الإيصال حاليًا حتى لا نضيف مكتبة ثقيلة. الطباعة التلقائية تفتح نافذة الطباعة بعد البيع/عند إرسال الطلب للمطبخ، وقد يحجبها المتصفح إن لم تسمح بالنوافذ المنبثقة لهذا الموقع — وإن فعّلت الإيصال والتذكرة معًا قد يحجب الثانية، فاطبعها يدويًا من زرها.</div>
@@ -5973,6 +5992,9 @@ function openSettings(){
       state.settings.currency = document.getElementById('s_currency').value.trim() || 'ج.م';
       Object.assign(state.settings, MatgarUtils.deliverySettings({
         deliveryFee: parseFloat(document.getElementById('s_deliveryFee')?.value)
+      }));
+      Object.assign(state.settings, MatgarUtils.kitchenLateSettings({
+        kitchenLateMinutes: parseInt(document.getElementById('s_kitchenLateMinutes')?.value, 10)
       }));
       state.settings = stripLoyaltySettings(state.settings);
       Object.assign(state.settings, MatgarPrint.normalizeSettings({
