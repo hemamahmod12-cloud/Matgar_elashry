@@ -9,7 +9,7 @@ import { cart, toast, openModal, closeModal, setModalCloseOverride, renderPosChi
 const KEYS = { products:'products', sales:'sales', moves:'moves', categories:'categories', settings:'settings', users:'users', suppliers:'suppliers', parked:'parked', expenses:'expenses', shifts:'shifts', productCosts:'productCosts', purchaseOrders:'purchaseOrders', stockCounts:'stockCounts' };
 // productCosts/purchaseOrders/stockCounts للمدير فقط: الكاشير يستلمها
 // فارغة دائمًا ولا يقرأها من Firestore (القواعد تمنعها عنه).
-let state = { products: [], deletedProducts: [], sales: [], moves: [], categories: [], settings: { storeName: 'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, kitchenLateMinutes:15, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false }, users: [], suppliers: [], parked: [], expenses: [], shifts: [], productCosts: [], purchaseOrders: [], stockCounts: [], purchaseOrdersTruncated: false, stockCountsTruncated: false, parkedOrdersTruncated: false };
+let state = { products: [], deletedProducts: [], sales: [], moves: [], categories: [], settings: { storeName: 'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, kitchenLateMinutes:15, defaultMinQty:5, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false }, users: [], suppliers: [], parked: [], expenses: [], shifts: [], productCosts: [], purchaseOrders: [], stockCounts: [], purchaseOrdersTruncated: false, stockCountsTruncated: false, parkedOrdersTruncated: false };
 window.MatgarAppState = state;
 // مفاتيح نقاط الولاء في إعدادات تاريخية لا تدخل حالة التطبيق ولا
 // تُعاد كتابتها؛ حفظ الإعدادات التالي يحذفها من المستند نفسه.
@@ -594,7 +594,7 @@ async function loadAll(){
       state.sales = next.sales || [];
       state.moves = next.moves || [];
       state.categories = next.categories?.length ? next.categories : ['وجبات','مشروبات ساخنة','مشروبات باردة','حلويات','إضافات'];
-      state.settings = Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, kitchenLateMinutes:15, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false }, stripLoyaltySettings(next.settings));
+      state.settings = Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, kitchenLateMinutes:15, defaultMinQty:5, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false }, stripLoyaltySettings(next.settings));
       state.users = next.users || [];
       state.suppliers = next.suppliers || [];
       state.parked = next.parked || [];
@@ -626,7 +626,7 @@ async function loadAll(){
     state.sales       = s  ? JSON.parse(s)  : [];
     state.moves       = m  ? JSON.parse(m)  : [];
     state.categories = c  ? JSON.parse(c)  : ['وجبات','مشروبات ساخنة','مشروبات باردة','حلويات','إضافات'];
-    state.settings   = st ? Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, kitchenLateMinutes:15, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false }, stripLoyaltySettings(JSON.parse(st))) : { storeName: 'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, kitchenLateMinutes:15, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false };
+    state.settings   = st ? Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, kitchenLateMinutes:15, defaultMinQty:5, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false }, stripLoyaltySettings(JSON.parse(st))) : { storeName: 'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, kitchenLateMinutes:15, defaultMinQty:5, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false };
     state.users       = u  ? JSON.parse(u)  : [];
     state.suppliers   = sup ? JSON.parse(sup) : [];
     state.parked       = pk ? JSON.parse(pk) : [];
@@ -883,7 +883,7 @@ function startRealtimeSync(){
       let parsed;
       try{ parsed = JSON.parse(raw); }catch(e){ return; }
       state[stateKey] = stateKey === 'settings'
-        ? Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, kitchenLateMinutes:15, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false }, stripLoyaltySettings(parsed))
+        ? Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, kitchenLateMinutes:15, defaultMinQty:5, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false }, stripLoyaltySettings(parsed))
         : parsed;
       if(stateKey === 'settings') renderStartupNotice();
       const modalOpen = document.getElementById('modalBack').classList.contains('open');
@@ -1803,7 +1803,7 @@ function openProductForm(p, overrides){
     recipe: editing?MatgarUtils.normalizeRecipe(p.recipe, p.id):[],
     sellPrice: editing?p.sellPrice:'',
     qty: editing?p.qty:0,
-    minQty: editing?p.minQty:5,
+    minQty: editing?p.minQty:MatgarUtils.defaultMinQtySettings(state.settings).defaultMinQty,
     unit: editing?p.unit:unitOptions[0],
     supplier: editing?(p.supplier||''):'',
     expiryDate: editing?(p.expiryDate||''):'',
@@ -2171,8 +2171,17 @@ function renderStockView(){
   const banner = document.getElementById('lowStockBanner');
   let bannerHtml = '';
   if(low.length){
+    // لوحة تنبيه المخزون المنخفض (2026-12-21): كل صنف ناقص باسمه
+    // والكمية المتبقية وحده — مرتبة بالأقل أولًا (نافد أولًا ثم
+    // الأصغر عجزًا) من lowStockProducts، فالمدير يرى ما يطلبه
+    // من أول الشاشة بلا بحث في القائمة الكاملة.
     bannerHtml += `<div class="card" style="background:var(--amber-soft); border-color:var(--line); margin-bottom:8px;">
-      <b style="color:var(--amber);">تنبيه:</b> ${low.length} منتج بحاجة لإعادة تعبئة (${low.slice(0,3).map(p=>esc(p.name)).join('، ')}${low.length>3?'...':''})
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;"><b style="color:var(--amber);">⚠️ تنبيه المخزون:</b><span class="pill pill-bad">${low.length} صنف</span></div>
+      ${low.map(p => `
+      <div class="row between" style="padding:5px 0; border-bottom:1px solid var(--line-soft); font-size:13.5px;">
+        <span>${esc(p.name)}</span>
+        <span class="num">المتبقي ${p.servings} ${p.hasRecipe ? 'حصة' : esc(p.unit || '')} · حد التنبيه ${p.minQty} ${p.servings <= 0 ? '<span class="pill pill-bad">نافد</span>' : '<span class="pill pill-warn">منخفض</span>'}</span>
+      </div>`).join('')}
     </div>`;
   }
   if(expiring.length){
@@ -5818,6 +5827,7 @@ function openSettings(){
     <div class="field"><label for="s_deliveryFee">رسوم التوصيل الافتراضية</label><input id="s_deliveryFee" type="number" inputmode="decimal" min="0" value="${esc(MatgarUtils.deliverySettings(state.settings).deliveryFee)}"></div>
     <div class="h2" style="margin:14px 0 8px;">المطبخ</div>
     <div class="field"><label for="s_kitchenLateMinutes">حد التأخير في المطبخ (دقائق)</label><input id="s_kitchenLateMinutes" type="number" inputmode="numeric" min="1" max="1440" value="${esc(MatgarUtils.kitchenLateSettings(state.settings).kitchenLateMinutes)}"><div class="muted" style="font-size:12px;margin-top:4px;line-height:1.6;">الطلب اللي يفضل في مرحلة أكتر من المدة دي يظهر أحمر في أول شاشة المطبخ مع شارة «متأخر». الافتراضي 15 دقيقة.</div></div>
+    <div class="field"><label for="s_defaultMinQty">حد التنبيه الافتراضي للأصناف الجديدة</label><input id="s_defaultMinQty" type="number" inputmode="numeric" min="0" max="1000" value="${esc(MatgarUtils.defaultMinQtySettings(state.settings).defaultMinQty)}"><div class="muted" style="font-size:12px;margin-top:4px;line-height:1.6;">الحد اللي يبدأ به أي صنف جديد عند إنشائه؛ تقدر تغيّره لكل صنف من شاشة المنيو. الافتراضي 5.</div></div>
     <button class="btn btn-outline btn-block" id="openCustomersSettingsBtn" type="button" style="margin-bottom:12px;">👥 فتح شاشة العملاء</button>
     <div class="h2" style="margin:14px 0 8px;">الطابعة الحرارية</div>
     <div class="muted" style="font-size:12px;margin-bottom:10px;line-height:1.7;">إيصال العميل وتذكرة المطبخ بعرض ورق الطابعة الحرارية (58 أو 80مم) عبر طباعة المتصفح. بصراحة: سيظهر حوار طباعة المتصفح وتختار منه الطابعة بنفسك — لا توجد طباعة صامتة مضمونة من صفحة ويب، ولا QR على الإيصال حاليًا حتى لا نضيف مكتبة ثقيلة. الطباعة التلقائية تفتح نافذة الطباعة بعد البيع/عند إرسال الطلب للمطبخ، وقد يحجبها المتصفح إن لم تسمح بالنوافذ المنبثقة لهذا الموقع — وإن فعّلت الإيصال والتذكرة معًا قد يحجب الثانية، فاطبعها يدويًا من زرها.</div>
@@ -6071,6 +6081,9 @@ function openSettings(){
       }));
       Object.assign(state.settings, MatgarUtils.kitchenLateSettings({
         kitchenLateMinutes: parseInt(document.getElementById('s_kitchenLateMinutes')?.value, 10)
+      }));
+      Object.assign(state.settings, MatgarUtils.defaultMinQtySettings({
+        defaultMinQty: parseInt(document.getElementById('s_defaultMinQty')?.value, 10)
       }));
       state.settings = stripLoyaltySettings(state.settings);
       Object.assign(state.settings, MatgarPrint.normalizeSettings({

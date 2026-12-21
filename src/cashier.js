@@ -403,7 +403,7 @@ function openMenuOptions(p){
   });
 }
 function addToCart(p){
-  if(availableServingsFor(p) <= 0){ toast('هذا الصنف غير متوفر بالمخزون'); return; }
+  if(availableServingsFor(p) <= 0){ toast('«' + (p.name || 'الصنف') + '» خلص من المخزون'); return; }
   if(cleanMenuOptions(p.sizes).length || cleanMenuOptions(p.modifiers).length) return openMenuOptions(p);
   addConfiguredLine(p, {});
 }

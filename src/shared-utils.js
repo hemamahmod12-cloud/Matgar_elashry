@@ -452,6 +452,19 @@
   // date. بلا أي وقت = لا تنبيه (null) — لا نخترع تأخيرًا لطلب قديم.
   // الحد الافتراضي 15 دقيقة، والمدير يغيّره من الإعدادات (1–1440).
   const KITCHEN_LATE_DEFAULT_MINUTES = 15;
+  // حد التنبيه الافتراضي للأصناف الجديدة (2026-12-21): قيمة المدير
+  // من الإعدادات، تُستخدم كحد أولي عند إنشاء صنف جديد. صنف قديم
+  // بلا حد يبقى حده صفرًا (لا تنبيه إلا عند النفاد الفعلي) فلا
+  // تُعاد كتابة بيانات قديمة بصمت.
+  const DEFAULT_MIN_QTY_DEFAULT = 5;
+  function defaultMinQtySettings(settings) {
+    const s = settings || {};
+    const number = Number(s.defaultMinQty);
+    const minQty = Number.isFinite(number)
+      ? Math.min(1000, Math.max(0, Math.floor(number)))
+      : DEFAULT_MIN_QTY_DEFAULT;
+    return { defaultMinQty: minQty };
+  }
   function kitchenAgeLabel(ageMs) {
     const minutes = Math.floor(ageMs / 60000);
     const hours = Math.floor(minutes / 60);
@@ -3495,7 +3508,7 @@
     PAYMENT_METHODS, paymentPartsOf, paymentAmountOf, paymentCashAmount, paymentLabel,
     normalizeWhatsappNumber, dailyWhatsappSummary, whatsappDailyLink, whatsappExcelSharePlan,
     normalizeCustomerPhone, deliverySettings, isDeliverySale, deliveryCustomerSummary, ORDER_TYPES, orderTypeMeta,
-    normalizeOrderType, orderLabelForSale, TABLE_STATUS, tablePickerOptions, normalizeTableReference, otherOpenShifts, kitchenOrderAge, staleKitchenOrders, KITCHEN_WARN_MS, KITCHEN_BULK_SERVE_MS, kitchenLateSettings, kitchenOrderLate, kitchenStageStartMs, KITCHEN_LATE_DEFAULT_MINUTES, nextShiftNo, mergeOwnShifts, resolveOfflineShiftId,
+    normalizeOrderType, orderLabelForSale, TABLE_STATUS, tablePickerOptions, normalizeTableReference, otherOpenShifts, kitchenOrderAge, staleKitchenOrders, KITCHEN_WARN_MS, KITCHEN_BULK_SERVE_MS, kitchenLateSettings, kitchenOrderLate, kitchenStageStartMs, KITCHEN_LATE_DEFAULT_MINUTES, defaultMinQtySettings, DEFAULT_MIN_QTY_DEFAULT, nextShiftNo, mergeOwnShifts, resolveOfflineShiftId,
     MENU_SECTIONS, menuSectionOf, menuTypeOf, menuSectionLabel, groupMenuBySection, rankProductsBySales,
     describeFirestoreError,
     withTimeout, OPERATION_TIMEOUT_MS,
