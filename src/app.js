@@ -2967,15 +2967,16 @@ function renderReports(){
 
   const wrapHist = document.getElementById('salesHistory');
   const recentSales = sales.slice(0, salesHistoryLimit);
-  wrapHist.innerHTML = recentSales.length ? recentSales.map(s => `
+  wrapHist.innerHTML = recentSales.length ? recentSales.map(s => { const customer = MatgarUtils.deliveryCustomerSummary(s); const isDelivery = MatgarUtils.isDeliverySale(s); return `
     <div class="row between sale-history-row" style="padding:7px 0; border-bottom:1px solid var(--line-soft); font-size:13px;" data-sale="${s.id}" tabindex="0" role="button" aria-label="عرض تفاصيل فاتورة ${esc(s.invoiceNo ?? '')}">
       <div>
         <div style="font-weight:700;">فاتورة #${esc(s.invoiceNo ?? '—')} ${MatgarUtils.isReturned(s.returned)?'<span class="pill pill-bad">مرتجعة</span>':''}</div>
         <div class="muted">${fmtDateShort(s.date)} · ${esc(s.cashierName||'')}</div>
+        ${isDelivery ? `<div class="muted">🚴 ${customer.hasCustomer ? `${esc(customer.name)}${customer.phone ? ` · <span class="num">${esc(customer.phone)}</span>` : ''} · ${esc(customer.address)}` : 'بيانات العميل: بلا بيانات'}</div>` : ''}
       </div>
       <div class="num" style="font-weight:700;">${money(s.total)}</div>
     </div>
-  `).join('') + (sales.length > salesHistoryLimit ? `<button class="btn btn-ghost btn-block" id="salesHistoryMoreBtn" style="margin-top:6px;">عرض المزيد (متبقي ${sales.length - salesHistoryLimit})</button>` : '') : '<div class="empty">لا توجد فواتير في هذه الفترة.</div>';
+  `; }).join('') + (sales.length > salesHistoryLimit ? `<button class="btn btn-ghost btn-block" id="salesHistoryMoreBtn" style="margin-top:6px;">عرض المزيد (متبقي ${sales.length - salesHistoryLimit})</button>` : '') : '<div class="empty">لا توجد فواتير في هذه الفترة.</div>';
   document.getElementById('salesHistoryMoreBtn')?.addEventListener('click', () => { salesHistoryLimit = sales.length; renderReports(); });
   renderPeriodReport();
   renderMonthlySummaries();
@@ -3649,10 +3650,11 @@ function renderKitchen(){
     + Object.entries(groups).map(([station, entries]) => `
     <div class="insight-card" data-kitchen-station="${esc(station)}">
       <div class="row between" style="margin-bottom:10px;"><div class="h2" style="margin:0;">${esc(kitchenStationLabel(station))}</div><span class="pill pill-warn">${entries.length} صنف</span></div>
-      ${entries.map(({sale,item}) => { const meta=KITCHEN_STATUS[sale.kitchenStatus||'new']||KITCHEN_STATUS.new; const age=ageBySaleId.get(String(sale.id)); const late=lateBySaleId.get(String(sale.id)); const isLate = !!(late && late.late); return `<div class="card" style="margin-bottom:8px;padding:10px;border-right:4px solid ${(age && age.stale) || isLate ? 'var(--danger)' : 'var(--primary)'};">
+      ${entries.map(({sale,item}) => { const meta=KITCHEN_STATUS[sale.kitchenStatus||'new']||KITCHEN_STATUS.new; const age=ageBySaleId.get(String(sale.id)); const late=lateBySaleId.get(String(sale.id)); const isLate = !!(late && late.late); const customer=MatgarUtils.deliveryCustomerSummary(sale); const isDelivery=MatgarUtils.isDeliverySale(sale); const showCustomer = isDelivery || customer.hasCustomer; return `<div class="card" style="margin-bottom:8px;padding:10px;border-right:4px solid ${(age && age.stale) || isLate ? 'var(--danger)' : 'var(--primary)'};">
         <div class="row between"><b>طلب #${esc(sale.invoiceNo)}</b><span>${isLate ? `<span class="pill pill-bad">⏰ متأخر — ${esc(late.label)}</span> ` : ''}${age ? `<span class="pill ${age.stale?'pill-bad':''}">${age.stale?'⚠️ ':''}${esc(age.label)}</span> ` : ''}<span class="pill ${sale.kitchenStatus==='ready'?'pill-ok':'pill-warn'}">${meta.label}</span></span></div>
         <div style="font-size:15px;font-weight:900;margin:7px 0;">${esc(saleItemLabel(item))} × ${esc(item.qty)}</div>
         <div class="muted" style="font-size:12px;">${esc(MatgarUtils.orderLabelForSale(sale))} · ${esc(sale.restaurantOrder?.note || 'بدون ملاحظات')}</div>
+        ${showCustomer ? `<div class="muted" style="font-size:12.5px;">${isDelivery ? '🚴 توصيل — ' : ''}${customer.hasCustomer ? `${esc(customer.name)}${customer.phone ? ` · <span class="num">${esc(customer.phone)}</span>` : ''} · ${esc(customer.address)}` : 'بيانات العميل: بلا بيانات'}</div>` : ''}
         <div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap;">
           ${meta.next ? `<button class="btn btn-primary btn-sm" data-kitchen-next="${esc(sale.id)}">${meta.nextLabel}</button>` : ''}
           <button class="btn btn-outline btn-sm" data-kitchen-print="${esc(sale.id)}" type="button">🖨️ تذكرة مطبخ</button>
@@ -3862,10 +3864,16 @@ function renderDeliveryBoard(){
     ? `<div class="muted" style="margin-bottom:8px;">يُعرض أقدم ${orders.length} طلب توصيل من ${ordersAll.length} مفتوحًا.</div>` : '')
     + orders.map(sale => {
     const meta = DELIVERY_STATUS[sale.deliveryStatus || 'new'] || DELIVERY_STATUS.new;
+    const customer = MatgarUtils.deliveryCustomerSummary(sale);
+    // وقت الطلب: يوم/شهر + ساعة، وبلا وقت للفواتير القديمة بلا تاريخ.
+    const orderTime = Number(sale.date) > 0 ? fmtDateShort(sale.date) : '';
     return `<div class="card" style="margin-bottom:8px;padding:12px;border-right:4px solid var(--accent);">
       <div class="row between"><b>طلب توصيل #${esc(sale.invoiceNo)}</b><span class="pill ${sale.deliveryStatus === 'on_way' ? 'pill-warn' : 'pill-ok'}">${esc(meta.label)}</span></div>
-      <div style="font-weight:700;margin-top:6px;">${esc(sale.customerName || 'عميل')} · <span class="num">${esc(sale.customerPhone || '')}</span></div>
-      <div class="muted" style="font-size:12.5px;">${esc(sale.customerAddress || '')}</div>
+      ${orderTime ? `<div class="muted" style="font-size:12.5px;">🕐 ${esc(orderTime)}</div>` : ''}
+      ${customer.hasCustomer
+        ? `<div style="font-weight:700;margin-top:6px;">${esc(customer.name)}${customer.phone ? ` · <span class="num">${esc(customer.phone)}</span>` : ''}</div>
+      <div class="muted" style="font-size:12.5px;">${esc(customer.address)}</div>`
+        : `<div class="muted" style="font-weight:700;margin-top:6px;">بيانات العميل: بلا بيانات</div>`}
       <div class="muted" style="font-size:12.5px;">${(sale.items || []).map(i => `${esc(saleItemLabel(i))} × ${esc(i.qty)}`).join('، ')}</div>
       <div class="row between" style="margin-top:6px;"><span class="muted">رسوم التوصيل ${money(sale.deliveryFee || 0)}</span><strong class="num">${money(sale.total)}</strong></div>
       <div class="row" style="gap:8px;margin-top:8px;">
@@ -4281,7 +4289,7 @@ function renderOverview(){
         ${summary.latestSales.length ? `<div class="overview-list">
           ${summary.latestSales.map(sale => `
             <div class="overview-list-row overview-invoice-row">
-              <span><strong>#${esc(sale.invoiceNo ?? '—')}</strong>${MatgarUtils.isReturned(sale.returned) ? ' <span class="pill pill-bad">مرتجعة</span>' : ''}<small>${esc(fmtDateShort(sale.date))} · ${esc(sale.paymentMethod)}</small></span>
+              <span><strong>#${esc(sale.invoiceNo ?? '—')}</strong>${MatgarUtils.isReturned(sale.returned) ? ' <span class="pill pill-bad">مرتجعة</span>' : ''}<small>${esc(fmtDateShort(sale.date))} · ${esc(sale.paymentMethod)}${MatgarUtils.isDeliverySale(sale) ? ` · 🚴 ${esc(MatgarUtils.deliveryCustomerSummary(sale).name)}` : ''}</small></span>
               <strong class="num">${money(sale.total)}</strong>
             </div>`).join('')}
         </div>` : '<p class="overview-empty">لا توجد فواتير بعد.</p>'}

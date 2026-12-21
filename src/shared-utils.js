@@ -128,6 +128,30 @@
     };
   }
 
+  // طلب توصيل؟ نوع الطلب توصيل أو له حالة توصيل (فواتير قديمة
+  // بلا نوع طلب محفوظ).
+  function isDeliverySale(sale) {
+    const s = sale || {};
+    return s.restaurantOrder?.orderType === 'delivery' || !!s.deliveryStatus;
+  }
+
+  // ملخص بيانات العميل للعرض مع الطلب في كل شاشة: طلب بلا أي
+  // بيانات عميل = «بلا بيانات» ولا يعطّل الشاشة. قيم غير نصية
+  // (أرقام قديمة) تُحوَّل لنص قبل القص.
+  function deliveryCustomerSummary(sale) {
+    const s = sale || {};
+    const name = String(s.customerName || '').trim();
+    const phone = String(s.customerPhone || '').trim();
+    const address = String(s.customerAddress || '').trim();
+    const hasCustomer = !!(name || phone || address);
+    return {
+      hasCustomer,
+      name: name || (hasCustomer ? 'عميل' : 'بلا بيانات'),
+      phone,
+      address: address || (hasCustomer ? 'بلا عنوان' : 'بلا بيانات')
+    };
+  }
+
   // أنواع الطلب — مصدر واحد للواجهة والمطبخ والطاولات والإيصالات.
   // «سفري» و«استلام» كانا خيارين بلا أي فرق سلوكي في أي مكان
   // (لا الكود يميّزهما ولا المطبخ ولا الطاولات)، فبدا التكرار لصاحب
@@ -3470,7 +3494,7 @@
     csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary, storeOverviewSummary, lowStockProducts, currentStockRows,
     PAYMENT_METHODS, paymentPartsOf, paymentAmountOf, paymentCashAmount, paymentLabel,
     normalizeWhatsappNumber, dailyWhatsappSummary, whatsappDailyLink, whatsappExcelSharePlan,
-    normalizeCustomerPhone, deliverySettings, ORDER_TYPES, orderTypeMeta,
+    normalizeCustomerPhone, deliverySettings, isDeliverySale, deliveryCustomerSummary, ORDER_TYPES, orderTypeMeta,
     normalizeOrderType, orderLabelForSale, TABLE_STATUS, tablePickerOptions, normalizeTableReference, otherOpenShifts, kitchenOrderAge, staleKitchenOrders, KITCHEN_WARN_MS, KITCHEN_BULK_SERVE_MS, kitchenLateSettings, kitchenOrderLate, kitchenStageStartMs, KITCHEN_LATE_DEFAULT_MINUTES, nextShiftNo, mergeOwnShifts, resolveOfflineShiftId,
     MENU_SECTIONS, menuSectionOf, menuTypeOf, menuSectionLabel, groupMenuBySection, rankProductsBySales,
     describeFirestoreError,
