@@ -906,6 +906,14 @@ document.getElementById('scanBarcodeBtn').addEventListener('click', () => openBa
   if(match){ addToCart(match); barcodeSuccessFeedback(match.name); }
   else toast('مفيش منتج بالباركود ده: ' + value);
 }));
+// إعادة طباعة آخر فاتورة ناجحة بلمسة واحدة من الكاشير — من بيانات
+// الجهاز المحمّلة (تعمل أوفلاين)، وبلا إعادة بيع؛ وتمر بمعاينة ما
+// قبل الطباعة كأي فاتورة، فالضغطة تفتح المعاينة لا الطابعة مباشرة.
+document.getElementById('reprintLastSaleBtn').addEventListener('click', () => {
+  const sale = MatgarUtils.lastSuccessfulSale(state.sales);
+  if(!sale){ toast('لا توجد فاتورة سابقة لإعادة طباعتها'); return; }
+  printSale(sale);
+});
 document.addEventListener('keydown', e => {
   if(!currentUser) return;
   const cashierVisible = document.getElementById('view-cashier')?.classList.contains('active');
@@ -2055,11 +2063,29 @@ function printOptions(){
     demo: isDemoMode()
   };
 }
-function printSale(sale){
+function doPrintSale(sale){
   openPrintDocument(
     MatgarPrint.receiptDocument(sale, printOptions()),
     'اسمح بالنوافذ المنبثقة لطباعة الفاتورة على الطابعة الحرارية'
   );
+}
+// معاينة قبل طباعة أي فاتورة — يدوية كانت أو تلقائية بعد البيع:
+// الكاشير يرى الفاتورة كما ستُطبع (أصناف وكميات وأسعار وإجمالي
+// وتاريخ) ويؤكد «اطبع» أو يلغي، فلا ورق يضيع على فاتورة خاطئة.
+function printSale(sale){
+  if(!sale || typeof sale !== 'object'){ toast('لا توجد فاتورة للطباعة'); return; }
+  const preview = MatgarUtils.receiptPreviewData(sale);
+  openModal(`
+    <div class="modal-title">معاينة الفاتورة قبل الطباعة</div>
+    ${preview.empty
+      ? '<div class="card" style="padding:14px;text-align:center;"><b>الفاتورة بلا بيانات</b><div class="muted" style="margin-top:4px;">لا أصناف ولا إجمالي في هذه الفاتورة — لا يمكن طباعتها.</div></div>'
+      : receiptCardHtml(sale)}
+    <div class="row" style="margin-top:12px;flex-wrap:wrap;">
+      ${preview.empty ? '' : '<button class="btn btn-primary" id="confirmPrintBtn" style="flex:1;">🖨️ اطبع</button>'}
+      <button class="btn btn-outline" data-close style="flex:1;">إلغاء</button>
+    </div>
+  `);
+  document.getElementById('confirmPrintBtn')?.addEventListener('click', () => { doPrintSale(sale); closeModal(); });
 }
 function printKitchenTicket(sale){
   openPrintDocument(
@@ -2068,7 +2094,8 @@ function printKitchenTicket(sale){
   );
 }
 // طباعة تلقائية حسب إعدادات المدير: إيصال بعد البيع، وتذكرة مطبخ
-// عند إرسال الطلب (لحظة البيع نفسها). نافذتان قد يحجب المتصفح
+// عند إرسال الطلب (لحظة البيع نفسها). الإيصال التلقائي يمر هو
+// الآخر بمعاينة ما قبل الطباعة كأي إيصال. نافذتان قد يحجب المتصفح
 // ثانيتهما — يُعلَن ذلك في الإعدادات، والزر اليدوي متاح دائمًا.
 function autoPrintAfterSale(sale){
   const cfg = MatgarPrint.normalizeSettings(state.settings);
@@ -2076,15 +2103,18 @@ function autoPrintAfterSale(sale){
   if(cfg.printAutoKitchen) printKitchenTicket(sale);
 }
 
-function showReceipt(sale){
-  openModal(`
-    <div class="modal-title">تمت عملية البيع بنجاح ✅${isDemoMode() ? ' <span class="pill pill-warn">وضع تجريبي</span>' : ''}</div>
-    <div class="receipt card">
+// بطاقة الإيصال كما ستُطبع: مصدر واحد لنافذة نجاح البيع ولمعاينة
+// ما قبل الطباعة — حتى لا تختلف المعاينة عن المطبوع. سطور بلا
+// أصناف تُعرض فارغة (لا تعطيل)؛ الفاتورة الفارغة تمامًا يمنعها
+// باب المعاينة قبل الوصول هنا.
+function receiptCardHtml(sale){
+  const items = Array.isArray(sale.items) ? sale.items : [];
+  return `<div class="receipt card">
       <div style="text-align:center; margin-bottom:6px;"><img src="${safeLogoSrc() || 'icon-192.png'}" alt="شعار المتجر" style="max-height:56px; max-width:100%;object-fit:contain;"></div>
       <div class="row between"><b>${esc(state.settings.storeName)}</b><span class="muted">${fmtDateShort(sale.date)}</span></div>
       <div class="muted" style="margin-bottom:2px;">فاتورة رقم #${esc(sale.invoiceNo)} · الكاشير: ${esc(sale.cashierName || '—')}</div>
       <hr class="line">
-      ${sale.items.map(i => `
+      ${items.map(i => `
         <div class="rline"><span>${esc(saleItemLabel(i))} × ${esc(i.qty)}</span><span class="num">${money(saleLineTotal(i))}</span></div>
       `).join('')}
       <hr class="line">
@@ -2095,7 +2125,13 @@ function showReceipt(sale){
       <div class="rline tot"><span>الإجمالي</span><span class="num">${money(sale.total)}</span></div>
       ${receiptCustomerLines(sale, 'rline')}
       ${receiptPaymentLines(sale, 'rline')}
-    </div>
+    </div>`;
+}
+
+function showReceipt(sale){
+  openModal(`
+    <div class="modal-title">تمت عملية البيع بنجاح ✅${isDemoMode() ? ' <span class="pill pill-warn">وضع تجريبي</span>' : ''}</div>
+    ${receiptCardHtml(sale)}
     <div class="row" style="margin-top:12px;flex-wrap:wrap;">
       <button class="btn btn-outline" id="printReceiptBtn" style="flex:1;">🖨️ طباعة الإيصال</button>
       <button class="btn btn-outline" id="printKitchenBtn" style="flex:1;">🖨️ تذكرة المطبخ</button>

@@ -293,6 +293,54 @@
       : [];
     return { sorted, topIds };
   }
+  // معاينة الفاتورة قبل الطباعة + إعادة طباعة آخر فاتورة:
+  // تطبيع فاتورة (قديمة/ناقصة الحقول) إلى سطور معاينة وأرقام آمنة
+  // للعرض، بلا أي افتراض لتاريخ اليوم. فاتورة بلا أصناف وبلا
+  // إجمالي = empty — تُعرض «بلا بيانات» ولا تُطبع، من غير ما
+  // يتعطل الكاشير. الأرقام النصية تُقبل، وخصم السطر يقرأ
+  // lineDiscount كما في فواتير الخادم.
+  function receiptPreviewData(sale) {
+    const s = sale && typeof sale === 'object' ? sale : {};
+    const lines = (Array.isArray(s.items) ? s.items : [])
+      .filter(item => item && typeof item === 'object')
+      .map(item => {
+        const qty = Math.max(0, Number(item.qty) || 0);
+        const price = Math.max(0, Number(item.price ?? item.unitPrice) || 0);
+        const discount = Math.max(0, Number(item.discount ?? item.lineDiscount) || 0);
+        return { label: saleItemLabel(item), qty, price, lineTotal: Math.max(0, qty * price - discount) };
+      })
+      .filter(line => line.qty > 0 || line.lineTotal > 0);
+    const computed = lines.reduce((sum, line) => sum + line.lineTotal, 0);
+    const total = Number(s.total);
+    return {
+      empty: lines.length === 0 && !(Number.isFinite(total) && total > 0),
+      invoiceNo: s.invoiceNo ?? '—',
+      dateMs: Number(s.date) || 0,
+      cashierName: String(s.cashierName || ''),
+      lines,
+      subtotal: Number.isFinite(Number(s.subtotal)) ? Math.max(0, Number(s.subtotal)) : computed,
+      discount: Math.max(0, Number(s.discount) || 0),
+      tax: Math.max(0, Number(s.tax) || 0),
+      deliveryFee: Math.max(0, Number(s.deliveryFee) || 0),
+      total: Number.isFinite(total) ? Math.max(0, total) : computed,
+      received: Math.max(0, Number(s.received ?? s.cashReceived) || 0),
+      change: Math.max(0, Number(s.change) || 0),
+      paymentMethod: String(s.paymentMethod || '')
+    };
+  }
+  // آخر فاتورة ناجحة من قائمة المبيعات المحمّلة على الجهاز
+  // (الأحدث أولًا كما تُحفظ): تُتخطى المحذوفة والفارغة (بلا أصناف
+  // وبلا إجمالي) — المرتجعة فاتورة حقيقية فتبقى قابلة لإعادة الطباعة.
+  function lastSuccessfulSale(sales) {
+    for (const sale of (Array.isArray(sales) ? sales : [])) {
+      if (!sale || typeof sale !== 'object') continue;
+      if (isDeletedFlag(sale.deleted)) continue;
+      const hasItems = Array.isArray(sale.items) && sale.items.some(i => i && typeof i === 'object');
+      const hasTotal = Number(sale.total) > 0;
+      if (hasItems || hasTotal) return sale;
+    }
+    return null;
+  }
   /* تشخيص حي لفشل الحذف/الحفظ: بدل رسالة عامة («تعذر... تحقق من
      الاتصال») تُظهر الواجهة سبب الرفض الفعلي من الخطأ نفسه، حتى
      يعرف صاحب المنصة إن كان الرفض من القواعد (ليس مديرًا)، أم
@@ -3595,6 +3643,7 @@
     normalizeCustomerPhone, deliverySettings, isDeliverySale, deliveryCustomerSummary, ORDER_TYPES, orderTypeMeta,
     normalizeOrderType, orderLabelForSale, TABLE_STATUS, tablePickerOptions, normalizeTableReference, otherOpenShifts, kitchenOrderAge, staleKitchenOrders, KITCHEN_WARN_MS, KITCHEN_BULK_SERVE_MS, kitchenLateSettings, kitchenOrderLate, kitchenStageStartMs, KITCHEN_LATE_DEFAULT_MINUTES, userRoleLabel, userLastLoginMs, userLastLoginText, userStatusLabel, defaultMinQtySettings, DEFAULT_MIN_QTY_DEFAULT, nextShiftNo, mergeOwnShifts, resolveOfflineShiftId,
     MENU_SECTIONS, menuSectionOf, menuTypeOf, menuSectionLabel, groupMenuBySection, rankProductsBySales,
+    receiptPreviewData, lastSuccessfulSale,
     describeFirestoreError,
     withTimeout, OPERATION_TIMEOUT_MS,
     normalizeRecipe, hasRecipe, recipeDeductions, costMapOf, costValueOf,

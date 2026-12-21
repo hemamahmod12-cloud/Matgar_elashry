@@ -426,7 +426,7 @@ const nav = async view => {
   assert.equal($('view-' + view).classList.contains('active'), true, `شاشة ${view} لم تُفتح`);
 };
 
-test('جرد الأزرار: 172 قالب زر + 3 عناصر role=button، وكل زر ثابت مربوط فعليًا', () => {
+test('جرد الأزرار: 182 قالب زر + 3 عناصر role=button، وكل زر ثابت مربوط فعليًا', () => {
   const counts = {};
   for (const f of ['index.html', 'src/app.js', 'src/cashier.js', 'src/demo-store.js', 'src/thermal-print.js']) {
     counts[f] = (read(f).match(/<button\b/g) || []).length;
@@ -436,7 +436,8 @@ test('جرد الأزرار: 172 قالب زر + 3 عناصر role=button، وك
     // +3 أزرار نافذة تفاصيل طلب الطاولة 2026-12-21 (طباعة تذكرة، عرض في المطبخ، إغلاق)
     // +1 زر إيقاف/تفعيل المستخدم في بطاقة المستخدمين 2026-12-21
     // +1 زر «زامن دلوقتي» في شريط الحالة 2026-12-21
-    'index.html': 56, 'src/app.js': 97, 'src/cashier.js': 26,
+    // +1 زر «آخر فاتورة» في الكاشير و+2 زرّا معاينة ما قبل الطباعة (اطبع/إلغاء) 2026-12-21
+    'index.html': 57, 'src/app.js': 97, 'src/cashier.js': 28,
     'src/demo-store.js': 0, 'src/thermal-print.js': 0
   }, 'تغيّر جرد الأزرار — حدّث الجرد والاختبار معًا');
   const roleButtons = (read('src/app.js').match(/role="button"/g) || []).length;
@@ -809,15 +810,20 @@ test('دفع كامل: رفض ناقص، تقسيم، إيصال وطباعة، 
   const sale = run('state.sales[0]');
   assert.equal(sale.total, 30);
   assert.equal(sale.change, 40, 'الباقي يجب أن يخرج من جزء النقدي (50−10)');
-  // إيصال وطباعة
+  // إيصال وطباعة: تذكرة المطبخ تطبع مباشرة، وإيصال العميل يمر بمعاينة أولًا.
   assert.ok($('printReceiptBtn') && $('printKitchenBtn'), 'أزرار طباعة الإيصال غائبة');
   const popupsBefore = p.popups.length;
-  p.click('printReceiptBtn'); await p.tick(10);
-  assert.equal(p.popups.length, popupsBefore + 1);
-  assert.match(p.popups.at(-1).document.html, /فاتورة/);
   p.click('printKitchenBtn'); await p.tick(10);
+  assert.equal(p.popups.length, popupsBefore + 1);
   assert.match(p.popups.at(-1).document.html, /تذكرة مطبخ/);
-  p.click(p.document.querySelector('#modalBody [data-close]'));
+  p.click('printReceiptBtn'); await p.tick(10);
+  assert.ok($('confirmPrintBtn'), 'طباعة الإيصال لم تعرض معاينة ما قبل الطباعة');
+  assert.equal(p.popups.length, popupsBefore + 1, 'المعاينة يجب أن تسبق فتح نافذة الطباعة');
+  p.click('confirmPrintBtn'); await p.tick(10);
+  assert.equal(p.popups.length, popupsBefore + 2);
+  assert.match(p.popups.at(-1).document.html, /فاتورة/);
+  const closeBtn = p.document.querySelector('#modalBody [data-close]');
+  if(closeBtn) p.click(closeBtn);
   assert.equal(p.modalOpen(), false);
 });
 
@@ -1078,7 +1084,12 @@ test('فاتورة: فتح تفاصيل وإعادة طباعة واسترجاع
   assert.ok($('reprintSaleBtn'), 'تفاصيل الفاتورة لم تُفتح');
   const popupsBefore = p.popups.length;
   p.click('reprintSaleBtn'); await p.tick(15);
-  assert.equal(p.popups.length, popupsBefore + 1, 'إعادة الطباعة لم تفتح نافذة');
+  assert.ok($('confirmPrintBtn'), 'إعادة الطباعة لم تعرض معاينة ما قبل الطباعة');
+  assert.equal(p.popups.length, popupsBefore, 'المعاينة يجب أن تسبق فتح نافذة الطباعة');
+  p.click('confirmPrintBtn'); await p.tick(15);
+  assert.equal(p.popups.length, popupsBefore + 1, 'تأكيد المعاينة لم يفتح نافذة الطباعة');
+  // تأكيد الطباعة يغلق المعاينة — أعد فتح تفاصيل الفاتورة للاسترجاع.
+  p.click(row); await p.tick(30);
   const returnBtn = $('returnSaleBtn');
   assert.ok(returnBtn, 'زر استرجاع الفاتورة غائب');
   p.click(returnBtn); await p.tick(80);
