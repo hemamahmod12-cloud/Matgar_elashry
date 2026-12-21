@@ -294,6 +294,15 @@ function isActiveUser(user){
   // مستخدم قديم بلا حقل active يُعامل كنشط؛ الإيقاف صريح فقط (false).
   return !!user && MatgarUtils.isActiveFlag(user.active) && !MatgarUtils.isDeletedFlag(user.deleted);
 }
+// تسجيل آخر دخول للمستخدم في سجله — يظهر في بطاقة المستخدمين عند المدير.
+// أفضل جهد: فشل الحفظ لا يمنع الدخول ولا يظهر رسالة.
+function recordLastLogin(user){
+  if(!user || !user.id) return;
+  const record = state.users.find(u => u.id === user.id);
+  if(!record) return;
+  record.lastLoginAt = Date.now();
+  save('users').catch(() => {});
+}
 function clearOfflineSession(username){
   try{
     if(username){
@@ -4787,6 +4796,7 @@ async function handleLoginSubmit(event){
     if(localUser) currentUser = localUser;
     // جلسة قديمة بالهاش الضعيف تُرقّى إلى PBKDF2 دون تمديد مدتها.
     if(offlineSession.needsUpgrade) await cacheOfflineSession(username, password, currentUser, offlineSession.savedAt);
+    recordLastLogin(currentUser);
     showApp();
     toast('وضع العمل دون إنترنت — ستتم المزامنة عند عودة الشبكة');
     return;
@@ -4933,6 +4943,7 @@ async function handleLoginSubmit(event){
       throw Object.assign(new Error('user-inactive'), { code:'auth/user-inactive' });
     }
     await cleanupLegacyPasswordHashes();
+    recordLastLogin(currentUser);
     await cacheOfflineSession(username, password, currentUser);
     showApp();
   }catch(e){
@@ -6247,22 +6258,55 @@ document.getElementById('storeNameBtn').addEventListener('click', openSettings);
 function renderUsersList(){
   const wrap = document.getElementById('usersList');
   if(!wrap) return;
-  wrap.innerHTML = state.users.map(u => `
+  wrap.innerHTML = state.users.map(u => {
+    const active = MatgarUtils.isActiveFlag(u.active) && !MatgarUtils.isDeletedFlag(u.deleted);
+    const status = active
+      ? '<span class="pill pill-ok">نشط</span>'
+      : '<span class="pill pill-bad">موقوف</span>';
+    const lastLogin = MatgarUtils.userLastLoginText(u.lastLoginAt);
+    return `
     <div class="row between" style="padding:8px 0; border-bottom:1px solid var(--line-soft);">
       <div>
         <div style="font-weight:700; font-size:13.5px;">${esc(u.name)} ${u.id===currentUser.id?'(أنت)':''}</div>
-        <div class="muted">${u.role==='admin'?'مدير':'كاشير'} · ${esc(u.username)}${u.active === false ? ' · <span class="pill pill-bad">موقوف</span>' : ''}</div>
+        <div class="muted">${MatgarUtils.userRoleLabel(u.role)} · ${esc(u.username)} · ${status}${lastLogin ? ` · ${esc(lastLogin)}` : ''}</div>
       </div>
       <div class="row" style="gap:6px;">
         <button class="btn btn-outline btn-sm" data-edituser="${u.id}">تعديل</button>
+        ${u.id!==currentUser.id ? `<button class="btn ${active ? 'btn-danger' : 'btn-outline'} btn-sm" data-toggleuser="${u.id}">${active ? 'إيقاف' : 'تفعيل'}</button>` : ''}
         ${u.id!==currentUser.id ? `<button class="btn btn-danger btn-sm" data-deluser="${u.id}">حذف</button>` : ''}
       </div>
-    </div>
-  `).join('');
+    </div>`;
+  }).join('');
   wrap.querySelectorAll('[data-edituser]').forEach(btn => {
     btn.addEventListener('click', () => {
       const u = state.users.find(x => x.id === btn.getAttribute('data-edituser'));
       if(u) openEditUserForm(u);
+    });
+  });
+  wrap.querySelectorAll('[data-toggleuser]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      if(demoMode){ toast('إدارة المستخدمين غير متاحة في الوضع التجريبي'); return; }
+      const targetId = btn.getAttribute('data-toggleuser');
+      const u = state.users.find(x => x.id === targetId);
+      if(!u) return;
+      const stopping = MatgarUtils.isActiveFlag(u.active) && !MatgarUtils.isDeletedFlag(u.deleted);
+      if(!await confirmInApp(stopping ? 'إيقاف مستخدم' : 'تفعيل مستخدم',
+        stopping ? `إيقاف ${u.name}؟ لن يستطيع الدخول حتى تفعّله من جديد.` : `تفعيل ${u.name}؟ سيستطيع الدخول من جديد.`,
+        stopping ? 'إيقاف المستخدم' : 'تفعيل المستخدم')) return;
+      btn.disabled = true;
+      const previousActive = u.active;
+      u.active = stopping ? false : true;
+      const saved = await save('users');
+      if(!saved){
+        u.active = previousActive;
+        btn.disabled = false;
+        toast('تعذر حفظ تغيير حالة المستخدم — تحقق من الاتصال وحاول مرة أخرى');
+        return;
+      }
+      if(stopping) clearOfflineSession(u.username);
+      logAudit(stopping ? 'إيقاف مستخدم' : 'تفعيل مستخدم', 'users', { name: u.name, username: u.username });
+      renderUsersList();
+      toast(stopping ? 'تم إيقاف المستخدم' : 'تم تفعيل المستخدم');
     });
   });
   wrap.querySelectorAll('[data-deluser]').forEach(btn => {

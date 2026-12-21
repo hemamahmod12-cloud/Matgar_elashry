@@ -517,6 +517,28 @@
       bulkEligible: ageMs > KITCHEN_BULK_SERVE_MS
     };
   }
+  // بطاقة إدارة المستخدمين (2026-12-21): سطر واحد لكل مستخدم — الاسم،
+  // الدور، الحالة، وآخر دخول إن وُجد. مستخدم قديم بلا دور يظهر «بلا دور»
+  // (الدخول يرفضه أصلًا برسالة تطلب من المدير تحديد الصلاحية)، وبلا آخر
+  // دخول يُعرض بلا تاريخ ولا يعطّل البطاقة.
+  function userRoleLabel(role) {
+    return role === 'admin' ? 'مدير' : role === 'cashier' ? 'كاشير' : 'بلا دور';
+  }
+  function userLastLoginMs(value) {
+    if (value && typeof value.toMillis === 'function') return Number(value.toMillis()) || 0;
+    if (value && Number.isFinite(Number(value.seconds))) return Number(value.seconds) * 1000;
+    const numeric = Number(value);
+    if (Number.isFinite(numeric) && numeric > 0) return numeric;
+    const parsed = typeof value === 'string' ? Date.parse(value) : NaN;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  }
+  function userLastLoginText(value) {
+    const ms = userLastLoginMs(value);
+    return ms ? `آخر دخول: ${formatDateShort(ms)}` : '';
+  }
+  function userStatusLabel(user) {
+    return user && isActiveFlag(user.active) && !isDeletedFlag(user.deleted) ? 'نشط' : 'موقوف';
+  }
   // طلبات المطبخ المعلقة المؤهلة للتسليم الجماعي: غير مرتجعة بكل
   // صيغ returned القديمة، حالة معلقة، وعمر معروف فوق 12 ساعة.
   function staleKitchenOrders(sales, nowMs) {
@@ -3547,7 +3569,7 @@
     PAYMENT_METHODS, paymentPartsOf, paymentAmountOf, paymentCashAmount, paymentLabel,
     normalizeWhatsappNumber, dailyWhatsappSummary, whatsappDailyLink, whatsappExcelSharePlan,
     normalizeCustomerPhone, deliverySettings, isDeliverySale, deliveryCustomerSummary, ORDER_TYPES, orderTypeMeta,
-    normalizeOrderType, orderLabelForSale, TABLE_STATUS, tablePickerOptions, normalizeTableReference, otherOpenShifts, kitchenOrderAge, staleKitchenOrders, KITCHEN_WARN_MS, KITCHEN_BULK_SERVE_MS, kitchenLateSettings, kitchenOrderLate, kitchenStageStartMs, KITCHEN_LATE_DEFAULT_MINUTES, defaultMinQtySettings, DEFAULT_MIN_QTY_DEFAULT, nextShiftNo, mergeOwnShifts, resolveOfflineShiftId,
+    normalizeOrderType, orderLabelForSale, TABLE_STATUS, tablePickerOptions, normalizeTableReference, otherOpenShifts, kitchenOrderAge, staleKitchenOrders, KITCHEN_WARN_MS, KITCHEN_BULK_SERVE_MS, kitchenLateSettings, kitchenOrderLate, kitchenStageStartMs, KITCHEN_LATE_DEFAULT_MINUTES, userRoleLabel, userLastLoginMs, userLastLoginText, userStatusLabel, defaultMinQtySettings, DEFAULT_MIN_QTY_DEFAULT, nextShiftNo, mergeOwnShifts, resolveOfflineShiftId,
     MENU_SECTIONS, menuSectionOf, menuTypeOf, menuSectionLabel, groupMenuBySection, rankProductsBySales,
     describeFirestoreError,
     withTimeout, OPERATION_TIMEOUT_MS,

@@ -434,7 +434,8 @@ test('جرد الأزرار: 172 قالب زر + 3 عناصر role=button، وك
   assert.deepEqual(counts, {
     // +4 أزرار المساعد الذكاء الاصطناعي 2026-12-21 (حفظ/مسح مفتاح، فتح، سؤال)
     // +3 أزرار نافذة تفاصيل طلب الطاولة 2026-12-21 (طباعة تذكرة، عرض في المطبخ، إغلاق)
-    'index.html': 55, 'src/app.js': 96, 'src/cashier.js': 26,
+    // +1 زر إيقاف/تفعيل المستخدم في بطاقة المستخدمين 2026-12-21
+    'index.html': 55, 'src/app.js': 97, 'src/cashier.js': 26,
     'src/demo-store.js': 0, 'src/thermal-print.js': 0
   }, 'تغيّر جرد الأزرار — حدّث الجرد والاختبار معًا');
   const roleButtons = (read('src/app.js').match(/role="button"/g) || []).length;
