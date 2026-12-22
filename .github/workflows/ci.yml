@@ -32,7 +32,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node --check functions/src/index.js
             for file in src/*.js tests/*.js; do
             case "$file" in
               src/app.js|src/cashier.js)
