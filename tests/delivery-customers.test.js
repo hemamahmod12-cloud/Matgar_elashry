@@ -212,7 +212,16 @@ test('بحث عميل بالتليفون بأي صيغة، وحفظ ملفه ل�
   assert.equal(found.points, 40);
   assert.equal(await repo.getCustomerByPhone('01111111111'), null);
 
-  const edited = await repo.saveCustomer({ name: 'أحمد محمد', phone: PHONE, address: 'عنوان جديد' });
+  // اسم مختلف لنفس التليفون: لا استبدال صامت — خطأ تعارض
+  // يحمل الاسمين ولا يتغير شيء، وإعادة المحاولة بالسماح
+  // الصريح وحدها تغيّر الاسم، والنقاط تفضل كما هي.
+  await assert.rejects(
+    repo.saveCustomer({ name: 'أحمد محمد', phone: PHONE, address: 'عنوان جديد' }),
+    err => err.code === 'CUSTOMER_NAME_CONFLICT' && /أحمد/.test(err.message) && /أحمد محمد/.test(err.message)
+  );
+  assert.equal(fake.get('customers', PHONE).name, 'أحمد');
+  assert.equal(fake.get('customers', PHONE).address, 'شارع الجمهورية');
+  const edited = await repo.saveCustomer({ name: 'أحمد محمد', phone: PHONE, address: 'عنوان جديد' }, { allowRename: true });
   assert.equal(edited.existed, true);
   assert.equal(fake.get('customers', PHONE).points, 40);
   assert.equal(fake.get('customers', PHONE).address, 'عنوان جديد');
@@ -220,6 +229,17 @@ test('بحث عميل بالتليفون بأي صيغة، وحفظ ملفه ل�
   const created = await repo.saveCustomer({ name: 'سارة', phone: '01122223333', address: '' });
   assert.equal(created.existed, false);
   assert.equal('points' in fake.get('customers', '01122223333'), false);
+});
+
+test('بيع لعميل قائم باسم مختلف في نموذج البيع: ملف العميل يحتفظ باسمه وعنوانه المحفوظين', async () => {
+  const fake = makeFakeFirestore(seedStore());
+  const repo = loadRepository(fake);
+  const req = deliveryRequest({ customer: { name: 'أحمد محمد', phone: PHONE, address: 'عنوان جديد' } });
+  await repo.createSaleRequest(req, 'op-rename');
+  await repo.processSaleRequest('op-rename');
+  assert.equal(fake.get('customers', PHONE).name, 'أحمد');
+  assert.equal(fake.get('customers', PHONE).address, 'شارع الجمهورية');
+  assert.equal(fake.get('customers', PHONE).ordersCount, 4);
 });
 
 test('طلب توصيل تاريخي بخصم نقاط يُكمل بنفس إجماليه بلا كسب وبلا تغيير رصيد', async () => {

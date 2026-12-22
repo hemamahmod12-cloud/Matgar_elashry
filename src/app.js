@@ -4052,6 +4052,20 @@ function openCustomerForm(customer){
       toast('تم حفظ العميل');
       renderCustomers();
     }catch(e){
+      if(e.code === 'CUSTOMER_NAME_CONFLICT'){
+        const ok = await confirmInApp('اسم مختلف لنفس التليفون', e.message + '\nعايز تغيّر الاسم المحفوظ؟', 'غيّر الاسم');
+        if(!ok){ toast('ما اتغيرش حاجة — الاسم المحفوظ زي ما هو'); return; }
+        try{
+          await MatgarCollections.saveCustomer(profile, { allowRename: true });
+          customersLoadedAt = 0;
+          closeModal();
+          toast('تم تحديث اسم العميل');
+          renderCustomers();
+        }catch(e2){
+          toast('تعذر حفظ العميل — ' + (e2.message || 'حاول مرة أخرى'));
+        }
+        return;
+      }
       toast('تعذر حفظ العميل — ' + (e.message || 'حاول مرة أخرى'));
     }
   });

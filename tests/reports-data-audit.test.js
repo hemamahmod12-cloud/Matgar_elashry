@@ -392,7 +392,7 @@ test('عميل قديم ناقص الحقول: تعديل ملفه يكمّل ا
   seed['stores/main/customers/01001234567'] = { name: 'قديم', points: 40 };
   const fake = makeFakeFirestore(seed);
   const repo = loadRepository(fake);
-  const saved = await repo.saveCustomer({ name: 'قديم محدث', phone: '01001234567', address: 'شارع 1' });
+  const saved = await repo.saveCustomer({ name: 'قديم محدث', phone: '01001234567', address: 'شارع 1' }, { allowRename: true });
   assert.equal(saved.points, 40);
   const stored = fake.get('customers', '01001234567');
   assert.equal(stored.name, 'قديم محدث');

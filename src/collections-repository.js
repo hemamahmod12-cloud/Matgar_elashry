@@ -1619,7 +1619,7 @@
 
   // إضافة/تعديل ملف عميل في معاملة: موجود يحدّث الاسم/العنوان فقط
   // (عدد الطلبات لا يُمس)، وجديد يبدأ بصفر طلبات وبلا حقل نقاط.
-  async function saveCustomer(profile) {
+  async function saveCustomer(profile, options = {}) {
     const uid = currentUid();
     if (!uid) throw new Error('يجب تسجيل الدخول أولًا');
     const clean = cleanCustomerProfile(profile);
@@ -1630,6 +1630,18 @@
       const snap = await tx.get(ref);
       const now = serverTimestamp();
       if (snap.exists) {
+        // حارس الاسم: التليفون مفتاح العميل، فاسم مختلف لنفس
+        // التليفون لا يُستبدل بصمت أبدًا — الاستبدال الصامت هو
+        // ما صنع «تليفون واحد باسمين». بلا allowRename صريح
+        // يُرفض الحفظ بخطأ يحمل الاسمين، والواجهة تسأل المستخدم
+        // قبل إعادة المحاولة بالسماح.
+        const oldName = typeof snap.data().name === 'string' ? snap.data().name : '';
+        if (oldName && oldName !== clean.name && !options.allowRename) {
+          const err = new Error(`التليفون ده مسجّل باسم «${oldName}» مش «${clean.name}» — غيّر الاسم أو التليفون`);
+          err.code = 'CUSTOMER_NAME_CONFLICT';
+          err.existingName = oldName;
+          throw err;
+        }
         const patch = {
           ...customerBackfill(snap.data(), clean.phone, now, uid),
           name: clean.name,
@@ -3192,12 +3204,19 @@
         // ازدواج أبدًا. نقاط تاريخية لا تُكتب ولا تتغير.
         if (customerRef) {
           const existingCustomer = customerSnap.exists ? customerSnap.data() : null;
+          // الاسم/العنوان المحفوظان لعميل قائم لا يُستبدلان من
+          // نموذج البيع: الفاتورة نفسها تحتفظ بما كُتب فيها اليوم
+          // (customerName/customerAddress أعلاه)، أما ملف العميل
+          // فيتغيّر فقط من شاشة العملاء وبعد تأكيد — وإلا عاد
+          // «تليفون واحد باسمين» مع كل طلب توصيل.
+          const storedName = existingCustomer && typeof existingCustomer.name === 'string' ? existingCustomer.name : '';
+          const storedAddress = existingCustomer && typeof existingCustomer.address === 'string' ? existingCustomer.address : '';
           const customerPatch = {
             // اسم/عنوان قديم أطول من حد القواعد يُقصّ هنا أيضًا،
             // وإلا رفضت validCustomer تحديث العميل والفاتورة معه.
-            name: (customerProfile.name || String(existingCustomer?.name || '')).slice(0, 100),
+            name: (storedName || customerProfile.name || '').slice(0, 100),
             phone: customerProfile.phone,
-            address: (customerProfile.address || String(existingCustomer?.address || '')).slice(0, 300),
+            address: (storedAddress || customerProfile.address || '').slice(0, 300),
             // أساسا العدّادين كما تقرأهما القواعد من المستند القديم
             // (customerUpdatedBySale): صحيح غير سالب وإلا صفر، رقمي
             // غير سالب وإلا صفر — حسابهما من numberOrZero كان يكتب

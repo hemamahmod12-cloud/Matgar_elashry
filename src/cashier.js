@@ -282,6 +282,19 @@ async function saveCustomerFromCashier(){
     showCustomerInfo(customerInfoText(saved));
     toast(saved.existed ? 'تم تحديث بيانات العميل' : 'تم حفظ العميل الجديد');
   }catch(e){
+    if(e.code === 'CUSTOMER_NAME_CONFLICT'){
+      const ok = await confirmInApp('اسم مختلف لنفس التليفون', e.message + '\nعايز تغيّر الاسم المحفوظ؟', 'غيّر الاسم');
+      if(!ok){ toast('ما اتغيرش حاجة — الاسم المحفوظ زي ما هو'); return; }
+      try{
+        const saved = await MatgarCollections.saveCustomer(fields, { allowRename: true });
+        selectedCustomer = saved;
+        showCustomerInfo(customerInfoText(saved));
+        toast('تم تحديث اسم العميل');
+      }catch(e2){
+        toast('تعذر حفظ العميل — ' + (e2.message || 'حاول مرة أخرى'));
+      }
+      return;
+    }
     toast('تعذر حفظ العميل — ' + (e.message || 'حاول مرة أخرى'));
   }
 }
@@ -299,11 +312,18 @@ document.getElementById('orderReference')?.addEventListener('click', () => {
   if(MatgarUtils.orderTypeMeta(document.getElementById('orderType')?.value).value === 'dine_in') openTablePicker('');
 });
 syncReferenceField('');
+let phoneSearchTimer = null;
 document.getElementById('customerPhone')?.addEventListener('input', e => {
   const phone = MatgarUtils.normalizeCustomerPhone(e.target.value);
   if(selectedCustomer && phone !== selectedCustomer.id){
     selectedCustomer = null;
     showCustomerInfo(customerInfoText(null));
+  }
+  // بحث تلقائي أول ما الرقم يكمل 11 رقمًا (موبايل مصري)، بعد
+  // توقف قصير عن الكتابة — بلا زر بحث وبلا طلب لكل حرف.
+  clearTimeout(phoneSearchTimer);
+  if(phone.length === 11){
+    phoneSearchTimer = setTimeout(() => searchCustomerByPhone(''), 400);
   }
 });
 let cartRenderFrame = null;
