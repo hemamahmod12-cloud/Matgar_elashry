@@ -160,22 +160,208 @@ test('أخطاء المفتاح والحد والشبكة والمهلة برس�
   assert.match((await ai.askGemini({ key: 'k', question: 'س', fetchImpl: empty })).message, /لم يرد بنص مفهوم/);
 });
 
-test('الواجهة: بطاقة الإعدادات ولوحة المساعد للمدير فقط ومربوطة', () => {
+test('الواجهة: حقول المفتاح للمدير فقط، وزر الفتح والفقاعة مشتركان ويحترمان الدور', () => {
   const app = read('src/app.js');
   const settingsFn = app.slice(app.indexOf('function openSettings(){'));
   const modal = settingsFn.slice(settingsFn.indexOf('openModal(`'), settingsFn.indexOf('`);'));
-  const adminMain = modal.lastIndexOf('${isAdmin ? `');
-  for (const id of ['aiKeyInput', 'aiSaveKeyBtn', 'aiClearKeyBtn', 'aiOpenAssistantBtn']) {
-    assert.ok(modal.indexOf(`id="${id}"`) > adminMain, `${id} خارج منطقة المدير في الإعدادات`);
-    if (id !== 'aiKeyInput') {
-      assert.match(app, new RegExp(`getElementById\\('${id}'\\)\\?\\.addEventListener\\('click'`), `${id} بلا معالج`);
-    }
+  const firstAdmin = modal.indexOf('${isAdmin ? `');
+  for (const id of ['aiKeyInput', 'aiSaveKeyBtn', 'aiClearKeyBtn']) {
+    const idx = modal.indexOf(`id="${id}"`);
+    assert.ok(idx > firstAdmin, `${id} خارج بلوك المدير في الإعدادات`);
+    assert.ok(idx < modal.indexOf('id="aiOpenAssistantBtn"'), `${id} بعد زر الفتح المشترك`);
   }
-  assert.match(app, /function openAiAssistant\(\)\{\s*\n\s*if\(!currentUser \|\| currentUser\.role !== 'admin'\)/);
-  assert.match(app, /getElementById\('aiAskBtn'\)\?\.addEventListener\('click'/);
-  assert.match(app, /buildStoreContext\(state, Date\.now\(\), window\.MatgarUtils\)/);
+  const openBtn = modal.indexOf('id="aiOpenAssistantBtn"');
+  assert.ok(openBtn > 0, 'زر فتح المساعد غائب من الإعدادات');
+  // زر الفتح مشترك: بين إغلاق بلوك المدير الأول وبداية بلوك المدير الثاني (المسح)
+  const secondAdmin = modal.indexOf('${isAdmin ? `', openBtn);
+  assert.ok(secondAdmin > openBtn, 'زر الفتح ما زال داخل بلوك المدير');
+  for (const id of ['aiSaveKeyBtn', 'aiClearKeyBtn', 'aiOpenAssistantBtn']) {
+    assert.match(app, new RegExp(`getElementById\\('${id}'\\)\\?\\.addEventListener\\('click'`), `${id} بلا معالج`);
+  }
+  // ربط زر الفتح خارج if(isAdmin): يقع بعد إغلاق بلوك المدير في openSettings
+  const settingsBody = app.slice(app.indexOf('function openSettings(){'));
+  const bindIdx = settingsBody.indexOf("getElementById('aiOpenAssistantBtn')");
+  const ifClose = settingsBody.indexOf('  // زر فتح المساعد مشترك');
+  const settingsBtnIdx = settingsBody.indexOf("document.getElementById('settingsBtn')");
+  assert.ok(bindIdx > 0 && ifClose > 0 && bindIdx > ifClose, 'ربط زر الفتح ما زال داخل بلوك المدير');
+  assert.ok(bindIdx < settingsBtnIdx, 'ربط زر الفتح خارج openSettings');
+  assert.match(app, /currentUser\.role === 'cashier'/);
+  assert.match(app, /buildCashierContext\(state, Date\.now\(\), window\.MatgarUtils\)/);
+  assert.match(app, /buildStoreContext\(state, Date\.now\(\), window\.MatgarUtils, \{ pendingOffline: lastOfflinePendingCount \}\)/);
   // قيمة المفتاح لا تُعرض في الخانة أبدًا
   assert.doesNotMatch(app, /aiKeyInput[^>]*value=/);
   assert.match(read('index.html'), /<script defer src="src\/ai-assistant\.js"><\/script>/);
   assert.match(read('sw.js'), /'\.\/src\/ai-assistant\.js'/);
+});
+
+test('زر الفقاعة العائم: في الصفحة داخل #app، وثابت فوق الأشرطة وتحت النوافذ، ويراعي RTL', () => {
+  const html = read('index.html');
+  assert.match(html, /<button id="aiBubbleBtn" class="ai-bubble" type="button" aria-label="المساعد الذكاء الاصطناعي"/);
+  // داخل #app (يُخفى في شاشة الدخول)، وبعد شريط التنقل السفلي
+  const appIdx = html.indexOf('<div id="app"');
+  const tabbarIdx = html.indexOf('class="tabbar"');
+  const bubbleIdx = html.indexOf('id="aiBubbleBtn"');
+  assert.ok(appIdx > 0 && tabbarIdx > appIdx && bubbleIdx > tabbarIdx, 'الفقاعة خارج #app أو قبل شريط التنقل');
+  const css = read('style.css');
+  assert.match(css, /\.ai-bubble\{[^}]*position:fixed[^}]*\}/);
+  assert.match(css, /\.ai-bubble\{[^}]*inset-inline-end[^}]*\}/, 'بلا خاصية منطقية تراعي RTL');
+  assert.match(css, /\.ai-bubble\{[^}]*top:88px[^}]*z-index:40[^}]*\}/, 'الموضع أو الترتيب الطبقي غير المتفق عليه');
+  assert.doesNotMatch(css, /\.ai-bubble\{[^}]*bottom:/, 'الفقاعة فوق شريط الدفع — ستحجب زر الدفع');
+  assert.match(read('src/app.js'), /getElementById\('aiBubbleBtn'\)\?\.addEventListener\('click', openAiAssistant\)/);
+});
+
+test('قسم الأخطاء: أخطاء حقيقية من بيانات قديمة ناقصة، بلا قراءات إضافية', () => {
+  const { ai } = loadAssistant();
+  const now = new Date(2026, 11, 21, 12, 0, 0).getTime();
+  const state = {
+    settings: { storeName: 'العشري', currency: 'ج.م' },
+    products: [
+      { id: 'p1', name: 'شاي', qty: 0, minQty: 5 },
+      { id: 'p2', name: 'قهوة', qty: '3', minQty: 5 },
+      { id: 'p3', name: 'وجبة بوصفة', qty: 0, minQty: 3, recipe: [{ productId: 'p1', qty: 1 }] },
+      { name: 'بلا حقول', qty: 10 },
+      null
+    ],
+    sales: [
+      // متأخر: في المطبخ منذ 30 دقيقة (الحد 15)
+      { id: 's1', invoiceNo: 1005, kitchenStatus: 'preparing', kitchenUpdatedAt: now - 30 * 60 * 1000, date: now - 30 * 60 * 1000, total: '100', items: [] },
+      // ليس متأخرًا: منذ 5 دقائق
+      { id: 's2', invoiceNo: 1006, kitchenStatus: 'new', kitchenUpdatedAt: now - 5 * 60 * 1000, date: now - 5 * 60 * 1000, total: 50, items: [] },
+      // مسلَّم قديمًا: لا يُحسب متأخرًا
+      { id: 's3', invoiceNo: 1004, kitchenStatus: 'delivered', kitchenUpdatedAt: now - 90 * 60 * 1000, date: now - 90 * 60 * 1000, total: 80, items: [] },
+      // مرتجع قديم في المطبخ: يُستبعد
+      { id: 's4', invoiceNo: 1003, kitchenStatus: 'ready', kitchenUpdatedAt: now - 60 * 60 * 1000, date: now - 60 * 60 * 1000, total: 70, returned: 'true', items: [] },
+      // بلا أي تاريخ: لا يُحسب متأخرًا ولا يكسر الحساب
+      { id: 's5', total: 999, items: [] },
+      null
+    ],
+    shifts: [
+      // وردية مفتوحة بفارق: متوقع 1200 وفعلي 900
+      { id: 'sh1', shiftNo: 3, status: 'open', openingCash: 1000, expectedCash: 1200, closingCash: 900 },
+      // وردية مغلقة بفارق: لا تخص القسم (مفتوحة فقط)
+      { id: 'sh2', shiftNo: 2, status: 'closed', closingCash: 10 },
+      // وردية مفتوحة بلا أي حقول نقدية: تُتجاهل بلا كسر
+      { id: 'sh3', status: 'open' },
+      null
+    ],
+    expenses: [],
+    // طابور أوفلاين في state: معلّق + بلا حالة يُحسبان، فاشل ومتزامن لا
+    queueItems: [{ status: 'pending' }, {}, { status: 'failed' }, { status: 'synced' }]
+  };
+  const context = ai.buildStoreContext(state, now);
+  assert.match(context, /طلبات مطبخ متأخرة: 1 \(فاتورة #1005\)/);
+  assert.doesNotMatch(context, /1006|1004|1003/);
+  assert.match(context, /عمليات أوفلاين معلقة بلا مزامنة: 2\./);
+  assert.match(context, /فرق نقدية في وردية #3: المتوقع 1200\.00 ج\.م والفعلي 900\.00 ج\.م \(فارق -300\.00 ج\.م\)/);
+  assert.match(context, /أصناف نافدة تمامًا: شاي\./);
+  assert.doesNotMatch(context, /وجبة بوصفة|بلا حقول|999/);
+  // بلا أخطاء: تصريح صريح لا اختراع
+  assert.match(ai.buildStoreContext({ settings: {}, products: [], sales: [], shifts: [] }, now), /لا أخطاء ظاهرة في البيانات الحالية/);
+  assert.match(ai.buildStoreContext({}, now), /لا أخطاء ظاهرة في البيانات الحالية/);
+  assert.match(ai.buildStoreContext(null, now), /لا أخطاء ظاهرة في البيانات الحالية/);
+});
+
+test('قسم الأخطاء مع أدوات المنصة: المتأخر والمزامنة والفارق عبر الملخصات', () => {
+  const { ai } = loadAssistant();
+  const now = new Date(2026, 11, 21, 12, 0, 0).getTime();
+  const utils = {
+    kitchenLateSettings: () => ({ kitchenLateMinutes: 15 }),
+    kitchenOrderLate: (sale, nowMs, lateMs) => {
+      const start = sale.kitchenUpdatedAt || sale.date || 0;
+      if (!start) return null;
+      return { late: (nowMs - start) > lateMs };
+    },
+    shiftCashSummary: (shift, sales) => {
+      const cash = (Array.isArray(sales) ? sales : [])
+        .filter(s => s && String(s.shiftId ?? '') === String(shift.id ?? ''))
+        .reduce((sum, s) => sum + (s.paymentParts || [])
+          .filter(p => p.method === 'نقدي').reduce((a, p) => a + Number(p.amount || 0), 0), 0);
+      return { expectedCash: (Number(shift.openingCash) || 0) + cash };
+    },
+    lowStockProducts: products => (Array.isArray(products) ? products : [])
+      .filter(p => p && p.qty === 0).map(p => ({ name: p.name, servings: 0, hasRecipe: false, unit: '' }))
+  };
+  const state = {
+    settings: { storeName: 'العشري', currency: 'ج.م' },
+    products: [{ name: 'سكر', qty: 0 }],
+    sales: [
+      { id: 's1', invoiceNo: 2001, kitchenStatus: 'ready', kitchenUpdatedAt: now - 20 * 60 * 1000, date: now - 20 * 60 * 1000, total: 60, items: [] },
+      { id: 's2', shiftId: 'sh9', total: 200, paymentParts: [{ method: 'نقدي', amount: 200 }], date: now, items: [] }
+    ],
+    shifts: [{ id: 'sh9', shiftNo: 9, status: 'open', openingCash: 500, closingCash: 650 }],
+    expenses: []
+  };
+  const context = ai.buildStoreContext(state, now, utils, { pendingOffline: 3 });
+  assert.match(context, /طلبات مطبخ متأخرة: 1 \(فاتورة #2001\)/);
+  assert.match(context, /عمليات أوفلاين معلقة بلا مزامنة: 3\./);
+  // متوقع 500 + 200 = 700، فعلي 650 → فارق -50
+  assert.match(context, /فرق نقدية في وردية #9: المتوقع 700\.00 ج\.م والفعلي 650\.00 ج\.م \(فارق -50\.00 ج\.م\)/);
+  assert.match(context, /أصناف نافدة تمامًا: سكر\./);
+  // فارق دون التسامح (نصف جنيه) لا يُذكر
+  const tiny = JSON.parse(JSON.stringify(state));
+  tiny.shifts[0].closingCash = 700.2;
+  assert.doesNotMatch(ai.buildStoreContext(tiny, now, utils, { pendingOffline: 0 }), /فرق نقدية/);
+});
+
+test('سياق الكاشير: منيو وأسعار وتوفر وأكثر مبيعًا بالأسماء فقط — بلا أي أرقام مالية', () => {
+  const { ai } = loadAssistant();
+  const now = new Date(2026, 11, 21, 12, 0, 0).getTime();
+  const todayMs = new Date(2026, 11, 21, 9, 0, 0).getTime();
+  const state = {
+    settings: { storeName: 'العشري', currency: 'ج.م' },
+    products: [
+      { name: 'شاي', sellPrice: 15, buyPrice: 7.5, qty: 3 },
+      { name: 'قهوة', sellPrice: 20, buyPrice: 33.33, qty: 0 },
+      { name: 'وجبة', sellPrice: 50, qty: 0, recipe: [{ productId: 'p1', qty: 1 }] },
+      { name: 'كولا', sellPrice: 10, qty: 5, deleted: true },
+      null
+    ],
+    sales: [
+      { total: 1000, date: todayMs, items: [{ name: 'شاي', qty: 2, price: 15 }, { name: 'قهوة', qty: 1, price: 20 }] },
+      { total: '500', date: todayMs, items: [{ name: 'شاي', qty: 1, price: 15 }] },
+      null
+    ]
+  };
+  const context = ai.buildCashierContext(state, now);
+  assert.match(context, /شاي — 15\.00 ج\.م — متوفر/);
+  assert.match(context, /قهوة — 20\.00 ج\.م — نافد/);
+  assert.match(context, /وجبة — 50\.00 ج\.م — متوفر/);
+  assert.match(context, /الأكثر مبيعًا آخر 7 أيام: شاي، قهوة\./);
+  assert.match(context, /كيف تستخدم المنصة/);
+  assert.doesNotMatch(context, /كولا/);
+  assert.doesNotMatch(context, /مبيعات اليوم|مبيعات أمس|إجمالي|1000|500/);
+  assert.doesNotMatch(context, /شراء|buyPrice|7\.50|33\.33/);
+  assert.doesNotMatch(context, /المدير|واتساب|الإعدادات|المستخدمين/);
+  assert.doesNotMatch(context, /\(3 مرة|\(2 مرة/);
+  // فارغ تمامًا لا يكسر ولا يسرب شيئًا
+  const empty = ai.buildCashierContext({}, now);
+  assert.match(empty, /لا أصناف في المنيو حاليًا/);
+  assert.match(empty, /لا مبيعات مسجلة/);
+  assert.doesNotMatch(empty, /ج\.م — .*ج\.م/);
+});
+
+test('سياق المدير لا يتسرب للكاشير: الصيغة والدور يختلفان', () => {
+  const { ai } = loadAssistant();
+  const managerPrompt = ai.buildPrompt('مبيعات اليوم؟', 'سياق المدير');
+  assert.match(managerPrompt, /مساعد مدير/);
+  assert.match(managerPrompt, /سؤال المدير: مبيعات اليوم؟/);
+  const cashierPrompt = ai.buildPrompt('سعر الشاي؟', 'سياق الكاشير', 'cashier');
+  assert.match(cashierPrompt, /مساعد كاشير/);
+  assert.match(cashierPrompt, /سؤال الكاشير: سعر الشاي؟/);
+  assert.match(cashierPrompt, /غير متاحة للكاشير/);
+  assert.doesNotMatch(cashierPrompt, /سؤال المدير/);
+});
+
+test('askGemini يمرر الدور إلى الصيغة: الكاشير يأخذ صيغة الكاشير', async () => {
+  const { ai } = loadAssistant();
+  let seenBody = '';
+  const fetchImpl = async (url, options) => {
+    seenBody = JSON.parse(options.body).contents[0].parts[0].text;
+    return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: 'رد.' }] } }] }) };
+  };
+  await ai.askGemini({ key: 'k', question: 'سعر الشاي؟', contextText: 'سياق', role: 'cashier', fetchImpl });
+  assert.match(seenBody, /مساعد كاشير/);
+  assert.doesNotMatch(seenBody, /مساعد مدير/);
+  await ai.askGemini({ key: 'k', question: 'مبيعات؟', contextText: 'سياق', fetchImpl });
+  assert.match(seenBody, /مساعد مدير/);
 });

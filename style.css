@@ -369,6 +369,11 @@ label{display:block;margin-bottom:6px;color:var(--muted);font-size:13px;font-wei
 .rm{width:44px;height:44px;flex:0 0 44px;border:0;border-radius:var(--radius-sm);background:transparent;color:var(--bad);font-size:16px;line-height:1}
 .rm:hover{background:var(--bad-soft)}
 .checkout-bar{position:fixed;inset-inline:0;bottom:calc(70px + env(safe-area-inset-bottom));z-index:34;padding:14px 18px;border-top:1px solid var(--line-soft);background:color-mix(in srgb,var(--surface) 96%,transparent);box-shadow:0 -10px 28px rgba(18,32,26,.10);backdrop-filter:blur(10px)}
+/* فقاعة المساعد العائم: زر دائري واحد ثابت تحت الشريط العلوي على
+   جهة نهاية السطر (يسار في RTL) — فوق الشريط السفلي وشريط الدفع
+   وتحت النوافذ المنبثقة، فلا يحجب أي زر ثابت في المنصة. */
+.ai-bubble{position:fixed;top:88px;inset-inline-end:14px;z-index:40;width:52px;height:52px;border:0;border-radius:50%;background:var(--primary);color:#fff;font-size:24px;line-height:1;cursor:pointer;box-shadow:0 6px 18px rgba(18,32,26,.28);display:grid;place-items:center;padding:0}
+.ai-bubble:active{transform:scale(.94)}
 .checkout-bar .totals{display:flex;justify-content:space-between;align-items:baseline;gap:14px;margin-bottom:10px}
 .checkout-bar .totals .lbl{color:var(--muted);font-size:13.5px}
 .checkout-bar .totals .amt{color:var(--accent-strong);font-size:23px;font-weight:700}

@@ -5790,18 +5790,30 @@ function installCardHtml(){
 window.addEventListener('offline-queue-changed', () => updateHealthBadge(true));
 window.addEventListener('online', () => updateHealthBadge(true));
 window.addEventListener('offline', () => updateHealthBadge(true));
-/* ===== المساعد الذكاء الاصطناعي: للمدير فقط =====
+/* ===== المساعد الذكاء الاصطناعي: للمدير والكاشير =====
    حارس صلاحية داخل الدالة نفسها لا إخفاء زر فقط. المفتاح على
-   الجهاز (localStorage) ويدخّله المدير من الإعدادات؛ السياق
-   المرسل ملخص مبيعات/مخزون من state بلا بيانات عملاء. */
+   الجهاز (localStorage) ويدخّله المدير من الإعدادات؛ المدير
+   بسياقه الكامل (مبيعات ومخزون وأخطاء)، والكاشير بسياقه
+   المحدود (منيو وأسعار وتوفر وطريقة استخدام) بلا أي أرقام
+   مالية ولا أسعار شراء ولا بيانات مدير. السياق المرسل ملخص
+   من state بلا بيانات عملاء. */
+let lastOfflinePendingCount = null;
 function openAiAssistant(){
-  if(!currentUser || currentUser.role !== 'admin'){ toast('المساعد الذكاء الاصطناعي للمدير فقط'); return; }
+  const isAdmin = currentUser && currentUser.role === 'admin';
+  const isCashier = currentUser && currentUser.role === 'cashier';
+  if(!currentUser || (!isAdmin && !isCashier)){ toast('المساعد الذكاء الاصطناعي للمدير والكاشير فقط'); return; }
   if(!window.MatgarAI){ toast('المساعد غير متاح الآن — أعد فتح الصفحة'); return; }
   const hasKey = !!window.MatgarAI.getKey();
+  const hints = isAdmin
+    ? 'اسأل عن محلك، مثل: «مبيعات اليوم كام؟» أو «إيه الأصناف اللي قربت تخلص؟» أو «إيه الأخطاء اللي في المحل؟» — الرد من بيانات المنصة نفسها.'
+    : 'اسأل عن شغلك، مثل: «سعر الشاي كام؟» أو «إيه المتوفر في المنيو؟» أو «إزاي أعلّق فاتورة؟» — الرد من بيانات المنصة نفسها.';
+  const noKeyNote = isAdmin
+    ? 'لسه ما دخلتش مفتاح Gemini — ادخله من الإعدادات الأول عشان المساعد يشتغل. المفتاح مجاني من aistudio.google.com ويتحفظ على الجهاز ده بس.'
+    : 'المساعد محتاج مفتاح Gemini — اطلب من المدير يدخله من الإعدادات، المفتاح مجاني من aistudio.google.com ويتحفظ على الجهاز ده بس.';
   openModal(`
     <div class="modal-title">🤖 المساعد الذكاء الاصطناعي</div>
-    <div class="muted" style="margin-bottom:10px;line-height:1.7;">اسأل عن محلك، مثل: «مبيعات اليوم كام؟» أو «إيه الأصناف اللي قربت تخلص؟» أو «إيه الأكثر مبيعًا الأسبوع ده؟» — الرد من بيانات المنصة نفسها.</div>
-    ${hasKey ? '' : '<div class="card" style="margin-bottom:10px;line-height:1.7;">لسه ما دخلتش مفتاح Gemini — ادخله من الإعدادات الأول عشان المساعد يشتغل. المفتاح مجاني من aistudio.google.com ويتحفظ على الجهاز ده بس.</div>'}
+    <div class="muted" style="margin-bottom:10px;line-height:1.7;">${hints}</div>
+    ${hasKey ? '' : '<div class="card" style="margin-bottom:10px;line-height:1.7;">' + noKeyNote + '</div>'}
     <div class="field"><label for="aiQuestionInput">سؤالك</label><textarea id="aiQuestionInput" rows="3" placeholder="اكتب سؤالك هنا..."></textarea></div>
     <button class="btn btn-primary btn-block" id="aiAskBtn" type="button" style="margin-bottom:10px;">اسأل المساعد</button>
     <div class="card" id="aiAnswerBox" style="display:none;line-height:1.8;white-space:normal;"></div>
@@ -5819,7 +5831,10 @@ function openAiAssistant(){
       const result = await window.MatgarAI.askGemini({
         key: window.MatgarAI.getKey(),
         question,
-        contextText: window.MatgarAI.buildStoreContext(state, Date.now(), window.MatgarUtils)
+        role: isAdmin ? 'admin' : 'cashier',
+        contextText: isAdmin
+          ? window.MatgarAI.buildStoreContext(state, Date.now(), window.MatgarUtils, { pendingOffline: lastOfflinePendingCount })
+          : window.MatgarAI.buildCashierContext(state, Date.now(), window.MatgarUtils)
       });
       if(answerBox){
         answerBox.style.display = 'block';
@@ -5976,8 +5991,10 @@ function openSettings(){
       <button class="btn btn-outline" id="aiSaveKeyBtn" type="button" style="flex:1;">حفظ المفتاح</button>
       <button class="btn btn-ghost" id="aiClearKeyBtn" type="button" style="flex:0 0 auto;">مسح المفتاح</button>
     </div>
+    ` : ''}
     <button class="btn btn-primary btn-block" id="aiOpenAssistantBtn" type="button" style="margin-bottom:16px;">🤖 افتح المساعد واسأله</button>
     <hr class="line">
+    ${isAdmin ? `
     ${COLLECTIONS_BACKEND_ENABLED
       ? '<div class="muted" style="margin:12px 0 8px;">مسح كل البيانات دفعة واحدة غير متاح في النموذج الحالي حمايةً للفواتير والمخزون عند الخادم — احذف الأصناف من شاشة المنيو، والفواتير تبقى محفوظة في السجل.</div>'
       : `<div class="muted" style="margin:12px 0 8px;">حذف كل البيانات (المنيو، المبيعات، الحركات) نهائيًا:</div>
@@ -6009,6 +6026,8 @@ function openSettings(){
     if(label) label.textContent = 'غير متاحة تجريبيًا';
   } else if(window.MatgarOfflineQueue){
     window.MatgarOfflineQueue.count().then(count => {
+      // يُحفظ العدد هنا ليستخدمه سياق المساعد بلا قراءة إضافية.
+      lastOfflinePendingCount = count;
       const label = document.getElementById('offlineSettingsCount');
       if(label) label.textContent = count ? `${count} معلقة` : 'لا توجد عمليات';
     }).catch(() => {});
@@ -6224,7 +6243,6 @@ function openSettings(){
       if(input){ input.value = ''; input.placeholder = 'الصق المفتاح هنا'; }
       toast('اتمسح المفتاح من الجهاز ده');
     });
-    document.getElementById('aiOpenAssistantBtn')?.addEventListener('click', openAiAssistant);
     const backupsBtn = document.getElementById('viewBackupsBtn');
     if(backupsBtn) backupsBtn.addEventListener('click', openAutoBackupsViewer);
     const createCloudBackupBtn = document.getElementById('createCloudBackupBtn');
@@ -6242,8 +6260,14 @@ function openSettings(){
       renderAll();
     });
   }
+  // زر فتح المساعد مشترك للمدير والكاشير — خارج بلوك المدير أعلاه،
+  // والحارس داخل openAiAssistant نفسها يحدد السياق حسب الدور.
+  document.getElementById('aiOpenAssistantBtn')?.addEventListener('click', openAiAssistant);
 }
 document.getElementById('settingsBtn').addEventListener('click', openSettings);
+// زر فقاعة المساعد العائم في كل شاشة — ربط مرة واحدة عند التحميل،
+// يفتح اللوحة نفسها ويحترم الدور داخل openAiAssistant.
+document.getElementById('aiBubbleBtn')?.addEventListener('click', openAiAssistant);
 document.getElementById('storeNameBtn').addEventListener('click', openSettings);
 
 function renderUsersList(){

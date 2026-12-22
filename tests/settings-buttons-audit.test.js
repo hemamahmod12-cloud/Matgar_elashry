@@ -18,11 +18,18 @@ const cashier = read('src/cashier.js');
 const settingsFn = app.slice(app.indexOf('function openSettings(){'));
 const modal = settingsFn.slice(settingsFn.indexOf('openModal(`'), settingsFn.indexOf('`);'));
 const adminStarts = [...modal.matchAll(/\$\{isAdmin \? `/g)].map(m => m.index);
+// نهاية كل منطقة مدير: أول إغلاق ` : '' بعد بدايتها.
+const adminEnds = adminStarts.map(start => modal.indexOf('` : ', start));
+const inAnyAdminRegion = pos => adminStarts.some((start, i) =>
+  pos > start && (adminEnds[i] === -1 || pos < adminEnds[i]));
 
-// قالب الإعدادات: منطقتا مدير فقط (بطاقة التجريبي + الكتلة الرئيسية)
-// وبينهما وبعدهما عناصر مشتركة (تثبيت/صحة/مظهر/خروج/مزامنة).
-test('قالب الإعدادات يحوي منطقتي مدير فقط', () => {
-  assert.equal(adminStarts.length, 2);
+// قالب الإعدادات: ثلاث مناطق مدير (بطاقة التجريبي + الكتلة الرئيسية
+// حتى حقول مفتاح المساعد + كتلة المسح) — وبين المنطقة الثانية
+// والثالثة زر فتح المساعد المشترك، وبينهما وبعدهما عناصر مشتركة
+// (تثبيت/صحة/مظهر/خروج/مزامنة). التقسيم متعمد 2026-12-22 لفتح
+// المساعد للكاشير مع بقاء المفتاح والمسح للمدير فقط.
+test('قالب الإعدادات يحوي ثلاث مناطق مدير', () => {
+  assert.equal(adminStarts.length, 3);
 });
 
 // أزرار المدير فقط — لا تظهر في القالب إلا داخل منطقة مدير.
@@ -34,26 +41,20 @@ const ADMIN_ONLY_IDS = [
   'createCloudBackupBtn', 'viewBackupsBtn', 'auditLogBtn', 'resetAllBtn'
 ];
 test('أزرار المدير فقط داخل منطقة مدير في قالب الإعدادات', () => {
-  const demoEnd = modal.indexOf('` : ', adminStarts[0]);
   for (const id of ADMIN_ONLY_IDS) {
     const pos = modal.indexOf(`id="${id}"`);
     assert.ok(pos !== -1, `الزر ${id} غائب من قالب الإعدادات`);
-    const inDemo = pos > adminStarts[0] && pos < demoEnd;
-    const inMain = pos > adminStarts[1];
-    assert.ok(inDemo || inMain, `الزر ${id} ظاهر لغير المدير`);
+    assert.ok(inAnyAdminRegion(pos), `الزر ${id} ظاهر لغير المدير`);
   }
 });
 
-// أزرار كل الأدوار — تظهر في القالب خارج منطقتي المدير.
-const SHARED_IDS = ['logoutBtn', 'syncOfflineDirectBtn', 'offlineSalesBtn', 'systemHealthBtn'];
-test('أزرار المزامنة والصحة والخروج ظاهرة لكل الأدوار', () => {
-  const demoEnd = modal.indexOf('` : ', adminStarts[0]);
+// أزرار كل الأدوار — تظهر في القالب خارج مناطق المدير.
+const SHARED_IDS = ['logoutBtn', 'syncOfflineDirectBtn', 'offlineSalesBtn', 'systemHealthBtn', 'aiOpenAssistantBtn'];
+test('أزرار المزامنة والصحة والخروج وفتح المساعد ظاهرة لكل الأدوار', () => {
   for (const id of SHARED_IDS) {
     const pos = modal.indexOf(`id="${id}"`);
     assert.ok(pos !== -1, `الزر ${id} غائب من قالب الإعدادات`);
-    const inDemo = pos > adminStarts[0] && pos < demoEnd;
-    const inMain = pos > adminStarts[1];
-    assert.ok(!inDemo && !inMain, `الزر ${id} محجوب عن الكاشير`);
+    assert.ok(!inAnyAdminRegion(pos), `الزر ${id} محجوب عن الكاشير`);
   }
 });
 

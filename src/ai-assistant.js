@@ -1,11 +1,14 @@
-/* ===== المساعد الذكاء الاصطناعي (للمدير فقط) =====
-   يسأل المدير عن المبيعات والمخزون، والرد من نموذج Gemini المجاني
-   بسياق ملخص من بيانات المنصة نفسها. المفتاح يدخّله المدير بنفسه
-   من الإعدادات ويُحفظ على الجهاز فقط (localStorage) — لا يُكتب في
-   الكود أبدًا ولا يُرسل إلا إلى Google في ترويسة الطلب.
+/* ===== المساعد الذكاء الاصطناعي (للمدير والكاشير) =====
+   المدير يسأل عن المبيعات والمخزون والأخطاء، والكاشير يسأل عن
+   المنيو والأسعار والتوفر وطريقة الاستخدام — كل دور بسياقه
+   الخاص. الرد من نموذج Gemini المجاني بسياق ملخص من بيانات
+   المنصة نفسها. المفتاح يدخّله المدير بنفسه من الإعدادات
+   ويُحفظ على الجهاز فقط (localStorage) — لا يُكتب في الكود
+   أبدًا ولا يُرسل إلا إلى Google في ترويسة الطلب.
    حدود صريحة: الخطة المجانية محدودة الطلبات يوميًا، وGoogle قد
    تستخدم محتوى الخطة المجانية لتحسين منتجاتها — لذلك السياق
-   المرسل ملخص أرقام وأسماء أصناف فقط، بلا بيانات عملاء. */
+   المرسل ملخص أرقام وأسماء أصناف فقط، بلا بيانات عملاء.
+   المساعد قراءة فقط: لا يغيّر أي بيانات ولا ينفذ أي إجراء. */
 (function (global) {
   'use strict';
 
@@ -60,11 +63,56 @@
   function isDeletedFlag(value) {
     return value === true || value === 1 || value === '1' || value === 'true';
   }
+  function invoiceLabel(sale) {
+    const no = sale && (sale.invoiceNo ?? sale.invoiceNumber ?? sale.id);
+    return no === undefined || no === null || no === '' ? 'بلا رقم' : 'فاتورة #' + String(no);
+  }
+  // بداية مرحلة المطبخ الحالية: آخر تحديث للحالة، ثم إنشاء
+  // الطلب، ثم تاريخ الفاتورة — بلا افتراض وجود أي حقل منها.
+  function kitchenStartMs(sale) {
+    if (!sale) return 0;
+    const fields = [sale.kitchenUpdatedAt, sale.kitchenCreatedAt, sale.date, sale.createdAt];
+    for (const raw of fields) {
+      if (raw && typeof raw.toMillis === 'function') {
+        const ms = num(raw.toMillis());
+        if (ms > 0) return ms;
+      }
+      if (raw && Number.isFinite(Number(raw.seconds))) {
+        const ms = Number(raw.seconds) * 1000;
+        if (ms > 0) return ms;
+      }
+      const ms = num(raw);
+      if (ms > 0) return ms;
+      if (typeof raw === 'string') {
+        const parsed = Date.parse(raw);
+        if (Number.isFinite(parsed) && parsed > 0) return parsed;
+      }
+    }
+    return 0;
+  }
+  // حالة أوفلاين «منتظرة» هي نفس تعريف الطابور: معلّقة أو قيد
+  // الإرسال أو بلا حالة (سجل قديم) — الفاشلة نهائية لا تُحسب.
+  function isWaitingOfflineStatus(status) {
+    if (!status) return true;
+    return status !== 'failed' && status !== 'done' && status !== 'synced' && status !== 'completed';
+  }
+  function pendingOfflineCount(data, extra) {
+    if (extra && Number.isFinite(Number(extra.pendingOffline))) {
+      return Math.max(0, Math.floor(Number(extra.pendingOffline)));
+    }
+    const direct = data && (data.offlinePendingCount ?? data.pendingOfflineCount);
+    if (Number.isFinite(Number(direct))) return Math.max(0, Math.floor(Number(direct)));
+    const list = (data && (data.queueItems || data.offlineQueue)) || null;
+    if (Array.isArray(list)) {
+      return list.filter(item => item && isWaitingOfflineStatus(item.status)).length;
+    }
+    return null; // غير معروف من البيانات المحمّلة — لا يُخترع عدد
+  }
 
   // حساب نقي من البيانات المحمّلة أصلًا في state، بلا قراءة إضافية.
   // يتحمل السجلات القديمة: حقول ناقصة، إجماليات نصية، فواتير بلا
   // تاريخ (لا تدخل أي فترة)، وأصناف محذوفة بصيغ deleted القديمة.
-  function buildStoreContext(state, nowMs, utils) {
+  function buildStoreContext(state, nowMs, utils, extra) {
     const data = state || {};
     const settings = data.settings || {};
     const currency = String(settings.currency || 'ج.م');
@@ -141,10 +189,169 @@
     } else {
       lines.push('- لا نواقص مخزون حاليًا.');
     }
+    lines.push(...buildErrorsSection(data, now, utils, currency, liveProducts, extra));
     return lines.join('\n');
   }
 
-  function buildPrompt(question, contextText) {
+  // قسم «أخطاء وتنبيهات»: محسوب من البيانات المحمّلة أصلًا فقط،
+  // بلا أي قراءة إضافية. كل بند اسم المشكلة + العدد/الأسماء فقط.
+  // بند بلا مصدر بيانات متاح يُحذف بصمت، وإن لم يوجد أي خطأ
+  // يُكتب ذلك صراحة — لا يُخترع شيء أبدًا.
+  function buildErrorsSection(data, now, utils, currency, liveProducts, extra) {
+    const problems = [];
+    // 1) طلبات مطبخ متأخرة: معلّقة في المطبخ وتجاوزت حد التأخر
+    // من الإعدادات (15 دقيقة افتراضيًا)، باسم دالة المنصة نفسها.
+    const lateMinutes = utils && typeof utils.kitchenLateSettings === 'function'
+      ? num(utils.kitchenLateSettings(data.settings).kitchenLateMinutes) || 15
+      : 15;
+    const lateMs = lateMinutes * 60 * 1000;
+    const pendingKitchen = (Array.isArray(data.sales) ? data.sales : [])
+      .filter(sale => sale && !isReturnedFlag(sale.returned)
+        && ['new', 'preparing', 'ready'].includes(sale.kitchenStatus));
+    const lateOrders = pendingKitchen.filter(sale => {
+      if (utils && typeof utils.kitchenOrderLate === 'function') {
+        const info = utils.kitchenOrderLate(sale, now, lateMs);
+        return !!(info && info.late);
+      }
+      const start = kitchenStartMs(sale);
+      return start > 0 && (now - start) > lateMs;
+    });
+    if (lateOrders.length) {
+      problems.push('طلبات مطبخ متأخرة: ' + lateOrders.length
+        + ' (' + lateOrders.slice(0, 5).map(invoiceLabel).join('، ')
+        + (lateOrders.length > 5 ? '، وغيرها' : '') + ').');
+    }
+    // 2) عمليات أوفلاين معلقة: العدد من state إن وُجد، وإلا يُحذف البند.
+    const pendingOffline = pendingOfflineCount(data, extra);
+    if (pendingOffline !== null && pendingOffline > 0) {
+      problems.push('عمليات أوفلاين معلقة بلا مزامنة: ' + pendingOffline + '.');
+    }
+    // 3) فرق نقدية في وردية مفتوحة: المتوقع من ملخص الوردية نفسه،
+    // والفعلي من closingCash أو cashDifference إن وُجدا في السجل.
+    // بلا فعلي مسجّل لا يُقارن شيء. التسامح نصف جنيه كالإغلاق.
+    const openShifts = (Array.isArray(data.shifts) ? data.shifts : [])
+      .filter(shift => shift && shift.status === 'open' && !isDeletedFlag(shift.deleted));
+    openShifts.forEach(shift => {
+      let expected = null;
+      let actual = null;
+      if (utils && typeof utils.shiftCashSummary === 'function') {
+        try {
+          expected = num(utils.shiftCashSummary(shift, data.sales, data.expenses, now).expectedCash);
+        } catch (_e) { expected = null; }
+      }
+      if (expected === null && Number.isFinite(Number(shift.expectedCash))) {
+        expected = Number(shift.expectedCash);
+      }
+      if (Number.isFinite(Number(shift.closingCash)) && shift.closingCash !== null && shift.closingCash !== undefined && shift.closingCash !== '') {
+        actual = Number(shift.closingCash);
+      } else if (Number.isFinite(Number(shift.cashDifference)) && shift.cashDifference !== null && shift.cashDifference !== undefined && shift.cashDifference !== '') {
+        actual = expected === null ? null : expected + Number(shift.cashDifference);
+      }
+      if (expected === null || actual === null) return;
+      const difference = actual - expected;
+      if (Math.abs(difference) < 0.5) return;
+      const label = shift.shiftNo !== undefined && shift.shiftNo !== null && shift.shiftNo !== ''
+        ? 'وردية #' + String(shift.shiftNo) : 'وردية مفتوحة';
+      problems.push('فرق نقدية في ' + label + ': المتوقع ' + money(expected) + ' ' + currency
+        + ' والفعلي ' + money(actual) + ' ' + currency
+        + ' (فارق ' + (difference > 0 ? '+' : '') + money(difference) + ' ' + currency + ').');
+    });
+    // 4) أصناف نافدة تمامًا: كمية صفر، بلا أصناف الوصفات (كمية
+    // الصنف نفسه ليست قيدها — حصص مكوناتها هي القيد).
+    let outOfStock = [];
+    if (utils && typeof utils.lowStockProducts === 'function') {
+      try {
+        outOfStock = utils.lowStockProducts(data.products || [])
+          .filter(p => p && num(p.servings) <= 0)
+          .map(p => String(p.name || '').trim()).filter(Boolean);
+      } catch (_e) { outOfStock = []; }
+    } else {
+      outOfStock = (liveProducts || [])
+        .filter(p => !(Array.isArray(p.recipe) && p.recipe.length))
+        .filter(p => num(p.qty) <= 0)
+        .map(p => String(p.name || '').trim()).filter(Boolean);
+    }
+    outOfStock = [...new Set(outOfStock)].slice(0, 10);
+    if (outOfStock.length) {
+      problems.push('أصناف نافدة تمامًا: ' + outOfStock.join('، ') + '.');
+    }
+    if (!problems.length) return ['- أخطاء وتنبيهات: لا أخطاء ظاهرة في البيانات الحالية.'];
+    return ['- أخطاء وتنبيهات:'].concat(problems.map(p => '  • ' + p));
+  }
+
+  // سياق الكاشير: المنيو وأسعار البيع والتوفر والأكثر مبيعًا
+  // (أسماء فقط) وطريقة الاستخدام — بلا أي إجماليات مالية، بلا
+  // أسعار شراء، بلا بيانات مدير، وبلا مبيعات كاشير آخر. أسماء
+  // الأكثر مبيعًا تجميعية من المنيو نفسه، بلا أرقام وبلا نسبة
+  // لأي كاشير.
+  function buildCashierContext(state, nowMs, utils) {
+    const data = state || {};
+    const settings = data.settings || {};
+    const currency = String(settings.currency || 'ج.م');
+    const now = num(nowMs) || Date.now();
+    const today = new Date(now); today.setHours(0, 0, 0, 0);
+    const todayStart = today.getTime();
+    const dayMs = 24 * 60 * 60 * 1000;
+
+    const products = Array.isArray(data.products) ? data.products : [];
+    const liveProducts = products.filter(p => p && !isDeletedFlag(p.deleted));
+    let outNames = new Set();
+    if (utils && typeof utils.lowStockProducts === 'function') {
+      try {
+        utils.lowStockProducts(products)
+          .filter(p => p && num(p.servings) <= 0)
+          .forEach(p => { const name = String(p.name || '').trim(); if (name) outNames.add(name); });
+      } catch (_e) { /* بلا أدوات: يُحسب التوفر من الكمية أدناه */ }
+    }
+    const shown = liveProducts.slice(0, 40);
+    const lines = [
+      'بيانات الكاشير — قائمة المنيو وأسعار البيع (العملة: ' + currency + '):'
+    ];
+    if (shown.length) {
+      shown.forEach(p => {
+        const name = String(p.name || '').trim() || 'صنف بلا اسم';
+        const price = num(p.sellPrice ?? p.price);
+        const out = outNames.has(name)
+          || (!(Array.isArray(p.recipe) && p.recipe.length) && num(p.qty) <= 0);
+        lines.push('- ' + name + ' — ' + money(price) + ' ' + currency + ' — ' + (out ? 'نافد' : 'متوفر') + '.');
+      });
+      if (liveProducts.length > shown.length) {
+        lines.push('- و' + (liveProducts.length - shown.length) + ' صنفًا آخر في المنيو.');
+      }
+    } else {
+      lines.push('- لا أصناف في المنيو حاليًا.');
+    }
+    const sales = (Array.isArray(data.sales) ? data.sales : [])
+      .filter(sale => sale && !isReturnedFlag(sale.returned))
+      .map(sale => ({ sale, time: saleTime(sale) }))
+      .filter(entry => entry.time > 0 && entry.time >= todayStart - 6 * dayMs && entry.time < todayStart + dayMs);
+    const soldCount = new Map();
+    sales.forEach(({ sale }) => {
+      (Array.isArray(sale.items) ? sale.items : []).forEach(item => {
+        const name = String((item && (item.name || item.nameSnapshot)) || '').trim();
+        if (!name) return;
+        soldCount.set(name, (soldCount.get(name) || 0) + num(item.qty));
+      });
+    });
+    const topNames = [...soldCount.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ar'))
+      .slice(0, 5).map(([name]) => name);
+    lines.push(topNames.length
+      ? '- الأكثر مبيعًا آخر 7 أيام: ' + topNames.join('، ') + '.'
+      : '- لا مبيعات مسجلة في آخر 7 أيام.');
+    lines.push('- كيف تستخدم المنصة: ابحث عن الصنف من خانة البحث في شاشة الكاشير واضغط عليه لإضافته للسلة، ثم اضغط «إتمام الدفع» واختر طريقة الدفع. لتعليق فاتورة اضغط «تعليق» في شريط الدفع، والفواتير المعلقة تظهر في قسم «فواتير معلّقة» في شاشة الكاشير.');
+    return lines.join('\n');
+  }
+
+  function buildPrompt(question, contextText, role) {
+    if (role === 'cashier') {
+      return 'أنت مساعد كاشير في مطعم وكافيه. أجب بالعربية المصرية البسيطة وباختصار، '
+        + 'ومن البيانات التالية فقط — لا تخترع أرقامًا، وإن لم تكفِ البيانات قل ذلك صراحة. '
+        + 'أنت تساعد الكاشير في عمله فقط: أسعار المنيو والتوفر والأكثر مبيعًا وطريقة استخدام المنصة. '
+        + 'لا تعرض أي إجماليات مالية ولا أسعار شراء ولا بيانات مدير ولا مبيعات أي كاشير آخر، '
+        + 'وإن سُئلت عنها قل إنها غير متاحة للكاشير.\n\n'
+        + String(contextText || '') + '\n\nسؤال الكاشير: ' + String(question || '').trim();
+    }
     return 'أنت مساعد مدير مطعم وكافيه. أجب بالعربية المصرية البسيطة وباختصار، '
       + 'ومن البيانات التالية فقط — لا تخترع أرقامًا، وإن لم تكفِ البيانات قل ذلك صراحة.\n\n'
       + String(contextText || '') + '\n\nسؤال المدير: ' + String(question || '').trim();
@@ -165,13 +372,13 @@
     return 'تعذر الحصول على رد من المساعد (خطأ ' + status + ') — حاول مرة أخرى.';
   }
 
-  async function callModel(fetchImpl, model, key, question, contextText, controller) {
+  async function callModel(fetchImpl, model, key, question, contextText, controller, role) {
     const url = ENDPOINT_BASE + model + ':generateContent';
     return fetchImpl(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
       body: JSON.stringify({
-        contents: [{ parts: [{ text: buildPrompt(question, contextText) }] }]
+        contents: [{ parts: [{ text: buildPrompt(question, contextText, role) }] }]
       }),
       signal: controller ? controller.signal : undefined
     });
@@ -193,11 +400,12 @@
     const timer = controller
       ? setTimeout(() => controller.abort(), num(opts.timeoutMs) || TIMEOUT_MS)
       : null;
+    const role = opts.role === 'cashier' ? 'cashier' : 'admin';
     try {
-      let response = await callModel(fetchImpl, MODEL, key, question, opts.contextText, controller);
+      let response = await callModel(fetchImpl, MODEL, key, question, opts.contextText, controller, role);
       if (response && !response.ok && response.status === 404) {
         // النموذج الأساسي غير متاح — محاولة واحدة بالنموذج البديل.
-        response = await callModel(fetchImpl, FALLBACK_MODEL, key, question, opts.contextText, controller);
+        response = await callModel(fetchImpl, FALLBACK_MODEL, key, question, opts.contextText, controller, role);
       }
       if (!response || !response.ok) {
         return { ok: false, message: errorMessage(response ? response.status : 0) };
@@ -223,6 +431,6 @@
 
   global.MatgarAI = Object.freeze({
     KEY_STORAGE, MODEL, FALLBACK_MODEL, getKey, saveKey, clearKey,
-    buildStoreContext, buildPrompt, askGemini
+    buildStoreContext, buildCashierContext, buildPrompt, askGemini
   });
 }(window));
