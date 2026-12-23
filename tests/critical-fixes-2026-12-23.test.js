@@ -85,3 +85,11 @@ test('ح-3: القواعد تستعمل flagOn والدور المقصوص، و�
   assert.match(read('src/collections-repository.js'), /role: normalizeRole\(item\.role\)/);
   assert.match(appSrc, /normalizeRole\(u\.role\)==='admin'/);
 });
+
+/* ح-10: الوضع التجريبي لا يلمس مفتاح Gemini الحقيقي */
+test('ح-10: حراس demo على المساعد وحفظ/مسح/قراءة المفتاح', () => {
+  assert.match(appSrc, /if\(demoMode\)\{ toast\('المساعد الذكاء الاصطناعي غير متاح في الوضع التجريبي'\); return; \}/);
+  assert.match(appSrc, /if\(demoMode\)\{ toast\('حفظ مفتاح Gemini غير متاح في الوضع التجريبي'\); return; \}/);
+  assert.match(appSrc, /if\(demoMode\)\{ toast\('مسح مفتاح Gemini غير متاح في الوضع التجريبي'\); return; \}/);
+  assert.match(appSrc, /if\(demoMode \|\| !window\.MatgarAI\) return '';/);
+});

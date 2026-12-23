@@ -5911,13 +5911,15 @@ function syncAiKeyCloudStore(){
 // جديد بلا نسخة محلية) تُنتظر 8 ثوانٍ فقط ثم يُعرض «لا مفتاح»
 // بدل تعليق الشاشة على شبكة بطيئة.
 async function fetchAiKeyForAssistant(){
-  if(!window.MatgarAI) return '';
+  // ح-10: التجريبي لا يلمس مفتاح المحل الحقيقي قراءةً ولا استهلاكًا.
+  if(demoMode || !window.MatgarAI) return '';
   try{
     const key = await MatgarUtils.withTimeout(window.MatgarAI.getKeyAsync(), 8000, 'مهلة قراءة مفتاح المساعد');
     return String(key || '').trim();
   }catch(_e){ return ''; }
 }
 async function openAiAssistant(){
+  if(demoMode){ toast('المساعد الذكاء الاصطناعي غير متاح في الوضع التجريبي'); return; }
   const isAdmin = currentUser && currentUser.role === 'admin';
   const isCashier = currentUser && currentUser.role === 'cashier';
   if(!currentUser || (!isAdmin && !isCashier)){ toast('المساعد الذكاء الاصطناعي للمدير والكاشير فقط'); return; }
@@ -6372,6 +6374,7 @@ function openSettings(){
     const auditBtn = document.getElementById('auditLogBtn');
     if(auditBtn) auditBtn.addEventListener('click', openAuditLogViewer);
     document.getElementById('aiSaveKeyBtn')?.addEventListener('click', async () => {
+      if(demoMode){ toast('حفظ مفتاح Gemini غير متاح في الوضع التجريبي'); return; }
       const input = document.getElementById('aiKeyInput');
       const value = input?.value.trim() || '';
       if(!value){ toast('الصق مفتاح Gemini الأول'); return; }
@@ -6396,6 +6399,7 @@ function openSettings(){
       toast('محفوظ في المنصة للمدير بس — يشتغل على كل أجهزتك ✅');
     });
     document.getElementById('aiClearKeyBtn')?.addEventListener('click', async () => {
+      if(demoMode){ toast('مسح مفتاح Gemini غير متاح في الوضع التجريبي'); return; }
       if(!window.MatgarAI){
         toast('المساعد غير متاح الآن — أعد فتح الصفحة');
         return;
