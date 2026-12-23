@@ -20,6 +20,12 @@ function readRestaurantOrder(){
       : ''
   };
 }
+export function getRestaurantOrderSnapshot(){
+  // قراءة DOM الحالية هي الحقيقة (حقول العميل/الرسوم قد تغيرت
+  // بعد آخر حفظ في restaurantOrder)؛ بلا DOM نرجع المحفوظ.
+  try { return { ...restaurantOrder, ...readRestaurantOrder() }; }
+  catch (_e) { return { ...restaurantOrder }; }
+}
 function restoreRestaurantOrder(meta){
   const clean = (meta && typeof meta === 'object') ? meta : {};
   restaurantOrder = {

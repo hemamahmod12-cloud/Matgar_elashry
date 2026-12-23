@@ -1,6 +1,6 @@
 // ES module: was the inline <script> in index.html (IIFE removed;
 // module scope replaces it). No logic changes, only import/export.
-import { cart, toast, openModal, closeModal, setModalCloseOverride, renderPosChips, renderPosList, renderCart, renderParkedSection, resumeParkedInvoice, printSale, printKitchenTicket, restoreRestaurantOrder, openBarcodeScanner, barcodeSuccessFeedback, openOfflineSalesViewer, retryOfflineQueue, setCart, receiptCustomerLines, receiptTotalsLines } from './cashier.js';
+import { cart, toast, openModal, closeModal, setModalCloseOverride, renderPosChips, renderPosList, renderCart, renderParkedSection, resumeParkedInvoice, printSale, printKitchenTicket, restoreRestaurantOrder, getRestaurantOrderSnapshot, openBarcodeScanner, barcodeSuccessFeedback, openOfflineSalesViewer, retryOfflineQueue, setCart, receiptCustomerLines, receiptTotalsLines } from './cashier.js';
 
 
 /* ---------------- storage layer ---------------- */
@@ -4755,7 +4755,9 @@ async function enterDemoStore(){
     customersCache, customersLoadedAt, historyWindowStartMs,
     salesLoadedFromMs, salesHistoryCompleteFromMs, salesHistoryExpanded,
     expensesHistoryCompleteFromMs, shiftsHistoryTruncated, shiftsLoadedFromMs, shiftsHistoryCompleteFromMs,
-    reportHistoryIncomplete, lastMovesFetchAt, dataLoadFailed
+    reportHistoryIncomplete, lastMovesFetchAt, dataLoadFailed,
+    // م-26: سلة المدير وطلبه الحقيقيان يعودان عند الخروج.
+    cartSnapshot: MatgarUtils.cloneCartSnapshot(cart, getRestaurantOrderSnapshot())
   };
   const demo = window.MatgarDemo.buildDemo(Date.now());
   demoMode = true;
@@ -4796,9 +4798,16 @@ function exitDemoStore(){
   customersCache = snapshot ? snapshot.customersCache : [];
   customersLoadedAt = snapshot ? snapshot.customersLoadedAt : 0;
   stopIdleTimer();
-  setCart([]);
-  restoreRestaurantOrder({});
+  // م-26: استعادة سلة/طلب ما قبل التجريبي لا تصفيرهما.
+  if(snapshot && snapshot.cartSnapshot){
+    setCart(snapshot.cartSnapshot.cart);
+    restoreRestaurantOrder(snapshot.cartSnapshot.order);
+  } else {
+    setCart([]);
+    restoreRestaurantOrder({});
+  }
   closeModal();
+  renderCart();
   if(snapshot){
     Object.assign(state, snapshot.state);
     currentUser = snapshot.currentUser;

@@ -89,6 +89,18 @@
     return (Array.isArray(list) ? list : [])
       .find(item => item && sameId(item.id, id));
   }
+  // م-26: لقطة عميقة لسلة/طلب قبل التجريبي — تعديلات
+  // التجريبي على نفس الكائنات لا تلوث سلة المدير الحقيقية.
+  function cloneCartSnapshot(cart, order) {
+    const clone = value => {
+      try { return JSON.parse(JSON.stringify(value)); } catch (_e) { return null; }
+    };
+    return {
+      cart: Array.isArray(cart) ? (clone(cart) || []) : [],
+      order: order && typeof order === 'object' && !Array.isArray(order)
+        ? (clone(order) || {}) : {}
+    };
+  }
   function normalizeRole(role) {
     const value = String(role == null ? '' : role).trim().toLowerCase();
     if (value === 'admin' || value === 'administrator'
@@ -4109,7 +4121,7 @@
   }
 
   global.MatgarUtils = Object.freeze({
-    escapeHtml, isAdminRole, normalizeRole, internalEmailForUsername, usernameEmailProblem, isAdminUser, sameId, findById, isTrueFlag, isFalseFlag, isReturned, isDeletedFlag, isActiveFlag, normalizeBarcode, barcodeKey, roundMoney, sumMoneyField, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
+    escapeHtml, isAdminRole, normalizeRole, internalEmailForUsername, usernameEmailProblem, isAdminUser, sameId, findById, cloneCartSnapshot, isTrueFlag, isFalseFlag, isReturned, isDeletedFlag, isActiveFlag, normalizeBarcode, barcodeKey, roundMoney, sumMoneyField, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
     csvCells, mapCsvHeader, parseCSV, parseCSVWithMeta, prepareMenuImport, importNumber,
     csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary, shiftCloseSummary, expenseBelongsToShift, expenseShiftIdFor, storeOverviewSummary, lowStockProducts, currentStockRows,
     PAYMENT_METHODS, paymentPartsOf, paymentPartsCorrupt, paymentAmountOf, paymentCashAmount, paymentLabel,
