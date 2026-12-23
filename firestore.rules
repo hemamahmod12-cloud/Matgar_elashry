@@ -223,23 +223,23 @@ service cloud.firestore {
         && money(part.amount);
     }
     function paymentPartsSum(data) {
-      return data.paymentParts[0].amount
-        + (data.paymentParts.size() > 1 ? data.paymentParts[1].amount : 0)
-        + (data.paymentParts.size() > 2 ? data.paymentParts[2].amount : 0);
+      return oldNum(data.paymentParts[0], 'amount')
+        + (data.paymentParts.size() > 1 ? oldNum(data.paymentParts[1], 'amount') : 0)
+        + (data.paymentParts.size() > 2 ? oldNum(data.paymentParts[2], 'amount') : 0);
     }
     function paymentCashAmount(data) {
-      return (data.paymentParts[0].method == 'نقدي' ? data.paymentParts[0].amount : 0)
+      return (data.paymentParts[0].method == 'نقدي' ? oldNum(data.paymentParts[0], 'amount') : 0)
         + (data.paymentParts.size() > 1 && data.paymentParts[1].method == 'نقدي'
-            ? data.paymentParts[1].amount : 0)
+            ? oldNum(data.paymentParts[1], 'amount') : 0)
         + (data.paymentParts.size() > 2 && data.paymentParts[2].method == 'نقدي'
-            ? data.paymentParts[2].amount : 0);
+            ? oldNum(data.paymentParts[2], 'amount') : 0);
     }
     function paymentWalletAmount(data) {
-      return (data.paymentParts[0].method == 'محفظة' ? data.paymentParts[0].amount : 0)
+      return (data.paymentParts[0].method == 'محفظة' ? oldNum(data.paymentParts[0], 'amount') : 0)
         + (data.paymentParts.size() > 1 && data.paymentParts[1].method == 'محفظة'
-            ? data.paymentParts[1].amount : 0)
+            ? oldNum(data.paymentParts[1], 'amount') : 0)
         + (data.paymentParts.size() > 2 && data.paymentParts[2].method == 'محفظة'
-            ? data.paymentParts[2].amount : 0);
+            ? oldNum(data.paymentParts[2], 'amount') : 0);
     }
     function validPaymentParts(data) {
       return data.paymentParts is list
@@ -253,8 +253,8 @@ service cloud.firestore {
                 && data.paymentParts[2].method != data.paymentParts[0].method
                 && data.paymentParts[2].method != data.paymentParts[1].method))
         && (data.paymentParts.size() == 1
-            || (data.paymentParts[0].amount > 0 && data.paymentParts[1].amount > 0
-                && (data.paymentParts.size() < 3 || data.paymentParts[2].amount > 0)))
+            || (oldNum(data.paymentParts[0], 'amount') > 0 && oldNum(data.paymentParts[1], 'amount') > 0
+                && (data.paymentParts.size() < 3 || oldNum(data.paymentParts[2], 'amount') > 0)))
         && math.abs(paymentPartsSum(data) - data.total) <= 0.011
         && ((data.paymentParts.size() == 1
               && data.paymentMethod == data.paymentParts[0].method)
@@ -427,9 +427,9 @@ service cloud.firestore {
               && d.lastReturnSaleId != o.get('lastReturnSaleId', '')))
         && sale.get('cashierId', '') == request.auth.uid
         && sale.get('shiftId', '') == shiftId
-        && deltaEq(d, o, 'totalSales', sign * sale.total)
+        && deltaEq(d, o, 'totalSales', sign * oldNum(sale, 'total'))
         && deltaEq(d, o, 'cashSales', sign * cash)
-        && deltaEq(d, o, 'cardSales', sign * (sale.total - cash))
+        && deltaEq(d, o, 'cardSales', sign * (oldNum(sale, 'total') - cash))
         && deltaEq(d, o, 'walletSales', sign * saleWalletAmount(sale))
         && deltaEq(d, o, 'deliveryFees', sign * oldNum(sale, 'deliveryFee'))
         && (d.salesCount - (o.get('salesCount', 0) is int && o.get('salesCount', 0) >= 0
@@ -516,7 +516,7 @@ service cloud.firestore {
         && (!('points' in request.resource.data)
             || request.resource.data.points == sale.get('loyaltyBalanceAfter', -1))
         && request.resource.data.ordersCount == 1
-        && math.abs(request.resource.data.totalSpent - sale.total) <= 0.011;
+        && math.abs(request.resource.data.totalSpent - oldNum(sale, 'total')) <= 0.011;
     }
     function customerUpdatedBySale(storeId, customerId) {
       let sale = customerSaleAfter(storeId);
@@ -536,14 +536,14 @@ service cloud.firestore {
             && d.lastSaleId != o.get('lastSaleId', '')
             && customerPointsAfterSale(sale)
             && d.ordersCount == oldCount + 1
-            && math.abs(d.totalSpent - (oldSpent + sale.total)) <= 0.011)
+            && math.abs(d.totalSpent - (oldSpent + oldNum(sale, 'total'))) <= 0.011)
           || (sale.returned == true
             && d.get('lastReturnSaleId', '') == d.lastSaleId
             && d.lastReturnSaleId != o.get('lastReturnSaleId', '')
             && customerPointsAfterReturn(sale)
             && d.ordersCount == (oldCount > 0 ? oldCount - 1 : 0)
             && math.abs(d.totalSpent
-                - (oldSpent >= sale.total ? oldSpent - sale.total : 0)) <= 0.011)
+                - (oldSpent >= oldNum(sale, 'total') ? oldSpent - oldNum(sale, 'total') : 0)) <= 0.011)
         );
     }
 

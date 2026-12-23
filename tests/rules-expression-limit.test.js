@@ -10,7 +10,7 @@ test('قواعد v58: قراءات مخزنة بـ let ومساعدا فروق �
   assert.match(rules, /function staffData\(storeId\)/);
   assert.match(rules, /let d = signedIn\(\) \? staffData\(storeId\) : \{\};/);
   assert.match(rules, /function deltaEq\(data, old, key, expected\)/);
-  assert.match(rules, /deltaEq\(d, o, 'totalSales', sign \* sale\.total\)/);
+  assert.match(rules, /deltaEq\(d, o, 'totalSales', sign \* oldNum\(sale, 'total'\)\)/);
   assert.match(rules, /deltaEq\(d, o, 'cashSales', sign \* cash\)/);
   assert.match(rules, /function validStockMoveCreate\(storeId, moveId\)/);
   assert.match(rules, /function validCounterSaleLink\(storeId\)/);

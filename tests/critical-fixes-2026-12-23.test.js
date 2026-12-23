@@ -121,3 +121,11 @@ test('ح-9: إجمالي نصي بعملة يُترك ويُبلَّغ، وتا�
   assert.equal(shift.patch.totalSales, 0);
   assert.ok(shift.unfixable.some(r => r.includes('cashSales')));
 });
+
+/* ح-5: استرجاع فاتورة إجماليها نصي */
+test('ح-5: لا حساب مباشر على sale.total أو amount في القواعد', () => {
+  const rules = read('firestore.rules');
+  assert.doesNotMatch(rules, /sale\.total/);
+  assert.doesNotMatch(rules, /paymentParts\[\d\]\.amount/);
+  assert.match(rules, /oldNum\(sale, 'total'\)/);
+});
