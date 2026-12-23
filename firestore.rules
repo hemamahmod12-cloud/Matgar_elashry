@@ -1,15 +1,14 @@
 rules_version = '2';
 
-// مطعم وكافيه العشري — قواعد Firestore (Spark، بلا دوال سحابية). المبدأ: الكاشير لا يكتب فاتورة/كمية/حركة/وردية مباشرة؛ البيع والاسترجاع
-// معاملة واحدة تربط الطلب والفاتورة والعدّاد والمخزون والحركة والوردية والتدقيق، والقواعد تتحقق من الصورة بعد المعاملة بـ
-// getAfter/existsAfter. v58: تبسيط تعبيرات بعد أن كشف محاكي GitHub تجاوز حد Firestore الأقصى (1000 تعبير) في تحديث الوردية أثناء معاملة
-// البيع. خُفف: فحص حقول كسب/رصيد النقاط في الفاتورة وفرق عدّادي نقاط الوردية (لا يكتبها بيع جديد بعد إلغاء النقاط، بلا أثر مالي). لم يُخفف:
-// منع التزوير، العدّاد، الخصم اليدوي للمدير، الملكية، معادلة الإجمالي، فروق مجاميع الوردية النقدية/البطاقة/المحفظة/التوصيل. v60: طلب جديد
-// بخصم نقاط مرفوض (باب الكاشير للخصم باسم آخر)، عدّاد المدير لا يرجع للخلف (المسح يصفّر بحذف+إنشاء)، وإغلاق الوردية بأرقام ملزمة ومتوقع مربوط
-// بالافتتاحي + مبيعات النقدي. 2026-12-21: سبب فرق الوردية (cashDifferenceNote) مسموح في الإغلاق نصًا قصيرًا (≤200 حرف) وإجباريًا عند فرق غير
-// صفر؛ وحُذفت دالة مسح المتصفح wipeTestData من الكود — المسح عند الحاجة من Firebase Console فقط (حذف+إنشاء للعدّاد)، لا من التطبيق. حدود
-// Spark الصريحة: لا يمكن حساب مجموع أصناف فاتورة داخل القواعد، ولا منع مدير شرعي من إساءة صلاحياته؛ لذلك تُحسب الأسعار/الضريبة/الخصم في
-// معاملة العميل من مستندات المنتج والإعدادات، وتمنع القواعد المسارات المباشرة والتلاعب بفاتورة/وردية الغير والقراءات المالية للكاشير.
+// مطعم وكافيه العشري — قواعد Firestore (Spark، بلا دوال سحابية). المبدأ: الكاشير لا يكتب فاتورة/كمية/حركة/وردية مباشرة؛ البيع والاسترجاع معاملة واحدة تربط الطلب
+// والفاتورة والعدّاد والمخزون والحركة والوردية والتدقيق، والقواعد تتحقق من الصورة بعد المعاملة بـ getAfter/existsAfter. v58: تبسيط تعبيرات بعد أن كشف محاكي GitHub
+// تجاوز حد Firestore الأقصى (1000 تعبير) في تحديث الوردية أثناء معاملة البيع. خُفف: فحص حقول كسب/رصيد النقاط في الفاتورة وفرق عدّادي نقاط الوردية (لا يكتبها بيع جديد
+// بعد إلغاء النقاط، بلا أثر مالي). لم يُخفف: منع التزوير، العدّاد، الخصم اليدوي للمدير، الملكية، معادلة الإجمالي، فروق مجاميع الوردية النقدية/البطاقة/المحفظة/التوصيل.
+// v60: طلب جديد بخصم نقاط مرفوض (باب الكاشير للخصم باسم آخر)، عدّاد المدير لا يرجع للخلف (المسح يصفّر بحذف+إنشاء)، وإغلاق الوردية بأرقام ملزمة ومتوقع مربوط بالافتتاحي
+// + مبيعات النقدي. 2026-12-21: سبب فرق الوردية (cashDifferenceNote) مسموح في الإغلاق نصًا قصيرًا (≤200 حرف) وإجباريًا عند فرق غير صفر؛ وحُذفت دالة مسح المتصفح
+// wipeTestData من الكود — المسح عند الحاجة من Firebase Console فقط (حذف+إنشاء للعدّاد)، لا من التطبيق. حدود Spark الصريحة: لا يمكن حساب مجموع أصناف فاتورة داخل
+// القواعد، ولا منع مدير شرعي من إساءة صلاحياته؛ لذلك تُحسب الأسعار/الضريبة/الخصم في معاملة العميل من مستندات المنتج والإعدادات، وتمنع القواعد المسارات المباشرة
+// والتلاعب بفاتورة/وردية الغير والقراءات المالية للكاشير.
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() {
@@ -21,14 +20,12 @@ service cloud.firestore {
     function staffDoc(storeId) {
       return get(docRef(storeId, 'users', request.auth.uid));
     }
-    // تبسيط v58 (حد 1000 تعبير): مستند الموظف يُقرأ مرة واحدة بـ let
-    // بدل إعادة staffDoc في كل شرط — التكرار كان يضخّم كل مسار بيع.
+    // تبسيط v58 (حد 1000 تعبير): مستند الموظف يُقرأ مرة واحدة بـ let بدل إعادة staffDoc في كل شرط — التكرار كان يضخّم كل مسار بيع.
     function staffData(storeId) {
       return exists(docRef(storeId, 'users', request.auth.uid))
         ? staffDoc(storeId).data : {};
     }
-    // ح-3: جدول «نعم» واحد مع العميل (isTrueFlag): true/1/'1'/'true'
-    // بأي حالة أحرف ومسافات؛ والدور يُقصّ قبل المقارنة كما في العميل.
+    // ح-3: جدول «نعم» واحد مع العميل (isTrueFlag): true/1/'1'/'true' بأي حالة أحرف ومسافات؛ والدور يُقصّ قبل المقارنة كما في العميل.
     function flagOn(v) {
       return v == true || v == 1 || (v is string && v.trim().lower() in ['true', '1']);
     }
@@ -46,11 +43,9 @@ service cloud.firestore {
       return staffRole(d) in ['admin', 'administrator', 'manager', 'مدير']
         && flagOn(d.get('active', true)) && !flagOn(d.get('deleted', false));
     }
-    // قيمة رقمية قديمة أو صفر (حقل غائب/خاطئ النوع)، وفرق مجموع وردية مطابق لنصيب فاتورة — مساعدان يختصران حرّاسًا مكررة كانت وحدها تتجاوز حد
-    // التعبيرات في تحديث الوردية.
+    // قيمة رقمية قديمة أو صفر (حقل غائب/خاطئ النوع)، وفرق مجموع وردية مطابق لنصيب فاتورة — مساعدان يختصران حرّاسًا مكررة كانت وحدها تتجاوز حد التعبيرات في تحديث الوردية.
     function oldNum(data, key) {
-      // ح-4/ح-5: قيمة قديمة نصية رقمية («800») تُقرأ بقيمتها لا
-      // صفرًا؛ غير الرقمية صفر كما كانت.
+      // ح-4/ح-5: قيمة قديمة نصية رقمية («800») تُقرأ بقيمتها لا صفرًا؛ غير الرقمية صفر كما كانت.
       let v = data.get(key, 0);
       return v is number ? v
         : (v is string && v.matches('^-?[0-9]+(\\.[0-9]+)?$') ? float(v) : 0);
@@ -84,10 +79,9 @@ service cloud.firestore {
         && (!('authEmail' in data) || data.authEmail is string)
         && (!('activeShiftId' in data) || data.activeShiftId == null || data.activeShiftId is string);
     }
-    // تحديث سجل موجود: سجل قديم ناقص name/username/active يُقبل إن غاب الحقل من المستندين معًا — تحديث مؤشر وردية (فتح/إغلاق) لا يكتبها،
-    // فاشتراطها في المستند بعد التحديث كان يرفض فتح وردية شرعيًا بـ permission-denied لمستخدم قديم بلا active حتى للمدير، ولا يشفيه شيء لأن
-    // التحديث نفسه لا يكتب active. حذف حقل موجود عمدًا مرفوض (غائب في الجديد وحاضر في القديم)، والدور يبقى إلزاميًا في المستند بعد التحديث فيُشفى
-    // بكتابة صريحة. الإنشاء يبقى صارمًا بـ validUser.
+    // تحديث سجل موجود: سجل قديم ناقص name/username/active يُقبل إن غاب الحقل من المستندين معًا — تحديث مؤشر وردية (فتح/إغلاق) لا يكتبها، فاشتراطها في المستند بعد التحديث
+    // كان يرفض فتح وردية شرعيًا بـ permission-denied لمستخدم قديم بلا active حتى للمدير، ولا يشفيه شيء لأن التحديث نفسه لا يكتب active. حذف حقل موجود عمدًا مرفوض (غائب في
+    // الجديد وحاضر في القديم)، والدور يبقى إلزاميًا في المستند بعد التحديث فيُشفى بكتابة صريحة. الإنشاء يبقى صارمًا بـ validUser.
     function validUserUpdate(data) {
       return data.keys().hasAll(['role'])
         && data.role is string && data.role.trim().lower() in
@@ -107,9 +101,8 @@ service cloud.firestore {
     function money(value) {
       return value is number && value >= 0 && value <= 100000000;
     }
-    // التكلفة ليست على مستند المنتج: buyPrice في productCosts للمدير فقط. وجودها هنا انتقالي فقط حتى يرحّلها المدير ويحذفها فعليًا، فلا ينكسر بيع
-    // الكاشير (تحديث كمية) أثناء نافذة الترحيل؛ العميل الجديد لا يكتبها أبدًا. الوصفة (مكونات وكميات بلا تكلفة) على المنتج لأن معاملة بيع الكاشير
-    // تخصم بها المكونات.
+    // التكلفة ليست على مستند المنتج: buyPrice في productCosts للمدير فقط. وجودها هنا انتقالي فقط حتى يرحّلها المدير ويحذفها فعليًا، فلا ينكسر بيع الكاشير (تحديث كمية)
+    // أثناء نافذة الترحيل؛ العميل الجديد لا يكتبها أبدًا. الوصفة (مكونات وكميات بلا تكلفة) على المنتج لأن معاملة بيع الكاشير تخصم بها المكونات.
     function validProduct(data) {
       return data.keys().hasAll(['name', 'qty', 'sellPrice', 'deleted'])
         && data.name is string && data.name.size() > 0 && data.name.size() <= 200
@@ -173,8 +166,7 @@ service cloud.firestore {
         && data.deleted is bool;
     }
     function productQtyChangeHasMove(storeId, productId) {
-      // منتج قديم بلا qty: الغائب صفر كما في العميل، لا خطأ قراءة
-      // يُبطل تحديث كمية شرعيًا. وحقول الحركة محروسة الوجود أيضًا.
+      // منتج قديم بلا qty: الغائب صفر كما في العميل، لا خطأ قراءة يُبطل تحديث كمية شرعيًا. وحقول الحركة محروسة الوجود أيضًا.
       let oldQty = ('qty' in resource.data) && resource.data.qty is number
         ? resource.data.qty : 0;
       let move = ('lastStockMoveId' in request.resource.data)
@@ -189,17 +181,15 @@ service cloud.firestore {
         && ('byUserId' in move) && move.byUserId == request.auth.uid
         && ('qty' in move) && move.qty is number
         && (
-          // هامش فاصلة عائمة: العميل يقرّب الكمية لست منازل، فمساواة
-          // تامة كانت ترفض خصم مكون كسري (10.1 − 0.3 ≠ 9.8 بايتًا).
+          // هامش فاصلة عائمة: العميل يقرّب الكمية لست منازل، فمساواة تامة كانت ترفض خصم مكون كسري (10.1 − 0.3 ≠ 9.8 بايتًا).
           (('type' in move) && move.type == 'in'
             && math.abs(request.resource.data.qty - (oldQty + move.qty)) <= 0.000001)
           || (('type' in move) && move.type == 'out'
             && math.abs(request.resource.data.qty - (oldQty - move.qty)) <= 0.000001)
         );
     }
-    // أجزاء الدفع (تقسيم دفع): القواعد لا تستطيع التكرار على قائمة، فتُفحص العناصر الثلاثة صراحة — طرق معروفة غير مكررة، مبالغ موجبة عند التقسيم،
-    // والمجموع يساوي الإجمالي (بهامش قرش للفواصل العشرية؛ الحسم بالقرش في معاملة البيع). paymentMethod يجب أن تطابق الأجزاء: الطريقة الواحدة أو
-    // «تقسيم».
+    // أجزاء الدفع (تقسيم دفع): القواعد لا تستطيع التكرار على قائمة، فتُفحص العناصر الثلاثة صراحة — طرق معروفة غير مكررة، مبالغ موجبة عند التقسيم، والمجموع يساوي الإجمالي
+    // (بهامش قرش للفواصل العشرية؛ الحسم بالقرش في معاملة البيع). paymentMethod يجب أن تطابق الأجزاء: الطريقة الواحدة أو «تقسيم».
     function validPaymentPart(part) {
       return part is map
         && part.keys().hasOnly(['method', 'amount'])
@@ -245,8 +235,7 @@ service cloud.firestore {
               && data.paymentMethod == data.paymentParts[0].method)
             || (data.paymentParts.size() > 1 && data.paymentMethod == 'تقسيم'));
     }
-    // نقد الفاتورة كما يجب أن يدخل الدرج، بأجزاء أو بالطريقة القديمة. حارسا total هنا حتى لا تُبطل قراءة فاتورة ناقصة (مستعادة مثلًا) الشرط كله
-    // بخطأ بدل رفض آمن.
+    // نقد الفاتورة كما يجب أن يدخل الدرج، بأجزاء أو بالطريقة القديمة. حارسا total هنا حتى لا تُبطل قراءة فاتورة ناقصة (مستعادة مثلًا) الشرط كله بخطأ بدل رفض آمن.
     function saleCashAmount(data) {
       return data.get('paymentParts', []) is list
           && data.get('paymentParts', []).size() >= 1
@@ -342,8 +331,7 @@ service cloud.firestore {
     // تحديث وردية موجودة (مجاميع بيع/إغلاق): وردية قديمة بلا deleted تُعامل كغير محذوفة، وإلا رفضت القواعد تحديث مجاميعها ففشل بيع شرعي كله بـ
     // permission-denied حتى للمدير. الإنشاء يبقى صارمًا.
     function validShiftUpdate(data) {
-      // حقل قديم ناقص/خاطئ النوع لا يكتبه التحديث يمرّ كما هو، وأي
-      // تغيير فعلي صحيح النوع — اشتراطه كان يرفض بيعًا/إغلاقًا شرعيًا.
+      // حقل قديم ناقص/خاطئ النوع لا يكتبه التحديث يمرّ كما هو، وأي تغيير فعلي صحيح النوع — اشتراطه كان يرفض بيعًا/إغلاقًا شرعيًا.
       let o = resource.data;
       return data.get('status', '') in ['open', 'closed']
         && (data.get('shiftNo', o.get('shiftNo', 1)) == o.get('shiftNo', 1)
@@ -397,8 +385,7 @@ service cloud.firestore {
       let d = request.resource.data;
       let o = resource.data;
       return 'total' in sale
-        // لا تكرار لأثر نفس الفاتورة: البيع يغيّر lastSaleId،
-        // والاسترجاع يغيّر lastReturnSaleId.
+        // لا تكرار لأثر نفس الفاتورة: البيع يغيّر lastSaleId، والاسترجاع يغيّر lastReturnSaleId.
         && ((sign == 1 && d.lastSaleId != o.get('lastSaleId', ''))
             || (sign == -1
               && d.get('lastReturnSaleId', '') == d.lastSaleId
@@ -445,15 +432,13 @@ service cloud.firestore {
     function validCustomerUpdate(data, customerId) {
       return validCustomer(data, customerId)
         && (!('points' in data)
-            // قيمة تاريخية خاطئة النوع تبقى كما هي بلا تغيير، فلا
-            // يموت بيع/تعديل شرعي بسببها؛ التطبيع يصلحها لاحقًا.
+            // قيمة تاريخية خاطئة النوع تبقى كما هي بلا تغيير، فلا يموت بيع/تعديل شرعي بسببها؛ التطبيع يصلحها لاحقًا.
             || (('points' in resource.data)
                 && data.points == resource.data.points)
             || (data.points is int && data.points >= 0
                 && data.points <= 1000000000));
     }
-    // نقاط العميل بعد بيع/استرجاع: بلا تغيير (الجديد)، أو رصيد
-    // فاتورة عميل قديم أثناء التحديث، أو صفر مبدئي إن غابت أصلًا.
+    // نقاط العميل بعد بيع/استرجاع: بلا تغيير (الجديد)، أو رصيد فاتورة عميل قديم أثناء التحديث، أو صفر مبدئي إن غابت أصلًا.
     function customerPointsAfterSale(sale) {
       return (('points' in resource.data)
           && request.resource.data.points == resource.data.points)
@@ -533,8 +518,7 @@ service cloud.firestore {
         && d.qty is number && d.qty > 0
         && d.source in ['sale', 'return', 'manual', 'purchase', 'stocktake']
         && (
-          // المدير في الاستعادة يعيد حركات تاريخية لا يطابق آخرها
-          // lastStockMoveId — بلا هذا الفرع تفشل الاستعادة منتصفها.
+          // المدير في الاستعادة يعيد حركات تاريخية لا يطابق آخرها lastStockMoveId — بلا هذا الفرع تفشل الاستعادة منتصفها.
           isAdmin(storeId)
           || (isStaff(storeId)
             && d.byUserId == request.auth.uid
@@ -560,12 +544,10 @@ service cloud.firestore {
       return sale.get('invoiceNo', 0) is int
         && d.nextInvoiceNo == sale.invoiceNo + 1
         && d.lastCashierId == request.auth.uid
-        // م-2: القديم الكسري/النصي يُقرأ oldNum كما في العميل (ceil) —
-        // فاتورة أرضية تحت عدّاد 5000.7 مرفوضة، و5001 تمرّ.
+        // م-2: القديم الكسري/النصي يُقرأ oldNum كما في العميل (ceil) — فاتورة أرضية تحت عدّاد 5000.7 مرفوضة، و5001 تمرّ.
         && (resource == null
             || sale.invoiceNo >= oldNum(resource.data, 'nextInvoiceNo'))
-        // م-3: سقف قفزة الرقم فوق عدّاد سليم (+10000 لفجوة عدّاد
-        // إعدادات قديم شرعية) — لا فاتورة برقم ضخم مصطنع يقفز بالعدّاد.
+        // م-3: سقف قفزة الرقم فوق عدّاد سليم (+10000 لفجوة عدّاد إعدادات قديم شرعية) — لا فاتورة برقم ضخم مصطنع يقفز بالعدّاد.
         && (resource == null || oldNum(resource.data, 'nextInvoiceNo') < 1000
             || sale.invoiceNo <= oldNum(resource.data, 'nextInvoiceNo') + 10000);
     }
@@ -579,8 +561,7 @@ service cloud.firestore {
                 == sale.get('loyaltyBalanceAfter', null));
     }
 
-    // م-3: منشأ العميل ثابت بيد الموظف — يُكتب فقط شفاءً لغائب/فارغ
-    // كما يفعل customerBackfill حرفيًا، ولا تُستبدل قيمة قائمة.
+    // م-3: منشأ العميل ثابت بيد الموظف — يُكتب فقط شفاءً لغائب/فارغ كما يفعل customerBackfill حرفيًا، ولا تُستبدل قيمة قائمة.
     function customerOriginKept() {
       return (!(resource.data.get('createdBy', '') is string
             && resource.data.createdBy.size() > 0)
@@ -588,8 +569,7 @@ service cloud.firestore {
         && (resource.data.get('createdAt', null) == null
           || request.resource.data.createdAt == resource.data.createdAt);
     }
-    // م-3: قيد تدقيق بيع/استرجاع الكاشير مربوط بفاتورة حقيقية له
-    // بعد المعاملة (targetId كما يكتبه العميل) وحالتها ورقمها.
+    // م-3: قيد تدقيق بيع/استرجاع الكاشير مربوط بفاتورة حقيقية له بعد المعاملة (targetId كما يكتبه العميل) وحالتها ورقمها.
     function auditSaleBound(storeId) {
       let d = request.resource.data;
       let sale = d.get('targetId', '') is string && d.targetId.size() > 0
@@ -607,8 +587,7 @@ service cloud.firestore {
       allow write: if false;
 
       match /users/{userId} {
-        // صاحب السجل يقرأ سجله دائمًا ليتعرف العميل على حالته (موقوف/محذوف)
-        // برسالة صحيحة؛ بقية البيانات ما زالت خلف isStaff/isAdmin.
+        // صاحب السجل يقرأ سجله دائمًا ليتعرف العميل على حالته (موقوف/محذوف) برسالة صحيحة؛ بقية البيانات ما زالت خلف isStaff/isAdmin.
         allow get: if isAdmin(storeId) || (signedIn() && userId == request.auth.uid);
         allow list: if isAdmin(storeId);
         allow create: if (isAdmin(storeId) || isBootstrapAdmin(storeId, userId))
@@ -680,8 +659,7 @@ service cloud.firestore {
         allow delete: if isAdmin(storeId);
       }
 
-      // التكلفة السرية: المدير فقط قراءة وكتابة وحذفًا — الكاشير لا
-      // يقرأها خارج الواجهة إطلاقًا، ولا توجد في أي مستند يصله.
+      // التكلفة السرية: المدير فقط قراءة وكتابة وحذفًا — الكاشير لا يقرأها خارج الواجهة إطلاقًا، ولا توجد في أي مستند يصله.
       match /productCosts/{productId} {
         allow read: if isAdmin(storeId);
         allow create, update: if isAdmin(storeId)
@@ -700,8 +678,7 @@ service cloud.firestore {
         allow delete: if isAdmin(storeId) && secretId == 'aiKey';
       }
 
-      // أوامر الشراء (فيها تكلفة الاستلام) وجلسات الجرد (فيها قيمة
-      // الفروق): للمدير فقط إنشاءً واستلامًا وتسوية وقراءة.
+      // أوامر الشراء (فيها تكلفة الاستلام) وجلسات الجرد (فيها قيمة الفروق): للمدير فقط إنشاءً واستلامًا وتسوية وقراءة.
       match /purchaseOrders/{orderId} {
         allow read: if isAdmin(storeId);
         allow create, update: if isAdmin(storeId)
@@ -736,8 +713,7 @@ service cloud.firestore {
           && (resource == null || resource.data.cashierId == request.auth.uid));
         allow list: if isAdmin(storeId)
           || (isStaff(storeId) && resource.data.cashierId == request.auth.uid);
-        // إنشاء مباشر بلا طلب مكتمل وعدّاد مطابق ممنوع. المدير في
-        // الاستعادة فقط يستطيع إعادة فواتير تاريخية بلا طلب بيع.
+        // إنشاء مباشر بلا طلب مكتمل وعدّاد مطابق ممنوع. المدير في الاستعادة فقط يستطيع إعادة فواتير تاريخية بلا طلب بيع.
         allow create: if (isStaff(storeId) && validSale(request.resource.data, storeId)
             && request.resource.data.saleRequestId == saleId)
           || (isAdmin(storeId)
@@ -761,10 +737,8 @@ service cloud.firestore {
                   && !(resource.data.kitchenStatus in ['new', 'preparing', 'ready', 'served'])
                   && request.resource.data.kitchenStatus == 'preparing')
             ))
-          // توصيل (م-3): صاحب الفاتورة، للأمام فقط، وطلب توصيل فعلًا
-          // وغير مرتجع — صالة (null بلا نوع توصيل) لا تتحول «في الطريق».
-          // قديمة بلا حالة/حالة فاسدة ونوعها توصيل تُعامل «جديد» كما
-          // في لوحة التوصيل بالعميل حرفيًا.
+          // توصيل (م-3): صاحب الفاتورة، للأمام فقط، وطلب توصيل فعلًا وغير مرتجع — صالة (null بلا نوع توصيل) لا تتحول «في الطريق». قديمة بلا حالة/حالة فاسدة ونوعها توصيل تُعامل
+          // «جديد» كما في لوحة التوصيل بالعميل حرفيًا.
           || (changedOnly(['deliveryStatus', 'deliveryUpdatedAt'])
             && (isAdmin(storeId) || resource.data.cashierId == request.auth.uid)
             && !flagOn(resource.data.get('returned', false))
@@ -831,7 +805,8 @@ service cloud.firestore {
           && request.resource.data.cashierId == request.auth.uid
           && request.resource.data.status == 'pending'
           && request.resource.data.saleId is string
-          && request.resource.data.items is list;
+          && request.resource.data.items is list
+          && request.resource.data.items.size() <= 200;
         allow update: if isStaff(storeId)
           && resource.data.cashierId == request.auth.uid
           && resource.data.status == 'pending'
@@ -851,8 +826,7 @@ service cloud.firestore {
           || (isStaff(storeId) && counterId == 'shift'
             && request.resource.data.lastCashierId == request.auth.uid
             && existsAfter(docRef(storeId, 'shifts', request.resource.data.lastShiftId)))
-          // عدّاد رئيسي غير موجود أصلًا: الكاشير ينشئه ضمن معاملة البيع نفسها إن طابق الفاتورة بعد المعاملة — كان الإنشاء ممنوعًا عليه فيرفض أول بيع
-          // بعد فقدان العدّاد.
+          // عدّاد رئيسي غير موجود أصلًا: الكاشير ينشئه ضمن معاملة البيع نفسها إن طابق الفاتورة بعد المعاملة — كان الإنشاء ممنوعًا عليه فيرفض أول بيع بعد فقدان العدّاد.
           || (isStaff(storeId) && counterId == 'main'
             && validCounterSaleLink(storeId));
         // العدّاد يتقدم خطوة واحدة فقط ويرتبط بفاتورة/وردية بعد المعاملة؛ المدير يستطيع ضبطه في الاستعادة بشرط عدم الرجوع في main أبدًا؛ والمسح (من
@@ -861,8 +835,7 @@ service cloud.firestore {
             && validCounterSaleLink(storeId))
           || (isStaff(storeId) && counterId == 'shift'
             && ('nextShiftNo' in resource.data)
-            // حارس نوع: عدّاد نصي قديم ('5') كان يجعل + 1 خطأ تنفيذيًا فيرفض التحديث كله (حتى للمدير)؛ بلا نوع صحيح يصبح الفرع false نظيفًا فيمر فرع
-            // isAdmin.
+            // حارس نوع: عدّاد نصي قديم ('5') كان يجعل + 1 خطأ تنفيذيًا فيرفض التحديث كله (حتى للمدير)؛ بلا نوع صحيح يصبح الفرع false نظيفًا فيمر فرع isAdmin.
             && resource.data.nextShiftNo is int
             && request.resource.data.nextShiftNo == resource.data.nextShiftNo + 1
             && request.resource.data.lastCashierId == request.auth.uid
@@ -871,10 +844,8 @@ service cloud.firestore {
                 == resource.data.nextShiftNo
             && getAfter(docRef(storeId, 'shifts', request.resource.data.lastShiftId)).data.get('openedById', '')
                 == request.auth.uid)
-          // م-2: شفاء عدّاد ورديات قديم خاطئ النوع (نصي/كسري/غائب/<1)
-          // بيد الكاشير نفسه قبل معاملة الفتح، بقيمة مشتقة آمنة فقط:
-          // ceil القديم كما يحسبه العميل (≤ oldNum+1)، أو 1 للفاسد،
-          // وحقلا الشفاء وحدهما — لا قفز ولا مساس بآخر وردية/كاشير.
+          // م-2: شفاء عدّاد ورديات قديم خاطئ النوع (نصي/كسري/غائب/<1) بيد الكاشير نفسه قبل معاملة الفتح، بقيمة مشتقة آمنة فقط: ceil القديم كما يحسبه العميل (≤ oldNum+1)، أو 1
+          // للفاسد، وحقلا الشفاء وحدهما — لا قفز ولا مساس بآخر وردية/كاشير.
           || (isStaff(storeId) && counterId == 'shift'
             && (!('nextShiftNo' in resource.data)
                 || !(resource.data.nextShiftNo is int) || resource.data.nextShiftNo < 1)
@@ -928,8 +899,7 @@ service cloud.firestore {
               // إغلاق ورديته فقط مع إخلاء مؤشره ومعادلة فارق الكاش.
               (resource.data.status == 'open' && request.resource.data.status == 'closed'
                 && changedOnly(['status', 'closedAt', 'closingCash', 'expectedCash', 'cashDifference', 'cashDifferenceNote', 'updatedAt', 'deleted'])
-                // القيم الثلاث أرقام إجباريًا ومعادلة الفارق ملزمة —
-                // النوع غير الرقمي كان يمرّ من الثغرة فيمرّ الإغلاق.
+                // القيم الثلاث أرقام إجباريًا ومعادلة الفارق ملزمة — النوع غير الرقمي كان يمرّ من الثغرة فيمرّ الإغلاق.
                 && ('cashDifference' in request.resource.data)
                 && request.resource.data.cashDifference is number
                 && money(request.resource.data.closingCash)
@@ -983,25 +953,30 @@ service cloud.firestore {
           || (isStaff(storeId) && (resource == null || resource.data.createdById == request.auth.uid));
         allow list: if isAdmin(storeId)
           || (isStaff(storeId) && resource.data.createdById == request.auth.uid);
+        // ت-1: سقف 200 صنف كما الفواتير — لا إغراق حصة بمعلّقة ضخمة.
         allow create: if (isAdmin(storeId)
             && request.resource.data.deleted is bool
-            && request.resource.data.items is list)
+            && request.resource.data.items is list
+            && request.resource.data.items.size() <= 200)
           || (isStaff(storeId)
           && request.resource.data.createdById == request.auth.uid
           && request.resource.data.deleted is bool
-          && request.resource.data.items is list);
-        allow update: if isAdmin(storeId)
-          || (isStaff(storeId)
-            && resource.data.createdById == request.auth.uid
-            && request.resource.data.createdById == resource.data.createdById
-            && request.resource.data.deleted is bool);
+          && request.resource.data.items is list
+          && request.resource.data.items.size() <= 200);
+        allow update: if (isAdmin(storeId)
+            || (isStaff(storeId)
+              && resource.data.createdById == request.auth.uid
+              && request.resource.data.createdById == resource.data.createdById
+              && request.resource.data.deleted is bool))
+          && (!('items' in request.resource.data)
+            || !(request.resource.data.items is list)
+            || request.resource.data.items.size() <= 200);
         allow delete: if isAdmin(storeId)
           || (isStaff(storeId) && resource.data.createdById == request.auth.uid);
       }
 
       match /customers/{customerId} {
-        // بحث بالتليفون = قراءة مستند واحد للموظف؛ القائمة والتصدير
-        // والحذف للمدير فقط، فلا قراءة جماعية مفتوحة للكاشير.
+        // بحث بالتليفون = قراءة مستند واحد للموظف؛ القائمة والتصدير والحذف للمدير فقط، فلا قراءة جماعية مفتوحة للكاشير.
         allow get: if isStaff(storeId);
         allow list: if isAdmin(storeId);
         allow create: if validCustomerCreate(request.resource.data, customerId)
@@ -1022,8 +997,7 @@ service cloud.firestore {
             || isAdmin(storeId)
           );
         allow update: if validCustomerUpdate(request.resource.data, customerId)
-          // ح-2: هاتف قديم بصيغة مختلفة عن المعرّف يُصحَّح إلى
-          // المعرّف نفسه (validCustomer يشترطه) لا يُقفل عليه.
+          // ح-2: هاتف قديم بصيغة مختلفة عن المعرّف يُصحَّح إلى المعرّف نفسه (validCustomer يشترطه) لا يُقفل عليه.
           && (!('phone' in resource.data) || request.resource.data.phone == resource.data.phone
               || request.resource.data.phone == customerId)
           && (
@@ -1065,10 +1039,10 @@ service cloud.firestore {
       match /auditLog/{entryId} {
         allow read: if isAdmin(storeId);
         allow create: if request.resource.data.byUserId == request.auth.uid
-          // details خريطة دائمًا: قيد نصي مشوه وآخر بلا details
-          // ظهرا حيًا من كتابتين مختلفتي البنية لنفس العملية.
+          // details خريطة دائمًا: قيد نصي مشوه وآخر بلا details ظهرا حيًا من كتابتين مختلفتي البنية لنفس العملية.
           && ('details' in request.resource.data)
           && request.resource.data.details is map
+          && request.resource.data.details.keys().size() <= 200
           && request.resource.data.action is string
           && request.resource.data.action.size() > 0
           && request.resource.data.action.size() <= 100

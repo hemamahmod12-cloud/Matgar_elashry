@@ -841,6 +841,40 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
       assertSucceeds(setDoc(doc(cashier, 'stores/main/parkedOrders', 'park-m4'),
         { deleted: true }, { merge: true })));
 
+    // ت-1: سقوف 200 — معلّقة/استرجاع/تفاصيل تدقيق/طلب بيع.
+    const items201 = Array.from({ length: 201 }, () => ({ productId: 'p1', qty: 1 }));
+    const items200 = items201.slice(0, 200);
+    await ok('cashier parked order with 201 items is denied',
+      assertFails(setDoc(doc(cashier, 'stores/main/parkedOrders', 'park-big'), {
+        createdById: CASHIER_UID, deleted: false, items: items201
+      })));
+    await ok('cashier parked order with 200 items succeeds',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/parkedOrders', 'park-200'), {
+        createdById: CASHIER_UID, deleted: false, items: items200
+      })));
+    await ok('cashier parked update to 201 items is denied',
+      assertFails(setDoc(doc(cashier, 'stores/main/parkedOrders', 'park-200'),
+        { items: items201 }, { merge: true })));
+    await ok('cashier return request with 201 items is denied',
+      assertFails(setDoc(doc(cashier, 'stores/main/returnRequests', 'ret-big'), {
+        cashierId: CASHIER_UID, status: 'pending', saleId: 'sale-m2', items: items201
+      })));
+    await ok('cashier sale request with 201 items is denied (existing cap)',
+      assertFails(setDoc(doc(cashier, 'stores/main/saleRequests', 'req-big'), {
+        cashierId: CASHIER_UID, status: 'pending', items: items201,
+        subtotal: 10, discount: 0, tax: 0, total: 10, paymentMethod: 'نقدي'
+      })));
+    const details201 = {};
+    for (let i = 0; i < 201; i++) details201['k' + i] = i;
+    await ok('audit entry with 201 detail keys is denied',
+      assertFails(setDoc(doc(cashier, 'stores/main/auditLog', 'audit-big'), {
+        action: 'تسجيل دخول', byUserId: CASHIER_UID, details: details201
+      })));
+    await ok('audit entry with normal details succeeds',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/auditLog', 'audit-login'), {
+        action: 'تسجيل دخول', byUserId: CASHIER_UID, details: { username: 'ahmed' }
+      })));
+
     assert.ok(passed >= 40, `expected at least 40 checks, got ${passed}`);
     console.log(`firestore rules emulator tests: OK (${passed} checks)`);
   } finally {
