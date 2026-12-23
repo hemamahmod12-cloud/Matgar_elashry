@@ -198,3 +198,55 @@ test('أس-1: updateOwnUserFields يكتب الحقول المسموحة وحد�
   assert.match(repoSrc, /tx\.update\(userRef, \{ activeShiftId: shiftId \}\)/);
   assert.match(repoSrc, /tx\.update\(userRef, \{ activeShiftId: null \}\)/);
 });
+
+/* المساعد: كتل إجراءات وفئة مصروف وخصوصية */
+function loadAssistant() {
+  const store = new Map();
+  const ctx = { console, setTimeout, clearTimeout, AbortController,
+    window: { localStorage: {
+      getItem: k => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: k => store.delete(k)
+    } } };
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(read('src/ai-assistant.js'), ctx);
+  return ctx.window.MatgarAI;
+}
+
+test('المساعد: كل كتل الإجراءات تُحذف من العرض — الثانية وغير المغلقة أيضًا', async () => {
+  const ai = loadAssistant();
+  const two = ai.extractActionProposal(
+    'تمام.\n```action\n{"type":"add_expense","amount":100}\n```\nوكمان:\n'
+    + '```action\n{"type":"add_expense","amount":200}\n```');
+  assert.equal(two.text, 'تمام.\n\nوكمان:');
+  assert.equal(two.proposal.amount, 100);
+  const unclosed = ai.extractActionProposal(
+    'تمام.\n```action\n{"type":"add_expense","amount":100}');
+  assert.equal(unclosed.text, 'تمام.');
+  assert.equal(unclosed.proposal, null);
+  // الكاشير: لا كتلة تصل العرض ولا اقتراح، حتى لو الرد كله كتلة.
+  const fetchImpl = async () => ({ ok: true, status: 200, json: async () => ({
+    candidates: [{ content: { parts: [{ text:
+      '```action\n{"type":"add_expense","amount":100}\n```\n```action\n{"type":"add_expense","amount":200}' }] } }]
+  }) });
+  const cashier = await ai.askGemini({ key: 'k', question: 'سجل', role: 'cashier', fetchImpl });
+  assert.doesNotMatch(cashier.answer, /action|add_expense/);
+  assert.equal(cashier.proposal, null);
+});
+
+test('المساعد: بطاقة المصروف تُظهر الفئة التي ستُنفذ فعلًا', () => {
+  const ai = loadAssistant();
+  const unknown = ai.extractActionProposal(
+    '```action\n{"type":"add_expense","category":"تسويق","amount":100}\n```');
+  assert.equal(unknown.proposal.category, 'أخرى');
+  assert.match(ai.describeAction(unknown.proposal, 'ج.م'), /\(أخرى\)/);
+  const known = ai.extractActionProposal(
+    '```action\n{"type":"add_expense","category":"رواتب","amount":100}\n```');
+  assert.equal(known.proposal.category, 'رواتب');
+});
+
+test('المساعد: نص الخصوصية يذكر التكاليف في سياق المدير', () => {
+  assert.match(appSrc, /أسعار بيعها وتكاليفها في سياق المدير فقط/);
+  assert.doesNotMatch(appSrc, /ملخص أرقام وأسماء أصناف فقط/);
+});

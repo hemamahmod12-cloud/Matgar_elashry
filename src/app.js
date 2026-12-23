@@ -6350,7 +6350,7 @@ function openSettings(){
     ` : ''}
     <hr class="line">
     <div class="h2" style="margin:12px 0 8px;">المساعد الذكاء الاصطناعي</div>
-    <div class="muted" style="margin-bottom:8px;line-height:1.7;">اسأله عن المبيعات والمخزون ويرد من بيانات محلك نفسها. بيشتغل بمفتاح Gemini المجاني: اعمله بنفسك من aistudio.google.com والصقه هنا — محفوظ في المنصة للمدير بس ويشتغل على كل أجهزتك، عمره ما يتحط في الكود ولا يطلع لحد غير Google. الخطة المجانية محدودة الطلبات يوميًا، وGoogle قد تستخدم محتواها لتحسين منتجاتها، فاللي بيتبعت ملخص أرقام وأسماء أصناف فقط بلا بيانات عملاء.</div>
+    <div class="muted" style="margin-bottom:8px;line-height:1.7;">اسأله عن المبيعات والمخزون ويرد من بيانات محلك نفسها. بيشتغل بمفتاح Gemini المجاني: اعمله بنفسك من aistudio.google.com والصقه هنا — محفوظ في المنصة للمدير بس ويشتغل على كل أجهزتك، عمره ما يتحط في الكود ولا يطلع لحد غير Google. الخطة المجانية محدودة الطلبات يوميًا، وGoogle قد تستخدم محتواها لتحسين منتجاتها، فاللي بيتبعت ملخص أرقام وأسماء أصناف وأسعار بيعها وتكاليفها في سياق المدير فقط، بلا بيانات عملاء؛ وسياق الكاشير بلا تكاليف ولا إجماليات مالية.</div>
     <div class="field"><label for="aiKeyInput">مفتاح Gemini (محفوظ في المنصة للمدير بس)</label><input id="aiKeyInput" type="password" autocomplete="off" placeholder="${window.MatgarAI && window.MatgarAI.getKey() ? 'محفوظ في المنصة — الصق مفتاحًا جديدًا للتغيير' : 'الصق المفتاح هنا'}"></div>
     <div class="row" style="gap:8px;margin-bottom:8px;">
       <button class="btn btn-outline" id="aiSaveKeyBtn" type="button" style="flex:1;">حفظ المفتاح</button>

@@ -8,7 +8,9 @@
    أبدًا ولا يُرسل إلا إلى Google في ترويسة الطلب.
    حدود صريحة: الخطة المجانية محدودة الطلبات يوميًا، وGoogle قد
    تستخدم محتوى الخطة المجانية لتحسين منتجاتها — لذلك السياق
-   المرسل ملخص أرقام وأسماء أصناف فقط، بلا بيانات عملاء.
+   المرسل ملخص أرقام وأسماء أصناف وأسعار بيعها وتكاليفها في
+   سياق المدير فقط، بلا بيانات عملاء؛ وسياق الكاشير بلا
+   تكاليف ولا إجماليات مالية.
    المساعد يقترح وينفذ بموافقة المدير الصريحة فقط (2026-12-23):
    أسئلة الاقتراح من خبرة عامة + بيانات المحل منفصلين، وأسئلة
    الأرقام من البيانات فقط بلا اختراع، وأي إجراء مقترح لا يُنفذ
@@ -480,6 +482,7 @@
      النص وحده. الاقتراح لا يُنفذ هنا أبدًا — التنفيذ في app.js
      بعد ضغطة تأكيد المدير، والكاشير لا يصله اقتراح أصلًا. */
   const ACTION_TYPES = ['add_product', 'change_price', 'add_expense'];
+  const EXPENSE_CATEGORIES = ['إيجار', 'كهرباء ومياه', 'رواتب', 'صيانة', 'نقل وتوصيل', 'أخرى'];
   function cleanText(value, max) {
     return String(value ?? '').trim().slice(0, max);
   }
@@ -512,20 +515,34 @@
     }
     const amount = cleanAmount(raw.amount, 10000000);
     if (!amount) return null;
+    // الفئة تُطبَّع هنا لقائمة مصروفات المنصة نفسها (نفس
+    // EXPENSE_CATEGORIES في app.js): فئة مجهولة تصبح «أخرى»
+    // في الاقتراح نفسه، فتُظهر بطاقة التأكيد ما سيُنفذ فعلًا
+    // لا فئة وهمية تتبدل عند التنفيذ.
+    const category = cleanText(raw.category, 60);
     return {
       type: 'add_expense',
-      category: cleanText(raw.category, 60) || 'أخرى',
+      category: EXPENSE_CATEGORIES.includes(category) ? category : 'أخرى',
       amount, note: cleanText(raw.note, 200)
     };
   }
   function extractActionProposal(answer) {
     const text = String(answer || '');
-    const match = text.match(/```action\s*([\s\S]*?)```/);
-    if (!match) return { text: text.trim(), proposal: null };
-    const clean = (text.slice(0, match.index) + text.slice(match.index + match[0].length)).trim();
-    let parsed = null;
-    try { parsed = JSON.parse(match[1].trim()); } catch (_e) { parsed = null; }
-    return { text: clean, proposal: validateAction(parsed) };
+    // كل كتل الإجراءات تُحذف من النص المعروض — الثانية
+    // وغير المغلقة أيضًا، للمدير والكاشير معًا؛ والاقتراح
+    // أول كتلة صالحة واحدة فقط كما هو متفق.
+    let proposal = null;
+    const withoutClosed = text.replace(/```action\s*([\s\S]*?)```/g,
+      (_block, body) => {
+        if (!proposal) {
+          let parsed = null;
+          try { parsed = JSON.parse(String(body).trim()); } catch (_e) { parsed = null; }
+          proposal = validateAction(parsed);
+        }
+        return '';
+      });
+    const clean = withoutClosed.replace(/```action[\s\S]*$/, '').trim();
+    return { text: clean, proposal };
   }
   // وصف عربي قصير لبطاقة التأكيد — ما سيراه المدير قبل الضغط.
   function describeAction(proposal, currency) {
@@ -623,7 +640,8 @@
       const extracted = extractActionProposal(answer);
       return {
         ok: true,
-        answer: extracted.text || answer,
+        // ردّ كله كتل إجراءات: لا نعيد النص الخام أبدًا.
+        answer: extracted.text || 'وصل رد المساعد بلا نص للعرض.',
         proposal: role === 'admin' ? extracted.proposal : null
       };
     } catch (error) {
