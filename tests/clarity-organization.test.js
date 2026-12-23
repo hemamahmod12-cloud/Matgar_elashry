@@ -41,7 +41,7 @@ test('متابعة المحل: مبيعات الوردية حيًا رغم عد�
 });
 
 test('الواجهة: شارة الوردية ورديتي وورديات الغير وملخص التقارير حي لا عدّادات مخزنة', () => {
-  assert.match(app, /badge\.textContent = shift/);  // + ورديات الغير للمدير (مراجعة 2026-12-20)
+  assert.match(app, /badge\.textContent = \(shift/);  // + ورديات الغير للمدير (مراجعة 2026-12-20)
   assert.doesNotMatch(app, /money\(shift\.totalSales/);
   assert.doesNotMatch(app, /currentShift\.salesCount/);
   assert.match(app, /currentShiftSales\.length/);

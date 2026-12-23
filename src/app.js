@@ -220,6 +220,8 @@ let shiftsHistoryCompleteFromMs = 0;
 let olderHistoryLoader = null; // يُنشأ كسولًا من MatgarUtils (م-20)
 let realtimeStartedFor = null; // معرّف المستخدم الذي تعمل اشتراكاته الآن
 let lastMovesFetchAt = 0;
+let movesRefreshFailed = false; // ت-17: فشل تحديث الحركات يُعرض لا يُبتلع
+let shiftsRefreshFailed = false; // ت-17: فشل تجديد الورديات يظهر على الشارة
 
 /* ---- Firebase (shared, cross-device) ---- */
 const firebaseConfig = {
@@ -1265,7 +1267,7 @@ async function pruneOldBackups(keep){
   }catch(e){ /* تجاهل أي خطأ هنا، مش عملية حرجة */ }
 }
 async function loadAutoBackups(limit){
-  if(demoMode || !db) return [];
+  if(demoMode || !db) return null; // ت-17: لا اتصال ≠ لا نسخ
   try{
     // قائمة النسخ بحقول خفيفة فقط — لا قراءة محتوى كل نسخة (حتى 1MB
     // للواحدة) لمجرد عرض تاريخها؛ المحتوى يُجلب عند التنزيل فقط.
@@ -1273,7 +1275,7 @@ async function loadAutoBackups(limit){
     if(typeof query.select === 'function') query = query.select('exportedAt','schemaVersion','sizeBytes');
     const snap = await query.get();
     return snap.docs.map(d => ({ id:d.id, ...d.data() }));
-  }catch(e){ return []; }
+  }catch(e){ recordHealthError('auto-backups-load', e); return null; }
 }
 
 /* ---------------- نسخة احتياطية أسبوعية على جهاز المدير ----------------
@@ -2358,7 +2360,7 @@ function renderStockView(){
   const low = MatgarUtils.lowStockProducts(state.products);
   const expiring = activeProducts().filter(p => { const d = daysToExpiry(p.expiryDate); return d !== null && d <= 7; });
   const banner = document.getElementById('lowStockBanner');
-  let bannerHtml = '';
+  let bannerHtml = movesRefreshFailed ? '<div class="card" style="background:var(--amber-soft); border-color:var(--line); margin-bottom:8px;">⚠️ تعذر تحديث حركات المخزون من السحابة — المعروض قد يكون قديمًا.</div>' : '';
   if(low.length){
     // لوحة تنبيه المخزون المنخفض (2026-12-21): كل صنف ناقص باسمه
     // والكمية المتبقية وحده — مرتبة بالأقل أولًا (نافد أولًا ثم
@@ -4583,11 +4585,18 @@ async function maybeRefreshMoves(){
     const sinceMs = Math.max(historyWindowStartMs || 0, lastMovesFetchAt - 60 * 1000);
     const fresh = await MatgarCollections.fetchMovesWindow(sinceMs);
     lastMovesFetchAt = Date.now();
+    movesRefreshFailed = false;
     state.moves = mergeHistoryItems(state.moves, fresh.map(item => ({ ...item, date: Number(item.date || 0) || (item.createdAt?.toMillis ? item.createdAt.toMillis() : 0) })))
       .slice(0, MatgarCollections.MOVES_HISTORY_LIMIT || 6000);
     if(activeView() === 'stock') renderStockView();
   }catch(e){
-    console.warn('تعذر تحديث حركات المخزون:', e);
+    // ت-17: الفشل يُعلَن ويُعلَّم على شاشة المخزون، وإعادة المحاولة
+    // بعد دقيقة لا عند كل فتح (لا إزعاج متكرر).
+    movesRefreshFailed = true;
+    lastMovesFetchAt = Date.now() - 4 * 60 * 1000;
+    recordHealthError('moves-refresh', e);
+    toast('تعذر تحديث حركات المخزون — المعروض قد يكون قديمًا');
+    if(activeView() === 'stock') renderStockView();
   }
 }
 
@@ -5259,11 +5268,18 @@ async function refreshOwnShifts(){
   try{
     const fresh = await MatgarUtils.withTimeout(MatgarCollections.readOwnShifts(),
       10000, 'انتهت مهلة قراءة الورديات');
-    if(!Array.isArray(fresh)) return false;
+    if(!Array.isArray(fresh)) throw new Error('shifts-refresh-invalid');
     state.shifts = MatgarUtils.mergeOwnShifts(state.shifts, fresh, currentUser.id);
+    shiftsRefreshFailed = false;
     updateShiftBadge();
     return true;
-  }catch(e){ return false; }
+  }catch(e){
+    // ت-17: لا تعطيل للبيع/الإغلاق، لكن الفشل ظاهر على الشارة ومسجل.
+    shiftsRefreshFailed = true;
+    recordHealthError('shifts-refresh', e);
+    updateShiftBadge();
+    return false;
+  }
 }
 
 // م-18: تجديد مصروفات الوردية من الخادم قبل ملخص/إغلاق — مصروف
@@ -5324,13 +5340,15 @@ function updateShiftBadge(){
     ? MatgarUtils.otherOpenShifts(state.shifts, currentUser.id).length : 0;
   badge.classList.toggle('open', !!shift && !otherCount);
   badge.classList.toggle('warn', otherCount > 0);
-  badge.textContent = shift
+  badge.textContent = (shift
     ? `وردية #${shift.shiftNo ?? '—'}${otherCount ? ` · +${otherCount} للغير` : ''}`
-    : (otherCount ? `ورديتك غير مفتوحة · ${otherCount} للغير` : 'وردية غير مفتوحة');
+    : (otherCount ? `ورديتك غير مفتوحة · ${otherCount} للغير` : 'وردية غير مفتوحة'))
+    + (shiftsRefreshFailed ? ' ⚠' : '');
   badge.title = (shift
     ? `إدارة الوردية الحالية · مبيعاتها ${money(shiftSales(shift).reduce((n,x)=>n+(Number(x.total)||0),0))}`
     : 'فتح وردية جديدة')
-    + (otherCount ? ` · ${otherCount} وردية مفتوحة لكاشير آخر — اضغط لإدارتها` : '');
+    + (otherCount ? ` · ${otherCount} وردية مفتوحة لكاشير آخر — اضغط لإدارتها` : '')
+    + (shiftsRefreshFailed ? ' · تعذر تجديد الورديات من السحابة، المعروض قد يكون قديمًا' : '');
 }
 function shiftSales(shift){ return (state.sales||[]).filter(s => s.shiftId === shift.id && !MatgarUtils.isReturned(s.returned)); }
 // م-6: منع إغلاق وردية وفواتيرها في طابور الأوفلاين — النقد
@@ -7215,6 +7233,7 @@ async function openAutoBackupsViewer(){
   const backups = await loadAutoBackups(15);
   const wrap = document.getElementById('autoBackupsList');
   if(!wrap) return;
+  if(backups === null){ wrap.innerHTML = '<div class="empty">تعذر تحميل النسخ السحابية — تحقق من الاتصال وحاول مرة أخرى. (هذا فشل تحميل، لا يعني أنه لا توجد نسخ.)</div>'; return; }
   if(backups.length === 0){ wrap.innerHTML = '<div class="empty">لسه مفيش نسخ سحابية — أنشئ واحدة من زر «إنشاء نسخة سحابية الآن» في الإعدادات.</div>'; return; }
   wrap.innerHTML = backups.map(b => `
     <div class="card row between">
