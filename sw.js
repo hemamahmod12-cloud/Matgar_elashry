@@ -45,6 +45,9 @@ const SAME_ORIGIN_SHELL = [
 ];
 // سكربتات Firebase بإصدار ثابت في الرابط: تُخزَّن مسبقًا وتُقدَّم من
 // الكاش أولًا في معالج fetch، وإلا كان تخزينها بلا فائدة أوفلاين.
+// ت-9: هي من النواة لا أفضل-جهد — بلا Firebase لا دخول أوفلاين،
+// ففشل تخزين عابر كان يترك نسخة جديدة بلا دخول حتى اتصال ناجح؛
+// الآن يُفشل التثبيت فيبقى SW القديم بكاشه السليم خادمًا.
 const THIRD_PARTY_SHELL = [
   'https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js',
   'https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js',
@@ -69,13 +72,15 @@ async function cacheRequest(cache, url, options) {
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE_NAME);
-    // النواة أولًا وبفشل صريح؛ الباقي أفضل جهد حتى لا يمنع خط أو
-    // أيقونة تعذّرا تثبيت منصة تعمل.
-    await Promise.all(CORE_SHELL.map(url => cacheRequest(cache, url)));
-    const settled = await Promise.allSettled([
-      ...SAME_ORIGIN_SHELL.map(url => cacheRequest(cache, url)),
+    // النواة أولًا وبفشل صريح — وFirebase منها (ت-9)؛ الباقي أفضل
+    // جهد حتى لا يمنع خط أو أيقونة تعذّرا تثبيت منصة تعمل.
+    await Promise.all([
+      ...CORE_SHELL.map(url => cacheRequest(cache, url)),
       ...THIRD_PARTY_SHELL.map(url => cacheRequest(cache, url, { mode: 'no-cors' }))
     ]);
+    const settled = await Promise.allSettled(
+      SAME_ORIGIN_SHELL.map(url => cacheRequest(cache, url))
+    );
     settled.filter(result => result.status === 'rejected')
       .forEach(result => console.warn('precache skipped:', result.reason));
     await self.skipWaiting();

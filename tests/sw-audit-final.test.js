@@ -119,3 +119,23 @@ test('م-13: تنقّل قُدّم من الكاش بعد المهلة يربط 
   navFetch();
   await Promise.all(waits);
 });
+
+test('ت-9: فشل تخزين Firebase يُفشل التثبيت (يبقى SW القديم) لا يمر صامتًا', async () => {
+  const sw = loadSw({
+    fetchImpl: async req => {
+      const url = typeof req === 'string' ? req : req.url;
+      if (url.includes('gstatic.com')) throw new Error('transient network');
+      return fakeResponse('ok');
+    }
+  });
+  await assert.rejects(sw.lifecycle('install'));
+});
+
+test('ت-9: تثبيت ناجح يخزّن سكربتات Firebase الثلاثة في الكاش الحالي', async () => {
+  const sw = loadSw({ fetchImpl: async () => fakeResponse('ok', 200, 'opaque') });
+  await sw.lifecycle('install');
+  const map = sw.stores.get(sw.currentCacheName());
+  for (const name of ['firebase-app-compat.js', 'firebase-firestore-compat.js', 'firebase-auth-compat.js']) {
+    assert.ok([...map.keys()].some(u => u.endsWith(name)), name);
+  }
+});
