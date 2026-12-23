@@ -146,3 +146,21 @@ test('ح-9: واجهة التطبيع تعرض تفاصيل بلا إصلاح ل
   assert.match(appSrc, /تفاصيل بلا إصلاح كامل/);
   assert.match(appSrc, /item\.reason/);
 });
+
+/* ح-13: فشل متأخر لا يمس جلسة جديدة */
+test('ح-13: catch في loadAll يفحص الجلسة قبل أي تصفير ويصفّر الكاش والنافذة عند فشل حقيقي', () => {
+  const start = appSrc.indexOf('async function loadAll()');
+  const block = appSrc.slice(start, appSrc.indexOf('// دمج عناصر أقدم/أحدث', start));
+  const catchAt = block.indexOf('}catch(e){');
+  const staleInCatch = block.indexOf('if(loadSessionStale()) return;', catchAt);
+  const zeroAt = block.indexOf('state.products = [];', catchAt);
+  assert.ok(catchAt > 0 && staleInCatch > catchAt && staleInCatch < zeroAt);
+  // إعادة فحص بعد انتظار ترحيل التكاليف في المسارين.
+  assert.match(block, /await migrateLegacyProductCosts\(\);\n(?:.*\n)*?\s*if\(loadSessionStale\(\)\) return;/);
+  for (const cleared of ['customersCache = [];', 'customersLoadedAt = 0;',
+    'historyWindowStartMs = 0;', 'salesLoadedFromMs = 0;',
+    'expensesHistoryCompleteFromMs = null;', 'salesHistoryExpanded = false;',
+    'lastMovesFetchAt = 0;']) {
+    assert.ok(block.indexOf(cleared, catchAt) > catchAt, cleared);
+  }
+});

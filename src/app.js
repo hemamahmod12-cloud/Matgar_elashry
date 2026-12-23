@@ -651,6 +651,9 @@ async function loadAll(){
       // ترحيل التكلفة القديمة عند دخول المدير، وحذفها من حالة
       // الكاشير المحلية فورًا (لا تظهر ولا تُحفظ من جهازه).
       await migrateLegacyProductCosts();
+      // ح-13: إعادة فحص الجلسة بعد انتظار الترحيل — نتيجة
+      // متأخرة لا تختم مزامنة جلسة مستخدم آخر ولا حالتها.
+      if(loadSessionStale()) return;
       storageOK = true;
       storageMode = 'firebase';
       markCloudSyncSuccess();
@@ -686,6 +689,7 @@ async function loadAll(){
     state.parkedOrdersTruncated = false;
     if(localAdmin) await migrateLegacyProductCosts();
     else stripLegacyBuyPrice();
+    if(loadSessionStale()) return;
     storageOK = true;
     // القراءة السحابية الأساسية تعمل حتى لو تعذر مستند اختياري.
     storageMode = !navigator.onLine ? 'browser-offline' : (firebaseReadFailed ? 'firebase-fallback' : (db ? 'firebase' : (hasClaudeStorage ? 'claude' : 'browser')));
@@ -695,6 +699,9 @@ async function loadAll(){
     // لا نحاول إنشاء مستند إعدادات محمي بقواعد قديمة؛ الإعداد الافتراضي
     // المحلي يكفي مؤقتًا ولا يجب أن يوقف مزامنة البيانات التشغيلية.
   }catch(e){
+    // ح-13: فشل متأخر من جلسة سابقة لا يصفّر حالة المستخدم
+    // الحالي ولا يعلّم تحميله فاشلًا — الجلسة الجديدة تحكم.
+    if(loadSessionStale()) return;
     storageOK = false;
     storageMode = 'none';
     dataLoadFailed = true;
@@ -718,6 +725,20 @@ async function loadAll(){
     state.purchaseOrdersTruncated = false;
     state.stockCountsTruncated = false;
     state.parkedOrdersTruncated = false;
+    // كاش العملاء ومتغيرات نافذة التاريخ من الجلسة السابقة
+    // تُصفَّر مع الحالة، وإلا ظهر عملاء/اكتمال تاريخ قديم
+    // فوق حالة فارغة فاشلة التحميل.
+    customersCache = [];
+    customersLoadedAt = 0;
+    historyWindowStartMs = 0;
+    salesLoadedFromMs = 0;
+    salesHistoryCompleteFromMs = Date.now();
+    expensesHistoryCompleteFromMs = null;
+    shiftsHistoryTruncated = true;
+    shiftsLoadedFromMs = Date.now();
+    salesHistoryExpanded = false;
+    reportHistoryIncomplete = true;
+    lastMovesFetchAt = 0;
     invalidateProductIndex();
     recordHealthError('تحميل بيانات المحل', e);
     toast('تعذر تحميل بيانات المتجر — تحقق من الاتصال وحاول مرة أخرى');
