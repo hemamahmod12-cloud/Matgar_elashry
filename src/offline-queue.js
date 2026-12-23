@@ -148,7 +148,7 @@
   }
 
   const api = {
-    async enqueue(payload) {
+    async enqueue(payload, options) {
       if (!payload || !payload.clientOperationId) throw new Error('invalid-payload');
       // get() يستخدم مفتاح objectStore مباشرة؛ لا نقرأ الطابور كله لكل فاتورة.
       const existing = await getRecord(payload.clientOperationId);
@@ -160,7 +160,9 @@
         createdAt: Date.now(),
         attempts: 0,
         lastError: null,
-        nextAttemptAt: 0,
+        // م-5: بيع أُدرج بعد فشل شبكي يستحق بعد مهلة قصيرة لا
+        // فورًا (الخادم توّا لم يردّ)؛ مؤقّت م-7 يوقظه.
+        nextAttemptAt: cleanTime(options && options.nextAttemptAt),
         payload
       });
     },

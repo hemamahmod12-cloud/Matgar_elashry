@@ -1503,6 +1503,37 @@ function saleCustomerFields(orderMeta, payment, result){
   };
 }
 
+// لقطة بيع للطابور المحلي — مسار واحد للبيع الأوفلاين (م-5:
+// وللفشل الشبكي أثناء «متصل شكليًا» بنفس operationId).
+async function enqueueOfflineSaleSnapshot({ cartLines, payment, orderMeta, customer, shiftId, clientOperationId, nextAttemptAt }){
+  return window.MatgarOfflineQueue.enqueue({
+    clientOperationId,
+    cashierId: currentUser?.id || null,
+    cashierName: currentUser?.name || '',
+    items: cartLines.map(line => ({ ...line, recipe: frozenRecipeFor(line), factor: 1 })),
+    subtotal: payment.subtotal,
+    discount: payment.discount,
+    tax: payment.tax,
+    total: payment.total,
+    paymentMethod: payment.paymentMethod,
+    // لقطة الأوفلاين تحفظ أجزاء الدفع كما دُفعت لحظة البيع،
+    // فلا تُعاد قراءتها من نافذة يوم المزامنة.
+    paymentParts: payment.paymentParts,
+    cashReceived: payment.cashReceived,
+    received: payment.received,
+    walletBalance: payment.walletBalance,
+    change: payment.change,
+    restaurantOrder: orderMeta,
+    // لقطة العميل والتوصيل: تُرحَّل مرة واحدة عند المزامنة
+    // بمعرّف العملية نفسه، فلا ازدواج مهما تكررت المحاولة.
+    customer,
+    deliveryFee: Number(payment.deliveryFee || 0),
+    shiftId,
+    soldAtMs: Date.now(),
+    taxRate: Number(state.settings.taxRate || 0)
+  }, { nextAttemptAt: nextAttemptAt || 0 });
+}
+
 /* ===== بيع المتجر التجريبي =====
    نفس حسابات البيع الحقيقي (تقسيم/توصيل/وصفات) لكن كل شيء
    في الذاكرة: لا Firestore ولا طابور أوفلاين ولا حفظ محلي. */
@@ -1633,31 +1664,9 @@ async function confirmSale(options = {}){
       return null;
     }
     const clientOperationId = createClientOperationId();
-    await window.MatgarOfflineQueue.enqueue({
-      clientOperationId,
-      cashierId: currentUser?.id || null,
-      cashierName: currentUser?.name || '',
-      items: cartLines.map(line => ({ ...line, recipe: frozenRecipeFor(line), factor: 1 })),
-      subtotal: payment.subtotal,
-      discount: payment.discount,
-      tax: payment.tax,
-      total: payment.total,
-      paymentMethod: payment.paymentMethod,
-      // لقطة الأوفلاين تحفظ أجزاء الدفع كما دُفعت لحظة البيع،
-      // فلا تُعاد قراءتها من نافذة يوم المزامنة.
-      paymentParts: payment.paymentParts,
-      cashReceived: payment.cashReceived,
-      received: payment.received,
-      walletBalance: payment.walletBalance,
-      change: payment.change,
-      restaurantOrder: orderMeta,
-      // لقطة العميل والتوصيل: تُرحَّل مرة واحدة عند المزامنة
-      // بمعرّف العملية نفسه، فلا ازدواج مهما تكررت المحاولة.
-      customer: offlineCustomer,
-      deliveryFee: Number(payment.deliveryFee || 0),
-      shiftId: saleShiftId,
-      soldAtMs: Date.now(),
-      taxRate: Number(state.settings.taxRate || 0)
+    await enqueueOfflineSaleSnapshot({
+      cartLines, payment, orderMeta, customer: offlineCustomer,
+      shiftId: saleShiftId, clientOperationId
     });
     cart = [];
     clearCustomerAfterSale();
@@ -1681,9 +1690,10 @@ async function confirmSale(options = {}){
     if(confirmBtn){ confirmBtn.disabled = false; confirmBtn.textContent = 'تأكيد البيع وطباعة الفاتورة'; }
     return null;
   }
+  let cartLines = [];
+  let payment = null;
   try{
-    const cartLines = cart.map(c => ({...c}));
-    let payment;
+    cartLines = cart.map(c => ({...c}));
     if(fromOfflineQueue){
       // فاتورة أوفلاين مدفوعة: أرقام وأجزاء لحظة البيع هي الحقيقة،
       // لا إعادة حساب بأسعار/ضريبة/نافذة يوم المزامنة. لقطة قديمة
@@ -1866,6 +1876,42 @@ async function confirmSale(options = {}){
           try{ refreshOwnShifts().catch(() => {}); }catch(_refreshError){}
         }
         if(fromOfflineQueue) throw e;
+        // م-5: «متصل شكليًا» — onLine=true والخادم لا يردّ
+        // (فشل شبكي/مهلة): البيع يُدرج في الطابور بنفس
+        // operationId الذي حاول الخادم، فلو نجح خادميًا بلا ردّ
+        // رجعت المزامنة بالفاتورة نفسها لا بيعًا مكررًا. بصمة
+        // العملية المعلقة تُحرَّر بعد الإدراج لأن الطابور صار
+        // صاحب المعرّف، وبيع مماثل جديد عملية جديدة.
+        if(COLLECTIONS_BACKEND_ENABLED && payment && cartLines.length
+          && window.MatgarOfflineQueue && MatgarUtils.isNetworkSyncError(e)){
+          try{
+            const clientOperationId = pendingOnlineSaleOperation?.id || createClientOperationId();
+            await enqueueOfflineSaleSnapshot({
+              cartLines, payment, orderMeta,
+              customer: validateCustomer(orderMeta),
+              shiftId: saleShiftId, clientOperationId,
+              nextAttemptAt: Date.now() + 30000
+            });
+            MatgarUtils.clearPendingOnlineSaleOperation(
+              typeof localStorage !== 'undefined' ? localStorage : null,
+              pendingOnlineSaleOperation?.fingerprint);
+            pendingOnlineSaleOperation = null;
+            cart = [];
+            clearCustomerAfterSale();
+            closeModal();
+            renderCart();
+            dispatchOfflineQueueChanged();
+            recordHealthError('تأكيد البيع', e);
+            toast('الاتصال بالخادم متعذر — تم حفظ البيع محليًا وسيتم ترحيله تلقائيًا');
+            window.MatgarOfflineQueue.requestBackgroundSync();
+            scheduleOfflineRetry();
+            return { queued: true, clientOperationId };
+          }catch(queueError){
+            recordHealthError('حفظ البيع محليًا بعد فشل شبكي', queueError);
+            toast('الاتصال بالخادم متعذر وتعذر حفظ البيع محليًا — السلة كما هي، حاول مرة أخرى');
+            return null;
+          }
+        }
         if(paymentErrorMessage(e)){
           toast(paymentErrorMessage(e));
         } else if(e && e.message === 'insufficient-stock' && Array.isArray(e.insufficient)){

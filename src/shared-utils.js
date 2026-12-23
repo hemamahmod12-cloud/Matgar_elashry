@@ -3511,6 +3511,23 @@
     if (PERMANENT_SYNC_ERROR_MESSAGES.includes(text)) return true;
     return PERMANENT_SYNC_ERROR_PREFIXES.some(prefix => text.startsWith(prefix));
   }
+  // م-5: فشل شبكي/مهلة أثناء بيع «متصل شكليًا» (onLine=true
+  // والخادم لا يردّ) — يُدرج في الطابور بنفس operationId بدل
+  // ضياع البيع. أخطاء الصلاحية/المخزون/التحقق ليست شبكية:
+  // إدراجها يخفي خطأً يحتاج تصحيحًا فوريًا من الكاشير.
+  const NETWORK_SYNC_ERROR_CODES = ['unavailable', 'deadline-exceeded',
+    'operation-timeout', 'resource-exhausted', 'aborted', 'internal'];
+  function isNetworkSyncError(error) {
+    if (!error) return false;
+    const code = String(error.code || '').toLowerCase().replace(/^firestore\//, '');
+    if (code === 'permission-denied' || code === 'unauthenticated'
+      || code === 'invalid-argument' || code === 'failed-precondition'
+      || code === 'not-found' || code === 'already-exists') return false;
+    if (NETWORK_SYNC_ERROR_CODES.includes(code)) return true;
+    const text = String(error.message || error || '');
+    if (!text) return false;
+    return /انتهت مهلة|الاتصال بالسحابة غير متاح|لا يوجد اتصال|network|failed to fetch|fetch failed|err_internet|err_network|timed?\s*out|socket|connection (?:closed|reset|refused|lost)|offline/i.test(text);
+  }
   // م-7: مهلة مؤقّت إعادة المزامنة = أقرب nextAttemptAt مستقبلي
   // بين المنتظرين (معلّق/بلا حالة، محاولات لم تُستنفد). النصي
   // الرقمي يُقرأ بقيمته والفاسد يُتجاهل (مستحق الآن بعد تطبيع
@@ -3879,7 +3896,7 @@
     normalizeRecipe, hasRecipe, recipeDeductions, costMapOf, costValueOf,
     recipeUnitCost, productUnitCost, saleItemUnitCost, saleItemLabel,
     checkLocalSaleStock, queuedReservedQuantities, productsWithQueuedReservations,
-    isPermanentSyncError, nextOfflineRetryDelayMs, availableServings,
+    isPermanentSyncError, isNetworkSyncError, nextOfflineRetryDelayMs, availableServings,
     PURCHASE_STATUS_LABELS, purchaseOrderTotals,
     applyPurchaseReceipt, stockCountLines, stockCountTotals, stockCountXlsxSheets,
     storePeriodReport, storePeriodReportCached, periodReportFingerprint,

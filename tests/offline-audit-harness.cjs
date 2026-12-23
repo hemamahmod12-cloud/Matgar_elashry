@@ -13,7 +13,7 @@ function extractFunction(name) {
   const start = cashierSource.search(new RegExp(`(?:async )?function ${name}\\(`));
   if (start < 0) throw new Error(`function ${name} not found in cashier.js`);
   const rest = cashierSource.slice(start + 10);
-  const next = rest.search(/\n(?:async function |function |window\.addEventListener|let pendingOnlineSaleOperation)/);
+  const next = rest.search(/\n(?:async function |function |window\.addEventListener|let pendingOnlineSaleOperation|let offlineRetryTimer)/);
   return cashierSource.slice(start, next < 0 ? undefined : start + 10 + next);
 }
 
@@ -123,6 +123,9 @@ function createCashier(options = {}) {
     function markCloudSyncSuccess() { globalThis.__calls.cloudSyncSuccess += 1; }
     function updateShiftBadge() {}
     function closeModal() {}
+    function openModal(html) { globalThis.__calls.dispatched.push('open-modal'); }
+    function esc(v) { return String(v ?? ''); }
+    function money(v) { return String(v ?? 0); }
     function renderCart() {}
     function clearCustomerAfterSale() {}
     function showReceipt() {}
