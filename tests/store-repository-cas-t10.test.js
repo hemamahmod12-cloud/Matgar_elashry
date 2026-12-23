@@ -66,7 +66,7 @@ test('ت-10: بلا شرط نسخة تبقى الكتابة كما كانت (ت�
   const repo = loadRepo(docs);
   const meta = await repo.getMeta('products');
   assert.equal(meta.value, 'v1');
-  assert.equal(meta.updatedAt, null);
+  assert.equal(meta.updatedAt, 0);
   const result = await repo.set('products', 'v2');
   assert.equal(typeof result, 'number');
   assert.equal(await repo.get('products'), 'v2');
@@ -77,4 +77,14 @@ test('ت-10: مسارات app.js تمرر شرط النسخة (قراءة/حفظ
   const app = fs.readFileSync('src/app.js', 'utf8');
   assert.match(app, /expectedUpdatedAt/);
   assert.match(app, /getMeta/);
+});
+
+test('ت-10: مستند legacy بلا updatedAt قابل للكتابة بشرط نسخته 0 لا مقفل', async () => {
+  const docs = new Map([['products', { value: 'legacy' }]]);
+  const repo = loadRepo(docs);
+  const meta = await repo.getMeta('products');
+  assert.equal(meta.updatedAt, 0, 'موجود بلا نسخة = 0، والغائب وحده null');
+  const result = await repo.set('products', 'v2', { expectedUpdatedAt: meta.updatedAt });
+  assert.equal(typeof result, 'number');
+  assert.equal(docs.get('products').value, 'v2');
 });

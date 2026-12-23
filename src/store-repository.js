@@ -3,11 +3,12 @@
   'use strict';
 
   // ت-10: updatedAt قديم قد يكون نصيًا رقميًا أو غائبًا؛ المقارنة
-  // رقمية، والغائب/الفاسد = null (لا نسخة معروفة).
+  // رقمية. مستند موجود بلا نسخة صالحة = 0 (قابل للكتابة بشرط 0،
+  // لا مقفلًا)، وnull محفوظة لغياب المستند نفسه فقط.
   function versionOf(data) {
-    if (!data || data.updatedAt === undefined || data.updatedAt === null) return null;
+    if (!data) return null;
     const n = Number(data.updatedAt);
-    return Number.isFinite(n) && n > 0 ? n : null;
+    return Number.isFinite(n) && n > 0 ? n : 0;
   }
   function valueOf(snapshot) {
     const data = snapshot.exists ? snapshot.data() : null;

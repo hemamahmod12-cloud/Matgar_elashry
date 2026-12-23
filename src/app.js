@@ -1052,7 +1052,7 @@ function startRealtimeSync(){
       // ت-10: الحالة استُبدلت بنسخة الاشتراك، فشرط الكتابة التالية
       // هو نسختها هي لا نسخة قراءة أقدم.
       const snapVersion = snapshot && snapshot.exists ? Number(snapshot.data()?.updatedAt) : NaN;
-      storeDataVersions.set(docKey, Number.isFinite(snapVersion) && snapVersion > 0 ? snapVersion : null);
+      storeDataVersions.set(docKey, Number.isFinite(snapVersion) && snapVersion > 0 ? snapVersion : 0);
       let parsed;
       try{ parsed = JSON.parse(raw); }catch(e){ return; }
       state[stateKey] = stateKey === 'settings'
