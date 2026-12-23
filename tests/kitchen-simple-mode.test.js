@@ -150,11 +150,13 @@ test('الإعدادات: «وضع المطبخ المبسط» للمدير، و
   const handler = app.slice(handlerAt, app.indexOf('addUserBtn', handlerAt));
   // الحارس قبل أي تعديل على state.settings.
   const guardAt = handler.indexOf('canChangeKitchenSimpleMode(currentUser)');
-  const mutateAt = handler.indexOf('state.settings.storeName');
+  const mutateAt = handler.indexOf('state.settings = collected.settings');
   assert.ok(guardAt >= 0, 'لا حارس دور في معالج حفظ الإعدادات');
   assert.ok(guardAt < mutateAt, 'حارس الدور بعد تعديل الإعدادات');
-  assert.match(handler, /applyKitchenSimpleModeSetting\(/);
-  assert.match(handler, /s_kitchenSimpleMode/);
+  // التطبيق نفسه في collectSettingsForm المشتركة (م-27).
+  assert.match(app, /applyKitchenSimpleModeSetting\(/);
+  assert.match(app, /s_kitchenSimpleMode/);
+  assert.match(handler, /collectSettingsForm\(\)/);
 });
 
 test('التجريبي: لا حفظ دائم لتغيير وضع المطبخ المبسط', () => {

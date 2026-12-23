@@ -101,6 +101,35 @@
         ? (clone(order) || {}) : {}
     };
   }
+  // م-27: دمج قيم نموذج الإعدادات فوق الحالية بلا تعديل
+  // الأصل — حفظ الشعار كان يكتب state.settings القديمة ثم
+  // يعيد فتح النموذج فتضيع تعديلات الاسم/الهاتف غير المحفوظة.
+  // extra.logoDataUrl: قيمة = شعار جديد، null = إزالة.
+  function mergeSettingsForm(current, form, extra) {
+    const base = current && typeof current === 'object' ? current : {};
+    const values = form && typeof form === 'object' ? form : {};
+    const text = (value, max) => String(value ?? '').trim().slice(0, max);
+    const ownerRaw = text(values.ownerWhatsapp, 40);
+    const ownerWhatsapp = ownerRaw ? normalizeWhatsappNumber(ownerRaw) : '';
+    if (ownerRaw && !ownerWhatsapp) {
+      return { error: 'رقم واتساب صاحب المحل غير صالح — اكتبه بصيغة دولية مثل 201000000000 أو محلي 01000000000', settings: null };
+    }
+    const settings = { ...base,
+      storeName: text(values.storeName, 200) || 'مطعم وكافيه العشري',
+      contactPhone: text(values.contactPhone, 40),
+      contactWhatsapp: text(values.contactWhatsapp, 40),
+      ownerWhatsapp,
+      contactAddress: text(values.contactAddress, 160),
+      taxRate: Math.min(100, Math.max(0, parseFloat(values.taxRate) || 0)),
+      currency: text(values.currency, 20) || 'ج.م',
+      startupNotice: text(values.startupNotice, 500)
+    };
+    if (extra && Object.prototype.hasOwnProperty.call(extra, 'logoDataUrl')) {
+      if (extra.logoDataUrl) settings.logoDataUrl = extra.logoDataUrl;
+      else delete settings.logoDataUrl;
+    }
+    return { error: '', settings };
+  }
   function normalizeRole(role) {
     const value = String(role == null ? '' : role).trim().toLowerCase();
     if (value === 'admin' || value === 'administrator'
@@ -4121,7 +4150,7 @@
   }
 
   global.MatgarUtils = Object.freeze({
-    escapeHtml, isAdminRole, normalizeRole, internalEmailForUsername, usernameEmailProblem, isAdminUser, sameId, findById, cloneCartSnapshot, isTrueFlag, isFalseFlag, isReturned, isDeletedFlag, isActiveFlag, normalizeBarcode, barcodeKey, roundMoney, sumMoneyField, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
+    escapeHtml, isAdminRole, normalizeRole, internalEmailForUsername, usernameEmailProblem, isAdminUser, sameId, findById, cloneCartSnapshot, mergeSettingsForm, isTrueFlag, isFalseFlag, isReturned, isDeletedFlag, isActiveFlag, normalizeBarcode, barcodeKey, roundMoney, sumMoneyField, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
     csvCells, mapCsvHeader, parseCSV, parseCSVWithMeta, prepareMenuImport, importNumber,
     csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary, shiftCloseSummary, expenseBelongsToShift, expenseShiftIdFor, storeOverviewSummary, lowStockProducts, currentStockRows,
     PAYMENT_METHODS, paymentPartsOf, paymentPartsCorrupt, paymentAmountOf, paymentCashAmount, paymentLabel,

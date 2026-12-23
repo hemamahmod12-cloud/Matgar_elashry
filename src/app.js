@@ -6523,6 +6523,46 @@ function openSettings(){
         : sw.cacheVersion ? `نسخة الكاش ${sw.cacheVersion}` : 'بلا كاش معروف';
     }).catch(() => {});
     document.getElementById('refreshAppVersionBtn')?.addEventListener('click', refreshAppVersion);
+    // م-27: جمع نموذج الإعدادات كاملًا من مصدر واحد — حفظ
+    // الشعار/إزالته وحفظ الإعدادات كلها تمر هنا، فلا تضيع
+    // تعديلات غير محفوظة عند إعادة فتح النموذج بعد الشعار.
+    function collectSettingsForm(extra){
+      const merged = MatgarUtils.mergeSettingsForm(state.settings, {
+        storeName: document.getElementById('s_name')?.value,
+        contactPhone: document.getElementById('s_phone')?.value,
+        contactWhatsapp: document.getElementById('s_whatsapp')?.value,
+        ownerWhatsapp: document.getElementById('s_ownerWhatsapp')?.value,
+        contactAddress: document.getElementById('s_address')?.value,
+        taxRate: document.getElementById('s_tax')?.value,
+        currency: document.getElementById('s_currency')?.value,
+        startupNotice: document.getElementById('s_startupNotice')?.value
+      }, extra);
+      if(merged.error) return merged;
+      let settings = merged.settings;
+      Object.assign(settings, MatgarUtils.deliverySettings({
+        deliveryFee: parseFloat(document.getElementById('s_deliveryFee')?.value),
+        deliveryZones: readDeliveryZoneRows()
+      }));
+      Object.assign(settings, MatgarUtils.kitchenLateSettings({
+        kitchenLateMinutes: parseInt(document.getElementById('s_kitchenLateMinutes')?.value, 10)
+      }));
+      const kitchenModeApplied = MatgarUtils.applyKitchenSimpleModeSetting(
+        settings,
+        document.getElementById('s_kitchenSimpleMode')?.value === '1',
+        currentUser);
+      if(!kitchenModeApplied) return { error: 'تعديل الإعدادات للمدير فقط', settings: null };
+      settings = kitchenModeApplied;
+      Object.assign(settings, MatgarUtils.defaultMinQtySettings({
+        defaultMinQty: parseInt(document.getElementById('s_defaultMinQty')?.value, 10)
+      }));
+      settings = stripLoyaltySettings(settings);
+      Object.assign(settings, normalizePrintSettings({
+        printPaperWidth: parseInt(document.getElementById('s_printPaperWidth')?.value, 10),
+        printAutoReceipt: document.getElementById('s_printAutoReceipt')?.value === '1',
+        printAutoKitchen: document.getElementById('s_printAutoKitchen')?.value === '1'
+      }));
+      return { error: '', settings };
+    }
     const logoInput = document.getElementById('logoUpload');
     let pendingLogoDataUrl = '';
     if(logoInput) logoInput.addEventListener('change', e => {
@@ -6581,14 +6621,19 @@ function openSettings(){
       const box = document.getElementById('logoPreviewBox');
       if(box) box.hidden = true;
     });
-    document.getElementById('saveLogoBtn')?.addEventListener('click', async () => {
-      if(!pendingLogoDataUrl) return;
-      const previousLogo = state.settings.logoDataUrl;
-      state.settings.logoDataUrl = pendingLogoDataUrl;
+    document.getElementById('saveLogoBtn')?.addEventListener('click', async (event) => {
+      if(!pendingLogoDataUrl || event.currentTarget.disabled) return;
+      event.currentTarget.disabled = true;
+      // م-27: تعديلات النموذج غير المحفوظة تُجمع وتُحفظ مع
+      // الشعار في كتابة واحدة بدل ضياعها عند إعادة الفتح.
+      const collected = collectSettingsForm({ logoDataUrl: pendingLogoDataUrl });
+      if(collected.error){ event.currentTarget.disabled = false; toast(collected.error); return; }
+      const before = state.settings;
+      state.settings = collected.settings;
       const saved = await save('settings');
       if(!saved){
-        if(previousLogo) state.settings.logoDataUrl = previousLogo;
-        else delete state.settings.logoDataUrl;
+        state.settings = before;
+        event.currentTarget.disabled = false;
         toast(storageMode === 'firebase-fallback'
           ? 'Firebase رفض حفظ الشعار: تأكد أن حساب المدير مطابق لقواعد Rules ثم أعد المحاولة'
           : 'تعذر حفظ الشعار، تأكد من الاتصال بالإنترنت وحاول تاني');
@@ -6604,12 +6649,17 @@ function openSettings(){
     });
     const removeLogoBtn = document.getElementById('removeLogoBtn');
     if(removeLogoBtn) removeLogoBtn.addEventListener('click', async () => {
+      if(removeLogoBtn.disabled) return;
       if(!await confirmInApp('إزالة الشعار', 'إزالة الشعار المرفوع واستعادة شعار المنصة الافتراضي؟', 'إزالة الشعار')) return;
-      const previousLogo = state.settings.logoDataUrl;
-      delete state.settings.logoDataUrl;
+      removeLogoBtn.disabled = true;
+      const collected = collectSettingsForm({ logoDataUrl: null });
+      if(collected.error){ removeLogoBtn.disabled = false; toast(collected.error); return; }
+      const before = state.settings;
+      state.settings = collected.settings;
       const saved = await save('settings');
       if(!saved){
-        state.settings.logoDataUrl = previousLogo;
+        state.settings = before;
+        removeLogoBtn.disabled = false;
         toast('تعذر حذف الشعار، تأكد من الاتصال وحاول تاني');
         return;
       }
@@ -6620,75 +6670,33 @@ function openSettings(){
       renderAll();
       toast('تمت إزالة الشعار واستعادة الافتراضي ✅');
     });
-    document.getElementById('saveSettingsBtn').addEventListener('click', async () => {
+    document.getElementById('saveSettingsBtn').addEventListener('click', async (event) => {
+      // م-27: قفل ضغط مزدوج — ضغطتان لا تكتبان الإعدادات مرتين.
+      const saveSettingsBtn = event.currentTarget;
+      if(saveSettingsBtn.disabled) return;
       // حارس دور في الكود لا إخفاء واجهة فقط: حفظ الإعدادات — ومنه
-      // وضع المطبخ المبسط — للمدير فقط، قبل لمس أي قيمة. الكاشير
-      // يستخدم الإعداد كما ضبطه المدير ولا يغيّره (القواعد تمنع
-      // كتابته للإعدادات أصلًا، وهذا يمنع التعديل المحلي الصامت).
+      // وضع المطبخ المبسط — للمدير فقط، قبل لمس أي قيمة.
       if(!MatgarUtils.canChangeKitchenSimpleMode(currentUser)){
         toast('تعديل الإعدادات للمدير فقط');
         return;
       }
-      const ownerWhatsappRaw = document.getElementById('s_ownerWhatsapp')?.value.trim() || '';
-      const ownerWhatsapp = ownerWhatsappRaw
-        ? MatgarUtils.normalizeWhatsappNumber(ownerWhatsappRaw)
-        : '';
-      if(ownerWhatsappRaw && !ownerWhatsapp){
-        toast('رقم واتساب صاحب المحل غير صالح — اكتبه بصيغة دولية مثل 201000000000 أو محلي 01000000000');
-        return;
-      }
+      saveSettingsBtn.disabled = true;
       const before = { ...state.settings };
-      state.settings.storeName = document.getElementById('s_name').value.trim() || 'مطعم وكافيه العشري';
-      state.settings.contactPhone = document.getElementById('s_phone')?.value.trim().slice(0, 40) || '';
-      state.settings.contactWhatsapp = document.getElementById('s_whatsapp')?.value.trim().slice(0, 40) || '';
-      state.settings.ownerWhatsapp = ownerWhatsapp;
-      state.settings.contactAddress = document.getElementById('s_address')?.value.trim().slice(0, 160) || '';
-      state.settings.taxRate = Math.min(100, Math.max(0, parseFloat(document.getElementById('s_tax').value) || 0));
-      state.settings.currency = document.getElementById('s_currency').value.trim() || 'ج.م';
-      Object.assign(state.settings, MatgarUtils.deliverySettings({
-        deliveryFee: parseFloat(document.getElementById('s_deliveryFee')?.value),
-        deliveryZones: readDeliveryZoneRows()
-      }));
-      Object.assign(state.settings, MatgarUtils.kitchenLateSettings({
-        kitchenLateMinutes: parseInt(document.getElementById('s_kitchenLateMinutes')?.value, 10)
-      }));
-      // وضع المطبخ المبسط عبر الحارس نفسه: الحارس أعلاه أوقف غير
-      // المدير، والتطبيق هنا يعيد الفحص فلا يمر تغيير بلا دور مدير.
-      // في التجريبي يبقى التغيير في الذاكرة فقط (save تجريبيًا لا
-      // يكتب، والخروج يسترجع لقطة ما قبل الدخول) فلا يثبت أبدًا.
-      const kitchenModeApplied = MatgarUtils.applyKitchenSimpleModeSetting(
-        state.settings,
-        document.getElementById('s_kitchenSimpleMode')?.value === '1',
-        currentUser);
-      if(!kitchenModeApplied){
-        state.settings = before;
-        toast('تعديل الإعدادات للمدير فقط');
+      const collected = collectSettingsForm();
+      if(collected.error){
+        saveSettingsBtn.disabled = false;
+        toast(collected.error);
         return;
       }
-      state.settings = kitchenModeApplied;
-      Object.assign(state.settings, MatgarUtils.defaultMinQtySettings({
-        defaultMinQty: parseInt(document.getElementById('s_defaultMinQty')?.value, 10)
-      }));
-      state.settings = stripLoyaltySettings(state.settings);
-      Object.assign(state.settings, normalizePrintSettings({
-        printPaperWidth: parseInt(document.getElementById('s_printPaperWidth')?.value, 10),
-        printAutoReceipt: document.getElementById('s_printAutoReceipt')?.value === '1',
-        printAutoKitchen: document.getElementById('s_printAutoKitchen')?.value === '1'
-      }));
-      state.settings.startupNotice = document.getElementById('s_startupNotice')?.value.trim().slice(0, 500) || '';
+      state.settings = collected.settings;
       const saved = await save('settings');
       if(!saved){
-        // فشل الحفظ لا يُغلق النافذة على وهم: التليفون/الواتساب/
-        // العنوان كانوا يظهرون محفوظين في الذاكرة ثم يختفون بعد
-        // إعادة التحميل لأن نتيجة الحفظ كانت تُتجاهل. تُستعاد
-        // القيم السابقة في الذاكرة أيضًا حتى لا تكذب الشاشة.
         state.settings = before;
+        saveSettingsBtn.disabled = false;
         toast('تعذّر حفظ الإعدادات — لم يُحفظ التليفون/الواتساب/العنوان. تحقق من الاتصال وأن حسابك مدير ثم حاول مرة أخرى');
         return;
       }
       logAudit('تعديل الإعدادات', 'settings', { before, after: { ...state.settings } });
-      // التجريبي لا يثبّت شيئًا: لا سجل «آخر حفظ» ببيانات تجريبية
-      // فوق سجل الحفظ الحقيقي على هذا الجهاز.
       if(!demoMode) recordLastSettingsSave();
       document.querySelector('#storeNameBtn').textContent = state.settings.storeName;
       document.title = state.settings.storeName;

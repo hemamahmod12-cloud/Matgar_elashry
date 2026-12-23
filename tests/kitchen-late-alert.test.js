@@ -99,7 +99,7 @@ test('الإعدادات: حقل حد التأخير في منطقة المدي�
   const app = read('src/app.js');
   assert.match(app, /id="s_kitchenLateMinutes"/, 'حقل الحد في الإعدادات');
   assert.match(app, /kitchenLateSettings\(state\.settings\)\.kitchenLateMinutes/, 'قراءة الحد من الإعدادات');
-  assert.match(app, /Object\.assign\(state\.settings, MatgarUtils\.kitchenLateSettings\(\{/, 'حفظ الحد مع الإعدادات');
+  assert.match(app, /Object\.assign\(settings, MatgarUtils\.kitchenLateSettings\(\{/, 'حفظ الحد مع الإعدادات');
   // الحقل داخل منطقة المدير فقط (قبل زر حفظ الإعدادات الذي هو داخل isAdmin).
   const settingsAt = app.indexOf('id="s_kitchenLateMinutes"');
   const saveAt = app.indexOf("id=\"saveSettingsBtn\"");
