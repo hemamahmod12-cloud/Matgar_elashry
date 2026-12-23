@@ -67,3 +67,36 @@ test('ح-3: isActiveUser محاذٍ لقرار الدخول ودور currentUser
   assert.match(appSrc, /currentUser = withNormalizedRole\(user\);\n\s*await MatgarUtils\.withTimeout\(loadAll\(\)/);
   assert.match(appSrc, /currentUser = withNormalizedRole\(record\);\n\s*await MatgarUtils\.withTimeout\(loadAll\(\)/);
 });
+
+/* ح-4/ح-5: أساس العميل يطابق oldNum في القواعد حرفيًا */
+function loadRepo() {
+  const ctx = { window: {}, console, setTimeout, clearTimeout };
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(read('src/data-schema.js'), ctx);
+  vm.runInContext(read('src/collections-repository.js'), ctx);
+  return ctx.window.MatgarCollections;
+}
+
+test('ح-4/ح-5: oldNumValue — نص رقمي خالص بقيمته وما عداه صفر بلا قصّ', () => {
+  const repo = loadRepo();
+  assert.equal(repo.oldNumValue(800), 800);
+  assert.equal(repo.oldNumValue('800'), 800);
+  assert.equal(repo.oldNumValue('125.50'), 125.5);
+  assert.equal(repo.oldNumValue('-30'), -30);
+  assert.equal(repo.oldNumValue('0'), 0);
+  // نفس رفض regex القواعد: مسافات/أسّي/زائد/عملة/فاصلة آلاف.
+  for (const v of [' 800 ', '1e3', '+800', '800 ج.م', '1,000', '.5', '5.', '', 'abc', null, undefined, true, {}]) {
+    assert.equal(repo.oldNumValue(v), 0, JSON.stringify(v));
+  }
+});
+
+test('ح-4/ح-5: بيع واسترجاع الوردية يستعملان oldNumValue لا أساسًا صفريًا للنص', () => {
+  assert.match(repoSrc, /const moneyBase = oldNumValue;/);
+  assert.doesNotMatch(repoSrc, /const moneyBase = \(value\) => \(typeof value === 'number'/);
+  assert.match(repoSrc, /moneyBase\(shift\.totalSales\) - oldNumValue\(sale\.total\)/);
+  assert.match(repoSrc, /rulesPaymentAmounts\(sale\)/);
+  // regex العميل = regex القواعد نفسه.
+  assert.ok(repoSrc.includes('/^-?[0-9]+(\\.[0-9]+)?$/'));
+  assert.ok(rulesSrc.includes("matches('^-?[0-9]+(\\\\.[0-9]+)?$')"));
+});

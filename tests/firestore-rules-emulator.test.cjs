@@ -76,6 +76,29 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
         createdAt: serverTimestamp(), createdBy: CASHIER_UID,
         updatedAt: serverTimestamp(), updatedBy: CASHIER_UID
       });
+      // ح-4/ح-5: سجلات قديمة بمجاميع/إجمالي نصي كما وُجدت
+      // تاريخيًا — تُبذر بلا قواعد لأن إنشاءها اليوم مرفوض بحق.
+      await setDoc(doc(db, 'stores/main/shifts', 'shift-legacy'), {
+        shiftNo: 9, status: 'open', openedAt: 1700000000000, openedById: CASHIER_UID,
+        openingCash: '200', cashSales: '800', deleted: false
+      });
+      await setDoc(doc(db, 'stores/main/shifts', 'shift-text-sale'), {
+        shiftNo: 11, status: 'open', openedAt: 1700000000000, openedById: CASHIER_UID,
+        openingCash: 500, deleted: false, totalSales: '1000', cashSales: '800',
+        cardSales: '200', walletSales: '0', deliveryFees: '0', salesCount: 5
+      });
+      await setDoc(doc(db, 'stores/main/shifts', 'shift-text-return'), {
+        shiftNo: 12, status: 'open', openedAt: 1700000000000, openedById: CASHIER_UID,
+        openingCash: 500, deleted: false, totalSales: '1125.50', cashSales: '925.50',
+        cardSales: 200, walletSales: 0, deliveryFees: 0, salesCount: 6,
+        lastSaleId: 'sale-text-return'
+      });
+      await setDoc(doc(db, 'stores/main/sales', 'sale-text-return'), {
+        invoiceNo: 998, cashierId: CASHIER_UID, cashierName: 'Cashier',
+        items: [{ productId: 'p1', qty: 1 }], subtotal: '125.50', discount: 0, tax: 0,
+        total: '125.50', paymentMethod: 'نقدي', received: '125.50', change: 0,
+        returned: false, shiftId: 'shift-text-return', createdAt: serverTimestamp()
+      });
       await setDoc(doc(db, 'stores/main/sales', 'sale-1'), {
         invoiceNo: 999, cashierId: CASHIER_UID, cashierName: 'Cashier',
         items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 10,
@@ -441,11 +464,7 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
 
     // ح-4: وردية قديمة مبيعاتها النقدية نصية تُقفل بمتوقع صحيح،
     // ومتوقع سالب (مصروفات فوق الدرج) يمرّ مع سبب الفارق.
-    await ok('admin creates legacy text-totals shift',
-      assertSucceeds(setDoc(doc(admin, 'stores/main/shifts', 'shift-legacy'), {
-        shiftNo: 9, status: 'open', openedAt: 1700000000000, openedById: CASHIER_UID,
-        openingCash: '200', cashSales: '800', deleted: false
-      })));
+    // shift-legacy مبذورة بلا قواعد أعلاه (سجل تاريخي نصي).
     const legacyClose = writeBatch(cashier);
     legacyClose.set(doc(cashier, 'stores/main/shifts', 'shift-legacy'), {
       status: 'closed', closedAt: serverTimestamp(), closingCash: 1000,
@@ -470,6 +489,70 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
       { activeShiftId: null }, { merge: true });
     await ok('cashier closes shift with negative expected + note',
       assertSucceeds(negClose.commit()));
+
+    // ح-4: بيع كاشير على وردية مفتوحة مجاميعها نصية
+    // (cashSales:'800') — العميل يكتب الأساس النصي بقيمته
+    // + نصيب الفاتورة (810) فيطابق deltaEq في القواعد.
+    await ok('cashier creates pending request for text-totals shift sale',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/saleRequests', 'sale-req-text'), {
+        cashierId: CASHIER_UID, status: 'pending',
+        items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 10,
+        paymentMethod: 'نقدي'
+      })));
+    const textSaleBatch = writeBatch(cashier);
+    textSaleBatch.set(doc(cashier, 'stores/main/saleRequests', 'sale-req-text'), {
+      status: 'completed', saleId: 'sale-req-text', invoiceNo: 1001,
+      completedAt: serverTimestamp()
+    }, { merge: true });
+    textSaleBatch.set(doc(cashier, 'stores/main/sales', 'sale-req-text'), {
+      invoiceNo: 1001, cashierId: CASHIER_UID, cashierName: 'Cashier',
+      saleRequestId: 'sale-req-text',
+      items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 10,
+      paymentMethod: 'نقدي', received: 10, change: 0, returned: false,
+      shiftId: 'shift-text-sale', kitchenStatus: 'new', createdAt: serverTimestamp()
+    });
+    textSaleBatch.set(doc(cashier, 'stores/main/invoiceCounters', 'main'),
+      { nextInvoiceNo: 1002, lastSaleId: 'sale-req-text', lastCashierId: CASHIER_UID },
+      { merge: true });
+    textSaleBatch.set(doc(cashier, P),
+      { qty: 18, updatedAt: serverTimestamp(), updatedBy: CASHIER_UID,
+        lastStockMoveId: 'sale-req-text_p1', lastSaleId: 'sale-req-text' },
+      { merge: true });
+    textSaleBatch.set(doc(cashier, 'stores/main/stockMoves', 'sale-req-text_p1'), {
+      productId: 'p1', productName: 'شاي', type: 'out', qty: 1, reason: 'بيع',
+      saleId: 'sale-req-text', source: 'sale', byUserId: CASHIER_UID,
+      createdAt: serverTimestamp()
+    });
+    textSaleBatch.set(doc(cashier, 'stores/main/shifts', 'shift-text-sale'), {
+      totalSales: 1010, cashSales: 810, cardSales: 200, walletSales: 0,
+      deliveryFees: 0, salesCount: 6, deleted: false,
+      lastSaleId: 'sale-req-text', updatedAt: serverTimestamp()
+    }, { merge: true });
+    await ok('cashier sale on open shift with text cashSales 800',
+      assertSucceeds(textSaleBatch.commit()));
+
+    // ح-5: استرجاع فاتورة إجماليها نصي ('125.50') من وردية
+    // مجاميعها نصية — الفرق السالب يطابق oldNum في القواعد.
+    await ok('cashier creates pending return request for text-total sale',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/returnRequests', 'ret-text'), {
+        cashierId: CASHIER_UID, status: 'pending', saleId: 'sale-text-return',
+        items: [{ productId: 'p1', qty: 1 }]
+      })));
+    const textReturnBatch = writeBatch(cashier);
+    textReturnBatch.set(doc(cashier, 'stores/main/returnRequests', 'ret-text'),
+      { status: 'completed', completedAt: serverTimestamp() }, { merge: true });
+    textReturnBatch.set(doc(cashier, 'stores/main/sales', 'sale-text-return'), {
+      returned: true, returnedAt: serverTimestamp(), returnedBy: CASHIER_UID,
+      returnRequestId: 'ret-text'
+    }, { merge: true });
+    textReturnBatch.set(doc(cashier, 'stores/main/shifts', 'shift-text-return'), {
+      totalSales: 1000, cashSales: 800, cardSales: 200, walletSales: 0,
+      deliveryFees: 0, salesCount: 5, deleted: false,
+      lastSaleId: 'sale-text-return', lastReturnSaleId: 'sale-text-return',
+      updatedAt: serverTimestamp()
+    }, { merge: true });
+    await ok('cashier return of text-total 125.50 invoice on text shift',
+      assertSucceeds(textReturnBatch.commit()));
 
     assert.ok(passed >= 40, `expected at least 40 checks, got ${passed}`);
     console.log(`firestore rules emulator tests: OK (${passed} checks)`);

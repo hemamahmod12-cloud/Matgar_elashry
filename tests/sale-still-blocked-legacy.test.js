@@ -109,7 +109,9 @@ for (const variant of [
 }
 
 // --- مجاميع الوردية: أساس العميل = أساس القواعد ---
-const moneyBase = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+// ح-4: الأساس = oldNum في القواعد (نص رقمي خالص بقيمته).
+const moneyBase = (v) => (typeof v === 'number' && Number.isFinite(v) ? v
+  : (typeof v === 'string' && /^-?[0-9]+(\.[0-9]+)?$/.test(v) ? Number(v) : 0));
 const countBase = (v) => (Number.isInteger(v) && v >= 0 ? v : 0);
 for (const legacy of [
   { totalSales: '1000', cashSales: '900', salesCount: 2.7, loyaltyPointsEarned: '5' },
@@ -130,7 +132,7 @@ for (const legacy of [
 }
 assert.match(rules, /deltaEq\(d, o, 'totalSales', sign \* oldNum\(sale, 'total'\)\)/);
 assert.match(rules, /o\.get\('salesCount', 0\) is int/);
-assert.match(repo, /const moneyBase = \(value\)/);
+assert.match(repo, /const moneyBase = oldNumValue;/);
 assert.match(repo, /const countBase = \(value\)/);
 
 // --- عميل قديم: شفاء الاسم/العنوان/العدّادات السالبة ---

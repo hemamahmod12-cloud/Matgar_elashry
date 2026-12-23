@@ -2617,6 +2617,42 @@
     return Number.isFinite(number) ? number : 0;
   }
 
+  // ح-4/ح-5 (إعادة مراجعة): قراءة القواعد oldNum حرفيًا — رقم
+  // كما هو، ونص رقمي خالص ^-?[0-9]+(\.[0-9]+)?$ بقيمته، وما
+  // عداه صفر. بلا قصّ مسافات: ' 800 ' صفر عند الطرفين معًا،
+  // و'1e3'/'+800'/'800 ج.م' صفر أيضًا. أساس مجاميع الوردية
+  // وإجمالي الفاتورة المسترجعة يجب أن يطابق deltaEq تمامًا،
+  // وإلا رُفض بيع/استرجاع شرعي على سجل قديم نصي المجاميع.
+  function oldNumValue(value) {
+    if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+    if (typeof value === 'string' && /^-?[0-9]+(\.[0-9]+)?$/.test(value)) {
+      return Number(value);
+    }
+    return 0;
+  }
+  // نقد/محفظة فاتورة كما تحسبهما القواعد (saleCashAmount/
+  // saleWalletAmount): أجزاء دفع 1-3 وأولها خريطة بمفتاحي
+  // method/amount تُجمع بمبالغ oldNum، وإلا الطريقة القديمة
+  // من إجمالي oldNum. storedPaymentAmounts المتحقق يبقى
+  // للاستعادة، وهذا لفرق الوردية عند الاسترجاع فقط.
+  function rulesPaymentAmounts(sale) {
+    const data = sale || {};
+    const parts = Array.isArray(data.paymentParts) ? data.paymentParts : null;
+    const first = parts && parts[0];
+    if (parts && parts.length >= 1 && parts.length <= 3
+      && first && typeof first === 'object'
+      && 'method' in first && 'amount' in first) {
+      const sumBy = method => parts.reduce((acc, part) => acc
+        + (part && typeof part === 'object' && part.method === method
+          ? oldNumValue(part.amount) : 0), 0);
+      return { cash: sumBy('نقدي'), wallet: sumBy('محفظة') };
+    }
+    return {
+      cash: data.paymentMethod === 'نقدي' ? oldNumValue(data.total) : 0,
+      wallet: data.paymentMethod === 'محفظة' ? oldNumValue(data.total) : 0
+    };
+  }
+
   // حساب موظف نشط بمعنى القواعد وعميل الدخول (isActiveUser) معًا:
   // الإيقاف/الحذف صريحان فقط؛ سجل قديم بلا active/deleted نشط، فلا
   // يُقفل صاحبه خارج البيع/الوردية/الاسترجاع بفحص `active !== true`
@@ -3278,12 +3314,12 @@
         }
         if (shiftRef && shiftSnap) {
           const shift = shiftSnap.data();
-          // أساس كل مجموع كما تقرأه القواعد من المستند القديم
-          // (shiftTotalsMatchSale): رقمي وإلا صفر للمبالغ، وصحيح
-          // غير سالب وإلا صفر للعدّادات. numberOrZero كان يقرأ
-          // مجموعًا نصيًا ("100") مئةً بينما القاعدة تقرأه صفرًا،
-          // فيختلف الفرق ويُرفض بيع الكاشير كله بـ permission-denied.
-          const moneyBase = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
+          // أساس كل مجموع كما تقرأه القواعد oldNum من المستند
+          // القديم (shiftTotalsMatchSale): النص الرقمي الخالص
+          // («800») بقيمته لا صفرًا (ح-4)، والعدّاد صحيح غير
+          // سالب وإلا صفر. أساس صفر للنصي كان يخالف deltaEq
+          // فيُرفض بيع الكاشير كله بـ permission-denied.
+          const moneyBase = oldNumValue;
           const countBase = (value) => (Number.isInteger(value) && value >= 0 ? value : 0);
           tx.update(shiftRef, {
             totalSales: roundCents(moneyBase(shift.totalSales) + total),
@@ -3526,8 +3562,8 @@
               ? customer.ordersCount - 1 : 0),
             totalSpent: ((typeof customer.totalSpent === 'number'
               && Number.isFinite(customer.totalSpent)
-              && customer.totalSpent >= numberOrZero(sale.total))
-              ? roundCents(customer.totalSpent - numberOrZero(sale.total)) : 0),
+              && customer.totalSpent >= oldNumValue(sale.total))
+              ? roundCents(customer.totalSpent - oldNumValue(sale.total)) : 0),
             lastSaleId: saleRef.id,
             lastReturnSaleId: saleRef.id,
             updatedAt: now,
@@ -3536,19 +3572,19 @@
         }
         if (shiftRef && shiftSnap && shiftSnap.exists && shiftSnap.data().status === 'open') {
           const shift = shiftSnap.data();
-          const returnedAmounts = storedPaymentAmounts(sale);
-          // نفس أساس البيع والقواعد: رقمي وإلا صفر، وعدّاد صحيح
-          // غير سالب وإلا صفر — numberOrZero كان يخالف القاعدة
-          // لوردية قديمة بمجاميع نصية فيُرفض الاسترجاع كله.
-          const moneyBase = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
+          // ح-5: إجمالي فاتورة نصي («125.50») وأجزاء دفعها
+          // ومجاميع الوردية تُقرأ كلها بقراءة القواعد oldNum،
+          // والبطاقة = الإجمالي − النقدي كما في deltaEq تمامًا.
+          const returnedAmounts = rulesPaymentAmounts(sale);
+          const moneyBase = oldNumValue;
           const countBase = (value) => (Number.isInteger(value) && value >= 0 ? value : 0);
           tx.update(shiftRef, {
-            totalSales: roundCents(moneyBase(shift.totalSales) - numberOrZero(sale.total)),
-            cashSales: roundCents(moneyBase(shift.cashSales) - returnedAmounts['نقدي']),
+            totalSales: roundCents(moneyBase(shift.totalSales) - oldNumValue(sale.total)),
+            cashSales: roundCents(moneyBase(shift.cashSales) - returnedAmounts.cash),
             cardSales: roundCents(moneyBase(shift.cardSales)
-              - (returnedAmounts['بطاقة'] + returnedAmounts['محفظة'])),
-            walletSales: roundCents(moneyBase(shift.walletSales) - returnedAmounts['محفظة']),
-            deliveryFees: roundCents(moneyBase(shift.deliveryFees) - numberOrZero(sale.deliveryFee)),
+              - (oldNumValue(sale.total) - returnedAmounts.cash)),
+            walletSales: roundCents(moneyBase(shift.walletSales) - returnedAmounts.wallet),
+            deliveryFees: roundCents(moneyBase(shift.deliveryFees) - oldNumValue(sale.deliveryFee)),
             salesCount: Math.max(0, countBase(shift.salesCount) - 1),
             deleted: false, // شفاء وردية قديمة بلا deleted (القواعد تشترطه)
             lastSaleId: saleRef.id,
@@ -3831,6 +3867,7 @@
     listCustomerSales,
     updateDeliveryStatus,
     customerPhoneKey,
+    oldNumValue,
     normalizeAllRecords
   });
 }(window));
