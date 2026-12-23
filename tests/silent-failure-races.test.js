@@ -102,7 +102,7 @@ test('onlineSaleOperationId يستعيد المعرّف المحفوظ ويكت�
 
 test('اكتمال البيع يمسح المعرّف المعلق من التخزين', () => {
   const cashier = read('src/cashier.js');
-  assert.match(cashier, /clearPendingOnlineSaleOperation\(typeof localStorage !== 'undefined' \? localStorage : null\)/);
+  assert.match(cashier, /clearPendingOnlineSaleOperation\(\s*typeof localStorage !== 'undefined' \? localStorage : null,\s*pendingOnlineSaleOperation\?\.fingerprint\)/); // ح-8: بصمة هذه العملية فقط
   // المسح داخل فرع النجاح فقط (بعد processSaleRequest)، لا في مسار الأوفلاين.
   const clearAt = cashier.indexOf('clearPendingOnlineSaleOperation');
   const processAt = cashier.indexOf('MatgarCollections.processSaleRequest(requestId)');

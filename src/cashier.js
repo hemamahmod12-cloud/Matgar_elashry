@@ -1331,17 +1331,15 @@ function reopenPayModalIfCartNotEmpty(){
 
 let pendingOnlineSaleOperation = null;
 function onlineSaleOperationId(payment, shiftId){
+  // ح-8: بصمة جوهر البيع فقط (مستخدم/وردية/أصناف/إجمالي) —
+  // تغيير المستلم أو الملاحظة أو اسم العميل عند إعادة المحاولة
+  // بعد نجاح خادمي بلا ردّ كان يصنع عملية جديدة وفاتورة مكررة.
   const fingerprint = JSON.stringify({
     userId: currentUser?.id || '',
     shiftId: shiftId || null,
     items: cart.map(line => [line.productId, line.qty, line.price, line.size || '', (line.modifiers || []).map(m => m.name), line.discount || 0]),
     discount: payment.discount,
     total: payment.total,
-    paymentMethod: payment.paymentMethod,
-    paymentParts: payment.paymentParts,
-    cashReceived: payment.cashReceived,
-    received: payment.received,
-    restaurantOrder,
     deliveryFee: payment.deliveryFee,
     // مفتاح توافق في البصمة فقط: حذفه يغيّر معرّف عملية بيع بدأ
     // قبل التحديث، فتتكرر فاتورة نجحت ولم يصل ردها. قيمته صفر
@@ -1441,10 +1439,12 @@ async function confirmSaleViaCollections(payment, shiftId, payload){
     throw e;
   }
   if(!activeOfflineOperationId){
+    // اكتمل البيع: معرّف هذه العملية وحده يُمسح (ح-8: معلّقات
+    // تبويب آخر تبقى) حتى لا تعيد فاتورة مماثلة استخدام منتهٍ.
+    MatgarUtils.clearPendingOnlineSaleOperation(
+      typeof localStorage !== 'undefined' ? localStorage : null,
+      pendingOnlineSaleOperation?.fingerprint);
     pendingOnlineSaleOperation = null;
-    // اكتمل البيع: المعرّف المعلق يُمسح حتى لا تعيد فاتورة لاحقة
-    // مماثلة استخدام معرّف عملية منتهية.
-    MatgarUtils.clearPendingOnlineSaleOperation(typeof localStorage !== 'undefined' ? localStorage : null);
   }
   return result;
 }

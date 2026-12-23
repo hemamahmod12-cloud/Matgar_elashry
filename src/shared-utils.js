@@ -3709,21 +3709,49 @@
   // البصمة تشمل المستخدم والوردية والسلة والدفع، فبيع مماثل لاحق
   // ببصمة مختلفة يأخذ معرّفًا جديدًا كما يجب.
   const PENDING_ONLINE_SALE_KEY = 'matgar-pending-online-sale-v1';
-  function readPendingOnlineSaleOperation(storage, fingerprint) {
+  // ح-8: خانة لكل عملية معلقة (خريطة بصمة ← معرّف، سقف 10) —
+  // خانة واحدة كان تبويب ثانٍ يكتب فوقها فيضيع معرّف الأول.
+  // الصيغة القديمة {fingerprint,id} تُقرأ كما هي للتوافق.
+  function pendingOnlineSaleMap(storage) {
     try {
       const raw = storage ? storage.getItem(PENDING_ONLINE_SALE_KEY) : null;
-      if (!raw) return null;
+      if (!raw) return {};
       const entry = JSON.parse(raw);
-      if (!entry || entry.fingerprint !== fingerprint || typeof entry.id !== 'string' || !entry.id) return null;
-      return entry.id;
-    } catch (_e) { return null; }
+      if (!entry || typeof entry !== 'object') return {};
+      if (typeof entry.fingerprint === 'string' && typeof entry.id === 'string') {
+        return { [entry.fingerprint]: entry.id };
+      }
+      const map = {};
+      Object.entries(entry).forEach(([key, value]) => {
+        if (typeof value === 'string' && value) map[key] = value;
+      });
+      return map;
+    } catch (_e) { return {}; }
+  }
+  function readPendingOnlineSaleOperation(storage, fingerprint) {
+    return pendingOnlineSaleMap(storage)[fingerprint] || null;
   }
   function writePendingOnlineSaleOperation(storage, fingerprint, id) {
-    try { if (storage) storage.setItem(PENDING_ONLINE_SALE_KEY, JSON.stringify({ fingerprint, id })); } catch (_e) {}
+    try {
+      if (storage) {
+        const map = pendingOnlineSaleMap(storage);
+        map[fingerprint] = id;
+        const keys = Object.keys(map);
+        while (keys.length > 10) delete map[keys.shift()];
+        storage.setItem(PENDING_ONLINE_SALE_KEY, JSON.stringify(map));
+      }
+    } catch (_e) {}
     return id;
   }
-  function clearPendingOnlineSaleOperation(storage) {
-    try { if (storage) storage.removeItem(PENDING_ONLINE_SALE_KEY); } catch (_e) {}
+  function clearPendingOnlineSaleOperation(storage, fingerprint) {
+    try {
+      if (!storage) return;
+      if (!fingerprint) { storage.removeItem(PENDING_ONLINE_SALE_KEY); return; }
+      const map = pendingOnlineSaleMap(storage);
+      delete map[fingerprint];
+      if (Object.keys(map).length) storage.setItem(PENDING_ONLINE_SALE_KEY, JSON.stringify(map));
+      else storage.removeItem(PENDING_ONLINE_SALE_KEY);
+    } catch (_e) {}
   }
 
   // مهلة لأي عملية قد تنتظر الشبكة بلا نهاية: معاملة Firestore

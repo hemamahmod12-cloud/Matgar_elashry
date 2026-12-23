@@ -135,3 +135,23 @@ test('ح-7: retryOfflineQueue يصفّر attempts', () => {
   const at = cashierSrc.indexOf('async function retryOfflineQueue()');
   assert.match(cashierSrc.slice(at, at + 900), /status:'pending', attempts:0/);
 });
+
+/* ح-8: بصمة جوهر البيع وخانة لكل عملية */
+test('ح-8: خريطة معلّقات متعددة وتوافق الصيغة القديمة', () => {
+  const store = { data: {}, getItem(k) { return this.data[k] || null; },
+    setItem(k, v) { this.data[k] = v; }, removeItem(k) { delete this.data[k]; } };
+  MatgarUtils.writePendingOnlineSaleOperation(store, 'fp1', 'id1');
+  MatgarUtils.writePendingOnlineSaleOperation(store, 'fp2', 'id2');
+  assert.equal(MatgarUtils.readPendingOnlineSaleOperation(store, 'fp1'), 'id1');
+  assert.equal(MatgarUtils.readPendingOnlineSaleOperation(store, 'fp2'), 'id2');
+  MatgarUtils.clearPendingOnlineSaleOperation(store, 'fp1');
+  assert.equal(MatgarUtils.readPendingOnlineSaleOperation(store, 'fp1'), null);
+  assert.equal(MatgarUtils.readPendingOnlineSaleOperation(store, 'fp2'), 'id2');
+  // صيغة قديمة بخانة واحدة تُقرأ.
+  store.data[MatgarUtils.PENDING_ONLINE_SALE_KEY] = JSON.stringify({ fingerprint: 'old', id: 'old-id' });
+  assert.equal(MatgarUtils.readPendingOnlineSaleOperation(store, 'old'), 'old-id');
+  // البصمة بلا مستلم/ملاحظة/طلب مطعم.
+  const at = cashierSrc.indexOf('function onlineSaleOperationId');
+  const fp = cashierSrc.slice(at, at + 900);
+  assert.doesNotMatch(fp, /cashReceived|restaurantOrder|paymentParts/);
+});
