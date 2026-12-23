@@ -65,6 +65,13 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
         openingCash: 500, deleted: false, totalSales: 0, cashSales: 0,
         cardSales: 0, walletSales: 0, salesCount: 0
       });
+      // ح-2: عميل قديم هاتفه بصيغة +20 ومعرّفه الرقم المطبّع.
+      await setDoc(doc(db, 'stores/main/customers', '01001234567'), {
+        name: 'عميل قديم', phone: '+201001234567', address: 'عنوان',
+        ordersCount: 1, totalSpent: 50, lastSaleId: 'sale-0',
+        createdAt: serverTimestamp(), createdBy: CASHIER_UID,
+        updatedAt: serverTimestamp(), updatedBy: CASHIER_UID
+      });
       await setDoc(doc(db, 'stores/main/sales', 'sale-1'), {
         invoiceNo: 999, cashierId: CASHIER_UID, cashierName: 'Cashier',
         items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 10,
@@ -413,6 +420,11 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
       assertFails(getDoc(doc(ctx('deleted-flag-uid'), P))));
     await ok('garbage active value is denied',
       assertFails(getDoc(doc(ctx('garbage-active-uid'), P))));
+
+    // ح-2: تصحيح هاتف العميل القديم إلى معرّفه يمرّ.
+    await ok('legacy customer phone corrected to doc id',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/customers', '01001234567'),
+        { phone: '01001234567', updatedBy: CASHIER_UID }, { merge: true })));
 
     assert.ok(passed >= 40, `expected at least 40 checks, got ${passed}`);
     console.log(`firestore rules emulator tests: OK (${passed} checks)`);
