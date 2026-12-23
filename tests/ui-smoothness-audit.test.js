@@ -137,7 +137,7 @@ test('لا خط تحت 12px في الواجهة، وأهداف اللمس الأ
 
 test('الشيبس أزرار بلوحة المفاتيح مع aria-pressed متزامنة، والتنقل aria-current', () => {
   assert.ok(!/<div class="chip[ "]/.test(html), 'لا شيبس div في HTML');
-  assert.match(html, /<button type="button" class="chip active" data-range="today" aria-pressed="true">/);
+  assert.match(html, /<button type="button" class="chip active" data-range="today" aria-pressed="true" data-i18n>/);
   assert.match(html, /<button type="button" class="chip active" data-period-days="7" aria-pressed="true">/);
   assert.match(cashier, /<button type="button" class="chip \$\{posFilterCat==='الكل'/);
   assert.match(app, /chip\.setAttribute\('aria-pressed', 'true'\)/);
@@ -175,7 +175,7 @@ test('تسميات الحقول مرتبطة بـfor، وصفوف السجل و�
   assert.ok(labels.length >= 80, `تسميات مرتبطة: ${labels.length}`);
   assert.match(app, /data-sale="\$\{esc\(s\.id\)\}" tabindex="0" role="button"/);
   assert.match(app, /data-pick="\$\{esc\(p\.id\)\}" tabindex="0" role="button"/);
-  assert.match(app, /<label for="fp_username">/);
+  assert.match(app, /<label for="fp_username" data-i18n>/);
   assert.match(app, /id="fpError" class="login-error" role="alert"/);
 });
 

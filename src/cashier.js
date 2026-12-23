@@ -246,7 +246,7 @@ function openTablePicker(prefix){
     <div class="field" style="margin-top:10px;"><label for="tablePickerNewName">طاولة جديدة غير موجودة في القائمة</label><input id="tablePickerNewName" placeholder="مثال: طاولة VIP أو طاولة 13" maxlength="40"></div>
     <button class="btn btn-outline btn-block" type="button" id="tablePickAddBtn" style="margin-bottom:6px;">إضافة الطاولة واختيارها</button>
     <button class="btn btn-ghost btn-block" type="button" id="tablePickNoneBtn" style="margin-top:6px;">بدون طاولة</button>
-    <button class="btn btn-ghost btn-block" type="button" id="tablePickCancelBtn">إلغاء</button>
+    <button class="btn btn-ghost btn-block" type="button" id="tablePickCancelBtn" data-i18n>إلغاء</button>
   `);
   const finish = () => {
     if(prefix === 'pay'){ closeModal(); document.getElementById('payBtn').click(); }
@@ -642,7 +642,7 @@ function renderPosChips(){
   if(posFilterCat !== 'الكل' && !counts.has(posFilterCat)) posFilterCat = 'الكل';
   const total = [...counts.values()].reduce((sum, n) => sum + n, 0);
   document.getElementById('posChips').innerHTML = [
-    `<button type="button" class="chip ${posFilterCat==='الكل'?'active':''}" data-cat="الكل" aria-pressed="${posFilterCat==='الكل'}">الكل <span>${total}</span></button>`,
+    `<button type="button" class="chip ${posFilterCat==='الكل'?'active':''}" data-cat="الكل" aria-pressed="${posFilterCat==='الكل'}" data-i18n>الكل <span>${total}</span></button>`,
     ...categories.map(([name, count]) =>
       `<button type="button" class="chip ${name===posFilterCat?'active':''}" data-cat="${esc(name)}" aria-pressed="${name===posFilterCat}">${esc(name)} <span>${count}</span></button>`)
   ].join('');
@@ -1200,12 +1200,12 @@ function renderPayModal(){
       </div>
     </div>
     <div class="field-row">
-      <div class="field"><label for="payOrderType">نوع الطلب</label><select id="payOrderType"><option value="dine_in">صالة</option><option value="takeaway">سفري</option><option value="delivery">توصيل</option><option value="pickup">استلام</option></select></div>
+      <div class="field"><label for="payOrderType" data-i18n>نوع الطلب</label><select id="payOrderType"><option value="dine_in" data-i18n>صالة</option><option value="takeaway" data-i18n>سفري</option><option value="delivery" data-i18n>توصيل</option><option value="pickup" data-i18n>استلام</option></select></div>
       <div class="field"><label for="payOrderReference">الطاولة / العميل</label><input id="payOrderReference" value="${esc(orderBefore.reference)}" placeholder="اضغط لاختيار طاولة"></div>
     </div>
     <div class="muted" id="payOrderTypeHint" style="font-size:12.5px;margin:-2px 0 2px;"></div>
     <div class="muted" id="payReferenceHint" style="font-size:12.5px;margin:0 0 8px;"></div>
-    <div class="field"><label for="payOrderNote">ملاحظات الطلب</label><input id="payOrderNote" value="${esc(orderBefore.note)}"></div>
+    <div class="field"><label for="payOrderNote" data-i18n>ملاحظات الطلب</label><input id="payOrderNote" value="${esc(orderBefore.note)}"></div>
     <div class="card" style="margin-bottom:10px;padding:12px;">
       <div class="h2" style="margin-top:0;">العميل والتوصيل</div>
       <div class="row" style="gap:8px;align-items:end;">
@@ -2152,7 +2152,7 @@ async function openOfflineSalesViewer(){
     <div class="modal-title">مركز المزامنة المحلية</div>
     <div class="muted" style="margin-bottom:12px;">المبيعات لا تخصم المخزون المشترك إلا بعد اعتمادها من الخادم. العمليات الفاشلة تظل محفوظة حتى تراجعها.</div>
     <div class="row" style="gap:8px;margin-bottom:12px;">
-      <button class="btn btn-primary" id="syncOfflineNowBtn">مزامنة الآن</button>
+      <button class="btn btn-primary" id="syncOfflineNowBtn" data-i18n>مزامنة الآن</button>
       <span class="pill ${navigator.onLine ? 'pill-ok' : 'pill-warn'}">${navigator.onLine ? 'متصل' : 'بدون إنترنت'}</span>
     </div>
     <div class="stack">
@@ -2247,7 +2247,7 @@ function printSale(sale){
       : receiptCardHtml(sale)}
     <div class="row" style="margin-top:12px;flex-wrap:wrap;">
       ${preview.empty ? '' : '<button class="btn btn-primary" id="confirmPrintBtn" style="flex:1;">🖨️ اطبع</button>'}
-      <button class="btn btn-outline" data-close style="flex:1;">إلغاء</button>
+      <button class="btn btn-outline" data-close style="flex:1;" data-i18n>إلغاء</button>
     </div>
   `);
   document.getElementById('confirmPrintBtn')?.addEventListener('click', () => { doPrintSale(sale); closeModal(); });

@@ -2420,7 +2420,7 @@ document.getElementById('openMoveBtn').addEventListener('click', () => {
       <label for="m_prod_search">الصنف</label>
       <div style="display:flex;gap:8px;align-items:center;">
         <div style="position:relative;flex:1;">
-          <input id="m_prod_search" placeholder="ابحث بالاسم أو الباركود" autocomplete="off" style="width:100%;">
+          <input id="m_prod_search" placeholder="ابحث بالاسم أو الباركود" autocomplete="off" style="width:100%;" data-i18n>
         </div>
         <button class="btn btn-outline barcode-camera-btn" id="scanMoveBarcodeBtn" type="button" aria-label="مسح باركود بالكاميرا" title="مسح باركود بالكاميرا" style="flex:0 0 48px;padding:10px 0;font-size:20px;">📷</button>
       </div>
@@ -2645,7 +2645,7 @@ function renderPurchaseOrders(){
       </div>
       <div class="muted">${fmtDateShort(docDateMs(order))} · ${(order.items || []).length} صنف · مستلم ${totals.receivedQty} من ${totals.orderedQty}${order.note ? ' · ' + esc(order.note) : ''}</div>
       <div class="row" style="gap:8px;margin-top:8px;">
-        ${order.status !== 'received' ? `<button class="btn btn-primary btn-sm" data-receive-order="${esc(order.id)}">استلام</button>` : ''}
+        ${order.status !== 'received' ? `<button class="btn btn-primary btn-sm" data-receive-order="${esc(order.id)}" data-i18n>استلام</button>` : ''}
         <button class="btn btn-outline btn-sm" data-edit-order="${esc(order.id)}">عرض / تعديل</button>
       </div>
     </div>`;
@@ -3133,7 +3133,7 @@ function renderReports(){
     <div class="stat-box"><div class="v num">${activeSales.length}</div><div class="l">عدد الفواتير</div></div>
     <div class="stat-box"><div class="v num">${money(revenue)}</div><div class="l">إجمالي المبيعات</div></div>
     <div class="stat-box"><div class="v num">${money(profit)}</div><div class="l">هامش الربح (قبل المصروفات)</div></div>
-    <div class="stat-box"><div class="v num">${money(periodExpenses)}</div><div class="l">المصروفات</div></div>
+    <div class="stat-box"><div class="v num">${money(periodExpenses)}</div><div class="l" data-i18n>المصروفات</div></div>
     <div class="stat-box"><div class="v num">${money(netProfit)}</div><div class="l">صافي الربح</div></div>
     <div class="stat-box"><div class="v num">${activeProducts().length}</div><div class="l">عدد أصناف المنيو</div></div>
   `;
@@ -4050,7 +4050,7 @@ function openTableOrderDetail(sale){
     <div class="row">
       <button class="btn btn-primary" type="button" data-table-print="1">طباعة تذكرة المطبخ</button>
       <button class="btn btn-outline" type="button" data-table-goto-kitchen="1">عرض في المطبخ</button>
-      <button class="btn btn-ghost" type="button" data-close>إغلاق</button>
+      <button class="btn btn-ghost" type="button" data-close data-i18n>إغلاق</button>
     </div>
   `);
   const body = document.getElementById('modalBody');
@@ -5220,7 +5220,7 @@ document.getElementById('forgotPwBtn')?.addEventListener('click', () => {
   openModal(`
     <div class="modal-title">نسيت كلمة المرور؟</div>
     <div class="muted" style="margin-bottom:12px; line-height:1.7;">اكتب اسم المستخدم، وإن كان حسابك مربوطًا ببريد حقيقي سنرسل رابط إعادة تعيين عليه. الحسابات بلا بريد حقيقي يعيد المدير تعيينها من شاشة المستخدمين.</div>
-    <div class="field"><label for="fp_username">اسم المستخدم</label><input id="fp_username" autocomplete="username" autocapitalize="none" spellcheck="false"></div>
+    <div class="field"><label for="fp_username" data-i18n>اسم المستخدم</label><input id="fp_username" autocomplete="username" autocapitalize="none" spellcheck="false"></div>
     <div id="fpMsg" class="muted" role="status" aria-live="polite" style="display:none; line-height:1.7;"></div>
     <div id="fpError" class="login-error" role="alert" style="display:none;"></div>
     <button class="btn btn-primary btn-block" id="fpSendBtn">إرسال رابط إعادة التعيين</button>
@@ -5323,7 +5323,7 @@ function otherShiftsSectionHtml(){
     <div class="muted" style="margin:6px 0;">تُغلق بالنقد المتوقع لأن الكاشير صاحب الوردية لم يعدّ الدرج — الفارق صفر صراحةً.</div>
     ${otherShifts.map(shift => {
       const cash = MatgarUtils.shiftCashSummary(shift, state.sales, state.expenses, Date.now(), state.shifts);
-      return `<div class="rline"><span>وردية #${esc(shift.shiftNo ?? '—')} · ${esc(shift.openedByName || 'كاشير')}</span><span class="muted">${esc(fmtDateShort(shift.openedAt))} · متوقع ${esc(money(cash.expectedCash))}</span><button class="btn btn-danger btn-sm" type="button" data-close-other-shift="${esc(shift.id)}">إغلاق</button></div>`;
+      return `<div class="rline"><span>وردية #${esc(shift.shiftNo ?? '—')} · ${esc(shift.openedByName || 'كاشير')}</span><span class="muted">${esc(fmtDateShort(shift.openedAt))} · متوقع ${esc(money(cash.expectedCash))}</span><button class="btn btn-danger btn-sm" type="button" data-close-other-shift="${esc(shift.id)}" data-i18n>إغلاق</button></div>`;
     }).join('')}
   </div>`;
 }
@@ -5604,7 +5604,7 @@ function printShift(shift){
   const shiftCash = MatgarUtils.shiftCashSummary(shift, sales, state.expenses, Date.now(), state.shifts);
   const cardSales = sales.reduce((n,s)=>n+MatgarUtils.paymentAmountOf(s,'بطاقة'),0);
   const walletSales = sales.reduce((n,s)=>n+MatgarUtils.paymentAmountOf(s,'محفظة'),0);
-  popup.document.write(`<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>ملخص الوردية #${esc(shift.shiftNo)}</title><style>body{font-family:Arial;margin:18px;color:#111}.line{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:8px 0}h2{text-align:center}</style><h2>${esc(state.settings.storeName||'مطعم وكافيه العشري')}</h2><h3>ملخص الوردية #${esc(shift.shiftNo)}${demoMode ? ' — وضع تجريبي' : ''}</h3><div class="line"><span>الكاشير</span><b>${esc(shift.openedByName)}</b></div><div class="line"><span>عدد الفواتير</span><b>${sales.length}</b></div><div class="line"><span>إجمالي المبيعات</span><b>${money(total)}</b></div><div class="line"><span>نقدي (في الدرج)</span><b>${money(shiftCash.cashSales)}</b></div><div class="line"><span>بطاقة</span><b>${money(cardSales)}</b></div><div class="line"><span>محفظة</span><b>${money(walletSales)}</b></div><div class="line"><span>رسوم توصيل (ضمن الإجمالي)</span><b>${money(sales.reduce((n,s)=>n+(Number(s.deliveryFee)||0),0))}</b></div><div class="line"><span>الرصيد الافتتاحي</span><b>${money(Number(shift.openingCash)||0)}</b></div><div class="line"><span>مصروفات الوردية</span><b>-${money(shiftCash.shiftExpenses)}</b></div><div class="line"><span>النقد المتوقع</span><b>${money(shiftCash.expectedCash)}</b></div><div class="line"><span>النقد الفعلي</span><b>${money(shift.closingCash)}</b></div><div class="line"><span>الفارق</span><b>${money(shift.cashDifference)}</b></div>${shift.cashDifferenceNote ? `<div class="line"><span>سبب الفارق</span><b>${esc(shift.cashDifferenceNote)}</b></div>` : ''}<script>onload=()=>{print();onafterprint=()=>close()}<\/script>`); popup.document.close();
+  popup.document.write(`<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>ملخص الوردية #${esc(shift.shiftNo)}</title><style>body{font-family:Arial;margin:18px;color:#111}.line{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:8px 0}h2{text-align:center}</style><h2>${esc(state.settings.storeName||'مطعم وكافيه العشري')}</h2><h3>ملخص الوردية #${esc(shift.shiftNo)}${demoMode ? ' — وضع تجريبي' : ''}</h3><div class="line"><span data-i18n>الكاشير</span><b>${esc(shift.openedByName)}</b></div><div class="line"><span>عدد الفواتير</span><b>${sales.length}</b></div><div class="line"><span>إجمالي المبيعات</span><b>${money(total)}</b></div><div class="line"><span>نقدي (في الدرج)</span><b>${money(shiftCash.cashSales)}</b></div><div class="line"><span>بطاقة</span><b>${money(cardSales)}</b></div><div class="line"><span>محفظة</span><b>${money(walletSales)}</b></div><div class="line"><span>رسوم توصيل (ضمن الإجمالي)</span><b>${money(sales.reduce((n,s)=>n+(Number(s.deliveryFee)||0),0))}</b></div><div class="line"><span>الرصيد الافتتاحي</span><b>${money(Number(shift.openingCash)||0)}</b></div><div class="line"><span>مصروفات الوردية</span><b>-${money(shiftCash.shiftExpenses)}</b></div><div class="line"><span>النقد المتوقع</span><b>${money(shiftCash.expectedCash)}</b></div><div class="line"><span>النقد الفعلي</span><b>${money(shift.closingCash)}</b></div><div class="line"><span>الفارق</span><b>${money(shift.cashDifference)}</b></div>${shift.cashDifferenceNote ? `<div class="line"><span>سبب الفارق</span><b>${esc(shift.cashDifferenceNote)}</b></div>` : ''}<script>onload=()=>{print();onafterprint=()=>close()}<\/script>`); popup.document.close();
 }
 document.getElementById('shiftBadge').addEventListener('click', openShiftManager);
 
@@ -5967,7 +5967,7 @@ async function openSystemHealth(){
     ${otherShifts.length ? `<div class="muted" style="margin:6px 0;">تُغلق بالنقد المتوقع لأن الكاشير صاحب الوردية لم يعدّ الدرج — الفارق صفر صراحةً.</div>
     ${otherShifts.map(shift => {
       const cash = MatgarUtils.shiftCashSummary(shift, state.sales, state.expenses, Date.now(), state.shifts);
-      return `<div class="rline"><span>وردية #${esc(shift.shiftNo)} · ${esc(shift.openedByName || 'كاشير')}</span><span class="muted">${esc(fmtDateShort(shift.openedAt))} · متوقع ${esc(money(cash.expectedCash))}</span><button class="btn btn-danger btn-sm" type="button" data-close-other-shift="${esc(shift.id)}">إغلاق</button></div>`;
+      return `<div class="rline"><span>وردية #${esc(shift.shiftNo)} · ${esc(shift.openedByName || 'كاشير')}</span><span class="muted">${esc(fmtDateShort(shift.openedAt))} · متوقع ${esc(money(cash.expectedCash))}</span><button class="btn btn-danger btn-sm" type="button" data-close-other-shift="${esc(shift.id)}" data-i18n>إغلاق</button></div>`;
     }).join('')}` : '<div class="muted" style="margin-top:6px;">لا توجد ورديات مفتوحة لكاشير آخر</div>'}
   </div>` : '';
   panel.innerHTML = `
@@ -6197,7 +6197,7 @@ async function openAiAssistant(){
             + '<div style="margin-bottom:10px;">' + esc(window.MatgarAI.describeAction(proposal, currency)) + '</div>'
             + '<div class="row" style="gap:8px;">'
             + '<button class="btn btn-primary" id="aiConfirmActionBtn" type="button">تأكيد التنفيذ</button>'
-            + '<button class="btn btn-ghost" id="aiCancelActionBtn" type="button">إلغاء</button></div>';
+            + '<button class="btn btn-ghost" id="aiCancelActionBtn" type="button" data-i18n>إلغاء</button></div>';
           proposalBox.style.display = 'block';
           document.getElementById('aiCancelActionBtn')?.addEventListener('click', () => {
             proposalBox.style.display = 'none';
@@ -6367,8 +6367,8 @@ function openSettings(){
     <div class="card" style="margin-bottom:14px;">
       <div class="row between" style="margin-bottom:6px;"><b>المزامنة المحلية</b><span id="offlineSettingsCount" class="pill pill-warn">جارٍ الفحص...</span></div>
       <div class="muted" style="margin-bottom:8px;">راجع المبيعات التي أُدخلت أثناء انقطاع الإنترنت وتابع حالتها بعد عودة الاتصال.</div>
-      <button class="btn btn-primary btn-block" id="syncOfflineDirectBtn" style="margin-bottom:8px;">مزامنة الآن</button>
-      <button class="btn btn-outline btn-block" id="offlineSalesBtn">فتح مركز المزامنة</button>
+      <button class="btn btn-primary btn-block" id="syncOfflineDirectBtn" style="margin-bottom:8px;" data-i18n>مزامنة الآن</button>
+      <button class="btn btn-outline btn-block" id="offlineSalesBtn" data-i18n>فتح مركز المزامنة</button>
     </div>
     ${isAdmin ? `<div class="card" style="margin-bottom:14px;">
       <div class="row between" style="margin-bottom:6px;"><b>المتجر التجريبي</b><span class="pill ${demoMode ? 'pill-warn' : ''}">${demoMode ? 'وضع تجريبي الآن' : 'للعرض والتدريب — للمدير فقط'}</span></div>
@@ -6380,7 +6380,7 @@ function openSettings(){
     ${installCardHtml()}
     <button class="btn btn-ghost btn-block" id="systemHealthBtn" style="margin-bottom:14px;">لوحة صحة النظام <span class="health-entry-badge" id="systemHealthBadge" hidden></span></button>
     <div class="card" style="margin-bottom:14px;">
-      <div class="row between"><b>مظهر المنصة</b><span class="muted">يُحفظ تلقائيًا</span></div>
+      <div class="row between"><b data-i18n>مظهر المنصة</b><span class="muted">يُحفظ تلقائيًا</span></div>
       <div class="theme-choice" role="group" aria-label="اختيار مظهر المنصة">
         ${[['light-mint','أخضر فاتح'],['light-sky','سماوي فاتح'],['light-lavender','بنفسجي فاتح'],['emerald','زمردي'],['navy','كحلي'],['graphite','جرافيت وذهبي']].map(([value,label]) => `<button type="button" class="btn btn-ghost ${getThemeMode()===value?'is-selected':''}" data-theme-choice="${esc(value)}"><span class="theme-dot" data-dot="${esc(value)}"></span>${label}</button>`).join('')}
       </div>
@@ -6427,7 +6427,7 @@ function openSettings(){
         <div style="margin-bottom:8px;"><img id="logoPreviewImg" alt="معاينة الشعار الجديد" style="max-height:64px;max-width:180px;object-fit:contain;border:1px dashed var(--accent);border-radius:12px;padding:6px;background:var(--surface);"></div>
         <div class="row" style="gap:8px;margin-bottom:8px;">
           <button class="btn btn-primary" id="saveLogoBtn" type="button" style="flex:1;">حفظ الشعار</button>
-          <button class="btn btn-ghost" id="cancelLogoBtn" type="button">إلغاء</button>
+          <button class="btn btn-ghost" id="cancelLogoBtn" type="button" data-i18n>إلغاء</button>
         </div>
       </div>
       <div class="row" style="gap:8px;">
@@ -6445,7 +6445,7 @@ function openSettings(){
       <button class="btn btn-outline btn-block" id="refreshAppVersionBtn" type="button" style="margin-top:8px;">🔄 تحديث نسخة المنصة الآن</button>
       <div class="muted" style="font-size:12px;margin-top:6px;line-height:1.6;">إن ظهر أن نسختك قديمة، حدّثها من هنا ثم أعد حفظ الإعدادات — تبويب مفتوح من جلسة قديمة على كود مخزّن هو السبب المرجح لعدم ظهور حفظ سابق.</div>
     </div>
-    <button class="btn btn-primary btn-block" id="saveSettingsBtn" style="margin-bottom:16px;">حفظ</button>
+    <button class="btn btn-primary btn-block" id="saveSettingsBtn" style="margin-bottom:16px;" data-i18n>حفظ</button>
     <hr class="line">
     <div class="row between" style="margin:12px 0 8px;">
       <div class="h2" style="margin:0;">المستخدمون</div>
@@ -7126,7 +7126,7 @@ function openUserForm(){
     <div class="modal-title">إضافة مستخدم جديد</div>
     <div class="field"><label for="u_name">الاسم</label><input id="u_name"></div>
     <div class="field"><label for="u_username">اسم المستخدم (للدخول)</label><input id="u_username" autocomplete="off"></div>
-    <div class="field"><label for="u_password">كلمة المرور</label><input id="u_password" type="password"></div>
+    <div class="field"><label for="u_password" data-i18n>كلمة المرور</label><input id="u_password" type="password"></div>
     <div class="field"><label for="u_role">الصلاحية</label>
       <select id="u_role">
         <option value="cashier">كاشير — شاشة البيع فقط</option>
@@ -7344,7 +7344,7 @@ function confirmOverlay(title, message, confirmLabel, withInput, inputLabel){
       <p style="line-height:1.9;white-space:pre-line;">${esc(message)}</p>
       ${withInput ? `<label class="field"><span>${esc(inputLabel || '')}</span><input id="confirmOverlayInput-${esc(layerId)}" data-confirm-input type="text" autocomplete="off"></label>` : ''}
       <div class="row" style="gap:8px;justify-content:flex-end;">
-        <button class="btn btn-outline" id="confirmOverlayCancel-${esc(layerId)}" data-confirm-cancel type="button">إلغاء</button>
+        <button class="btn btn-outline" id="confirmOverlayCancel-${esc(layerId)}" data-confirm-cancel type="button" data-i18n>إلغاء</button>
         <button class="btn btn-primary" id="confirmOverlayOk-${esc(layerId)}" data-confirm-ok type="button">${esc(confirmLabel || 'تأكيد')}</button>
       </div></div>`;
     const inputEl = () => overlay.querySelector('[data-confirm-input]');
@@ -7682,10 +7682,13 @@ function applyPlatformLanguage(rootEl){
   while(walker.nextNode()) nodes.push(walker.currentNode);
   nodes.forEach(node => {
     const value = node.nodeValue.trim();
+    // ت-17: الترجمة مقصورة على عناصر ثابتة موسومة data-i18n — اسم
+    // صنف/عميل مطابق لنص ثابت (مثل «توصيل») لا يُترجم أبدًا.
     if(!value || !map[value] || node.parentElement?.closest('script,style')) return;
+    if(!node.parentElement?.closest('[data-i18n]')) return;
     node.nodeValue = node.nodeValue.replace(value, map[value]);
   });
-  scope.querySelectorAll('input[placeholder],textarea[placeholder]').forEach(el => {
+  scope.querySelectorAll('[data-i18n][placeholder]').forEach(el => {
     const translated = map[el.getAttribute('placeholder')];
     if(translated) el.setAttribute('placeholder', translated);
   });

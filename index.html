@@ -171,18 +171,18 @@
   <div class="login-card-wrap">
     <div class="login-card">
       <form id="loginForm" novalidate>
-      <div id="loginTitle" class="login-title">تسجيل الدخول</div>
-      <div id="loginSubtitle" class="muted" style="text-align:center; margin-bottom:12px;">ادخل بيانات حسابك للمتابعة</div>
+      <div id="loginTitle" class="login-title" data-i18n>تسجيل الدخول</div>
+      <div id="loginSubtitle" class="muted" style="text-align:center; margin-bottom:12px;" data-i18n>ادخل بيانات حسابك للمتابعة</div>
       <div class="field" id="loginNameField" style="display:none;"><label for="l_fullname">اسمك</label><input id="l_fullname" placeholder="مثال: أحمد" autocomplete="name"></div>
       <div class="field">
-        <label for="l_username">اسم المستخدم</label>
+        <label for="l_username" data-i18n>اسم المستخدم</label>
         <div class="input-icon-wrap">
           <span class="input-icon">👤</span>
           <input id="l_username" placeholder="اكتب اسم المستخدم" autocomplete="username" autocapitalize="none" spellcheck="false" aria-describedby="loginError" style="padding-inline-start:42px;">
         </div>
       </div>
       <div class="field">
-        <label for="l_password">كلمة المرور</label>
+        <label for="l_password" data-i18n>كلمة المرور</label>
         <div class="input-icon-wrap">
           <span class="input-icon">🔒</span>
           <input id="l_password" type="password" placeholder="اكتب كلمة المرور" autocomplete="current-password" aria-describedby="loginError" style="padding-inline-start:42px; padding-inline-end:50px;">
@@ -223,19 +223,19 @@
         <div class="date" id="todayDate"></div>
       </div>
     </div>
-    <div class="page-context" aria-live="polite"><strong id="pageTitle">نقطة البيع</strong><span id="pageSubtitle">إنشاء الفواتير وإتمام البيع بسرعة</span></div>
-    <div class="row" style="gap:7px;flex:0 0 auto;"><button class="shift-badge" id="shiftBadge" type="button">وردية غير مفتوحة</button><button class="btn btn-ghost btn-sm" id="platformLangBtn" type="button" title="تغيير اللغة" aria-label="تغيير اللغة">EN</button><button class="gear" id="settingsBtn" type="button" aria-label="الإعدادات" title="الإعدادات">⚙</button></div>
+    <div class="page-context" aria-live="polite"><strong id="pageTitle" data-i18n>نقطة البيع</strong><span id="pageSubtitle" data-i18n>إنشاء الفواتير وإتمام البيع بسرعة</span></div>
+    <div class="row" style="gap:7px;flex:0 0 auto;"><button class="shift-badge" id="shiftBadge" type="button" data-i18n>وردية غير مفتوحة</button><button class="btn btn-ghost btn-sm" id="platformLangBtn" type="button" title="تغيير اللغة" aria-label="تغيير اللغة">EN</button><button class="gear" id="settingsBtn" type="button" aria-label="الإعدادات" title="الإعدادات" data-i18n>⚙</button></div>
   </header>
 
   <section id="offlineStatusBar" class="offline-status-bar" role="status" aria-live="polite" dir="rtl">
-    <div class="connection-state"><span class="connection-dot" aria-hidden="true"></span><span id="connectionText">جارٍ فحص الاتصال...</span></div>
-    <button id="syncNowButton" class="sync-now-btn" type="button" title="مزامنة العمليات المعلقة الآن">↻ زامن دلوقتي</button>
+    <div class="connection-state"><span class="connection-dot" aria-hidden="true"></span><span id="connectionText" data-i18n>جارٍ فحص الاتصال...</span></div>
+    <button id="syncNowButton" class="sync-now-btn" type="button" title="مزامنة العمليات المعلقة الآن" data-i18n>↻ زامن دلوقتي</button>
     <div class="offline-status-separator" aria-hidden="true"></div>
     <button id="pendingInvoicesButton" class="pending-invoices" type="button" title="عرض الطلبات المعلقة">
-      <span aria-hidden="true">🧾</span><span>طلبات معلقة</span><strong id="pendingInvoicesCount">0</strong>
+      <span aria-hidden="true">🧾</span><span data-i18n>طلبات معلقة</span><strong id="pendingInvoicesCount">0</strong>
     </button>
-    <span id="offlineSalesCount" class="last-sync-text offline-sales-count" hidden>مبيعات بانتظار المزامنة: 0</span>
-    <span id="lastSyncText" class="last-sync-text">لم تتم المزامنة بعد</span>
+    <span id="offlineSalesCount" class="last-sync-text offline-sales-count" hidden data-i18n>مبيعات بانتظار المزامنة: 0</span>
+    <span id="lastSyncText" class="last-sync-text" data-i18n>لم تتم المزامنة بعد</span>
   </section>
   <div id="startupNotice" role="status" aria-live="polite" dir="rtl">
     <span class="startup-notice-icon" aria-hidden="true">📢</span>
@@ -262,7 +262,7 @@
       <div class="page-head"><div><h1>الطلبات والكاشير</h1><p>استقبل طلبات الصالة والسفري والتوصيل والاستلام من شاشة واحدة</p></div><div class="page-mark">🧾</div></div>
       <div class="search-wrap" style="display:flex; gap:8px; align-items:center;">
         <div style="position:relative; flex:1;">
-          <input id="posSearch" placeholder="ابحث بالاسم أو الباركود">
+          <input id="posSearch" placeholder="ابحث بالاسم أو الباركود" data-i18n>
           <span class="sic">🔍</span>
         </div>
         <button class="btn btn-outline barcode-camera-btn" id="scanBarcodeBtn" type="button" aria-label="مسح باركود بالكاميرا" style="flex:0 0 auto; padding:10px 14px;" title="مسح باركود بالكاميرا (F4)">📷</button>
@@ -273,7 +273,7 @@
       <div class="chips" id="posChips"></div>
       <div class="card" id="restaurantOrderMeta" style="margin:10px 0;padding:10px;">
         <div class="row" style="gap:8px;align-items:end;">
-          <div class="field" style="flex:1;margin:0;"><label for="orderType">نوع الطلب</label><select id="orderType"><option value="dine_in">صالة</option><option value="takeaway">سفري</option><option value="delivery">توصيل</option><option value="pickup">استلام</option></select></div>
+          <div class="field" style="flex:1;margin:0;"><label for="orderType" data-i18n>نوع الطلب</label><select id="orderType"><option value="dine_in" data-i18n>صالة</option><option value="takeaway" data-i18n>سفري</option><option value="delivery" data-i18n>توصيل</option><option value="pickup" data-i18n>استلام</option></select></div>
           <div class="field" style="flex:1;margin:0;"><label for="orderReference">الطاولة / العميل</label><input id="orderReference" placeholder="اضغط لاختيار طاولة"></div>
         </div>
         <div class="muted" id="orderTypeHint" style="margin-top:6px;font-size:12.5px;">يأكل في المطعم — اضغط خانة الطاولة لاختيار طاولة</div>
@@ -284,7 +284,7 @@
              للوصول بلوحة المفاتيح بلا جافاسكربت. -->
         <details id="orderDetails" style="margin-top:8px;">
         <summary style="cursor:pointer;font-weight:700;padding:6px 2px;">تفاصيل الطلب والعميل</summary>
-        <div class="field" style="margin:8px 0 0;"><label for="orderNote">ملاحظات الطلب</label><input id="orderNote" placeholder="بدون بصل، إضافات، ملاحظات للمطبخ..."></div>
+        <div class="field" style="margin:8px 0 0;"><label for="orderNote" data-i18n>ملاحظات الطلب</label><input id="orderNote" placeholder="بدون بصل، إضافات، ملاحظات للمطبخ..." data-i18n></div>
         <!-- العميل والتوصيل: البحث بالتليفون يملأ البيانات، والتوصيل يحتاج الاسم والتليفون والعنوان -->
         <div class="row" style="gap:8px;align-items:end;margin-top:8px;">
           <div class="field" style="flex:1;margin:0;"><label for="customerPhone" id="customerPhoneLabel">تليفون العميل (اختياري)</label><input id="customerPhone" type="tel" inputmode="tel" placeholder="مثال: 01000000000"></div>
@@ -308,18 +308,18 @@
 
     <!-- ===== STOCK VIEW ===== -->
     <section class="view" id="view-stock">
-      <div class="page-head"><div><h1>مخزون المكونات والحركات</h1><p>تابع مخزون المكونات وسجل التوريد والهالك والتسويات</p></div><div class="page-mark">📦</div></div>
+      <div class="page-head"><div><h1 data-i18n>مخزون المكونات والحركات</h1><p data-i18n>تابع مخزون المكونات وسجل التوريد والهالك والتسويات</p></div><div class="page-mark">📦</div></div>
       <div id="lowStockBanner"></div>
       <div class="card" style="margin-bottom:12px;">
         <div class="h2">الكميات الحالية</div>
         <div id="currentStockList" style="max-height:340px;overflow-y:auto;"></div>
       </div>
       <div class="row between" style="margin-bottom:10px;">
-        <div class="h2" style="margin:0;">حركة المكونات</div>
-        <button class="btn btn-primary btn-sm" id="openMoveBtn">+ تسجيل حركة</button>
+        <div class="h2" style="margin:0;" data-i18n>حركة المكونات</div>
+        <button class="btn btn-primary btn-sm" id="openMoveBtn" data-i18n>+ تسجيل حركة</button>
       </div>
       <div class="card">
-        <div class="h2">آخر حركات المخزون</div>
+        <div class="h2" data-i18n>آخر حركات المخزون</div>
         <div id="movesList"></div>
       </div>
       <!-- أوامر الشراء والجرد: للمدير فقط، وفيها تكلفة لا تصل للكاشير -->
@@ -337,28 +337,28 @@
 
     <!-- ===== PRODUCTS VIEW ===== -->
     <section class="view" id="view-products">
-      <div class="page-head"><div><h1>إدارة المنيو</h1><p>أنشئ منيو المطعم والكافيه وأدر الأصناف والأسعار والإضافات</p></div><div class="page-mark">🏷️</div></div>
+      <div class="page-head"><div><h1 data-i18n>إدارة المنيو</h1><p data-i18n>أنشئ منيو المطعم والكافيه وأدر الأصناف والأسعار والإضافات</p></div><div class="page-mark">🏷️</div></div>
       <div class="search-wrap">
-        <input id="prodSearch" placeholder="ابحث في المنيو">
+        <input id="prodSearch" placeholder="ابحث في المنيو" data-i18n>
         <span class="sic">🔍</span>
       </div>
-      <button class="btn btn-primary btn-block" id="addProdBtn" style="margin-bottom:8px;">+ إضافة صنف للمنيو</button>
+      <button class="btn btn-primary btn-block" id="addProdBtn" style="margin-bottom:8px;" data-i18n>+ إضافة صنف للمنيو</button>
       <div class="card menu-intro-card">
         <b>منيو المطعم والكافيه</b>
         <div class="muted" style="font-size:12px;margin-top:4px;line-height:1.6;">نظّم الوجبات والمشروبات والحلويات، وحدد المقاسات والإضافات ومحطة التحضير ومدة تجهيز كل صنف.</div>
       </div>
       <div class="row" style="margin-bottom:10px;">
-        <label class="btn btn-outline" style="flex:1; text-align:center;">
+        <label class="btn btn-outline" style="flex:1; text-align:center;" data-i18n>
           استيراد قائمة المنيو Excel / CSV
           <input type="file" id="importCsvFile" accept=".xlsx,.csv,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/plain" style="display:none;">
         </label>
-        <button class="btn btn-ghost" id="downloadTemplateBtn" style="flex:0 0 auto;">نموذج الملف</button>
+        <button class="btn btn-ghost" id="downloadTemplateBtn" style="flex:0 0 auto;" data-i18n>نموذج الملف</button>
       </div>
-      <button class="btn btn-primary btn-block" id="exportProductsBtn" style="margin-bottom:10px;">تصدير قائمة المنيو</button>
+      <button class="btn btn-primary btn-block" id="exportProductsBtn" style="margin-bottom:10px;" data-i18n>تصدير قائمة المنيو</button>
       <div class="muted" style="margin:-4px 0 10px;line-height:1.6;">الملف المُنزّل Excel منسق جاهز للفتح والتعديل ثم إعادة الاستيراد. <b>الباركود هوية الصنف الثابتة</b>: لا تغيّره، وعندها يحدّث الاستيراد الصنف نفسه حتى لو عدّلت اسمه.</div>
       <div class="row between" style="margin-bottom:8px;">
         <div class="h2" style="margin:0;" id="prodMgmtTitle">أصناف المنيو</div>
-        <button class="btn btn-ghost btn-sm" id="toggleTrashBtn">🗑️ المحذوفات</button>
+        <button class="btn btn-ghost btn-sm" id="toggleTrashBtn" data-i18n>🗑️ المحذوفات</button>
       </div>
       <div id="prodMgmtList" class="product-grid admin-product-grid"></div>
       <div id="prodLoadMoreWrap"></div>
@@ -395,14 +395,14 @@
 
     <!-- ===== REPORTS VIEW ===== -->
     <section class="view" id="view-reports">
-      <div class="page-head"><div><h1>تحليلات المطعم والكافيه</h1><p>تابع المبيعات والأصناف الأكثر طلبًا وأداء التشغيل</p></div><div class="page-mark">📊</div></div>
+      <div class="page-head"><div><h1 data-i18n>تحليلات المطعم والكافيه</h1><p data-i18n>تابع المبيعات والأصناف الأكثر طلبًا وأداء التشغيل</p></div><div class="page-mark">📊</div></div>
       <div class="report-hero card">
         <div>
-          <div class="report-eyebrow">لوحة الإدارة · الأداء التشغيلي</div>
-          <div class="report-title">نظرة واضحة على المتجر</div>
-          <div class="muted" id="reportPeriodLabel">ملخص الفترة الحالية</div>
+          <div class="report-eyebrow" data-i18n>لوحة الإدارة · الأداء التشغيلي</div>
+          <div class="report-title" data-i18n>نظرة واضحة على المتجر</div>
+          <div class="muted" id="reportPeriodLabel" data-i18n>ملخص الفترة الحالية</div>
         </div>
-        <div class="report-health" id="reportHealthBadge">الأداء مستقر</div>
+        <div class="report-health" id="reportHealthBadge" data-i18n>الأداء مستقر</div>
       </div>
       <div id="dailySummaryCard"></div>
       <div id="monthlySummaryBanner"></div>
@@ -435,10 +435,10 @@
         <div id="monthlySummaryList"></div>
       </section>
       <div class="chips" id="rangeChips">
-        <button type="button" class="chip active" data-range="today" aria-pressed="true">اليوم</button>
-        <button type="button" class="chip" data-range="week" aria-pressed="false">آخر 7 أيام</button>
-        <button type="button" class="chip" data-range="month" aria-pressed="false">آخر 30 يوم</button>
-        <button type="button" class="chip" data-range="all" aria-pressed="false">الكل</button>
+        <button type="button" class="chip active" data-range="today" aria-pressed="true" data-i18n>اليوم</button>
+        <button type="button" class="chip" data-range="week" aria-pressed="false" data-i18n>آخر 7 أيام</button>
+        <button type="button" class="chip" data-range="month" aria-pressed="false" data-i18n>آخر 30 يوم</button>
+        <button type="button" class="chip" data-range="all" aria-pressed="false" data-i18n>الكل</button>
       </div>
       <div class="row" style="margin-bottom:12px;gap:8px;flex-wrap:wrap;align-items:center;">
         <button class="btn btn-outline btn-sm" id="exportReportBtn">⬇ تصدير تقرير الفترة (Excel)</button>
@@ -450,22 +450,22 @@
       <div class="card" id="shiftSummary" style="margin-bottom:12px;"></div>
       <div class="dashboard-grid" id="dashboardInsights"></div>
       <div class="card" style="margin-bottom:10px;">
-        <div class="h2">الأكثر طلبًا</div>
+        <div class="h2" data-i18n>الأكثر طلبًا</div>
         <div id="topProducts"></div>
       </div>
       <div class="card" style="margin-bottom:10px;">
-        <div class="h2">سجل الفواتير</div>
+        <div class="h2" data-i18n>سجل الفواتير</div>
         <div id="salesHistory"></div>
       </div>
       <div class="card" style="margin-bottom:10px;">
         <div class="row between" style="align-items:center;">
-          <div class="h2" style="margin:0;">المصروفات</div>
-          <button class="btn btn-outline btn-sm" id="addExpenseBtn">+ إضافة مصروف</button>
+          <div class="h2" style="margin:0;" data-i18n>المصروفات</div>
+          <button class="btn btn-outline btn-sm" id="addExpenseBtn" data-i18n>+ إضافة مصروف</button>
         </div>
         <div id="expensesList"></div>
       </div>
       <div class="card" style="margin-bottom:10px;">
-        <div class="h2">المكونات التي تحتاج توريدًا</div>
+        <div class="h2" data-i18n>المكونات التي تحتاج توريدًا</div>
         <div id="lowStockList"></div>
       </div>
     </section>
@@ -474,12 +474,12 @@
 
   <div class="checkout-bar" id="checkoutBar" style="display:none;">
     <div class="totals">
-      <span class="lbl">إجمالي السلة</span>
+      <span class="lbl" data-i18n>إجمالي السلة</span>
       <span class="amt num" id="cartTotal">0.00 ج.م</span>
     </div>
     <div class="row">
-      <button class="btn btn-ghost" id="holdBtn" style="flex:0 0 auto;">تعليق</button>
-      <button class="btn btn-primary" id="payBtn" style="flex:1;">إتمام الدفع</button>
+      <button class="btn btn-ghost" id="holdBtn" style="flex:0 0 auto;" data-i18n>تعليق</button>
+      <button class="btn btn-primary" id="payBtn" style="flex:1;" data-i18n>إتمام الدفع</button>
     </div>
   </div>
 
