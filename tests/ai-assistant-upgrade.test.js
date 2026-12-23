@@ -82,3 +82,51 @@ test('سياق المدير: سقف المنيو 60 صنفًا مع ذكر ال�
   assert.match(context, /و5 صنفًا آخر في المنيو/);
   assert.doesNotMatch(context, /صنف 64 —/);
 });
+
+test('اقتراح إجراء: تحليل وتحقق صارم، والشاذ يُرفض بلا اقتراح', () => {
+  const ai = loadAssistant();
+  const good = ai.extractActionProposal(
+    'هضيف الصنف بعد تأكيدك.\n```action\n{"type":"add_product","name":"عصير قصب","category":"مشروبات","sellPrice":"40","buyPrice":15,"qty":10}\n```');
+  assert.equal(good.text, 'هضيف الصنف بعد تأكيدك.');
+  // vm realm: قارن الحقول لا الكائن كاملًا
+  assert.equal(good.proposal.type, 'add_product');
+  assert.equal(good.proposal.name, 'عصير قصب');
+  assert.equal(good.proposal.sellPrice, 40);
+  assert.equal(good.proposal.unit, 'قطعة');
+  assert.match(ai.describeAction(good.proposal, 'ج.م'), /إضافة صنف «عصير قصب»/);
+
+  const price = ai.extractActionProposal('```action\n{"type":"change_price","productName":"شاي","newPrice":20}\n```');
+  assert.equal(price.proposal.type, 'change_price');
+  const expense = ai.extractActionProposal('```action\n{"type":"add_expense","category":"كهرباء ومياه","amount":350,"note":"فاتورة"}\n```');
+  assert.equal(expense.proposal.amount, 350);
+
+  // شاذ: JSON مكسور، نوع غير مسموح، سعر صفر/سالب/نصي، اسم فارغ، مبلغ ضخم
+  for (const bad of [
+    '```action\n{ليس json}\n```',
+    '```action\n{"type":"delete_product","name":"شاي"}\n```',
+    '```action\n{"type":"add_product","name":"س","sellPrice":0}\n```',
+    '```action\n{"type":"add_product","name":"س","sellPrice":-5}\n```',
+    '```action\n{"type":"add_product","name":"  ","sellPrice":10}\n```',
+    '```action\n{"type":"change_price","productName":"شاي","newPrice":"غالي"}\n```',
+    '```action\n{"type":"add_expense","amount":999999999}\n```',
+    'رد بلا كتلة إجراء'
+  ]) {
+    assert.equal(ai.extractActionProposal(bad).proposal, null, bad);
+  }
+});
+
+test('askGemini: الاقتراح للمدير فقط، والكاشير يُنظَّف رده منه', async () => {
+  const ai = loadAssistant();
+  const reply = 'تمام.\n```action\n{"type":"add_expense","amount":100}\n```';
+  const fetchImpl = async () => ({
+    ok: true, status: 200,
+    json: async () => ({ candidates: [{ content: { parts: [{ text: reply }] } }] })
+  });
+  const admin = await ai.askGemini({ key: 'k', question: 'سجل مصروف 100', fetchImpl });
+  assert.equal(admin.answer, 'تمام.');
+  assert.equal(admin.proposal.type, 'add_expense');
+  const cashier = await ai.askGemini({ key: 'k', question: 'سجل مصروف 100', role: 'cashier', fetchImpl });
+  assert.equal(cashier.answer, 'تمام.');
+  assert.equal(cashier.proposal, null);
+  assert.doesNotMatch(cashier.answer, /action|add_expense/);
+});

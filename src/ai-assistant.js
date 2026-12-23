@@ -465,8 +465,83 @@
       + 'قاعدتان لا تخلط بينهما:\n'
       + '1) أسئلة أرقام المحل (مبيعات، مخزون، أرباح، أخطاء): من البيانات التالية فقط — لا تخترع أي رقم، وإن لم يوجد الرقم في البيانات قل ذلك صراحة.\n'
       + '2) أسئلة الاقتراح والنصيحة (أصناف جديدة للمنيو، تسعير، تسويق، تطوير الشغل): أجب من خبرتك العامة في المطاعم والكافيهات مستعينًا ببيانات المحل، ولا ترفض أبدًا بحجة أن البيانات غير كافية متى وُجدت إجابة عامة مفيدة. افصل إجابتك قسمين بعنوانين واضحين: «من بيانات محلك:» لما يستند إلى البيانات التالية، و«اقتراح عام:» لما هو من خبرتك العامة وليس من بيانات المحل. الأسعار المقترحة تقديرية من خبرتك واذكر أنها تقديرية.\n'
-      + 'لا تدّعِ تصفح الإنترنت ولا أخبارًا حديثة؛ خبرتك العامة فقط.\n\n'
+      + 'لا تدّعِ تصفح الإنترنت ولا أخبارًا حديثة؛ خبرتك العامة فقط.\n'
+      + 'إجراءات مقترحة: إن طلب المدير صراحة إضافة صنف للمنيو أو تغيير سعر صنف أو تسجيل مصروف، اشرح في نصك ما ستفعله، ثم اختم ردك بكتلة واحدة بالضبط بهذا الشكل (JSON صالح، إجراء واحد فقط):\n'
+      + '```action\n{"type":"add_product","name":"اسم الصنف","category":"الفئة","sellPrice":50,"buyPrice":20,"unit":"قطعة","qty":0,"minQty":0}\n```\n'
+      + 'أو {"type":"change_price","productName":"اسم صنف موجود في المنيو","newPrice":60} أو {"type":"add_expense","category":"أخرى","amount":100,"note":"ملاحظة"}.\n'
+      + 'لا تقترح إجراءً لم يطلبه المدير، ولا أكثر من إجراء واحد، واذكر في نصك أن التنفيذ لن يتم إلا بعد تأكيده داخل المنصة. تغيير السعر لصنف موجود في بيانات المنيو فقط باسمه كما هو.\n\n'
       + String(contextText || '') + '\n\nسؤال المدير: ' + String(question || '').trim();
+  }
+
+  /* ---------- إجراء مقترح من المساعد (تأكيد المدير شرط) ----------
+     النموذج يختم رده بكتلة ```action JSON``` واحدة. التحليل
+     والتحقق هنا صارمان: أنواع مسموحة فقط، أرقام منتهية في
+     حدود معقولة، نصوص مقصوصة الطول. أي خلل = لا اقتراح، ويبقى
+     النص وحده. الاقتراح لا يُنفذ هنا أبدًا — التنفيذ في app.js
+     بعد ضغطة تأكيد المدير، والكاشير لا يصله اقتراح أصلًا. */
+  const ACTION_TYPES = ['add_product', 'change_price', 'add_expense'];
+  function cleanText(value, max) {
+    return String(value ?? '').trim().slice(0, max);
+  }
+  function cleanAmount(value, max) {
+    const number = Number(value);
+    if (!Number.isFinite(number) || number < 0 || number > max) return null;
+    return Math.round(number * 100) / 100;
+  }
+  function validateAction(raw) {
+    if (!raw || typeof raw !== 'object' || !ACTION_TYPES.includes(raw.type)) return null;
+    if (raw.type === 'add_product') {
+      const name = cleanText(raw.name, 80);
+      const sellPrice = cleanAmount(raw.sellPrice, 1000000);
+      const buyPrice = raw.buyPrice === undefined ? 0 : cleanAmount(raw.buyPrice, 1000000);
+      const qty = raw.qty === undefined ? 0 : cleanAmount(raw.qty, 1000000);
+      const minQty = raw.minQty === undefined ? 0 : cleanAmount(raw.minQty, 1000000);
+      if (!name || !sellPrice || buyPrice === null || qty === null || minQty === null) return null;
+      return {
+        type: 'add_product', name,
+        category: cleanText(raw.category, 60) || 'عام',
+        sellPrice, buyPrice, qty, minQty,
+        unit: cleanText(raw.unit, 20) || 'قطعة'
+      };
+    }
+    if (raw.type === 'change_price') {
+      const productName = cleanText(raw.productName, 80);
+      const newPrice = cleanAmount(raw.newPrice, 1000000);
+      if (!productName || !newPrice) return null;
+      return { type: 'change_price', productName, newPrice };
+    }
+    const amount = cleanAmount(raw.amount, 10000000);
+    if (!amount) return null;
+    return {
+      type: 'add_expense',
+      category: cleanText(raw.category, 60) || 'أخرى',
+      amount, note: cleanText(raw.note, 200)
+    };
+  }
+  function extractActionProposal(answer) {
+    const text = String(answer || '');
+    const match = text.match(/```action\s*([\s\S]*?)```/);
+    if (!match) return { text: text.trim(), proposal: null };
+    const clean = (text.slice(0, match.index) + text.slice(match.index + match[0].length)).trim();
+    let parsed = null;
+    try { parsed = JSON.parse(match[1].trim()); } catch (_e) { parsed = null; }
+    return { text: clean, proposal: validateAction(parsed) };
+  }
+  // وصف عربي قصير لبطاقة التأكيد — ما سيراه المدير قبل الضغط.
+  function describeAction(proposal, currency) {
+    const cur = String(currency || 'ج.م');
+    if (!proposal) return '';
+    if (proposal.type === 'add_product') {
+      return 'إضافة صنف «' + proposal.name + '» (' + proposal.category + ') بسعر بيع '
+        + money(proposal.sellPrice) + ' ' + cur
+        + (proposal.buyPrice > 0 ? ' وتكلفة ' + money(proposal.buyPrice) + ' ' + cur : '')
+        + (proposal.qty > 0 ? ' وكمية افتتاحية ' + proposal.qty + ' ' + proposal.unit : '') + '.';
+    }
+    if (proposal.type === 'change_price') {
+      return 'تغيير سعر «' + proposal.productName + '» إلى ' + money(proposal.newPrice) + ' ' + cur + '.';
+    }
+    return 'تسجيل مصروف ' + money(proposal.amount) + ' ' + cur + ' (' + proposal.category + ')'
+      + (proposal.note ? ' — ' + proposal.note : '') + '.';
   }
 
   /* ---------- نداء Gemini المجاني ----------
@@ -543,7 +618,14 @@
       if (!answer) {
         return { ok: false, message: 'المساعد لم يرد بنص مفهوم — جرّب تصيغ السؤال بشكل تاني.' };
       }
-      return { ok: true, answer };
+      // اقتراح الإجراء للمدير فقط؛ رد الكاشير يُنظَّف من أي كتلة
+      // إجراء حتى لو أخرجها النموذج، ولا يصله اقتراح قابل للتنفيذ.
+      const extracted = extractActionProposal(answer);
+      return {
+        ok: true,
+        answer: extracted.text || answer,
+        proposal: role === 'admin' ? extracted.proposal : null
+      };
     } catch (error) {
       if (error && error.name === 'AbortError') {
         return { ok: false, message: 'المساعد اتأخر في الرد — تأكد من الإنترنت وحاول مرة أخرى.' };
@@ -557,6 +639,7 @@
   global.MatgarAI = Object.freeze({
     KEY_STORAGE, CLOUD_KEY_DOC, MODEL, FALLBACK_MODEL, getKey, getKeyAsync,
     saveKey, saveKeyAsync, clearKey, clearKeyAsync, setCloudKeyStore,
-    buildStoreContext, buildCashierContext, buildPrompt, askGemini
+    buildStoreContext, buildCashierContext, buildPrompt, askGemini,
+    extractActionProposal, validateAction, describeAction
   });
 }(window));
