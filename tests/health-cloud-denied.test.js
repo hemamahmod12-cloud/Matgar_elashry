@@ -63,7 +63,7 @@ test('تحديث الكاش الاستباقي: تسجيل SW يستدعي updat
   assert.ok(!offline.includes('matgar-sw-controller-reload'), 'حارس المرة الواحدة أزيل');
   assert.ok(offline.includes('__matgarCartCount'), 'تأجيل الإعادة أثناء سلة مفتوحة');
   assert.ok(offline.includes('window.location.reload()'), 'إعادة تحميل لالتقاط النسخة الجديدة');
-  assert.match(read('sw.js'), /matgar-elashry-shell-v73/);
+  assert.match(read('sw.js'), /matgar-elashry-shell-v74/);
   assert.ok(read('sw.js').includes('skipWaiting()'), 'SW الجديد يتولى فورًا');
   assert.ok(read('sw.js').includes('clients.claim()'), 'SW الجديد يطالب بالعملاء');
 });
