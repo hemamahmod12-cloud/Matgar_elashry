@@ -4152,7 +4152,8 @@ let customersLoadedAt = 0;
 async function loadCustomers(force){
   if(demoMode) return demoCustomers;
   if(!currentUser || currentUser.role !== 'admin') return [];
-  if(!force && customersCache.length && Date.now() - customersLoadedAt < 60000){
+  // ت-17: النتيجة الفارغة تُخزَّن بوقتها أيضًا — لا إعادة جلب كل بحث.
+  if(!force && customersLoadedAt && Date.now() - customersLoadedAt < 60000){
     return customersCache;
   }
   customersCache = await MatgarCollections.listCustomers(500);
@@ -4903,6 +4904,9 @@ function logout(reason){
   // عند دخوله التالي (مخزن السحابة للمدير فقط). مسح مباشر بالمفتاح
   // نفسه لأن وحدة المساعد كسولة وقد لا تكون محملة أصلًا.
   try{ localStorage.removeItem('matgar-gemini-key-v1'); }catch(_e){}
+  // ت-17: بيانات العملاء لا تبقى في ذاكرة الجهاز بعد الخروج.
+  customersCache = [];
+  customersLoadedAt = 0;
   if(reason === 'idle') stashCartForIdleLogout();
   else { try{ localStorage.removeItem(STASHED_CART_KEY); }catch(_e){} }
   currentUser = null;
