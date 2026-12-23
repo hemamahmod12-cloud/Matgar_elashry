@@ -489,13 +489,17 @@ function changeCartQty(lineKey, delta){
     .reduce((sum, c) => sum + Number(c.qty || 0) * (Number(c.factor) > 0 ? Number(c.factor) : 1), 0);
   if(p && otherQty + next * lineFactor > availableServingsFor(p)){ toast('المتاح في المخزون: ' + availableServingsFor(p)); return; }
   line.qty = next;
+  // م-16: إعادة قصّ خصم السطر على قيمته الجديدة — إنقاص الكمية
+  // كان يترك خصمًا أكبر من السطر فيُحفظ كاملًا ويختلف الحساب عن الخادم.
+  const maxDiscount = Math.max(0, (Number(line.price) || 0) * next);
+  line.discount = Math.max(0, Math.min(Number(line.discount) || 0, maxDiscount));
   scheduleCartRender();
 }
 function setLineDiscount(lineKey, value){
   const line = cart.find(c => cartLineKey(c) === String(lineKey));
   if(!line) return;
   if(currentUser?.role !== 'admin' && Number(value) > 0){ toast('الخصم يحتاج صلاحية المدير'); line.discount = 0; return; }
-  const maxD = line.price * line.qty;
+  const maxD = Math.max(0, (Number(line.price) || 0) * (Number(line.qty) || 0));
   line.discount = Math.max(0, Math.min(parseFloat(value) || 0, maxD));
 }
 function removeCartLine(lineKey){

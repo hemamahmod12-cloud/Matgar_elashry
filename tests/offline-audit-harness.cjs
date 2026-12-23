@@ -155,6 +155,8 @@ function createCashier(options = {}) {
     function saleCustomerFields() { return {}; }
     function stockDeductionsForCart() { return new Map(); }
     function findProduct() { return null; }
+    function availableServingsFor() { return 999999; }
+    function scheduleCartRender() { globalThis.__calls.renders += 1; }
     function uid() { return 'uid-1'; }
     async function save() { return true; }
     function logAudit() {}
