@@ -494,6 +494,32 @@
     return docs.filter(item => Number(item.date || 0) >= fromMs && Number(item.date || 0) < untilMs);
   }
 
+  // م-20: ورديات فترة عند الطلب — اكتمال التقرير كان يشترط
+  // الورديات ولا طريق لجلب الناقص منها فيبقى «جزئيًا» للأبد.
+  // الكاشير وردياته هو فقط (قواعده)، والمدير الكل. المحذوفة
+  // تُستبعد كقراءة الدخول.
+  async function fetchShiftsBetween(currentUser, startMs, beforeMs) {
+    const fromMs = Math.max(0, Number(startMs) || 0);
+    const untilMs = Number.isFinite(beforeMs) ? Number(beforeMs) : Infinity;
+    const isCashier = !!(currentUser && currentUser.role === 'cashier');
+    let query = collection('shifts');
+    if (isCashier) query = query.where('openedById', '==', String(currentUser.id));
+    query = query.where('openedAt', '>=', fromMs);
+    if (Number.isFinite(untilMs)) query = query.where('openedAt', '<', untilMs);
+    try {
+      const docs = await query.orderBy('openedAt', 'desc').get().then(docsFromSnapshot);
+      return docs.filter(shift => !isDeletedFlag(shift.deleted)
+        && timestampMillis(shift.openedAt) >= fromMs
+        && timestampMillis(shift.openedAt) < untilMs);
+    } catch (err) {
+      if (!isCashier || !isIndexError(err)) throw err;
+      const own = await readFiltered('shifts', 'openedById', '==', String(currentUser.id));
+      return own.filter(shift => !isDeletedFlag(shift.deleted)
+        && timestampMillis(shift.openedAt) >= fromMs
+        && timestampMillis(shift.openedAt) < untilMs);
+    }
+  }
+
   // تقدير حجم جلب تاريخي قبل تنفيذه، بعدّ التجميع (count) بدل قراءة
   // المستندات: كل استعلام عدّ يُحسب قراءة لكل 1000 مدخل فهرس مطابق
   // بحد أدنى قراءة واحدة. العدد حد أعلى لأن مستندًا يحمل الحقلين معًا
@@ -535,6 +561,15 @@
       }
       if (!opts.fullHistory && opts.includeMoves) {
         parts.push(await countQueries(movesHistoryQueries(startMs, beforeMs, 0)));
+      }
+      if (!opts.fullHistory && opts.includeShifts) {
+        let shiftsQuery = collection('shifts');
+        if (currentUser && currentUser.role === 'cashier') {
+          shiftsQuery = shiftsQuery.where('openedById', '==', String(currentUser.id));
+        }
+        shiftsQuery = shiftsQuery.where('openedAt', '>=', startMs);
+        if (Number.isFinite(beforeMs)) shiftsQuery = shiftsQuery.where('openedAt', '<', beforeMs);
+        parts.push(await countQueries([shiftsQuery]));
       }
       if (!opts.fullHistory && opts.includeExpenses) {
         let expensesQuery = collection('expenses').where('date', '>=', startMs);
@@ -3920,6 +3955,7 @@
     subscribeProducts,
     fetchSalesBetween,
     fetchExpensesBetween,
+    fetchShiftsBetween,
     estimateHistoryFetch,
     fetchFullHistory,
     fetchMovesWindow: readMovesWindow,

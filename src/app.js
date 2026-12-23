@@ -216,7 +216,8 @@ let shiftsHistoryTruncated = false;
 let shiftsLoadedFromMs = 0;
 let salesHistoryExpanded = false;
 let reportHistoryIncomplete = false;
-let olderHistoryLoading = null;
+let shiftsHistoryCompleteFromMs = 0;
+let olderHistoryLoader = null; // يُنشأ كسولًا من MatgarUtils (م-20)
 let realtimeStartedFor = null; // معرّف المستخدم الذي تعمل اشتراكاته الآن
 let lastMovesFetchAt = 0;
 
@@ -636,6 +637,7 @@ async function loadAll(){
       expensesHistoryCompleteFromMs = next.expensesHistoryCompleteFromMs ?? null;
       shiftsHistoryTruncated = next.shiftsHistoryTruncated === true;
       shiftsLoadedFromMs = next.shiftsLoadedFromMs || 0;
+      shiftsHistoryCompleteFromMs = shiftsHistoryTruncated ? shiftsLoadedFromMs + 1 : 0;
       salesHistoryExpanded = false;
       reportHistoryIncomplete = false;
       lastMovesFetchAt = Date.now();
@@ -744,6 +746,7 @@ async function loadAll(){
     expensesHistoryCompleteFromMs = null;
     shiftsHistoryTruncated = true;
     shiftsLoadedFromMs = Date.now();
+    shiftsHistoryCompleteFromMs = Date.now();
     salesHistoryExpanded = false;
     reportHistoryIncomplete = true;
     lastMovesFetchAt = 0;
@@ -782,20 +785,34 @@ async function ensureSalesHistoryForRange(startMs, label){
   const fromMs = Math.max(0, Number(startMs) || 0);
   if(demoMode){ reportHistoryIncomplete = false; return true; }
   if(!COLLECTIONS_BACKEND_ENABLED || !db || !currentUser) return true;
-  const salesComplete = salesHistoryCompleteFromMs <= fromMs;
-  const expensesComplete = expensesHistoryCompleteFromMs !== null
-    && expensesHistoryCompleteFromMs <= fromMs;
-  if(salesComplete && expensesComplete){
+  const completeness = () => ({
+    sales: salesHistoryCompleteFromMs <= fromMs,
+    expenses: expensesHistoryCompleteFromMs !== null
+      && expensesHistoryCompleteFromMs <= fromMs,
+    shifts: shiftsHistoryCompleteFromMs <= fromMs
+  });
+  const initial = completeness();
+  if(initial.sales && initial.expenses && initial.shifts){
     reportHistoryIncomplete = false;
     return true;
   }
-  if(olderHistoryLoading) return olderHistoryLoading;
-  olderHistoryLoading = (async () => {
+  // م-20: الوعد مفتاح بالفترة — طلب أقدم أثناء جلب أضيق يُسلسل
+  // بعده ويجلب فترته، لا يرث نتيجة الأضيق فيبقى التقرير جزئيًا.
+  if(!olderHistoryLoader) olderHistoryLoader = MatgarUtils.createKeyedHistoryLoader();
+  return olderHistoryLoader.run(fromMs, async () => {
+    // إعادة فحص بعد انتظار جلب سابق: قد يكون أكمل هذه الفترة.
+    const { sales: salesComplete, expenses: expensesComplete,
+      shifts: shiftsComplete } = completeness();
+    if(salesComplete && expensesComplete && shiftsComplete){
+      reportHistoryIncomplete = false;
+      return true;
+    }
     try{
       const beforeMs = (salesLoadedFromMs || Date.now()) + 1;
+      const shiftsBeforeMs = (shiftsLoadedFromMs || Date.now()) + 1;
       const estimate = await MatgarCollections.estimateHistoryFetch(currentUser, {
         startMs: fromMs, beforeMs, includeSales: !salesComplete,
-        includeExpenses: !expensesComplete
+        includeExpenses: !expensesComplete, includeShifts: !shiftsComplete
       });
       if(!await confirmLargeHistoryFetch(estimate, `تقرير ${label || 'الفترة المختارة'}`)){
         reportHistoryIncomplete = true;
@@ -816,20 +833,27 @@ async function ensureSalesHistoryForRange(startMs, label){
           ...missingExpenses.filter(item => !MatgarUtils.isDeletedFlag(item.deleted) && !known.has(String(item.id)))];
         expensesHistoryCompleteFromMs = fromMs;
       }
+      if(!shiftsComplete){
+        const missingShifts = await MatgarCollections.fetchShiftsBetween(currentUser, fromMs, shiftsBeforeMs);
+        const knownShifts = new Set((state.shifts || []).map(item => String(item.id)));
+        state.shifts = [...(state.shifts || []),
+          ...missingShifts.filter(item => !knownShifts.has(String(item.id)))]
+          .sort((a, b) => Number(b.openedAt || 0) - Number(a.openedAt || 0));
+        shiftsLoadedFromMs = Math.min(shiftsLoadedFromMs || shiftsBeforeMs, fromMs);
+        shiftsHistoryCompleteFromMs = fromMs;
+        if(fromMs === 0) shiftsHistoryTruncated = false;
+      }
       salesHistoryExpanded = true;
-      reportHistoryIncomplete = false;
-      return true;
+      reportHistoryIncomplete = !isHistoryCompleteFromMs(fromMs);
+      return !reportHistoryIncomplete;
     }catch(e){
       console.warn('تعذر جلب باقي تاريخ المبيعات:', e);
       recordHealthError('جلب باقي تاريخ المبيعات', e);
       reportHistoryIncomplete = true;
       toast('تعذر جلب باقي بيانات الفترة — أرقام التقرير جزئية');
       return false;
-    }finally{
-      olderHistoryLoading = null;
     }
-  })();
-  return olderHistoryLoading;
+  });
 }
 
 // عيب 24 — تحذير أمني موثّق: simpleHash تجزئة 32-bit غير مشفّرة
@@ -3308,7 +3332,7 @@ function isHistoryCompleteFromMs(fromMs) {
   if (Number(salesHistoryCompleteFromMs || 0) > Number(fromMs)) return false;
   if (expensesHistoryCompleteFromMs === null
     || Number(expensesHistoryCompleteFromMs) > Number(fromMs)) return false;
-  if (shiftsHistoryTruncated && Number(fromMs) <= Number(shiftsLoadedFromMs || 0)) return false;
+  if (Number(shiftsHistoryCompleteFromMs || 0) > Number(fromMs)) return false;
   return true;
 }
 function monthLabel(startMs) {
@@ -4728,7 +4752,7 @@ async function enterDemoStore(){
     state: { ...state }, currentUser, storageMode, storageOK,
     customersCache, customersLoadedAt, historyWindowStartMs,
     salesLoadedFromMs, salesHistoryCompleteFromMs, salesHistoryExpanded,
-    expensesHistoryCompleteFromMs, shiftsHistoryTruncated, shiftsLoadedFromMs,
+    expensesHistoryCompleteFromMs, shiftsHistoryTruncated, shiftsLoadedFromMs, shiftsHistoryCompleteFromMs,
     reportHistoryIncomplete, lastMovesFetchAt, dataLoadFailed
   };
   const demo = window.MatgarDemo.buildDemo(Date.now());
@@ -4748,6 +4772,7 @@ async function enterDemoStore(){
   expensesHistoryCompleteFromMs = 0;
   shiftsHistoryTruncated = false;
   shiftsLoadedFromMs = 0;
+  shiftsHistoryCompleteFromMs = 0;
   salesHistoryExpanded = false;
   reportHistoryIncomplete = false;
   setCart([]);
@@ -4784,6 +4809,7 @@ function exitDemoStore(){
     expensesHistoryCompleteFromMs = snapshot.expensesHistoryCompleteFromMs ?? 0;
     shiftsHistoryTruncated = snapshot.shiftsHistoryTruncated === true;
     shiftsLoadedFromMs = snapshot.shiftsLoadedFromMs || 0;
+    shiftsHistoryCompleteFromMs = snapshot.shiftsHistoryCompleteFromMs ?? (shiftsHistoryTruncated ? shiftsLoadedFromMs + 1 : 0);
     salesHistoryExpanded = snapshot.salesHistoryExpanded;
     reportHistoryIncomplete = snapshot.reportHistoryIncomplete;
     lastMovesFetchAt = snapshot.lastMovesFetchAt;

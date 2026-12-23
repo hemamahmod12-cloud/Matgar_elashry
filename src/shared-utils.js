@@ -4052,6 +4052,29 @@
     return promise;
   }
 
+  // م-20: جلب تاريخ مفتاح بالفترة — طلب أقدم أثناء جلب أضيق
+  // لا يرث وعد الأضيق فيظن الفترة اكتملت؛ يُسلسل بعده ويجلب
+  // فترته هو. طلب داخل فترة جارية أو أضيق منها يشارك وعدها.
+  function createKeyedHistoryLoader() {
+    let current = null; // { fromMs, promise }
+    return {
+      run(fromMs, task) {
+        const from = Math.max(0, Number(fromMs) || 0);
+        if (current && current.fromMs <= from) return current.promise;
+        const previous = current ? current.promise : null;
+        const entry = { fromMs: from, promise: null };
+        entry.promise = (async () => {
+          if (previous) { try { await previous; } catch (_e) { /* مهمة الأضيق فشلت؛ الأوسع يحاول بنفسه */ } }
+          return task();
+        })();
+        current = entry;
+        const clear = () => { if (current === entry) current = null; };
+        entry.promise.then(clear, clear);
+        return entry.promise;
+      }
+    };
+  }
+
   function withTimeout(promise, ms, message) {
     const limit = Number.isFinite(ms) && ms > 0 ? ms : OPERATION_TIMEOUT_MS;
     let timer = null;
@@ -4080,7 +4103,7 @@
     MENU_SECTIONS, menuSectionOf, menuTypeOf, menuSectionLabel, groupMenuBySection, rankProductsBySales,
     receiptPreviewData, lastSuccessfulSale,
     describeFirestoreError,
-    withTimeout, OPERATION_TIMEOUT_MS, loadScriptOnce,
+    withTimeout, OPERATION_TIMEOUT_MS, loadScriptOnce, createKeyedHistoryLoader,
     normalizeRecipe, hasRecipe, recipeDeductions, costMapOf, costValueOf,
     recipeUnitCost, productUnitCost, saleItemUnitCost, saleItemLabel,
     checkLocalSaleStock, queuedReservedQuantities, productsWithQueuedReservations,
