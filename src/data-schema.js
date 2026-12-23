@@ -37,6 +37,8 @@
   // سجل محاسبي ثابت (القواعد تمنع تحديثها أصلًا)، وطلبات
   // البيع/الاسترجاع سجل معاملات مكتملة، وسجل المراجعة والنسخ
   // السحابية أرشيف. (stockMoves/saleRequests/returnRequests/auditLog/backups)
+  // ومستند مفتاح المساعد adminSecrets/aiKey سر مدير فقط: لا يدخل
+  // التطبيع ولا أي نسخة احتياطية أبدًا.
 
   const has = (data, field) => !!data && Object.prototype.hasOwnProperty.call(data, field)
     && data[field] !== undefined;

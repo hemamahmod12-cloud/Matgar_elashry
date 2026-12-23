@@ -3,22 +3,42 @@
    المنيو والأسعار والتوفر وطريقة الاستخدام — كل دور بسياقه
    الخاص. الرد من نموذج Gemini المجاني بسياق ملخص من بيانات
    المنصة نفسها. المفتاح يدخّله المدير بنفسه من الإعدادات
-   ويُحفظ على الجهاز فقط (localStorage) — لا يُكتب في الكود
+   ويُحفظ في المنصة للمدير بس (مستند adminSecrets/aiKey) مع
+   نسخة محلية على الجهاز للاستخدام دون اتصال — لا يُكتب في الكود
    أبدًا ولا يُرسل إلا إلى Google في ترويسة الطلب.
    حدود صريحة: الخطة المجانية محدودة الطلبات يوميًا، وGoogle قد
    تستخدم محتوى الخطة المجانية لتحسين منتجاتها — لذلك السياق
    المرسل ملخص أرقام وأسماء أصناف فقط، بلا بيانات عملاء.
-   المساعد قراءة فقط: لا يغيّر أي بيانات ولا ينفذ أي إجراء. */
+   المساعد قراءة فقط: لا يغيّر أي بيانات ولا ينفذ أي إجراء.
+   المفتاح (2026-12-23، بقرار صاحب المنصة): محفوظ في المنصة
+   للمدير بس في مستند adminSecrets/aiKey، مع نسخة محلية على
+   الجهاز للاستخدام دون اتصال. الكاشير لا يقرأ مستند السحابة
+   أبدًا — القواعد تمنعه، والوحدة لا تحاول أصلًا بلا مخزن محقون. */
 (function (global) {
   'use strict';
 
   const KEY_STORAGE = 'matgar-gemini-key-v1';
+  const CLOUD_KEY_DOC = 'aiKey';
   const MODEL = 'gemini-2.0-flash';
   const FALLBACK_MODEL = 'gemini-2.5-flash';
   const ENDPOINT_BASE = 'https://generativelanguage.googleapis.com/v1beta/models/';
   const TIMEOUT_MS = 30000;
 
-  /* ---------- المفتاح: على الجهاز فقط ---------- */
+  /* ---------- المفتاح: محلي أولًا، وسحابة المدير عند غيابه ----------
+     المخزن السحابي يُحقن من app.js (له وصول Firestore) عند دخول
+     مدير فقط، ويُسحب عند الخروج؛ بلا حقن يعمل المساعد محليًا
+     فقط. كل فشل سحابي يفشل بهدوء — لا رمي ولا تعليق — والرسالة
+     للمستخدم هي رسالة «لا مفتاح» العربية المعتادة. المفتاح لا
+     يظهر في أي رسالة أو سجل أبدًا؛ القيمة تُمرَّر فقط لا تُطبع. */
+  let cloudStore = null;
+  function setCloudKeyStore(store) {
+    cloudStore = (store && typeof store === 'object') ? store : null;
+  }
+  function resolveCloud(options) {
+    const opts = options || {};
+    const store = opts.cloud || cloudStore;
+    return (store && typeof store === 'object') ? store : null;
+  }
   function defaultStorage() {
     try { return global.localStorage || null; } catch (_e) { return null; }
   }
@@ -27,6 +47,21 @@
     if (!store) return '';
     try { return String(store.getItem(KEY_STORAGE) || '').trim(); }
     catch (_e) { return ''; }
+  }
+  // مفتاح للاستخدام: المحلي أولًا؛ وإن غاب والمخزن السحابي محقون
+  // (مدير متصل) يُجلب من السحابة وتُحفظ نسخة محلية للمرات التالية.
+  async function getKeyAsync(options) {
+    const opts = options || {};
+    const local = getKey(opts.storage);
+    if (local) return local;
+    const cloud = resolveCloud(opts);
+    if (!cloud || typeof cloud.get !== 'function') return '';
+    let value = '';
+    try { value = String(await cloud.get() || '').trim(); }
+    catch (_e) { return ''; }
+    if (!value) return '';
+    try { saveKey(value, opts.storage); } catch (_e) { /* النسخة المحلية تحسين فقط */ }
+    return value;
   }
   function saveKey(key, storage) {
     const store = storage || defaultStorage();
@@ -38,11 +73,40 @@
       return getKey(store) === value;
     } catch (_e) { return false; }
   }
+  // حفظ في الاثنين: المحلي أولًا (يعمل دون اتصال)، ثم السحابة مع
+  // قراءة تحقق. ok=false تعني فشل المحلي نفسه؛ cloudOk=false مع
+  // ok=true تعني «محلي فقط — أعد الحفظ عند الاتصال».
+  async function saveKeyAsync(key, options) {
+    const opts = options || {};
+    const value = String(key || '').trim();
+    if (!value) return { ok: false, cloudOk: false };
+    if (!saveKey(value, opts.storage)) return { ok: false, cloudOk: false };
+    const cloud = resolveCloud(opts);
+    if (!cloud || typeof cloud.set !== 'function') return { ok: true, cloudOk: false };
+    try {
+      const written = await cloud.set(value);
+      if (written === false) return { ok: true, cloudOk: false };
+      const back = String(await cloud.get() || '').trim();
+      return { ok: true, cloudOk: back === value };
+    } catch (_e) { return { ok: true, cloudOk: false }; }
+  }
   function clearKey(storage) {
     const store = storage || defaultStorage();
     if (!store) return false;
     try { store.removeItem(KEY_STORAGE); return getKey(store) === ''; }
     catch (_e) { return false; }
+  }
+  // مسح الاثنين: المحلي دائمًا، والسحابة عند وجود مخزن محقون.
+  // فشل السحابة لا يمنع مسح المحلي ولا يرمي.
+  async function clearKeyAsync(options) {
+    const opts = options || {};
+    const localOk = clearKey(opts.storage);
+    const cloud = resolveCloud(opts);
+    if (!cloud || typeof cloud.remove !== 'function') return { ok: localOk, cloudOk: true };
+    try {
+      const removed = await cloud.remove();
+      return { ok: localOk, cloudOk: removed !== false };
+    } catch (_e) { return { ok: localOk, cloudOk: false }; }
   }
 
   /* ---------- ملخص بيانات المنصة كسياق ---------- */
@@ -357,16 +421,27 @@
       + String(contextText || '') + '\n\nسؤال المدير: ' + String(question || '').trim();
   }
 
-  /* ---------- نداء Gemini المجاني ---------- */
-  function errorMessage(status) {
+  /* ---------- نداء Gemini المجاني ----------
+     رسائل الخطأ تسمّي ما فشل بالضبط (2026-12-23): عند 404 تُذكر
+     النماذج المجرَّبة بالاسم؛ وعند 400/401/403 يُقال إن المفتاح
+     غير صحيح ويُطلب نسخه من جديد من AI Studio؛ وعند 429 يُقال إن
+     حصة الخطة المجانية انتهت. المفتاح لا يظهر في أي رسالة أبدًا. */
+  function errorMessage(status, triedModels) {
     if (status === 400 || status === 401 || status === 403) {
-      return 'المفتاح غير صحيح أو غير مفعّل — راجع مفتاح Gemini في الإعدادات وحاول مرة أخرى.';
+      return 'المفتاح غير صحيح أو غير مفعّل — انسخ مفتاحًا جديدًا من AI Studio والصقه في الإعدادات وحاول مرة أخرى.';
     }
     if (status === 404) {
+      const tried = (Array.isArray(triedModels) ? triedModels : []).filter(Boolean);
+      if (tried.length > 1) {
+        return 'جرّبت النموذجين ' + tried.join(' و') + ' وكلاهما غير متاح بهذا المفتاح — تأكد أن Gemini API مفعّل في مشروع المفتاح في AI Studio.';
+      }
+      if (tried.length === 1) {
+        return 'النموذج ' + tried[0] + ' غير متاح بهذا المفتاح — تأكد أن Gemini API مفعّل في مشروع المفتاح في AI Studio.';
+      }
       return 'نموذج Gemini غير متاح حاليًا — حاول مرة أخرى بعد قليل.';
     }
     if (status === 429) {
-      return 'وصلت لحد الخطة المجانية اليومي أو الدقيقة — استنى شوية وحاول تاني.';
+      return 'وصلت لحد الخطة المجانية وانتهت حصتك اليوم — استنى لحد التجديد وحاول تاني.';
     }
     if (status >= 500) return 'خدمة Gemini مشغولة حاليًا — حاول مرة أخرى بعد قليل.';
     return 'تعذر الحصول على رد من المساعد (خطأ ' + status + ') — حاول مرة أخرى.';
@@ -401,14 +476,16 @@
       ? setTimeout(() => controller.abort(), num(opts.timeoutMs) || TIMEOUT_MS)
       : null;
     const role = opts.role === 'cashier' ? 'cashier' : 'admin';
+    const triedModels = [MODEL];
     try {
       let response = await callModel(fetchImpl, MODEL, key, question, opts.contextText, controller, role);
       if (response && !response.ok && response.status === 404) {
         // النموذج الأساسي غير متاح — محاولة واحدة بالنموذج البديل.
+        triedModels.push(FALLBACK_MODEL);
         response = await callModel(fetchImpl, FALLBACK_MODEL, key, question, opts.contextText, controller, role);
       }
       if (!response || !response.ok) {
-        return { ok: false, message: errorMessage(response ? response.status : 0) };
+        return { ok: false, message: errorMessage(response ? response.status : 0, triedModels) };
       }
       const payload = await response.json().catch(() => null);
       const parts = payload && payload.candidates && payload.candidates[0]
@@ -430,7 +507,8 @@
   }
 
   global.MatgarAI = Object.freeze({
-    KEY_STORAGE, MODEL, FALLBACK_MODEL, getKey, saveKey, clearKey,
+    KEY_STORAGE, CLOUD_KEY_DOC, MODEL, FALLBACK_MODEL, getKey, getKeyAsync,
+    saveKey, saveKeyAsync, clearKey, clearKeyAsync, setCloudKeyStore,
     buildStoreContext, buildCashierContext, buildPrompt, askGemini
   });
 }(window));

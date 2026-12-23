@@ -13,7 +13,7 @@ const {
   initializeTestEnvironment
 } = require('@firebase/rules-unit-testing');
 const {
-  doc, getDoc, setDoc, collection, getDocs, query, where,
+  doc, getDoc, setDoc, deleteDoc, collection, getDocs, query, where,
   writeBatch, serverTimestamp
 } = require('firebase/firestore');
 
@@ -109,6 +109,33 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
       assertFails(setDoc(doc(cashier, 'stores/main/productCosts', 'p1'), { buyPrice: 3 })));
     await ok('admin writes productCosts',
       assertSucceeds(setDoc(doc(admin, 'stores/main/productCosts', 'p1'), { buyPrice: 3 })));
+
+    // مفتاح Gemini (2026-12-23): مستند adminSecrets/aiKey للمدير
+    // فقط — الكاشير (حتى القديم ناقص الحقول) لا يقرأه ولا يكتبه،
+    // وغير المسجَّل مرفوض، وأي مستند آخر أو مفتاح فارغ مرفوض.
+    const AIK = 'stores/main/adminSecrets/aiKey';
+    await ok('admin reads aiKey doc (absent)',
+      assertSucceeds(getDoc(doc(admin, AIK))));
+    await ok('admin writes aiKey doc',
+      assertSucceeds(setDoc(doc(admin, AIK),
+        { key: 'test-key-123', updatedAt: 1700000000000, updatedBy: ADMIN_UID })));
+    await ok('admin reads aiKey doc (present)',
+      assertSucceeds(getDoc(doc(admin, AIK))));
+    await ok('admin cannot write other secret doc',
+      assertFails(setDoc(doc(admin, 'stores/main/adminSecrets/other'),
+        { key: 'x' })));
+    await ok('admin cannot write empty aiKey',
+      assertFails(setDoc(doc(admin, AIK), { key: '' })));
+    await ok('cashier cannot read aiKey doc',
+      assertFails(getDoc(doc(cashier, AIK))));
+    await ok('legacy cashier cannot read aiKey doc',
+      assertFails(getDoc(doc(legacyCashier, AIK))));
+    await ok('cashier cannot write aiKey doc',
+      assertFails(setDoc(doc(cashier, AIK), { key: 'x' })));
+    await ok('unauthenticated cannot read aiKey doc',
+      assertFails(getDoc(doc(unauthenticated, AIK))));
+    await ok('admin deletes aiKey doc',
+      assertSucceeds(deleteDoc(doc(admin, AIK))));
 
     // المنتجات: إنشاء للمدير فقط؛ الكاشير لا يغيّر سعرًا ولا كمية وحدها
     // (تغيير الكمية يجب أن يرتبط بحركة مخزون في نفس المعاملة).

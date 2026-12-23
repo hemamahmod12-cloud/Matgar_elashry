@@ -3658,12 +3658,10 @@ function renderKitchen(){
   });
   const pending = pendingAll.slice(0,40);
   if(!pending.length){ wrap.innerHTML = '<div class="empty">لا توجد طلبات معلقة في المطبخ الآن.</div>'; renderDeliveryBoard(); return; }
-  const groups = {};
-  pending.forEach(s => (s.items||[]).forEach(item => {
-    const p = findProduct(item.productId);
-    const station = p?.kitchenStation || 'main';
-    (groups[station] ||= []).push({sale:s,item});
-  }));
+  // بطاقة واحدة لكل طلب: أصناف الطلب كلها داخل بطاقته، والزر يقدّم
+  // ذلك الطلب فقط — التجميع القديم حسب الصنف كان يعرض الطلب مرة
+  // لكل صنف، وضغطة أي بطاقة تقدّم الطلب كاملًا.
+  const groups = MatgarUtils.kitchenOrderGroups(pending, findProduct);
   renderDeliveryBoard();
   const ageBySaleId = new Map(pending.map(sale => [String(sale.id), MatgarUtils.kitchenOrderAge(sale, nowMs)]));
   // تسليم جماعي للقديم: للمدير فقط، وعند طلبات أقدم من 12 ساعة فقط.
@@ -3684,20 +3682,16 @@ function renderKitchen(){
       </div>` : '';
   wrap.innerHTML = lateBar + bulkBar + (pendingAll.length > pending.length
     ? `<div class="muted" style="margin-bottom:8px;">يُعرض أحدث ${pending.length} طلبًا من ${pendingAll.length} معلقًا — سلّم الأحدث لتظهر الأقدم.</div>` : '')
-    + Object.entries(groups).map(([station, entries]) => `
-    <div class="insight-card" data-kitchen-station="${esc(station)}">
-      <div class="row between" style="margin-bottom:10px;"><div class="h2" style="margin:0;">${esc(kitchenStationLabel(station))}</div><span class="pill pill-warn">${entries.length} صنف</span></div>
-      ${entries.map(({sale,item}) => { const meta=KITCHEN_STATUS[sale.kitchenStatus||'new']||KITCHEN_STATUS.new; const age=ageBySaleId.get(String(sale.id)); const late=lateBySaleId.get(String(sale.id)); const isLate = !!(late && late.late); const customer=MatgarUtils.deliveryCustomerSummary(sale); const isDelivery=MatgarUtils.isDeliverySale(sale); const showCustomer = isDelivery || customer.hasCustomer; return `<div class="card" style="margin-bottom:8px;padding:10px;border-right:4px solid ${(age && age.stale) || isLate ? 'var(--danger)' : 'var(--primary)'};">
+    + groups.map(group => { const sale = group.sale; const meta=KITCHEN_STATUS[sale.kitchenStatus||'new']||KITCHEN_STATUS.new; const age=ageBySaleId.get(String(sale.id)); const late=lateBySaleId.get(String(sale.id)); const isLate = !!(late && late.late); const alert = (age && age.stale) || isLate; const customer=MatgarUtils.deliveryCustomerSummary(sale); const isDelivery=MatgarUtils.isDeliverySale(sale); const showCustomer = isDelivery || customer.hasCustomer; return `<div class="card" style="margin-bottom:8px;padding:10px;border:1px solid ${alert ? 'var(--danger)' : 'var(--line)'};${alert ? 'background:var(--bad-soft);' : ''}">
         <div class="row between"><b>طلب #${esc(sale.invoiceNo)}</b><span>${isLate ? `<span class="pill pill-bad">⏰ متأخر — ${esc(late.label)}</span> ` : ''}${age ? `<span class="pill ${age.stale?'pill-bad':''}">${age.stale?'⚠️ ':''}${esc(age.label)}</span> ` : ''}<span class="pill ${sale.kitchenStatus==='ready'?'pill-ok':'pill-warn'}">${meta.label}</span></span></div>
-        <div style="font-size:15px;font-weight:900;margin:7px 0;">${esc(saleItemLabel(item))} × ${esc(item.qty)}</div>
+        ${group.items.length ? `<div style="margin:7px 0;">${group.items.map(({item, station}) => `<div class="row between" style="padding:4px 0;border-bottom:1px solid var(--line-soft);"><span style="font-size:15px;font-weight:900;">${esc(saleItemLabel(item))} × ${esc(item.qty)}</span><span class="muted" style="font-size:12px;">${esc(kitchenStationLabel(station))}</span></div>`).join('')}</div>` : '<div class="muted" style="margin:7px 0;">بلا أصناف</div>'}
         <div class="muted" style="font-size:12px;">${esc(MatgarUtils.orderLabelForSale(sale))} · ${esc(sale.restaurantOrder?.note || 'بدون ملاحظات')}</div>
         ${showCustomer ? `<div class="muted" style="font-size:12.5px;">${isDelivery ? '🚴 توصيل — ' : ''}${customer.hasCustomer ? `${esc(customer.name)}${customer.phone ? ` · <span class="num">${esc(customer.phone)}</span>` : ''} · ${esc(customer.address)}` : 'بيانات العميل: بلا بيانات'}</div>` : ''}
         <div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap;">
-          ${meta.next ? `<button class="btn btn-primary btn-sm" data-kitchen-next="${esc(sale.id)}">${meta.nextLabel}</button>` : ''}
-          <button class="btn btn-outline btn-sm" data-kitchen-print="${esc(sale.id)}" type="button">🖨️ تذكرة مطبخ</button>
+          ${meta.next ? `<button class="btn btn-primary btn-sm" data-kitchen-next="${esc(group.sale.id)}">${meta.nextLabel}</button>` : ''}
+          <button class="btn btn-outline btn-sm" data-kitchen-print="${esc(group.sale.id)}" type="button">🖨️ تذكرة مطبخ</button>
         </div>
-      </div>`; }).join('')}
-    </div>`).join('');
+      </div>`; }).join('');
 }
 const kitchenAdvancing = new Set();
 async function advanceKitchenOrder(saleId){
@@ -4671,6 +4665,7 @@ function showApp(){
     resetIdleTimer();
     if(!demoMode) restoreStashedCart();
   }
+  syncAiKeyCloudStore();
   if(demoMode) return; // لا نسخة أسبوعية ولا مزامنة طابور في التجريبي
   // نسخة أسبوعية على جهاز المدير: التنزيل التلقائي متوقف افتراضيًا،
   // ولا يعمل عند هذا الدخول إلا إن فعّله المدير صراحة من الإعدادات
@@ -4692,6 +4687,7 @@ function logout(reason){
   if(reason === 'idle') stashCartForIdleLogout();
   else { try{ localStorage.removeItem(STASHED_CART_KEY); }catch(_e){} }
   currentUser = null;
+  syncAiKeyCloudStore();
   setCart([]);
   // قيد الخروج يُكتب قبل إنهاء جلسة Auth (القواعد تشترط مستخدمًا
   // مسجلًا)، بمهلة قصيرة حتى لا يعلّق الخروج على شبكة بطيئة.
@@ -5798,18 +5794,75 @@ window.addEventListener('offline', () => updateHealthBadge(true));
    مالية ولا أسعار شراء ولا بيانات مدير. السياق المرسل ملخص
    من state بلا بيانات عملاء. */
 let lastOfflinePendingCount = null;
-function openAiAssistant(){
+// مخزن مفتاح Gemini السحابي (2026-12-23، بقرار صاحب المنصة):
+// مستند stores/main/adminSecrets/aiKey — القواعد تسمح للمدير
+// فقط؛ الكاشير مرفوض تمامًا على الخادم. يُحقن في المساعد عند
+// دخول مدير فقط ويُسحب عند الخروج؛ بلا حقن يعمل المساعد محليًا.
+// القيمة لا تُسجَّل في سجل المراجعة ولا في سجل الأخطاء أبدًا —
+// الدوال هنا تُرجع نجاحًا/فشلًا فقط، والمفتاح نفسه لا يمر إلا
+// إلى Firestore في حقل key.
+function aiKeyCloudDoc(){
+  try{
+    if(typeof MatgarCollections === 'undefined' || !MatgarCollections.collection) return null;
+    return MatgarCollections.collection('adminSecrets').doc('aiKey');
+  }catch(_e){ return null; }
+}
+const aiKeyCloudStore = {
+  async get(){
+    const ref = aiKeyCloudDoc();
+    if(!ref) return '';
+    const snap = await MatgarUtils.withTimeout(ref.get(), 15000, 'انتهت مهلة قراءة مفتاح المساعد');
+    if(!snap || !snap.exists) return '';
+    const data = snap.data() || {};
+    return typeof data.key === 'string' ? data.key.trim() : '';
+  },
+  async set(key){
+    const ref = aiKeyCloudDoc();
+    if(!ref) return false;
+    const value = String(key || '').trim();
+    if(!value) return false;
+    await MatgarUtils.withTimeout(ref.set({
+      key: value,
+      updatedAt: Date.now(),
+      updatedBy: (currentUser && currentUser.id) || ''
+    }), 15000, 'انتهت مهلة حفظ مفتاح المساعد');
+    return true;
+  },
+  async remove(){
+    const ref = aiKeyCloudDoc();
+    if(!ref) return false;
+    await MatgarUtils.withTimeout(ref.delete(), 15000, 'انتهت مهلة مسح مفتاح المساعد');
+    return true;
+  }
+};
+function syncAiKeyCloudStore(){
+  if(!window.MatgarAI || typeof window.MatgarAI.setCloudKeyStore !== 'function') return;
+  const adminOnline = !demoMode && currentUser && currentUser.role === 'admin';
+  window.MatgarAI.setCloudKeyStore(adminOnline ? aiKeyCloudStore : null);
+}
+// قراءة المفتاح للسؤال بمهلة قصيرة: المحلي فوري؛ والسحابة (جهاز
+// جديد بلا نسخة محلية) تُنتظر 8 ثوانٍ فقط ثم يُعرض «لا مفتاح»
+// بدل تعليق الشاشة على شبكة بطيئة.
+async function fetchAiKeyForAssistant(){
+  if(!window.MatgarAI) return '';
+  try{
+    const key = await MatgarUtils.withTimeout(window.MatgarAI.getKeyAsync(), 8000, 'مهلة قراءة مفتاح المساعد');
+    return String(key || '').trim();
+  }catch(_e){ return ''; }
+}
+async function openAiAssistant(){
   const isAdmin = currentUser && currentUser.role === 'admin';
   const isCashier = currentUser && currentUser.role === 'cashier';
   if(!currentUser || (!isAdmin && !isCashier)){ toast('المساعد الذكاء الاصطناعي للمدير والكاشير فقط'); return; }
   if(!window.MatgarAI){ toast('المساعد غير متاح الآن — أعد فتح الصفحة'); return; }
-  const hasKey = !!window.MatgarAI.getKey();
+  syncAiKeyCloudStore();
+  const hasKey = !!(await fetchAiKeyForAssistant());
   const hints = isAdmin
     ? 'اسأل عن محلك، مثل: «مبيعات اليوم كام؟» أو «إيه الأصناف اللي قربت تخلص؟» أو «إيه الأخطاء اللي في المحل؟» — الرد من بيانات المنصة نفسها.'
     : 'اسأل عن شغلك، مثل: «سعر الشاي كام؟» أو «إيه المتوفر في المنيو؟» أو «إزاي أعلّق فاتورة؟» — الرد من بيانات المنصة نفسها.';
   const noKeyNote = isAdmin
-    ? 'لسه ما دخلتش مفتاح Gemini — ادخله من الإعدادات الأول عشان المساعد يشتغل. المفتاح مجاني من aistudio.google.com ويتحفظ على الجهاز ده بس.'
-    : 'المساعد محتاج مفتاح Gemini — اطلب من المدير يدخله من الإعدادات، المفتاح مجاني من aistudio.google.com ويتحفظ على الجهاز ده بس.';
+    ? 'لسه ما دخلتش مفتاح Gemini — ادخله من الإعدادات الأول عشان المساعد يشتغل. المفتاح مجاني من aistudio.google.com، ومحفوظ في المنصة للمدير بس — يشتغل على كل أجهزتك.'
+    : 'المساعد محتاج مفتاح Gemini — اطلب من المدير يدخله من الإعدادات، المفتاح مجاني من aistudio.google.com ومحفوظ في المنصة للمدير بس.';
   openModal(`
     <div class="modal-title">🤖 المساعد الذكاء الاصطناعي</div>
     <div class="muted" style="margin-bottom:10px;line-height:1.7;">${hints}</div>
@@ -5829,7 +5882,7 @@ function openAiAssistant(){
     askBtn.textContent = 'جاري التفكير...';
     try{
       const result = await window.MatgarAI.askGemini({
-        key: window.MatgarAI.getKey(),
+        key: await fetchAiKeyForAssistant(),
         question,
         role: isAdmin ? 'admin' : 'cashier',
         contextText: isAdmin
@@ -5845,6 +5898,23 @@ function openAiAssistant(){
       askBtn.textContent = originalText;
     }
   });
+}
+// صف منطقة توصيل في الإعدادات (2026-12-23): اسم + رسوم + حذف.
+// الحذف بلا id (زر تفويض بـ data-zone-remove)؛ القراءة من الصفوف
+// الحالية لا من نسخة محفوظة — فما يحفظه المدير هو ما على الشاشة.
+function deliveryZoneRowHtml(zone){
+  const z = zone || {};
+  return `<div class="row delivery-zone-row" style="gap:8px;margin-bottom:6px;align-items:end;">
+    <div class="field" style="flex:1;margin:0;"><input class="delivery-zone-name" value="${esc(String(z.name || ''))}" placeholder="اسم المنطقة" maxlength="60"></div>
+    <div class="field" style="flex:0 0 110px;margin:0;"><input class="delivery-zone-fee" type="number" inputmode="decimal" min="0" value="${esc(z.fee ?? '')}" placeholder="الرسوم"></div>
+    <button class="btn btn-ghost btn-sm" type="button" data-zone-remove aria-label="حذف المنطقة">✕</button>
+  </div>`;
+}
+function readDeliveryZoneRows(){
+  return [...document.querySelectorAll('#deliveryZonesList .delivery-zone-row')].map(row => ({
+    name: row.querySelector('.delivery-zone-name')?.value || '',
+    fee: parseFloat(row.querySelector('.delivery-zone-fee')?.value)
+  }));
 }
 function openSettings(){
   const isAdmin = currentUser && currentUser.role === 'admin';
@@ -5904,6 +5974,7 @@ function openSettings(){
     <div class="h2" style="margin:14px 0 8px;">التوصيل</div>
     <div class="muted" style="font-size:12px;margin-bottom:10px;line-height:1.7;">رسوم التوصيل تُضاف بعد الضريبة ولا تخضع لها ولا للخصم.</div>
     <div class="field"><label for="s_deliveryFee">رسوم التوصيل الافتراضية</label><input id="s_deliveryFee" type="number" inputmode="decimal" min="0" value="${esc(MatgarUtils.deliverySettings(state.settings).deliveryFee)}"></div>
+    <div class="field"><label>مناطق التوصيل ورسوم كل منطقة</label><div class="muted" style="font-size:12px;margin-bottom:8px;line-height:1.6;">الكاشير يختار المنطقة عند التوصيل فتُضاف رسومها تلقائيًا للإجمالي. بلا منطقة يُستخدم الرسم الافتراضي أعلاه.</div><div id="deliveryZonesList">${MatgarUtils.deliverySettings(state.settings).deliveryZones.map(zone => deliveryZoneRowHtml(zone)).join('')}</div><button class="btn btn-outline btn-block" id="addDeliveryZoneBtn" type="button" style="margin-bottom:8px;">+ إضافة منطقة</button></div>
     <div class="h2" style="margin:14px 0 8px;">المطبخ</div>
     <div class="field"><label for="s_kitchenLateMinutes">حد التأخير في المطبخ (دقائق)</label><input id="s_kitchenLateMinutes" type="number" inputmode="numeric" min="1" max="1440" value="${esc(MatgarUtils.kitchenLateSettings(state.settings).kitchenLateMinutes)}"><div class="muted" style="font-size:12px;margin-top:4px;line-height:1.6;">الطلب اللي يفضل في مرحلة أكتر من المدة دي يظهر أحمر في أول شاشة المطبخ مع شارة «متأخر». الافتراضي 15 دقيقة.</div></div>
     <div class="field"><label for="s_defaultMinQty">حد التنبيه الافتراضي للأصناف الجديدة</label><input id="s_defaultMinQty" type="number" inputmode="numeric" min="0" max="1000" value="${esc(MatgarUtils.defaultMinQtySettings(state.settings).defaultMinQty)}"><div class="muted" style="font-size:12px;margin-top:4px;line-height:1.6;">الحد اللي يبدأ به أي صنف جديد عند إنشائه؛ تقدر تغيّره لكل صنف من شاشة المنيو. الافتراضي 5.</div></div>
@@ -5985,8 +6056,8 @@ function openSettings(){
     ` : ''}
     <hr class="line">
     <div class="h2" style="margin:12px 0 8px;">المساعد الذكاء الاصطناعي</div>
-    <div class="muted" style="margin-bottom:8px;line-height:1.7;">اسأله عن المبيعات والمخزون ويرد من بيانات محلك نفسها. بيشتغل بمفتاح Gemini المجاني: اعمله بنفسك من aistudio.google.com والصقه هنا — يتحفظ على الجهاز ده بس، عمره ما يتحط في الكود ولا يطلع لحد غير Google. الخطة المجانية محدودة الطلبات يوميًا، وGoogle قد تستخدم محتواها لتحسين منتجاتها، فاللي بيتبعت ملخص أرقام وأسماء أصناف فقط بلا بيانات عملاء.</div>
-    <div class="field"><label for="aiKeyInput">مفتاح Gemini (على هذا الجهاز فقط)</label><input id="aiKeyInput" type="password" autocomplete="off" placeholder="${window.MatgarAI && window.MatgarAI.getKey() ? 'محفوظ على هذا الجهاز — الصق مفتاحًا جديدًا للتغيير' : 'الصق المفتاح هنا'}"></div>
+    <div class="muted" style="margin-bottom:8px;line-height:1.7;">اسأله عن المبيعات والمخزون ويرد من بيانات محلك نفسها. بيشتغل بمفتاح Gemini المجاني: اعمله بنفسك من aistudio.google.com والصقه هنا — محفوظ في المنصة للمدير بس ويشتغل على كل أجهزتك، عمره ما يتحط في الكود ولا يطلع لحد غير Google. الخطة المجانية محدودة الطلبات يوميًا، وGoogle قد تستخدم محتواها لتحسين منتجاتها، فاللي بيتبعت ملخص أرقام وأسماء أصناف فقط بلا بيانات عملاء.</div>
+    <div class="field"><label for="aiKeyInput">مفتاح Gemini (محفوظ في المنصة للمدير بس)</label><input id="aiKeyInput" type="password" autocomplete="off" placeholder="${window.MatgarAI && window.MatgarAI.getKey() ? 'محفوظ في المنصة — الصق مفتاحًا جديدًا للتغيير' : 'الصق المفتاح هنا'}"></div>
     <div class="row" style="gap:8px;margin-bottom:8px;">
       <button class="btn btn-outline" id="aiSaveKeyBtn" type="button" style="flex:1;">حفظ المفتاح</button>
       <button class="btn btn-ghost" id="aiClearKeyBtn" type="button" style="flex:0 0 auto;">مسح المفتاح</button>
@@ -6160,7 +6231,8 @@ function openSettings(){
       state.settings.taxRate = Math.min(100, Math.max(0, parseFloat(document.getElementById('s_tax').value) || 0));
       state.settings.currency = document.getElementById('s_currency').value.trim() || 'ج.م';
       Object.assign(state.settings, MatgarUtils.deliverySettings({
-        deliveryFee: parseFloat(document.getElementById('s_deliveryFee')?.value)
+        deliveryFee: parseFloat(document.getElementById('s_deliveryFee')?.value),
+        deliveryZones: readDeliveryZoneRows()
       }));
       Object.assign(state.settings, MatgarUtils.kitchenLateSettings({
         kitchenLateMinutes: parseInt(document.getElementById('s_kitchenLateMinutes')?.value, 10)
@@ -6197,6 +6269,16 @@ function openSettings(){
     });
     document.getElementById('addUserBtn').addEventListener('click', openUserForm);
     document.getElementById('openCustomersSettingsBtn')?.addEventListener('click', () => { closeModal(); selectView('customers'); });
+    document.getElementById('addDeliveryZoneBtn')?.addEventListener('click', () => {
+      const list = document.getElementById('deliveryZonesList');
+      if(!list) return;
+      list.insertAdjacentHTML('beforeend', deliveryZoneRowHtml({ name: '', fee: '' }));
+      list.querySelector('.delivery-zone-row:last-child .delivery-zone-name')?.focus();
+    });
+    document.getElementById('deliveryZonesList')?.addEventListener('click', e => {
+      const btn = e.target.closest('[data-zone-remove]');
+      if(btn) btn.closest('.delivery-zone-row')?.remove();
+    });
     document.getElementById('exportBtn').addEventListener('click', exportBackup);
     document.getElementById('exportBackupJsonBtn')?.addEventListener('click', exportBackupJson);
     document.getElementById('normalizeRecordsBtn')?.addEventListener('click', normalizeRecordsFlow);
@@ -6222,26 +6304,46 @@ function openSettings(){
     document.getElementById('importFile').addEventListener('change', importBackup);
     const auditBtn = document.getElementById('auditLogBtn');
     if(auditBtn) auditBtn.addEventListener('click', openAuditLogViewer);
-    document.getElementById('aiSaveKeyBtn')?.addEventListener('click', () => {
+    document.getElementById('aiSaveKeyBtn')?.addEventListener('click', async () => {
       const input = document.getElementById('aiKeyInput');
       const value = input?.value.trim() || '';
       if(!value){ toast('الصق مفتاح Gemini الأول'); return; }
-      if(!window.MatgarAI || !window.MatgarAI.saveKey(value)){
+      if(!window.MatgarAI){
+        toast('المساعد غير متاح الآن — أعد فتح الصفحة');
+        return;
+      }
+      syncAiKeyCloudStore();
+      const result = await window.MatgarAI.saveKeyAsync(value);
+      if(!result.ok){
         toast('تعذر حفظ المفتاح على هذا الجهاز — تأكد أن المتصفح يسمح بالتخزين المحلي');
         return;
       }
+      if(!result.cloudOk){
+        // محلي فقط: القيمة تبقى في الخانة لإعادة الحفظ عند الاتصال،
+        // ولا نعلن «محفوظ في المنصة» قبل أن يثبت في السحابة فعلًا.
+        toast('اتحفظ على الجهاز ده بس — السحابة غير متاحة الآن، احفظه تاني عند الاتصال');
+        return;
+      }
       input.value = '';
-      input.placeholder = 'محفوظ على هذا الجهاز — الصق مفتاحًا جديدًا للتغيير';
-      toast('اتحفظ المفتاح على الجهاز ده بس ✅');
+      input.placeholder = 'محفوظ في المنصة — الصق مفتاحًا جديدًا للتغيير';
+      toast('محفوظ في المنصة للمدير بس — يشتغل على كل أجهزتك ✅');
     });
-    document.getElementById('aiClearKeyBtn')?.addEventListener('click', () => {
-      if(!window.MatgarAI || !window.MatgarAI.clearKey()){
+    document.getElementById('aiClearKeyBtn')?.addEventListener('click', async () => {
+      if(!window.MatgarAI){
+        toast('المساعد غير متاح الآن — أعد فتح الصفحة');
+        return;
+      }
+      syncAiKeyCloudStore();
+      const result = await window.MatgarAI.clearKeyAsync();
+      if(!result.ok){
         toast('تعذر مسح المفتاح من هذا الجهاز');
         return;
       }
       const input = document.getElementById('aiKeyInput');
       if(input){ input.value = ''; input.placeholder = 'الصق المفتاح هنا'; }
-      toast('اتمسح المفتاح من الجهاز ده');
+      toast(result.cloudOk
+        ? 'اتمسح المفتاح من المنصة ومن الجهاز ده'
+        : 'اتمسح من الجهاز ده بس — السحابة غير متاحة الآن');
     });
     const backupsBtn = document.getElementById('viewBackupsBtn');
     if(backupsBtn) backupsBtn.addEventListener('click', openAutoBackupsViewer);

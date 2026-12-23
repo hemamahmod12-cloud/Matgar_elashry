@@ -117,6 +117,24 @@
 
   // إعدادات التوصيل بقيم افتراضية آمنة وحدود صريحة، من مصدر واحد
   // للواجهة. مفاتيح نقاط قديمة في مستند الإعدادات تُتجاهل تمامًا.
+  // مناطق التوصيل (2026-12-23، اختيار صاحب المنصة «سعر مختلف
+  // لكل منطقة»): قائمة اسم + رسوم؛ مدخلات قديمة فاسدة تُسقَط أو
+  // تُضبط لا أن تكسر الشاشة — اسم فارغ يُسقَط، وتكرار الاسم يبقي
+  // الأول، والسقف 30 منطقة.
+  const DELIVERY_ZONES_MAX = 30;
+  function normalizeDeliveryZones(raw) {
+    const seen = new Set();
+    const zones = [];
+    (Array.isArray(raw) ? raw : []).forEach(entry => {
+      if (!entry || typeof entry !== 'object' || zones.length >= DELIVERY_ZONES_MAX) return;
+      const name = String(entry.name || '').trim().slice(0, 60);
+      if (!name || seen.has(name)) return;
+      seen.add(name);
+      const fee = Number(entry.fee);
+      zones.push({ name, fee: Number.isFinite(fee) ? roundMoney(Math.min(100000, Math.max(0, fee))) : 0 });
+    });
+    return zones;
+  }
   function deliverySettings(settings) {
     const s = settings || {};
     const clamp = (value, fallback, min, max) => {
@@ -124,8 +142,18 @@
       return Number.isFinite(number) ? Math.min(max, Math.max(min, number)) : fallback;
     };
     return {
-      deliveryFee: roundMoney(clamp(s.deliveryFee, 0, 0, 100000))
+      deliveryFee: roundMoney(clamp(s.deliveryFee, 0, 0, 100000)),
+      deliveryZones: normalizeDeliveryZones(s.deliveryZones)
     };
+  }
+  // رسوم المنطقة المختارة؛ بلا منطقة أو منطقة مجهولة/محذوفة
+  // تُستخدم الرسوم الافتراضية — فطلب قديم بلا منطقة لا يتعطل.
+  function deliveryFeeForZone(settings, zoneName) {
+    const cfg = deliverySettings(settings);
+    const name = String(zoneName || '').trim();
+    if (!name) return cfg.deliveryFee;
+    const zone = cfg.deliveryZones.find(z => z.name === name);
+    return zone ? zone.fee : cfg.deliveryFee;
   }
 
   // طلب توصيل؟ نوع الطلب توصيل أو له حالة توصيل (فواتير قديمة
@@ -597,6 +625,41 @@
       .filter(entry => entry.age && entry.age.bulkEligible)
       .sort((a, b) => a.age.createdAtMs - b.age.createdAtMs)
       .map(entry => entry.sale);
+  }
+  // بطاقات المطبخ: بطاقة واحدة لكل طلب (2026-12-23). التجميع
+  // القديم حسب الصنف كان يعرض الطلب مرة لكل صنف، وضغطة أي بطاقة
+  // تقدّم الطلب كاملًا — فالطابخ يرى الطلب مكررًا ولا يعرف أن الزر
+  // يقدّم الكل. هنا: مجموعة واحدة لكل معرّف طلب، أصنافها بداخلها
+  // مع محطة كل صنف؛ محلل المنتجات اختياري (بلاه = «المطبخ»)،
+  // وخطأه لا يكسر التجميع. طلب بلا معرّف لا بطاقة له لأنه بلا زر.
+  function kitchenOrderGroups(pendingSales, findProduct) {
+    const groups = [];
+    const byId = new Map();
+    (Array.isArray(pendingSales) ? pendingSales : []).forEach(sale => {
+      if (!sale || typeof sale !== 'object') return;
+      const id = String(sale.id ?? '');
+      if (!id) return;
+      let group = byId.get(id);
+      if (!group) {
+        group = { sale, items: [] };
+        byId.set(id, group);
+        groups.push(group);
+      }
+      (Array.isArray(sale.items) ? sale.items : []).forEach(item => {
+        if (!item || typeof item !== 'object') return;
+        let station = 'main';
+        if (typeof findProduct === 'function') {
+          try {
+            const product = findProduct(item.productId);
+            if (product && typeof product.kitchenStation === 'string' && product.kitchenStation) {
+              station = product.kitchenStation;
+            }
+          } catch (_e) { station = 'main'; }
+        }
+        group.items.push({ item, station });
+      });
+    });
+    return groups;
   }
   // رقم الوردية التالية من أعلى رقم موجود فعلًا، لا من طول القائمة:
   // قراءة الدخول تقصّ الورديات (100 للكاشير) فيكرر length+1 رقمًا
@@ -3640,8 +3703,8 @@
     csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary, shiftCloseSummary, storeOverviewSummary, lowStockProducts, currentStockRows,
     PAYMENT_METHODS, paymentPartsOf, paymentAmountOf, paymentCashAmount, paymentLabel,
     normalizeWhatsappNumber, dailyWhatsappSummary, whatsappDailyLink, whatsappExcelSharePlan,
-    normalizeCustomerPhone, deliverySettings, isDeliverySale, deliveryCustomerSummary, ORDER_TYPES, orderTypeMeta,
-    normalizeOrderType, orderLabelForSale, TABLE_STATUS, tablePickerOptions, normalizeTableReference, otherOpenShifts, kitchenOrderAge, staleKitchenOrders, KITCHEN_WARN_MS, KITCHEN_BULK_SERVE_MS, kitchenLateSettings, kitchenOrderLate, kitchenStageStartMs, KITCHEN_LATE_DEFAULT_MINUTES, userRoleLabel, userLastLoginMs, userLastLoginText, userStatusLabel, defaultMinQtySettings, DEFAULT_MIN_QTY_DEFAULT, nextShiftNo, mergeOwnShifts, resolveOfflineShiftId,
+    normalizeCustomerPhone, deliverySettings, deliveryFeeForZone, isDeliverySale, deliveryCustomerSummary, ORDER_TYPES, orderTypeMeta,
+    normalizeOrderType, orderLabelForSale, TABLE_STATUS, tablePickerOptions, normalizeTableReference, otherOpenShifts, kitchenOrderAge, staleKitchenOrders, kitchenOrderGroups, KITCHEN_WARN_MS, KITCHEN_BULK_SERVE_MS, kitchenLateSettings, kitchenOrderLate, kitchenStageStartMs, KITCHEN_LATE_DEFAULT_MINUTES, userRoleLabel, userLastLoginMs, userLastLoginText, userStatusLabel, defaultMinQtySettings, DEFAULT_MIN_QTY_DEFAULT, nextShiftNo, mergeOwnShifts, resolveOfflineShiftId,
     MENU_SECTIONS, menuSectionOf, menuTypeOf, menuSectionLabel, groupMenuBySection, rankProductsBySales,
     receiptPreviewData, lastSuccessfulSale,
     describeFirestoreError,

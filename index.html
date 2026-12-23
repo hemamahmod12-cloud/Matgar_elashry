@@ -278,6 +278,12 @@
         </div>
         <div class="muted" id="orderTypeHint" style="margin-top:6px;font-size:12.5px;">يأكل في المطعم — اضغط خانة الطاولة لاختيار طاولة</div>
         <div class="muted" id="orderReferenceHint" style="margin-top:2px;font-size:12.5px;">بدون طاولة — اضغط لاختيار طاولة</div>
+        <!-- تفاصيل الطلب والعميل خلف كشف واحد (2026-12-23): الشاشة
+             تفتح على البحث والمنيو والدفع فقط؛ الملاحظات والعميل
+             والتوصيل تُفتح بضغطة واحدة. <details> الأصلية قابلة
+             للوصول بلوحة المفاتيح بلا جافاسكربت. -->
+        <details id="orderDetails" style="margin-top:8px;">
+        <summary style="cursor:pointer;font-weight:700;padding:6px 2px;">تفاصيل الطلب والعميل</summary>
         <div class="field" style="margin:8px 0 0;"><label for="orderNote">ملاحظات الطلب</label><input id="orderNote" placeholder="بدون بصل، إضافات، ملاحظات للمطبخ..."></div>
         <!-- العميل والتوصيل: البحث بالتليفون يملأ البيانات، والتوصيل يحتاج الاسم والتليفون والعنوان -->
         <div class="row" style="gap:8px;align-items:end;margin-top:8px;">
@@ -289,8 +295,10 @@
           <div class="field" style="flex:1;margin:0;"><label for="customerName" id="customerNameLabel">اسم العميل (اختياري)</label><input id="customerName" placeholder="اسم العميل"></div>
           <div class="field" id="deliveryFeeField" style="flex:0 0 130px;margin:0;display:none;"><label for="deliveryFee">رسوم التوصيل</label><input id="deliveryFee" type="number" inputmode="decimal" min="0" placeholder="0.00"></div>
         </div>
+        <div class="field" id="deliveryZoneField" style="margin:8px 0 0;display:none;"><label for="deliveryZone">منطقة التوصيل</label><select id="deliveryZone"></select></div>
         <div class="field" style="margin:8px 0 0;"><label for="customerAddress">عنوان العميل (للتوصيل)</label><input id="customerAddress" placeholder="الشارع، رقم العمارة، علامة مميزة..."></div>
         <div class="muted" id="customerInfo" style="margin-top:6px;font-size:12.5px;">ابحث بالتليفون لعرض بيانات العميل، أو اكتب بياناته وسيُحفظ مع أول طلب.</div>
+        </details>
       </div>
       <div id="parkedSection"></div>
       <div id="posList" class="product-grid pos-product-grid"></div>
@@ -357,7 +365,7 @@
     </section>
 
     <section class="view" id="view-kitchen">
-      <div class="page-head"><div><h1>شاشة المطبخ KDS</h1><p>تابع الطلبات حسب محطة التحضير من جديد حتى التسليم</p></div><div class="page-mark">👨‍🍳</div></div>
+      <div class="page-head"><div><h1>شاشة المطبخ KDS</h1><p>تابع الطلبات من جديد حتى التسليم — بطاقة لكل طلب بكل أصنافه</p></div><div class="page-mark">👨‍🍳</div></div>
       <div class="row" style="gap:8px;margin-bottom:12px;flex-wrap:wrap;"><span class="pill pill-warn">جديد</span><span class="pill pill-warn">قيد التحضير</span><span class="pill pill-ok">جاهز</span><span class="pill">تم التسليم</span></div>
       <div id="kitchenBoard" class="dashboard-grid"></div>
       <div class="page-head" style="margin-top:22px;"><div><h1>طلبات التوصيل</h1><p>جديد ← في الطريق ← تم التسليم، ببيانات العميل ورسوم التوصيل</p></div><div class="page-mark">🛵</div></div>

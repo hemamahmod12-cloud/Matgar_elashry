@@ -2,7 +2,7 @@ import { state, save, currentUser, isDemoMode, demoCustomers, debounce, money, e
 /* ---------------- cart state (in-memory only) ---------------- */
 let cart = []; // {productId, name, price, qty, discount, size, factor, modifiers} — بلا أي تكلفة: سرية للمدير
 export function setCart(value){ cart = value; }
-let restaurantOrder = { orderType:'dine_in', reference:'', note:'' };
+let restaurantOrder = { orderType:'dine_in', reference:'', note:'', deliveryZone:'' };
 function readRestaurantOrder(){
   const orderType = MatgarUtils.normalizeOrderType(document.getElementById('payOrderType')?.value || document.getElementById('orderType')?.value || restaurantOrder.orderType || 'dine_in');
   const customer = readOrderCustomer();
@@ -14,7 +14,10 @@ function readRestaurantOrder(){
     customerName: customer.name,
     customerPhone: customer.phone,
     customerAddress: customer.address,
-    deliveryFee: orderType === 'delivery' ? Math.max(0, parseFloat(feeRaw) || 0) : 0
+    deliveryFee: orderType === 'delivery' ? Math.max(0, parseFloat(feeRaw) || 0) : 0,
+    deliveryZone: orderType === 'delivery'
+      ? (document.getElementById('payDeliveryZone')?.value || document.getElementById('deliveryZone')?.value || '')
+      : ''
   };
 }
 function restoreRestaurantOrder(meta){
@@ -24,7 +27,8 @@ function restoreRestaurantOrder(meta){
     reference: String(clean.reference || ''), note: String(clean.note || ''),
     customerName: String(clean.customerName || ''), customerPhone: String(clean.customerPhone || ''),
     customerAddress: String(clean.customerAddress || ''),
-    deliveryFee: Math.max(0, Number(clean.deliveryFee) || 0)
+    deliveryFee: Math.max(0, Number(clean.deliveryFee) || 0),
+    deliveryZone: String(clean.deliveryZone || '')
   };
   const type = document.getElementById('orderType');
   const ref = document.getElementById('orderReference');
@@ -45,6 +49,7 @@ function restoreRestaurantOrder(meta){
   showCustomerInfo(restaurantOrder.customerPhone
     ? 'ابحث بالتليفون لعرض بيانات العميل قبل الدفع.'
     : customerInfoText(null));
+  syncDeliveryZoneSelect('', restaurantOrder.deliveryZone);
   syncDeliveryFeeField('');
   syncReferenceField('');
 }
@@ -92,15 +97,51 @@ function showCustomerInfo(text){
   });
 }
 // إظهار رسوم التوصيل عند اختيار نوع التوصيل وملؤها بالافتراضي من الإعدادات.
+// التوصيل يحتاج الاسم والتليفون والعنوان — تُفتح «تفاصيل الطلب
+// والعميل» تلقائيًا عند التوصيل (ولا تُغلق من الكود أبدًا)،
+// وتُملأ الرسوم من المنطقة المختارة عند وجودها.
 function syncDeliveryFeeField(prefix){
   const isDelivery = readRestaurantOrder().orderType === 'delivery';
   const wrapId = prefix === 'pay' ? 'payDeliveryFeeField' : 'deliveryFeeField';
   const wrap = document.getElementById(wrapId);
   if(wrap) wrap.style.display = isDelivery ? 'block' : 'none';
-  const feeEl = document.getElementById(customerFieldIds(prefix).fee);
-  if(isDelivery && feeEl && feeEl.value === ''){
-    feeEl.value = deliveryCfg().deliveryFee;
+  if(prefix === '' && isDelivery){
+    const details = document.getElementById('orderDetails');
+    if(details) details.open = true;
   }
+  syncDeliveryZoneSelect(prefix);
+  const feeEl = document.getElementById(customerFieldIds(prefix).fee);
+  if(isDelivery && feeEl){
+    const zoneEl = document.getElementById(prefix === 'pay' ? 'payDeliveryZone' : 'deliveryZone');
+    if(zoneEl && zoneEl.value){
+      feeEl.value = MatgarUtils.deliveryFeeForZone(state.settings, zoneEl.value);
+    } else if(feeEl.value === ''){
+      feeEl.value = deliveryCfg().deliveryFee;
+    }
+  }
+}
+// قائمة مناطق التوصيل: تظهر للتوصيل فقط عند وجود مناطق محفوظة.
+// preferred قيمة اختيارية (استعادة طلب معلّق)؛ بلا قيمة يُحفظ
+// الاختيار الحالي إن كان ما زال موجودًا.
+function syncDeliveryZoneSelect(prefix, preferred){
+  const zones = deliveryCfg().deliveryZones;
+  const zoneEl = document.getElementById(prefix === 'pay' ? 'payDeliveryZone' : 'deliveryZone');
+  const wrap = document.getElementById(prefix === 'pay' ? 'payDeliveryZoneField' : 'deliveryZoneField');
+  if(!zoneEl || !wrap) return;
+  const isDelivery = readRestaurantOrder().orderType === 'delivery';
+  wrap.style.display = isDelivery && zones.length ? 'block' : 'none';
+  if(!isDelivery || !zones.length) return;
+  const previous = preferred !== undefined ? preferred : zoneEl.value;
+  zoneEl.innerHTML = '<option value="">بدون منطقة (الرسوم الافتراضية)</option>'
+    + zones.map(z => `<option value="${esc(z.name)}">${esc(z.name)} — ${money(z.fee)}</option>`).join('');
+  if(previous && zones.some(z => z.name === previous)) zoneEl.value = previous;
+}
+// اختيار منطقة يملأ خانة الرسوم بقيمتها تلقائيًا — المنطقة هي المصدر.
+function applyDeliveryZoneFee(prefix){
+  const zoneEl = document.getElementById(prefix === 'pay' ? 'payDeliveryZone' : 'deliveryZone');
+  const feeEl = document.getElementById(customerFieldIds(prefix).fee);
+  if(!zoneEl || !feeEl) return;
+  feeEl.value = MatgarUtils.deliveryFeeForZone(state.settings, zoneEl.value);
 }
 // خانة الطاولة/العميل تتبع نوع الطلب: للصالة تُقرأ فقط وتُفتح منها
 // قائمة اختيار طاولة (الضغط عليها)، ولغيرها نص حر (اسم العميل).
@@ -145,6 +186,12 @@ function savePayFieldsToMain(){
   fillCustomerFields('', readCustomerFields('pay'));
   const feeEl = document.getElementById('deliveryFee');
   if(feeEl) feeEl.value = document.getElementById('payDeliveryFee')?.value || '';
+  const zonePay = document.getElementById('payDeliveryZone');
+  const zoneMain = document.getElementById('deliveryZone');
+  if(zonePay && zoneMain){
+    syncDeliveryZoneSelect('');
+    zoneMain.value = zonePay.value || '';
+  }
   const typeEl = document.getElementById('orderType');
   if(typeEl) typeEl.value = document.getElementById('payOrderType')?.value || typeEl.value;
   const refEl = document.getElementById('orderReference');
@@ -303,11 +350,14 @@ function clearCustomerAfterSale(){
   fillCustomerFields('', { phone:'', name:'', address:'' });
   const feeEl = document.getElementById('deliveryFee');
   if(feeEl) feeEl.value = '';
+  const zoneEl = document.getElementById('deliveryZone');
+  if(zoneEl) zoneEl.value = '';
   showCustomerInfo(customerInfoText(null));
 }
 document.getElementById('customerSearchBtn')?.addEventListener('click', () => searchCustomerByPhone(''));
 document.getElementById('customerSaveBtn')?.addEventListener('click', saveCustomerFromCashier);
 document.getElementById('orderType')?.addEventListener('change', () => { syncDeliveryFeeField(''); syncReferenceField(''); });
+document.getElementById('deliveryZone')?.addEventListener('change', () => { applyDeliveryZoneFee(''); });
 document.getElementById('orderReference')?.addEventListener('click', () => {
   if(MatgarUtils.orderTypeMeta(document.getElementById('orderType')?.value).value === 'dine_in') openTablePicker('');
 });
@@ -1151,6 +1201,7 @@ function renderPayModal(){
         <div class="field" style="flex:1;margin:0;"><label for="payCustomerPhone" id="payCustomerPhoneLabel">تليفون العميل (اختياري)</label><input id="payCustomerPhone" type="tel" inputmode="tel" value="${esc(orderBefore.customerPhone)}" placeholder="مثال: 01000000000"></div>
         <button class="btn btn-outline btn-sm" id="payCustomerSearchBtn" type="button" style="flex:0 0 auto;min-height:46px;">بحث</button>
       </div>
+      <div class="field" id="payDeliveryZoneField" style="display:none;margin-top:8px;"><label for="payDeliveryZone">منطقة التوصيل</label><select id="payDeliveryZone"></select></div>
       <div class="field-row" style="margin-top:8px;">
         <div class="field"><label for="payCustomerName" id="payCustomerNameLabel">اسم العميل (اختياري)</label><input id="payCustomerName" value="${esc(orderBefore.customerName)}"></div>
         <div class="field" id="payDeliveryFeeField" style="display:none;"><label for="payDeliveryFee">رسوم التوصيل</label><input id="payDeliveryFee" type="number" inputmode="decimal" min="0" value="${esc(orderBefore.deliveryFee || '')}" placeholder="0.00"></div>
@@ -1224,6 +1275,7 @@ function renderPayModal(){
   }
   document.getElementById('payOrderType').addEventListener('change', () => { syncDeliveryFeeField('pay'); syncReferenceField('pay'); recalc(); });
   document.getElementById('payDeliveryFee').addEventListener('input', recalc);
+  document.getElementById('payDeliveryZone')?.addEventListener('change', () => { applyDeliveryZoneFee('pay'); recalc(); });
   document.getElementById('payCustomerPhone').addEventListener('input', e => {
     const phone = MatgarUtils.normalizeCustomerPhone(e.target.value);
     if(selectedCustomer && phone !== selectedCustomer.id){

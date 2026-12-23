@@ -62,11 +62,11 @@ test('تطبيع تليفون العميل وإعدادات التوصيل ال�
   assert.equal(MatgarUtils.normalizeCustomerPhone('٠١٠٠٠٠٠٠٠٠٠'), '01000000000');
   assert.equal(MatgarUtils.normalizeCustomerPhone('123'), '');
   assert.equal(MatgarUtils.normalizeCustomerPhone('abc'), '');
-  assert.deepEqual(plain(MatgarUtils.deliverySettings({})), { deliveryFee: 0 });
+  assert.deepEqual(plain(MatgarUtils.deliverySettings({})), { deliveryFee: 0, deliveryZones: [] });
   const clamped = MatgarUtils.deliverySettings({
     deliveryFee: -5, loyaltyEnabled: true, loyaltyPointValue: 1
   });
-  assert.deepEqual(plain(clamped), { deliveryFee: 0 });
+  assert.deepEqual(plain(clamped), { deliveryFee: 0, deliveryZones: [] });
 });
 
 /* ---------- معاملة البيع والاسترجاع (محاكاة) ---------- */

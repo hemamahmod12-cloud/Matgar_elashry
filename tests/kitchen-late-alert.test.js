@@ -89,7 +89,10 @@ test('الواجهة: شارة «متأخر» وحمراء وترتيب المت
   assert.match(app, /طلب متأخر/, 'شريط تنبيه أعلى الشاشة');
   assert.match(app, /متأخر — \$\{esc\(late\.label\)\}/, 'شارة متأخر على البطاقة');
   assert.match(app, /\(lb && lb\.late \? 1 : 0\) - \(la && la\.late \? 1 : 0\)/, 'المتأخر أولًا قبل حد الـ 40');
-  assert.match(app, /\(age && age\.stale\) \|\| isLate \? 'var\(--danger\)'/, 'حد أحمر للمتأخر');
+  // حد أحمر للمتأخر: بطاقة الطلب كاملة (2026-12-23، بدل الشريط
+  // الجانبي القديم border-right) — المتأخر/القديم أحمر ومظلل.
+  assert.match(app, /const alert = \(age && age\.stale\) \|\| isLate/, 'حساب التنبيه للبطاقة');
+  assert.match(app, /border:1px solid \$\{alert \? 'var\(--danger\)'/, 'حد أحمر للمتأخر');
 });
 
 test('الإعدادات: حقل حد التأخير في منطقة المدير ويُحفظ مع الإعدادات', () => {
