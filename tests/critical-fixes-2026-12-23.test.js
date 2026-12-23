@@ -102,3 +102,22 @@ test('ح-11: زرا المفتاح يحمّلان وحدة المساعد كسو
   assert.match(appSrc.slice(saveAt, clearAt), /await ensureAiAssistant\(\)/);
   assert.match(appSrc.slice(clearAt, clearAt + 400), /await ensureAiAssistant\(\)/);
 });
+
+/* ح-9: التطبيع لا يصفّر مبلغًا غير مقروء */
+const Schema = require(path.join(root, 'src/data-schema.js'));
+test('ح-9: إجمالي نصي بعملة يُترك ويُبلَّغ، وتاريخ ISO يُقرأ', () => {
+  const sale = { id: 's1', invoiceNo: 1001, cashierId: 'u1',
+    items: [{ name: 'شاي', qty: 1, price: 15 }],
+    total: '125.50 ج.م', subtotal: '100', date: '2026-12-20T10:00:00Z' };
+  const { patch, unfixable } = Schema.normalizeRecord('sales', 's1', sale, {});
+  assert.equal('total' in patch, false);
+  assert.equal(patch.subtotal, 100);
+  assert.ok(unfixable.some(r => r.includes('total')));
+  assert.equal(patch.date, Date.parse('2026-12-20T10:00:00Z'));
+  // مبلغ غائب يأخذ صفر الافتراضي، والسالب الحاضر يُترك ويُبلَّغ.
+  const shift = Schema.normalizeRecord('shifts', 'sh1',
+    { id: 'sh1', shiftNo: 1, status: 'closed', cashSales: -50 }, {});
+  assert.equal(shift.patch.cashSales, 0); // مجاميع الوردية: صفر مع بلاغ، لا صمت
+  assert.equal(shift.patch.totalSales, 0);
+  assert.ok(shift.unfixable.some(r => r.includes('cashSales')));
+});

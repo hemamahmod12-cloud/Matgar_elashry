@@ -70,7 +70,15 @@
     if (typeof value.toMillis === 'function') return value.toMillis();
     if (typeof value.seconds === 'number') return value.seconds * 1000;
     const parsed = num(value);
-    return parsed === null ? 0 : parsed;
+    if (parsed !== null) return parsed;
+    // ح-9: تاريخ ISO نصي («2026-12-20T10:00:00Z») يُقرأ بدل
+    // إبلاغه «بلا تاريخ»؛ غيره من النصوص لا يُخمَّن.
+    if (typeof value === 'string'
+      && /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/.test(value.trim())) {
+      const ms = Date.parse(value.trim());
+      return Number.isFinite(ms) ? ms : 0;
+    }
+    return 0;
   }
   const isBool = value => typeof value === 'boolean';
   // مفتاح تليفون من معرّف مستند: نفس تطبيع customerPhoneKey في
@@ -138,6 +146,27 @@
     if (parsed === null || parsed < 0) return 0;
     return roundCents(Math.min(100000000, parsed));
   }
+  // ح-9: مبلغ حاضر غير مقروء («125.50 ج.م») لا يُصفَّر بصمت —
+  // يُترك كما هو ويُبلَّغ؛ الغائب وحده يأخذ صفر الافتراضي الموثق.
+  function moneyField(p, data, field, unfixable, onlyIfHas, zeroIfBad) {
+    if (!has(data, field)) {
+      if (!onlyIfHas) p.ensure(field, 0);
+      return;
+    }
+    const parsed = num(data[field]);
+    if (parsed === null || parsed < 0) {
+      // حقول تشترطها القواعد رقمية (مجاميع وردية): تركها فاسدة
+      // يرفض رقعة السجل كله، فتُصفَّر مع بلاغ صريح لا بصمت.
+      if (zeroIfBad) {
+        p.ensure(field, 0);
+        unfixable.push(`مبلغ غير مقروء في حقل ${field} — جُعل صفرًا، راجعه`);
+      } else {
+        unfixable.push(`مبلغ غير مقروء في حقل ${field} — تُرك كما هو، راجعه`);
+      }
+      return;
+    }
+    p.ensure(field, roundCents(Math.min(100000000, parsed)));
+  }
   function countValue(value) {
     const parsed = num(value);
     if (parsed === null || parsed < 0) return 0;
@@ -204,6 +233,8 @@
       // صنف بلا سعر لا يُباع مجانًا: سعر صفر + علامة needsPrice
       // حتى يدخل المدير سعرًا صريحًا (نفس اتفاق الاستيراد).
       const sellPrice = moneyValue(data.sellPrice);
+      // سعر منتج غير مقروء: صفر + needsPrice (علامة صريحة لا صمت)،
+      // وتركه نصيًا كان سيرفض رقعة التطبيع كلها من validProduct.
       p.ensure('sellPrice', sellPrice);
       if (!has(data, 'sellPrice') || num(data.sellPrice) === null || num(data.sellPrice) < 0) p.set('needsPrice', true);
       else if (data.needsPrice === true && sellPrice > 0) p.set('needsPrice', false);
@@ -219,7 +250,7 @@
       // buyPrice مكانه productCosts؛ الترحيل يسبق التطبيع في
       // المستودع، وما بقي هنا تعارض تكلفة يُبلَّغ ولا يُمسح.
       if (has(data, 'buyPrice')) {
-        p.set('buyPrice', moneyValue(data.buyPrice));
+        moneyField(p, data, 'buyPrice', unfixable, true);
         unfixable.push('تكلفة شراء باقية على المنتج (تعارض مع التكلفة السرية) — راجعها من شاشة المنيو');
       }
       if (has(data, 'deletedAt') && num(data.deletedAt) === null) p.set('deletedAt', 0);
@@ -235,8 +266,8 @@
       if (has(data, 'address')) p.set('address', str(data.address, 300));
     },
     productCosts(id, data, ctx, p, unfixable) {
-      p.ensure('buyPrice', moneyValue(data.buyPrice));
-      if (has(data, 'recipeCost')) p.set('recipeCost', moneyValue(data.recipeCost));
+      moneyField(p, data, 'buyPrice', unfixable);
+      moneyField(p, data, 'recipeCost', unfixable, true);
       if (has(data, 'updatedBy')) p.set('updatedBy', str(data.updatedBy, 128));
     },
     customers(id, data, ctx, p, unfixable) {
@@ -256,7 +287,7 @@
       // نقاط تاريخية إن وُجدت تُحفظ كما هي بنوع سليم، ولا تُنشأ لعميل جديد.
       if (has(data, 'points')) p.set('points', Math.min(1000000000, countValue(data.points)));
       p.ensure('ordersCount', countValue(data.ordersCount));
-      p.ensure('totalSpent', moneyValue(data.totalSpent));
+      moneyField(p, data, 'totalSpent', unfixable);
       p.ensure('lastSaleId', str(data.lastSaleId, 128));
       p.ensure('createdBy', str(data.createdBy, 128));
       p.ensure('updatedBy', str(data.updatedBy, 128) || str(ctx.adminUid, 128));
@@ -285,6 +316,8 @@
       const roleRaw = String(data.role || '').trim().toLowerCase();
       if (roleRaw === 'admin' || roleRaw === 'manager' || roleRaw === 'administrator' || roleRaw === 'مدير') {
         p.set('role', 'admin');
+      } else if (roleRaw === 'كاشير') {
+        p.set('role', 'cashier');
       } else if (roleRaw !== 'cashier') {
         p.set('role', 'cashier');
         unfixable.push('دور غير معروف جُعل «كاشير» — ارفعه من شاشة المستخدمين إن كان مديرًا');
@@ -317,10 +350,10 @@
       }
       p.ensure('openedById', str(data.openedById, 128));
       if (has(data, 'openedByName')) p.set('openedByName', str(data.openedByName, 100));
-      p.ensure('openingCash', moneyValue(data.openingCash));
+      moneyField(p, data, 'openingCash', unfixable, false, true);
       p.ensure('deleted', boolOr(data.deleted, false, unfixable, 'data.deleted'));
       ['totalSales', 'cashSales', 'cardSales', 'walletSales', 'deliveryFees']
-        .forEach(field => p.ensure(field, moneyValue(data[field])));
+        .forEach(field => moneyField(p, data, field, unfixable, false, true));
       p.ensure('salesCount', countValue(data.salesCount));
       // عدّادا نقاط تاريخيان إن وُجدا يُحفظان، ولا يُنشآن لوردية جديدة.
       ['loyaltyPointsEarned', 'loyaltyPointsRedeemed'].forEach(field => {
@@ -332,7 +365,8 @@
       ['closingCash', 'expectedCash', 'cashDifference'].forEach(field => {
         if (has(data, field)) {
           const parsed = num(data[field]);
-          p.set(field, parsed === null ? 0 : roundCents(parsed));
+          if (parsed === null) unfixable.push(`مبلغ غير مقروء في حقل ${field} — تُرك كما هو، راجعه`);
+          else p.set(field, roundCents(parsed));
         }
       });
       if (has(data, 'closedAt') && typeof data.closedAt !== 'number') {
@@ -352,7 +386,7 @@
       else p.set('items', items);
       ['subtotal', 'discount', 'tax', 'total', 'received', 'change',
         'deliveryFee', 'loyaltyDiscount', 'cashReceived'].forEach(field => {
-        if (has(data, field)) p.set(field, moneyValue(data[field]));
+        moneyField(p, data, field, unfixable, true);
       });
       ['loyaltyPointsEarned', 'loyaltyPointsRedeemed'].forEach(field => {
         if (has(data, field)) p.set(field, countValue(data[field]));
