@@ -120,6 +120,18 @@
     return Number.isFinite(ms) && ms > 0 ? ms : null;
   }
 
+  // ت-17: مصروفات الفترة بتاريخ مطبّع (رقم/نص/ISO/ثوانٍ) وحد أعلى
+  // الآن+5دقائق (انحراف ساعة) — المستقبلي البعيد لا يتصدر القائمة.
+  function expensesInRange(expenses, startMs, nowMs) {
+    const start = Number(startMs) || 0;
+    const ceiling = (Number(nowMs) || Date.now()) + 5 * 60 * 1000;
+    return (Array.isArray(expenses) ? expenses : [])
+      .filter(e => e && typeof e === 'object' && !isDeletedFlag(e.deleted))
+      .map(e => ({ ...e, dateMs: auditTimeMs({ createdAt: e.date }) }))
+      .filter(e => e.dateMs !== null && e.dateMs >= start && e.dateMs <= ceiling)
+      .sort((a, b) => b.dateMs - a.dateMs);
+  }
+
   function mergeSettingsForm(current, form, extra) {
     const base = current && typeof current === 'object' ? current : {};
     const values = form && typeof form === 'object' ? form : {};
@@ -4165,7 +4177,7 @@
   }
 
   global.MatgarUtils = Object.freeze({
-    escapeHtml, isAdminRole, normalizeRole, internalEmailForUsername, usernameEmailProblem, isAdminUser, sameId, findById, cloneCartSnapshot, mergeSettingsForm, auditTimeMs, isTrueFlag, isFalseFlag, isReturned, isDeletedFlag, isActiveFlag, normalizeBarcode, barcodeKey, roundMoney, sumMoneyField, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
+    escapeHtml, isAdminRole, normalizeRole, internalEmailForUsername, usernameEmailProblem, isAdminUser, sameId, findById, cloneCartSnapshot, mergeSettingsForm, auditTimeMs, expensesInRange, isTrueFlag, isFalseFlag, isReturned, isDeletedFlag, isActiveFlag, normalizeBarcode, barcodeKey, roundMoney, sumMoneyField, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
     csvCells, mapCsvHeader, parseCSV, parseCSVWithMeta, prepareMenuImport, importNumber,
     csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary, shiftCloseSummary, expenseBelongsToShift, expenseShiftIdFor, storeOverviewSummary, lowStockProducts, currentStockRows,
     PAYMENT_METHODS, paymentPartsOf, paymentPartsCorrupt, paymentAmountOf, paymentCashAmount, paymentLabel,

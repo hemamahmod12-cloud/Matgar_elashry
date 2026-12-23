@@ -3636,12 +3636,12 @@ function renderExpensesList(){
   const wrap = document.getElementById('expensesList');
   if(!wrap) return;
   const start = rangeStart();
-  const list = (state.expenses||[]).filter(e => !MatgarUtils.isDeletedFlag(e.deleted) && e.date >= start).sort((a,b)=>b.date-a.date);
+  const list = MatgarUtils.expensesInRange(state.expenses, start, Date.now());
   wrap.innerHTML = list.length ? list.map(e => `
     <div class="row between" style="padding:6px 0; border-bottom:1px solid var(--line-soft); font-size:13px;">
       <div>
         <div style="font-weight:700;">${esc(e.category)} ${e.note ? '· '+esc(e.note) : ''}</div>
-        <div class="muted">${fmtDateShort(e.date)}${e.byUserName ? ' · '+esc(e.byUserName) : ''}</div>
+        <div class="muted">${fmtDateShort(e.dateMs)}${e.byUserName ? ' · '+esc(e.byUserName) : ''}</div>
       </div>
       <div class="row" style="gap:8px; align-items:center;">
         <div class="num" style="font-weight:700; color:var(--danger);">-${money(e.amount)}</div>
@@ -3863,7 +3863,7 @@ function renderKitchen(){
         </div>
       </div>` : '';
   wrap.innerHTML = lateBar + bulkBar + (pendingAll.length > pending.length
-    ? `<div class="muted" style="margin-bottom:8px;">يُعرض أحدث ${pending.length} طلبًا من ${pendingAll.length} معلقًا — سلّم الأحدث لتظهر الأقدم.</div>` : '')
+    ? `<div class="muted" style="margin-bottom:8px;">يُعرض ${pending.length} طلبًا من ${pendingAll.length} معلقًا — المتأخر أولًا ثم الأحدث؛ سلّم المعروض لتظهر بقية الطلبات.</div>` : '')
     + groups.map(group => { const sale = group.sale; const meta=KITCHEN_STATUS[sale.kitchenStatus||'new']||KITCHEN_STATUS.new; const age=ageBySaleId.get(String(sale.id)); const late=lateBySaleId.get(String(sale.id)); const isLate = !!(late && late.late); const alert = (age && age.stale) || isLate; const customer=MatgarUtils.deliveryCustomerSummary(sale); const isDelivery=MatgarUtils.isDeliverySale(sale); const showCustomer = isDelivery || customer.hasCustomer; return `<div class="card" style="margin-bottom:8px;padding:10px;border:1px solid ${alert ? 'var(--danger)' : 'var(--line)'};${alert ? 'background:var(--bad-soft);' : ''}">
         <div class="row between"><b>طلب #${esc(sale.invoiceNo)}</b><span>${isLate ? `<span class="pill pill-bad">⏰ متأخر — ${esc(late.label)}</span> ` : ''}${age ? `<span class="pill ${age.stale?'pill-bad':''}">${age.stale?'⚠️ ':''}${esc(age.label)}</span> ` : ''}<span class="pill ${sale.kitchenStatus==='ready'?'pill-ok':'pill-warn'}">${meta.label}</span></span></div>
         ${group.items.length ? `<div style="margin:7px 0;">${group.items.map(({item, station}) => `<div class="row between" style="padding:4px 0;border-bottom:1px solid var(--line-soft);"><span style="font-size:15px;font-weight:900;">${esc(saleItemLabel(item))} × ${esc(item.qty)}</span><span class="muted" style="font-size:12px;">${esc(kitchenStationLabel(station))}</span></div>`).join('')}</div>` : '<div class="muted" style="margin:7px 0;">بلا أصناف</div>'}
