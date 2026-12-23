@@ -2004,7 +2004,9 @@ async function retryOfflineQueue(){
   let failed;
   try{ failed = (await window.MatgarOfflineQueue.list()).filter(item => item.status === 'failed'); }
   catch(error){ console.error('offline queue list failed', error); recordHealthError('قراءة طابور المزامنة', error); toast('تعذر قراءة الفواتير المعلقة'); return; }
-  await Promise.all(failed.map(item => window.MatgarOfflineQueue.update(item.clientOperationId, { status:'pending', lastError:null, nextAttemptAt:0 })));
+  // ح-7: إعادة المحاولة اليدوية تصفّر attempts وإلا استبعدتها
+  // pending() (attempts>=5) فتبقى عالقة للأبد رغم الزر.
+  await Promise.all(failed.map(item => window.MatgarOfflineQueue.update(item.clientOperationId, { status:'pending', attempts:0, lastError:null, nextAttemptAt:0 })));
   await syncOfflineSales(true);
 }
 
