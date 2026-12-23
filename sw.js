@@ -52,6 +52,11 @@ const THIRD_PARTY_SHELL = [
 ];
 
 const NAVIGATION_TIMEOUT_MS = 4000;
+// م-13: تنقّل قُدّم HTML مخزنًا (مهلة/خطأ) يجب أن يجرّ أصوله من
+// نفس النسخة المخزنة، وإلا اختلط HTML قديم بـ JS/CSS جديدين قد
+// لا يتفقان. العلم في ذاكرة الـ SW فقط (يكفي عمر تحميل الصفحة).
+let cachedNavigationAt = 0;
+const CACHED_NAVIGATION_ASSET_WINDOW_MS = 60000;
 
 async function cacheRequest(cache, url, options) {
   const response = await fetch(url, { cache: 'reload', ...(options || {}) });
@@ -122,8 +127,12 @@ self.addEventListener('fetch', event => {
       let timer;
       const timeout = new Promise(resolve => { timer = setTimeout(() => resolve(cached), NAVIGATION_TIMEOUT_MS); });
       try {
-        return await Promise.race([network, timeout]);
+        const winner = await Promise.race([network, timeout]);
+        // الفائز هو المخزن نفسه = HTML قديم؛ اربط الأصول به (م-13).
+        cachedNavigationAt = winner === cached ? Date.now() : 0;
+        return winner;
       } catch (_) {
+        cachedNavigationAt = Date.now();
         return cached;
       } finally {
         clearTimeout(timer);
@@ -158,11 +167,26 @@ self.addEventListener('fetch', event => {
   // ملفات التطبيق (CSS/JS): الشبكة أولًا حتى تصل التحديثات فورًا بعد النشر
   // حتى لو لم يتغير sw.js نفسه، والكاش احتياطي عند انقطاع الاتصال.
   event.respondWith((async () => {
+    const cache = await caches.open(CACHE_NAME);
+    // م-13: HTML مخزن قيد التحميل — أصول JS/CSS من نفس النسخة
+    // المخزنة أولًا حتى لا تختلط النسخ أثناء نشر جزئي/بطيء.
+    if (cachedNavigationAt && Date.now() - cachedNavigationAt < CACHED_NAVIGATION_ASSET_WINDOW_MS
+        && url.origin === self.location.origin && /\.(?:js|css)$/.test(url.pathname)) {
+      const pinned = await cache.match(request);
+      if (pinned) return pinned;
+    }
     try {
       const response = await fetch(request);
       if (response.ok && url.origin === self.location.origin) {
-        const cache = await caches.open(CACHE_NAME);
         event.waitUntil(cache.put(request, response.clone()));
+        return response;
+      }
+      // م-13: خطأ HTTP (404/500 أثناء نشر جزئي) لا يُعرض إن وُجدت
+      // نسخة مخزنة سليمة — كرمي الشبكة تمامًا. بلا كاش يبقى الخطأ
+      // الصريح كما هو.
+      if (!response.ok) {
+        const cached = await cache.match(request);
+        if (cached) return cached;
       }
       return response;
     } catch (_) {
