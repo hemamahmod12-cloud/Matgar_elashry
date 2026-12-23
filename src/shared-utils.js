@@ -106,6 +106,13 @@
       : normalized;
   }
 
+  // م-21: مجموع حقل مالي من سجلات قديمة — نص رقمي بقيمته،
+  // وغير الرقمي/الغائب صفر، فلا يسمّم NaN مجموع التقرير كله.
+  function sumMoneyField(rows, field) {
+    return roundMoney((Array.isArray(rows) ? rows : [])
+      .reduce((sum, row) => sum + (Number(row && row[field]) || 0), 0));
+  }
+
   function roundMoney(value) {
     const num = Number(value) || 0;
     return Math.round(num * 100) / 100;
@@ -3969,7 +3976,7 @@
   }
 
   global.MatgarUtils = Object.freeze({
-    escapeHtml, isAdminRole, normalizeRole, isTrueFlag, isFalseFlag, isReturned, isDeletedFlag, isActiveFlag, normalizeBarcode, barcodeKey, roundMoney, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
+    escapeHtml, isAdminRole, normalizeRole, isTrueFlag, isFalseFlag, isReturned, isDeletedFlag, isActiveFlag, normalizeBarcode, barcodeKey, roundMoney, sumMoneyField, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
     csvCells, mapCsvHeader, parseCSV, parseCSVWithMeta, prepareMenuImport, importNumber,
     csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary, shiftCloseSummary, expenseBelongsToShift, expenseShiftIdFor, storeOverviewSummary, lowStockProducts, currentStockRows,
     PAYMENT_METHODS, paymentPartsOf, paymentPartsCorrupt, paymentAmountOf, paymentCashAmount, paymentLabel,

@@ -3147,8 +3147,8 @@ function renderReports(){
     <div class="insight-card">
       <div class="insight-title">التوصيل في الفترة</div>
       <div class="pay-list">
-        <div class="pay-row"><span>طلبات توصيل</span><strong class="num">${activeSales.filter(s => s.restaurantOrder?.orderType === 'delivery' || s.deliveryStatus).length} طلب · رسوم ${money(activeSales.reduce((n,s)=>n+Number(s.deliveryFee||0),0))}</strong></div>
-        ${activeSales.some(s => Number(s.loyaltyDiscount) > 0) ? `<div class="pay-row"><span>خصم نقاط تاريخي</span><strong class="num">${money(activeSales.reduce((n,s)=>n+Number(s.loyaltyDiscount||0),0))}</strong></div>` : ''}
+        <div class="pay-row"><span>طلبات توصيل</span><strong class="num">${activeSales.filter(s => s.restaurantOrder?.orderType === 'delivery' || s.deliveryStatus).length} طلب · رسوم ${money(MatgarUtils.sumMoneyField(activeSales, 'deliveryFee'))}</strong></div>
+        ${activeSales.some(s => Number(s.loyaltyDiscount) > 0) ? `<div class="pay-row"><span>خصم نقاط تاريخي</span><strong class="num">${money(MatgarUtils.sumMoneyField(activeSales, 'loyaltyDiscount'))}</strong></div>` : ''}
       </div>
       <hr class="line">
       <div class="insight-title">توزيع طرق الدفع</div>
@@ -3235,8 +3235,8 @@ async function exportReportsCsv(){
         [{ v: 'هامش الربح (قبل المصروفات)', style: 'label' }, { v: profit, style: 'money' }],
         [{ v: 'المصروفات', style: 'label' }, { v: expensesTotal, style: 'money' }],
         [{ v: 'صافي الربح', style: 'labelBold' }, { v: profit - expensesTotal, style: 'moneyTotal' }],
-        [{ v: 'رسوم التوصيل', style: 'label' }, { v: activeSales.reduce((n,s)=>n+Number(s.deliveryFee||0),0), style: 'money' }],
-        [{ v: 'خصم نقاط تاريخي', style: 'label' }, { v: activeSales.reduce((n,s)=>n+Number(s.loyaltyDiscount||0),0), style: 'money' }],
+        [{ v: 'رسوم التوصيل', style: 'label' }, { v: MatgarUtils.sumMoneyField(activeSales, 'deliveryFee'), style: 'money' }],
+        [{ v: 'خصم نقاط تاريخي', style: 'label' }, { v: MatgarUtils.sumMoneyField(activeSales, 'loyaltyDiscount'), style: 'money' }],
         [],
         [{ v: 'الأكثر طلبًا', style: 'section', span: 2 }],
         header(['الصنف', 'الكمية المباعة']),
@@ -3251,11 +3251,11 @@ async function exportReportsCsv(){
         header(['رقم الفاتورة', 'التاريخ', 'الكاشير', 'طريقة الدفع', 'عدد الأصناف', 'الإجمالي', 'مرتجعة']),
         ...sales.map(s => [
           { v: s.invoiceNo ?? '—', style: 'center' },
-          { v: Number(s.date || 0), style: 'datetime' },
+          { v: Number(s.date) || 0, style: 'datetime' },
           { v: s.cashierName || '', style: 'text' },
           { v: MatgarUtils.paymentLabel(s, amount => MatgarUtils.formatMoney(amount, state.settings.currency || 'ج.م')), style: 'center' },
-          { v: (s.items || []).reduce((n,i)=>n+Number(i.qty||0),0), style: 'qty' },
-          { v: Number(s.total || 0), style: 'money' },
+          { v: (s.items || []).reduce((n,i)=>n+(Number(i && i.qty)||0),0), style: 'qty' },
+          { v: Number(s.total) || 0, style: 'money' },
           { v: MatgarUtils.isReturned(s.returned) ? 'نعم' : 'لا', style: 'center' }
         ])
       ]
@@ -3267,10 +3267,10 @@ async function exportReportsCsv(){
         [{ v: `مصروفات ${reportRangeLabel()}`, style: 'title', span: 4 }],
         header(['التاريخ', 'الفئة', 'ملاحظة', 'المبلغ']),
         ...periodExpenses.map(e => [
-          { v: Number(e.date || 0), style: 'date' },
+          { v: Number(e.date) || 0, style: 'date' },
           { v: e.category || '', style: 'text' },
           { v: e.note || '', style: 'text' },
-          { v: Number(e.amount || 0), style: 'money' }
+          { v: Number(e.amount) || 0, style: 'money' }
         ]),
         [{ v: 'الإجمالي', style: 'total' }, '', '', { v: expensesTotal, style: 'moneyTotal' }]
       ]
@@ -3690,7 +3690,7 @@ function openSaleDetail(saleId){
     <div class="receipt card" style="margin-bottom:12px;">
       <div class="muted" style="margin-bottom:4px;">${fmtDateShort(s.date)} · الكاشير: ${esc(s.cashierName||'—')}</div>
       <hr class="line">
-      ${(Array.isArray(s.items) ? s.items : []).map(i => `<div class="rline"><span>${esc(saleItemLabel(i))} × ${esc(i.qty)}</span><span class="num">${money(Math.max(0, saleItemPrice(i)*i.qty - Number(i.discount ?? i.lineDiscount ?? 0)))}</span></div>`).join('')}
+      ${(Array.isArray(s.items) ? s.items : []).map(i => `<div class="rline"><span>${esc(saleItemLabel(i))} × ${esc(i.qty)}</span><span class="num">${money(Math.max(0, saleItemPrice(i)*(Number(i.qty)||0) - (Number(i.discount ?? i.lineDiscount) || 0)))}</span></div>`).join('')}
       <hr class="line">
       <div class="rline"><span>الإجمالي الفرعي</span><span class="num">${money(Number.isFinite(Number(s.subtotal)) && s.subtotal !== null && s.subtotal !== undefined && String(s.subtotal).trim() !== '' ? s.subtotal : (Array.isArray(s.items) && s.items.length ? s.items.reduce((sum,i)=>sum+Math.max(0, saleItemPrice(i)*(Number(i.qty)||0)-(Number(i.discount ?? i.lineDiscount)||0)),0) : s.total))}</span></div>
       ${s.discount ? `<div class="rline"><span>الخصم</span><span class="num">-${money(s.discount)}</span></div>` : ''}
@@ -4275,8 +4275,8 @@ document.getElementById('exportCustomersBtn')?.addEventListener('click', async (
           { v: c.name || '', style: 'label' },
           { v: c.phone || c.id, style: 'center' },
           { v: c.address || '', style: 'text' },
-          { v: Number(c.ordersCount || 0), style: 'int' },
-          { v: Number(c.totalSpent || 0), style: 'money' }
+          { v: Number(c.ordersCount) || 0, style: 'int' },
+          { v: Number(c.totalSpent) || 0, style: 'money' }
         ])
       ]
     }]);
@@ -5530,7 +5530,7 @@ function printShift(shift){
   const sales = shiftSales(shift);
   const popup = window.open('', '_blank', 'width=420,height=720');
   if(!popup){ toast('اسمح بالنوافذ المنبثقة لطباعة ملخص الوردية'); return; }
-  const total = sales.reduce((n,s)=>n+Number(s.total||0),0);
+  const total = MatgarUtils.sumMoneyField(sales, 'total');
   const shiftCash = MatgarUtils.shiftCashSummary(shift, sales, state.expenses, Date.now(), state.shifts);
   const cardSales = sales.reduce((n,s)=>n+MatgarUtils.paymentAmountOf(s,'بطاقة'),0);
   const walletSales = sales.reduce((n,s)=>n+MatgarUtils.paymentAmountOf(s,'محفظة'),0);
