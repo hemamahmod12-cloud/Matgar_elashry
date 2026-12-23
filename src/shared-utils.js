@@ -217,16 +217,19 @@
     return orderTypeMeta(value).value;
   }
   // إعادة إسناد فاتورة أوفلاين قديمة عند المزامنة: بلا shiftId، أو
-  // على وردية أُغلقت قبل المزامنة — تُسند للوردية المفتوحة الحالية
-  // بدل موتها بعد 5 محاولات فاشلة. بلا وردية مفتوحة ترجع null
-  // (تعيد المحاولة لاحقًا بعد فتح وردية). وردية غير محمّلة محليًا
-  // تُترك كما هي لتقرر المعاملة فيها.
+  // على وردية أُغلقت قبل المزامنة، أو ورديتها غائبة محليًا أصلًا
+  // (أقدم من سقف قراءة الكاشير أو محذوفة — م-1) — تُسند للوردية
+  // المفتوحة الحالية بدل موتها بعد 5 محاولات فاشلة على معرّف
+  // ترفضه المعاملة/القاعدة. بلا وردية مفتوحة: بلا shiftId ترجع
+  // null، وبمعرّف قديم يبقى كما هو للمحاولة بعد فتح وردية.
+  // وردية موجودة ومفتوحة تبقى كما هي دائمًا.
   function resolveOfflineShiftId(payloadShiftId, shifts, openShiftId) {
     const current = String(openShiftId || '');
     if (!payloadShiftId) return current || null;
     const found = (Array.isArray(shifts) ? shifts : [])
       .find(item => String(item && item.id || '') === String(payloadShiftId));
-    if (found && found.status !== 'open' && current) return current;
+    if (found && found.status === 'open') return String(payloadShiftId);
+    if (current) return current;
     return String(payloadShiftId);
   }
   /* ============ فصل المنيو: أكل / مشروبات / حلويات / أخرى ============

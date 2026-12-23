@@ -389,7 +389,7 @@ test('إيصال بلا تاريخ يطبع شرطة لا تاريخ اليوم'
   assert.match(html, /<div class="meta">—<\/div>/);
 });
 
-test('إسناد فاتورة أوفلاين: مغلقة أو غائبة تذهب للمفتوحة، والمجهولة تبقى', () => {
+test('إسناد فاتورة أوفلاين: مغلقة أو غائبة أو مجهولة محليًا تذهب للمفتوحة (م-1)', () => {
   const shifts = [
     { id: 'closed1', status: 'closed' },
     { id: 'open1', status: 'open' }
@@ -399,5 +399,7 @@ test('إسناد فاتورة أوفلاين: مغلقة أو غائبة تذه�
   assert.equal(U.resolveOfflineShiftId('closed1', shifts, 'open1'), 'open1');
   assert.equal(U.resolveOfflineShiftId('closed1', shifts, ''), 'closed1', 'بلا مفتوحة تبقى لإعادة المحاولة');
   assert.equal(U.resolveOfflineShiftId('open1', shifts, 'open1'), 'open1');
-  assert.equal(U.resolveOfflineShiftId('unknown1', shifts, 'open1'), 'unknown1');
+  // م-1: المجهولة محليًا (محذوفة/أقدم من سقف القراءة) كانت ترجع
+  // بمعرّفها القديم فتُرفض وتُستهلك محاولاتها — تُسند للمفتوحة.
+  assert.equal(U.resolveOfflineShiftId('unknown1', shifts, 'open1'), 'open1');
 });
