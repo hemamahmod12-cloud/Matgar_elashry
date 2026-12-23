@@ -9,14 +9,19 @@
   function increment(name, amount = 1) {
     counts.set(name, (counts.get(name) || 0) + amount);
   }
+  // ت-11: مكدس بدايات لكل اسم — قياسان متزامنان بنفس الاسم
+  // (حفظتان متداخلتان مثلًا) لا يطمس أحدهما بداية الآخر.
   function start(name) {
-    starts.set(name, now());
+    const stack = starts.get(name) || [];
+    stack.push(now());
+    starts.set(name, stack);
     increment(`${name}.started`);
   }
   function end(name) {
-    const started = starts.get(name);
-    if (started === undefined) return null;
-    starts.delete(name);
+    const stack = starts.get(name);
+    if (!stack || !stack.length) return null;
+    const started = stack.pop();
+    if (!stack.length) starts.delete(name);
     const duration = Math.max(0, now() - started);
     const values = durations.get(name) || [];
     values.push(duration);
