@@ -3132,7 +3132,7 @@ function renderReports(){
     const day = new Date(now);
     day.setHours(0, 0, 0, 0);
     day.setDate(day.getDate() - (6 - index));
-    const next = day.getTime() + 24 * 3600 * 1000;
+    const next = MatgarUtils.nextCalendarDayMs(day.getTime()); // ت-15: يوم تقويمي لا +24 ساعة (DST)
     // الاتجاه آخر 7 أيام دائمًا من كل المبيعات المحمّلة، لا من شريحة
     // الفترة — وإلا صار عمود اليوم وحده عند اختيار «اليوم».
     const total = (state.sales || []).filter(s => !MatgarUtils.isReturned(s.returned) && Number(s.date || 0) >= day.getTime() && Number(s.date || 0) < next).reduce((sum, s) => sum + (Number(s.total) || 0), 0);

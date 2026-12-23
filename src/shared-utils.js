@@ -1642,6 +1642,16 @@
      أرقامهما أبدًا. الفترة [startMs, endMs) والمقارنة بالفترة السابقة
      المماثلة (أو نطاق سابق صريح للملخص الشهري). الجزئية (قصّ السقف)
      يقررها المستدعي من salesHistoryCompleteFromMs ويعلّمها بوضوح. */
+  // ت-15: بداية اليوم التقويمي التالي بـ setDate — إضافة 24 ساعة
+  // ثابتة تزحزح الحد ساعة حول DST (يوم 23/25 ساعة).
+  function nextCalendarDayMs(ms) {
+    const value = Number(ms);
+    if (!Number.isFinite(value) || value <= 0) return 0;
+    const next = new Date(value);
+    next.setHours(0, 0, 0, 0);
+    next.setDate(next.getDate() + 1);
+    return next.getTime();
+  }
   function reportDayStart(ms) {
     const day = new Date(Number(ms) || 0);
     day.setHours(0, 0, 0, 0);
@@ -1824,8 +1834,6 @@
     }
     const daily = [];
     for (let dayMs = reportDayStart(startMs); dayMs < endMs;) {
-      const next = new Date(dayMs);
-      next.setDate(next.getDate() + 1);
       const bucket = dailyBuckets.get(dayMs) || { revenue: 0, expenses: 0, invoiceCount: 0, returnsCount: 0 };
       daily.push({
         dateMs: dayMs,
@@ -1836,7 +1844,7 @@
         invoiceCount: bucket.invoiceCount,
         returnsCount: bucket.returnsCount
       });
-      dayMs = next.getTime();
+      dayMs = nextCalendarDayMs(dayMs);
     }
 
     // الورديات المتداخلة مع الفترة (فتحت قبلها وأُغلقت فيها تُحسب).
@@ -4048,7 +4056,7 @@
     isPermanentSyncError, isNetworkSyncError, nextOfflineRetryDelayMs, availableServings,
     PURCHASE_STATUS_LABELS, purchaseOrderTotals,
     applyPurchaseReceipt, mergePurchaseLines, stockCountLines, stockCountTotals, stockCountXlsxSheets,
-    storePeriodReport, storePeriodReportCached, periodReportFingerprint,
+    nextCalendarDayMs, storePeriodReport, storePeriodReportCached, periodReportFingerprint,
     periodReportCsvRows, periodReportXlsxSheets, backupXlsxSheets, buildStyledXlsx, monthSummaryRange,
     createPasswordVerifier, verifyPasswordVerifier,
     estimateJsonBytes, cloudBackupDecision, CLOUD_BACKUP_WARN_BYTES, CLOUD_BACKUP_MAX_BYTES, backupRestoreSummary,
