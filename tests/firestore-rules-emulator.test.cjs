@@ -949,6 +949,21 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     await ok('sale with bounded historical loyalty counter succeeds',
       assertSucceeds(loyaltyBatch(5)));
 
+    // ت-5: مستند bootstrap للمدير فقط؛ الكاشير يقرأ main كالمعتاد
+    // (العميل لا يقرأ bootstrap في أي مسار دخول).
+    await seed('stores/main/settings/bootstrap',
+      { initialized: true, adminUid: ADMIN_UID });
+    await ok('cashier cannot read bootstrap doc',
+      assertFails(getDoc(doc(cashier, 'stores/main/settings', 'bootstrap'))));
+    await ok('legacy cashier cannot read bootstrap doc',
+      assertFails(getDoc(doc(legacyCashier, 'stores/main/settings', 'bootstrap'))));
+    await ok('signed-in non-staff cannot read bootstrap doc',
+      assertFails(getDoc(doc(ctx(NO_ROLE_UID), 'stores/main/settings', 'bootstrap'))));
+    await ok('admin reads bootstrap doc',
+      assertSucceeds(getDoc(doc(admin, 'stores/main/settings', 'bootstrap'))));
+    await ok('cashier still reads settings main',
+      assertSucceeds(getDoc(doc(cashier, 'stores/main/settings', 'main'))));
+
     assert.ok(passed >= 40, `expected at least 40 checks, got ${passed}`);
     console.log(`firestore rules emulator tests: OK (${passed} checks)`);
   } finally {

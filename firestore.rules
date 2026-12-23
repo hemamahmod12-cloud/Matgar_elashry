@@ -611,7 +611,8 @@ service cloud.firestore {
       }
 
       match /settings/{docId} {
-        allow get: if isStaff(storeId) || (docId == 'bootstrap' && signedIn());
+        allow get: if (isStaff(storeId) && docId == 'main')
+          || (isAdmin(storeId) && docId == 'bootstrap'); // ت-5: bootstrap للمدير فقط (العميل لا يقرأه أصلًا)
         allow list: if isAdmin(storeId);
         allow create: if (isAdmin(storeId) && docId == 'main')
           || (docId == 'bootstrap' && bootstrapReady(storeId)
