@@ -876,6 +876,16 @@ service cloud.firestore {
           || (isStaff(storeId) && validShift(request.resource.data)
           && request.resource.data.openedById == request.auth.uid
           && request.resource.data.status == 'open'
+          // ت-4: قائمة حقول إنشاء الوردية كما يكتبها openShift حرفيًا
+          // — لا حقول حرة إضافية بيد الكاشير.
+          && request.resource.data.keys().hasOnly(['id', 'shiftNo', 'status',
+              'openedAt', 'openedById', 'openedByName', 'openingCash',
+              'openingNote', 'totalSales', 'cashSales', 'cardSales',
+              'walletSales', 'salesCount', 'deleted', 'createdAt', 'updatedAt'])
+          && request.resource.data.get('openedByName', '') is string
+          && request.resource.data.get('openedByName', '').size() <= 100
+          && request.resource.data.get('openingNote', '') is string
+          && request.resource.data.get('openingNote', '').size() <= 300
           // مجاميع وردية جديدة صفر دائمًا، ورقمها من العدّاد.
           && (!('totalSales' in request.resource.data) || request.resource.data.totalSales == 0)
           && (!('cashSales' in request.resource.data) || request.resource.data.cashSales == 0)
@@ -924,6 +934,14 @@ service cloud.firestore {
               // تحديث مجاميع بيع/استرجاعه، فروقها مطابقة لنصيب فاتورته.
               || (resource.data.status == 'open' && request.resource.data.status == 'open'
                 && changedOnly(['totalSales', 'cashSales', 'cardSales', 'walletSales', 'salesCount', 'lastSaleId', 'lastReturnSaleId', 'updatedAt', 'deliveryFees', 'loyaltyPointsEarned', 'loyaltyPointsRedeemed', 'deleted'])
+                // ت-4: عدّادا نقاط تاريخيان بلا تغيير يمران كما هما
+                // (ولو خاطئي النوع)، وأي تغيير بحدود money.
+                && (request.resource.data.get('loyaltyPointsEarned', 0)
+                      == resource.data.get('loyaltyPointsEarned', 0)
+                    || money(request.resource.data.get('loyaltyPointsEarned', 0)))
+                && (request.resource.data.get('loyaltyPointsRedeemed', 0)
+                      == resource.data.get('loyaltyPointsRedeemed', 0)
+                    || money(request.resource.data.get('loyaltyPointsRedeemed', 0)))
                 && existsAfter(docRef(storeId, 'sales', request.resource.data.lastSaleId))
                 && shiftTotalsMatchSale(storeId, shiftId))
             ))

@@ -890,6 +890,65 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
       assertSucceeds(setDoc(doc(admin, 'stores/main/users', ADMIN_UID),
         { username: 'manager2' }, { merge: true })));
 
+    // ت-4: إنشاء وردية بحقل إضافي حر مرفوض، وعدّاد نقاط تاريخي
+    // ضخم في تحديث مجاميع بيع حقيقي مرفوض والمحدود يمرّ.
+    await seed('stores/main/invoiceCounters/shift', { nextShiftNo: 40 });
+    const evilOpen = writeBatch(cashier);
+    evilOpen.set(doc(cashier, 'stores/main/shifts', 'shift-evil'), {
+      id: 'shift-evil', shiftNo: 40, status: 'open', openedAt: 1700000000000,
+      openedById: CASHIER_UID, openedByName: 'Cashier', openingCash: 0,
+      openingNote: '', totalSales: 0, cashSales: 0, cardSales: 0,
+      walletSales: 0, salesCount: 0, deleted: false, evilField: true,
+      createdAt: serverTimestamp(), updatedAt: serverTimestamp()
+    });
+    evilOpen.set(doc(cashier, 'stores/main/invoiceCounters', 'shift'),
+      { nextShiftNo: 41, lastShiftId: 'shift-evil', lastCashierId: CASHIER_UID,
+        updatedAt: serverTimestamp() }, { merge: true });
+    evilOpen.set(doc(cashier, 'stores/main/users', CASHIER_UID),
+      { activeShiftId: 'shift-evil' }, { merge: true });
+    await ok('cashier shift create with extra free field is denied',
+      assertFails(evilOpen.commit()));
+    await seed('stores/main/invoiceCounters/main', { nextInvoiceNo: 8000 });
+    await ok('cashier creates pending request (loyalty bound)',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/saleRequests', 'sale-t4'), {
+        cashierId: CASHIER_UID, status: 'pending', shiftId: 'shift-m2',
+        items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0,
+        total: 10, paymentMethod: 'نقدي'
+      })));
+    const loyaltyBatch = (points) => {
+      const b = writeBatch(cashier);
+      b.set(doc(cashier, 'stores/main/saleRequests', 'sale-t4'),
+        { status: 'completed', saleId: 'sale-t4', invoiceNo: 8000, completedAt: serverTimestamp() },
+        { merge: true });
+      b.set(doc(cashier, 'stores/main/sales', 'sale-t4'), {
+        invoiceNo: 8000, cashierId: CASHIER_UID, saleRequestId: 'sale-t4',
+        items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 10,
+        paymentMethod: 'نقدي', received: 10, change: 0, returned: false,
+        shiftId: 'shift-m2', kitchenStatus: 'new', createdAt: serverTimestamp()
+      });
+      b.set(doc(cashier, 'stores/main/invoiceCounters', 'main'),
+        { nextInvoiceNo: 8001, lastSaleId: 'sale-t4', lastCashierId: CASHIER_UID },
+        { merge: true });
+      b.set(doc(cashier, P),
+        { qty: 16, updatedAt: serverTimestamp(), updatedBy: CASHIER_UID,
+          lastStockMoveId: 'sale-t4_p1', lastSaleId: 'sale-t4' }, { merge: true });
+      b.set(doc(cashier, 'stores/main/stockMoves', 'sale-t4_p1'), {
+        productId: 'p1', productName: 'شاي', type: 'out', qty: 1, reason: 'بيع',
+        saleId: 'sale-t4', source: 'sale', byUserId: CASHIER_UID,
+        createdAt: serverTimestamp()
+      });
+      b.set(doc(cashier, 'stores/main/shifts', 'shift-m2'), {
+        totalSales: 20, cashSales: 20, cardSales: 0, walletSales: 0, salesCount: 2,
+        loyaltyPointsEarned: points, lastSaleId: 'sale-t4',
+        updatedAt: serverTimestamp()
+      }, { merge: true });
+      return b.commit();
+    };
+    await ok('sale with huge historical loyalty counter on shift is denied',
+      assertFails(loyaltyBatch(999999999)));
+    await ok('sale with bounded historical loyalty counter succeeds',
+      assertSucceeds(loyaltyBatch(5)));
+
     assert.ok(passed >= 40, `expected at least 40 checks, got ${passed}`);
     console.log(`firestore rules emulator tests: OK (${passed} checks)`);
   } finally {
