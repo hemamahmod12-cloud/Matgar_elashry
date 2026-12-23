@@ -1815,7 +1815,7 @@ function renderProdMgmt(){
     }
     const initial = esc(String(p.name || 'م').trim().charAt(0) || 'م');
     return `
-    <article class="admin-product-card ${showingTrash ? 'is-deleted' : ''}" ${showingTrash ? '' : `data-edit="${p.id}" tabindex="0" role="button" aria-label="تعديل ${esc(p.name)}"`}>
+    <article class="admin-product-card ${showingTrash ? 'is-deleted' : ''}" ${showingTrash ? '' : `data-edit="${esc(p.id)}" tabindex="0" role="button" aria-label="تعديل ${esc(p.name)}"`}>
       <div class="admin-product-top">
         <span class="product-avatar">${initial}</span>
         <div class="admin-product-heading">
@@ -1834,8 +1834,8 @@ function renderProdMgmt(){
       </div>
       ${showingTrash ? `
         <div class="row admin-product-actions">
-          <button class="btn btn-outline btn-sm" data-restore="${p.id}" style="flex:1;">استرجاع</button>
-          <button class="btn btn-danger btn-sm" data-purge="${p.id}" style="flex:1;">حذف نهائي</button>
+          <button class="btn btn-outline btn-sm" data-restore="${esc(p.id)}" style="flex:1;">استرجاع</button>
+          <button class="btn btn-danger btn-sm" data-purge="${esc(p.id)}" style="flex:1;">حذف نهائي</button>
         </div>` : '<div class="admin-product-hint">اضغط للتعديل · تحديث سريع وآمن</div>'}
     </article>
   `;};
@@ -2004,12 +2004,12 @@ function openProductForm(p, overrides){
       </div>
     </div>
     <div class="field-row">
-      <div class="field"><label for="f_buy">تكلفة الصنف</label><input id="f_buy" type="number" inputmode="decimal" value="${v.buyPrice}"></div>
-      <div class="field"><label for="f_sell">سعر البيع</label><input id="f_sell" type="number" inputmode="decimal" value="${v.sellPrice}"></div>
+      <div class="field"><label for="f_buy">تكلفة الصنف</label><input id="f_buy" type="number" inputmode="decimal" value="${esc(v.buyPrice)}"></div>
+      <div class="field"><label for="f_sell">سعر البيع</label><input id="f_sell" type="number" inputmode="decimal" value="${esc(v.sellPrice)}"></div>
     </div>
     <div class="field-row">
-      <div class="field"><label for="f_qty">الكمية الحالية</label><input id="f_qty" type="number" inputmode="decimal" step="any" value="${v.qty}" ${editing?'disabled':''}></div>
-      <div class="field"><label for="f_min">حد التنبيه الأدنى</label><input id="f_min" type="number" inputmode="decimal" step="any" value="${v.minQty}"></div>
+      <div class="field"><label for="f_qty">الكمية الحالية</label><input id="f_qty" type="number" inputmode="decimal" step="any" value="${esc(v.qty)}" ${editing?'disabled':''}></div>
+      <div class="field"><label for="f_min">حد التنبيه الأدنى</label><input id="f_min" type="number" inputmode="decimal" step="any" value="${esc(v.minQty)}"></div>
     </div>
     ${editing?'<div class="muted" style="margin:-4px 0 10px;">لتعديل الكمية استخدم "تسجيل حركة مخزون" من تبويب المخزون.</div>':''}
     <div class="field"><label for="f_unit">وحدة القياس</label>
@@ -2480,7 +2480,7 @@ document.getElementById('openMoveBtn').addEventListener('click', () => {
     if(!t){ resultsWrap.innerHTML = ''; return; }
     const matches = searchProducts(t, 20, { includeHidden: true });
     resultsWrap.innerHTML = matches.map(p => `
-      <div class="prod-item" data-pick="${p.id}" tabindex="0" role="button" aria-label="اختيار ${esc(p.name)}" style="padding:8px 10px;">
+      <div class="prod-item" data-pick="${esc(p.id)}" tabindex="0" role="button" aria-label="اختيار ${esc(p.name)}" style="padding:8px 10px;">
         <div><div class="name" style="font-size:13px;">${esc(p.name)}</div><div class="sub">متاح: ${p.qty} ${esc(p.unit||'')}</div></div>
       </div>
     `).join('') || '<div class="empty" style="padding:10px;">لا يوجد نتائج</div>';
@@ -2959,7 +2959,7 @@ function openStockCountForm(){
         <div class="row count-row" data-name="${esc(String(product.name || '').toLowerCase())}" style="gap:8px;align-items:end;">
           <div style="flex:2;"><b>${esc(product.name)}</b><div class="muted">نظام ${esc(product.qty)} ${esc(product.unit || '')}${MatgarUtils.hasRecipe(product) ? ' · صنف بوصفة — اجرد مكوناته' : ''}</div></div>
           <div class="field" style="flex:1;margin:0;"><label>العدّ الفعلي</label>
-            <input class="count-qty" data-product="${esc(product.id)}" type="number" inputmode="decimal" min="0" step="any" placeholder="${MatgarUtils.hasRecipe(product) ? 'مكوناته تُجرد' : '—'}" ${MatgarUtils.hasRecipe(product) ? 'disabled' : ''}></div>
+            <input class="count-qty" data-product="${esc(product.id)}" type="number" inputmode="decimal" min="0" step="any" placeholder="${esc(MatgarUtils.hasRecipe(product) ? 'مكوناته تُجرد' : '—')}" ${MatgarUtils.hasRecipe(product) ? 'disabled' : ''}></div>
         </div>`).join('') || '<div class="empty">لا توجد أصناف للجرد.</div>'}
     </div>
     <div class="field" style="margin-top:10px;"><label for="count_note">ملاحظة (اختياري)</label><input id="count_note" placeholder="مثال: جرد آخر الشهر"></div>
@@ -3212,7 +3212,7 @@ function renderReports(){
   const wrapHist = document.getElementById('salesHistory');
   const recentSales = sales.slice(0, salesHistoryLimit);
   wrapHist.innerHTML = recentSales.length ? recentSales.map(s => { const customer = MatgarUtils.deliveryCustomerSummary(s); const isDelivery = MatgarUtils.isDeliverySale(s); return `
-    <div class="row between sale-history-row" style="padding:7px 0; border-bottom:1px solid var(--line-soft); font-size:13px;" data-sale="${s.id}" tabindex="0" role="button" aria-label="عرض تفاصيل فاتورة ${esc(s.invoiceNo ?? '')}">
+    <div class="row between sale-history-row" style="padding:7px 0; border-bottom:1px solid var(--line-soft); font-size:13px;" data-sale="${esc(s.id)}" tabindex="0" role="button" aria-label="عرض تفاصيل فاتورة ${esc(s.invoiceNo ?? '')}">
       <div>
         <div style="font-weight:700;">فاتورة #${esc(s.invoiceNo ?? '—')} ${MatgarUtils.isReturned(s.returned)?'<span class="pill pill-bad">مرتجعة</span>':''}</div>
         <div class="muted">${fmtDateShort(s.date)} · ${esc(s.cashierName||'')}</div>
@@ -3517,8 +3517,8 @@ function renderMonthlySummaries() {
       <span><b>${esc(monthLabel(month.range.startMs))}</b> ${month.partial ? '<span class="pill pill-warn">بيانات جزئية</span>' : ''}<br>
       <small class="muted">إيرادات ${money(month.report.totals.revenue)} · مصاريف ${money(month.report.totals.expenses)} · صافي ${money(month.report.totals.net)} · ${month.report.totals.invoiceCount} فاتورة · أفضل صنف ${esc(month.report.topItems[0]?.name || '—')}</small></span>
       <span class="row" style="gap:8px;">
-        <button class="btn btn-outline btn-sm" data-monthly-open="${month.monthsAgo}" type="button">عرض</button>
-        <button class="btn btn-ghost btn-sm" data-monthly-download="${month.monthsAgo}" type="button">⬇ الشيت</button>
+        <button class="btn btn-outline btn-sm" data-monthly-open="${esc(month.monthsAgo)}" type="button">عرض</button>
+        <button class="btn btn-ghost btn-sm" data-monthly-download="${esc(month.monthsAgo)}" type="button">⬇ الشيت</button>
       </span>
     </div>`).join('') : '<div class="empty">لا توجد بيانات لأي شهر منتهٍ ضمن البيانات المحمّلة بعد.</div>';
 }
@@ -3643,7 +3643,7 @@ function renderExpensesList(){
       </div>
       <div class="row" style="gap:8px; align-items:center;">
         <div class="num" style="font-weight:700; color:var(--danger);">-${money(e.amount)}</div>
-        <button class="rm" data-delexpense="${e.id}" aria-label="حذف المصروف">✕</button>
+        <button class="rm" data-delexpense="${esc(e.id)}" aria-label="حذف المصروف">✕</button>
       </div>
     </div>
   `).join('') : '<div class="empty">لا توجد مصروفات مسجّلة في هذه الفترة.</div>';
@@ -3999,7 +3999,7 @@ function renderTables(){
       : table.status === 'awaiting_payment'
       ? `فاتورة معلّقة · ${table.itemCount} صنف · ${esc(MatgarUtils.formatMoney(table.total, state.settings.currency || 'ج.م'))}`
       : 'متاحة — اضغط لبدء طلب';
-    return `<article class="admin-product-card table-card ${statusClass}" data-table-name="${esc(table.name)}" data-table-status="${table.status}" data-table-sale="${esc(table.saleId)}" data-table-parked="${esc(table.parkedId)}" tabindex="0" role="button" aria-label="${esc(table.name)} — ${esc(meta.label)}">
+    return `<article class="admin-product-card table-card ${statusClass}" data-table-name="${esc(table.name)}" data-table-status="${esc(table.status)}" data-table-sale="${esc(table.saleId)}" data-table-parked="${esc(table.parkedId)}" tabindex="0" role="button" aria-label="${esc(table.name)} — ${esc(meta.label)}">
     <div class="admin-product-top"><span class="product-avatar">🪑</span><div class="admin-product-heading"><h3>${esc(table.name)}</h3><span>${sub}</span></div></div>
     <div class="admin-product-status"><span class="pill ${pillClass}">${esc(meta.label)}</span></div>
   </article>`;
@@ -4692,7 +4692,7 @@ function renderLoginScreen(){
   document.getElementById('loginSubmitBtn').textContent = setupMode ? 'إنشاء الحساب والدخول' : 'دخول إلى المنصة';
   document.getElementById('loginBrand').textContent = state.settings.storeName || 'مطعم وكافيه العشري';
   document.getElementById('loginMark').innerHTML =
-    `<img src="${safeLogoSrc() || 'icon-192.png'}" alt="">`;
+    `<img src="${esc(safeLogoSrc() || 'icon-192.png')}" alt="">`;
   const pwInput = document.getElementById('l_password');
   pwInput.type = 'password';
   document.getElementById('togglePwBtn').textContent = '👁';
@@ -5429,7 +5429,7 @@ async function openShiftManager(){
       ${shiftCash.unassignedCount ? `<div class="rline" style="color:var(--danger)"><span>فواتير قديمة بلا وردية في نفس الفترة (غير محسوبة هنا)</span><b>${shiftCash.unassignedCount} فاتورة - ${money(shiftCash.unassignedTotal)}</b></div>` : ''}
       ${queuedBlock ? `<div class="rline" style="color:var(--danger)"><span>${esc(queuedBlock)}</span></div>` : ''}
     </div>
-    <div class="field"><label for="shiftClosingCash">النقد الفعلي عند الإغلاق</label><input id="shiftClosingCash" type="number" inputmode="decimal" value="${expectedCash}"></div>
+    <div class="field"><label for="shiftClosingCash">النقد الفعلي عند الإغلاق</label><input id="shiftClosingCash" type="number" inputmode="decimal" value="${esc(expectedCash)}"></div>
     <div class="rline" id="shiftCashDiffLine"><span>الفارق عن المتوقع</span><b class="num" id="shiftCashDiff">${money(0)}</b></div>
     <button class="btn btn-danger btn-block" id="closeShiftBtn">إغلاق الوردية وطباعة ملخصها</button>
     ${otherShiftsSectionHtml()}`);
@@ -6358,7 +6358,7 @@ function openSettings(){
     <div class="card" style="margin-bottom:14px;">
       <div class="row between"><b>مظهر المنصة</b><span class="muted">يُحفظ تلقائيًا</span></div>
       <div class="theme-choice" role="group" aria-label="اختيار مظهر المنصة">
-        ${[['light-mint','أخضر فاتح'],['light-sky','سماوي فاتح'],['light-lavender','بنفسجي فاتح'],['emerald','زمردي'],['navy','كحلي'],['graphite','جرافيت وذهبي']].map(([value,label]) => `<button type="button" class="btn btn-ghost ${getThemeMode()===value?'is-selected':''}" data-theme-choice="${value}"><span class="theme-dot" data-dot="${value}"></span>${label}</button>`).join('')}
+        ${[['light-mint','أخضر فاتح'],['light-sky','سماوي فاتح'],['light-lavender','بنفسجي فاتح'],['emerald','زمردي'],['navy','كحلي'],['graphite','جرافيت وذهبي']].map(([value,label]) => `<button type="button" class="btn btn-ghost ${getThemeMode()===value?'is-selected':''}" data-theme-choice="${esc(value)}"><span class="theme-dot" data-dot="${esc(value)}"></span>${label}</button>`).join('')}
       </div>
     </div>
     <div style="clear:both;"></div>
@@ -6374,7 +6374,7 @@ function openSettings(){
       <div class="muted" style="font-size:12px;margin-top:4px;line-height:1.6;">رقم خاص بالمدير لا يظهر للزائر. زر «ملخص اليوم واتساب» في متابعة المحل والتقارير يفتح واتساب برسالة جاهزة على هذا الرقم، وأنت تضغط إرسال بنفسك — لا إرسال تلقائيًا صامتًا وبلا أي خدمة مدفوعة.</div>
     </div>
     <div class="field-row">
-      <div class="field"><label for="s_tax">نسبة الضريبة %</label><input id="s_tax" type="number" inputmode="decimal" value="${state.settings.taxRate||0}"></div>
+      <div class="field"><label for="s_tax">نسبة الضريبة %</label><input id="s_tax" type="number" inputmode="decimal" value="${esc(state.settings.taxRate||0)}"></div>
       <div class="field"><label for="s_currency">رمز العملة</label><input id="s_currency" value="${esc(state.settings.currency||'ج.م')}"></div>
     </div>
     <div class="h2" style="margin:14px 0 8px;">التوصيل</div>
@@ -6397,7 +6397,7 @@ function openSettings(){
     <div class="field">
       <label>شعار المنصة</label>
       <div class="muted" style="margin-bottom:8px;">يظهر في الترويسة وشاشة تسجيل الدخول وخلفية المنصة والفاتورة. تغييره ينعكس فورًا في المنصة كلها.</div>
-      <div style="margin-bottom:8px;"><img src="${safeLogoSrc() || 'icon-192.png'}" alt="الشعار الحالي" style="max-height:64px;max-width:180px;object-fit:contain;border:1px solid var(--line);border-radius:12px;padding:6px;background:var(--surface);"></div>
+      <div style="margin-bottom:8px;"><img src="${esc(safeLogoSrc() || 'icon-192.png')}" alt="الشعار الحالي" style="max-height:64px;max-width:180px;object-fit:contain;border:1px solid var(--line);border-radius:12px;padding:6px;background:var(--surface);"></div>
       <div id="logoPreviewBox" hidden>
         <div class="muted" style="margin-bottom:6px;">معاينة الشعار الجديد — لن يُحفظ إلا عند الضغط على «حفظ الشعار»:</div>
         <div style="margin-bottom:8px;"><img id="logoPreviewImg" alt="معاينة الشعار الجديد" style="max-height:64px;max-width:180px;object-fit:contain;border:1px dashed var(--accent);border-radius:12px;padding:6px;background:var(--surface);"></div>
@@ -6464,7 +6464,7 @@ function openSettings(){
     <hr class="line">
     <div class="h2" style="margin:12px 0 8px;">المساعد الذكاء الاصطناعي</div>
     <div class="muted" style="margin-bottom:8px;line-height:1.7;">اسأله عن المبيعات والمخزون ويرد من بيانات محلك نفسها. بيشتغل بمفتاح Gemini المجاني: اعمله بنفسك من aistudio.google.com والصقه هنا — محفوظ في المنصة للمدير بس ويشتغل على كل أجهزتك، عمره ما يتحط في الكود ولا يطلع لحد غير Google. الخطة المجانية محدودة الطلبات يوميًا، وGoogle قد تستخدم محتواها لتحسين منتجاتها، فاللي بيتبعت ملخص أرقام وأسماء أصناف وأسعار بيعها وتكاليفها في سياق المدير فقط، بلا بيانات عملاء؛ وسياق الكاشير بلا تكاليف ولا إجماليات مالية.</div>
-    <div class="field"><label for="aiKeyInput">مفتاح Gemini (محفوظ في المنصة للمدير بس)</label><input id="aiKeyInput" type="password" autocomplete="off" placeholder="${window.MatgarAI && window.MatgarAI.getKey() ? 'محفوظ في المنصة — الصق مفتاحًا جديدًا للتغيير' : 'الصق المفتاح هنا'}"></div>
+    <div class="field"><label for="aiKeyInput">مفتاح Gemini (محفوظ في المنصة للمدير بس)</label><input id="aiKeyInput" type="password" autocomplete="off" placeholder="${esc(window.MatgarAI && window.MatgarAI.getKey() ? 'محفوظ في المنصة — الصق مفتاحًا جديدًا للتغيير' : 'الصق المفتاح هنا')}"></div>
     <div class="row" style="gap:8px;margin-bottom:8px;">
       <button class="btn btn-outline" id="aiSaveKeyBtn" type="button" style="flex:1;">حفظ المفتاح</button>
       <button class="btn btn-ghost" id="aiClearKeyBtn" type="button" style="flex:0 0 auto;">مسح المفتاح</button>
@@ -6825,9 +6825,9 @@ function renderUsersList(){
         <div class="muted">${MatgarUtils.userRoleLabel(u.role)} · ${esc(u.username)} · ${status}${lastLogin ? ` · ${esc(lastLogin)}` : ''}</div>
       </div>
       <div class="row" style="gap:6px;">
-        <button class="btn btn-outline btn-sm" data-edituser="${u.id}">تعديل</button>
-        ${!MatgarUtils.sameId(u.id, currentUser.id) ? `<button class="btn ${active ? 'btn-danger' : 'btn-outline'} btn-sm" data-toggleuser="${u.id}">${active ? 'إيقاف' : 'تفعيل'}</button>` : ''}
-        ${!MatgarUtils.sameId(u.id, currentUser.id) ? `<button class="btn btn-danger btn-sm" data-deluser="${u.id}">حذف</button>` : ''}
+        <button class="btn btn-outline btn-sm" data-edituser="${esc(u.id)}">تعديل</button>
+        ${!MatgarUtils.sameId(u.id, currentUser.id) ? `<button class="btn ${active ? 'btn-danger' : 'btn-outline'} btn-sm" data-toggleuser="${esc(u.id)}">${active ? 'إيقاف' : 'تفعيل'}</button>` : ''}
+        ${!MatgarUtils.sameId(u.id, currentUser.id) ? `<button class="btn btn-danger btn-sm" data-deluser="${esc(u.id)}">حذف</button>` : ''}
       </div>
     </div>`;
   }).join('');
@@ -7223,7 +7223,7 @@ async function openAutoBackupsViewer(){
         <div style="font-weight:700; font-size:13.5px;">${fmtDateTime(b.exportedAt)}</div>
         <div class="muted" style="font-size:12px;">${b.sizeBytes ? (Number(b.sizeBytes)/1024).toFixed(0) + ' كيلوبايت' : ((b.products||[]).length + ' منتج · ' + (b.sales||[]).length + ' فاتورة')}</div>
       </div>
-      <button class="btn btn-outline btn-sm" data-dlbackup="${b.id}">تنزيل</button>
+      <button class="btn btn-outline btn-sm" data-dlbackup="${esc(b.id)}">تنزيل</button>
     </div>
   `).join('');
   wrap.querySelectorAll('[data-dlbackup]').forEach(btn => {
@@ -7543,13 +7543,13 @@ function updateBranding(){
   else document.documentElement.style.removeProperty('--watermark-image');
   const loginMark = document.getElementById('loginMark');
   if(loginMark){
-    loginMark.innerHTML = `<img src="${logoDataUrl || 'icon-192.png'}" alt="شعار ${esc(name)}">`;
+    loginMark.innerHTML = `<img src="${esc(logoDataUrl || 'icon-192.png')}" alt="شعار ${esc(name)}">`;
   }
   const logo = document.getElementById('topbarLogo');
   if(logo){
     if(logoDataUrl){
       logo.className = 'topbar-logo';
-      logo.innerHTML = `<img src="${logoDataUrl}" alt="شعار ${esc(name)}" style="width:100%;height:100%;object-fit:contain;border-radius:9px;">`;
+      logo.innerHTML = `<img src="${esc(logoDataUrl)}" alt="شعار ${esc(name)}" style="width:100%;height:100%;object-fit:contain;border-radius:9px;">`;
     }else{
       logo.className = 'topbar-logo';
       logo.innerHTML = `<img src="icon-192.png" alt="شعار ${esc(name)}">`;
@@ -7557,7 +7557,7 @@ function updateBranding(){
   }
   const splashLogo = document.getElementById('splashLogo');
   if(splashLogo){
-    splashLogo.innerHTML = `<img src="${logoDataUrl || 'icon-192.png'}" alt="شعار ${esc(name)}" style="width:100%;height:100%;object-fit:contain;border-radius:13px;">`;
+    splashLogo.innerHTML = `<img src="${esc(logoDataUrl || 'icon-192.png')}" alt="شعار ${esc(name)}" style="width:100%;height:100%;object-fit:contain;border-radius:13px;">`;
   }
   document.querySelectorAll('link[rel="icon"], link[rel="apple-touch-icon"]').forEach(link => {
     if(!link.dataset.fallback) link.dataset.fallback = link.getAttribute('href') || '';
@@ -7584,8 +7584,8 @@ function updateWelcomeContact(){
   const whatsapp = String(s.contactWhatsapp || '').trim();
   const address = String(s.contactAddress || '').trim();
   const body = [
-    phone ? `<div>☎ <a href="${contactPhoneHref(phone)}">${esc(phone)}</a></div>` : '',
-    whatsapp ? `<div>◉ <a href="${whatsappHref(whatsapp)}" target="_blank" rel="noopener">${lang==='en'?'WhatsApp contact':'واتساب'}</a></div>` : '',
+    phone ? `<div>☎ <a href="${esc(contactPhoneHref(phone))}">${esc(phone)}</a></div>` : '',
+    whatsapp ? `<div>◉ <a href="${esc(whatsappHref(whatsapp))}" target="_blank" rel="noopener">${lang==='en'?'WhatsApp contact':'واتساب'}</a></div>` : '',
     address ? `<div>⌖ ${esc(address)}</div>` : ''
   ].filter(Boolean).join('') || `<div class="contact-empty">${lang==='en'?'Contact details will appear here.':'ستظهر بيانات الاتصال هنا بعد ضبطها من إعدادات المدير.'}</div>`;
   ['splashContact','loginContact'].forEach(id => { const el=document.getElementById(id); if(el) el.innerHTML=body; });

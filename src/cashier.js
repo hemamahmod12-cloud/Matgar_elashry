@@ -466,8 +466,8 @@ function openMenuOptions(p){
   const modifiers = cleanMenuOptions(p.modifiers);
   openModal(`
     <div class="modal-title">تخصيص الطلب · ${esc(p.name)}</div>
-    ${sizes.length ? `<div class="field"><label>اختيار الحجم</label><div class="menu-option-list">${sizes.map((s,i)=>`<label class="menu-option"><input type="radio" name="menuSize" value="${i}" ${i===0?'checked':''}><span>${esc(s.name)} <b>${money(s.price)}</b></span></label>`).join('')}</div></div>` : ''}
-    ${modifiers.length ? `<div class="field"><label>الإضافات</label><div class="menu-option-list">${modifiers.map((m,i)=>`<label class="menu-option"><input type="checkbox" name="menuModifier" value="${i}"><span>${esc(m.name)} <b>+ ${money(m.price||0)}</b></span></label>`).join('')}</div></div>` : ''}
+    ${sizes.length ? `<div class="field"><label>اختيار الحجم</label><div class="menu-option-list">${sizes.map((s,i)=>`<label class="menu-option"><input type="radio" name="menuSize" value="${esc(i)}" ${i===0?'checked':''}><span>${esc(s.name)} <b>${money(s.price)}</b></span></label>`).join('')}</div></div>` : ''}
+    ${modifiers.length ? `<div class="field"><label>الإضافات</label><div class="menu-option-list">${modifiers.map((m,i)=>`<label class="menu-option"><input type="checkbox" name="menuModifier" value="${esc(i)}"><span>${esc(m.name)} <b>+ ${money(m.price||0)}</b></span></label>`).join('')}</div></div>` : ''}
     <button class="btn btn-primary btn-block" id="addConfiguredLineBtn">إضافة للسلة</button>
   `);
   document.getElementById('addConfiguredLineBtn').addEventListener('click', () => {
@@ -620,7 +620,7 @@ function renderPosSectionTabs(){
     ...MatgarUtils.MENU_SECTIONS.filter(s => counts.has(s.key))
       .map(s => ({ key: s.key, label: s.label, count: counts.get(s.key) }))];
   document.getElementById('posSectionTabs').innerHTML = tabs.map(t =>
-    `<button type="button" class="chip ${t.key===posMenuSection?'active':''}" data-section="${t.key}" role="tab" aria-selected="${t.key===posMenuSection}">${esc(t.label)} <span>${t.count}</span></button>`
+    `<button type="button" class="chip ${t.key===posMenuSection?'active':''}" data-section="${esc(t.key)}" role="tab" aria-selected="${t.key===posMenuSection}">${esc(t.label)} <span>${t.count}</span></button>`
   ).join('');
 }
 
@@ -749,7 +749,7 @@ function renderCartSection(){
             <span class="qty num">${c.qty}</span>
             <button data-inc="${esc(cartLineKey(c))}" aria-label="زيادة الكمية">+</button>
           </div>
-          <input type="number" inputmode="decimal" class="line-discount" data-line-discount="${esc(cartLineKey(c))}" value="${c.discount||0}" title="خصم الصنف" aria-label="خصم ${esc(c.name)}" style="width:56px; font-size:12px;">
+          <input type="number" inputmode="decimal" class="line-discount" data-line-discount="${esc(cartLineKey(c))}" value="${esc(c.discount||0)}" title="خصم الصنف" aria-label="خصم ${esc(c.name)}" style="width:56px; font-size:12px;">
           <div class="cline-total num">${money(lineTotal(c))}</div>
           <button class="rm" data-rm="${esc(cartLineKey(c))}" aria-label="حذف من السلة">✕</button>
         </div>
@@ -1246,7 +1246,7 @@ function renderPayModal(){
     </div>
     <div class="field">
       <label for="changeDue">الباقي للعميل</label>
-      <input id="changeDue" value="${money(0)}" disabled>
+      <input id="changeDue" value="${esc(money(0))}" disabled>
     </div>
     <button class="btn btn-primary btn-block" id="confirmSaleBtn">تأكيد البيع وطباعة الفاتورة</button>
   `);
@@ -2281,7 +2281,7 @@ async function autoPrintAfterSale(sale){
 function receiptCardHtml(sale){
   const items = Array.isArray(sale.items) ? sale.items : [];
   return `<div class="receipt card">
-      <div style="text-align:center; margin-bottom:6px;"><img src="${safeLogoSrc() || 'icon-192.png'}" alt="شعار المتجر" style="max-height:56px; max-width:100%;object-fit:contain;"></div>
+      <div style="text-align:center; margin-bottom:6px;"><img src="${esc(safeLogoSrc() || 'icon-192.png')}" alt="شعار المتجر" style="max-height:56px; max-width:100%;object-fit:contain;"></div>
       <div class="row between"><b>${esc(state.settings.storeName)}</b><span class="muted">${fmtDateShort(sale.date)}</span></div>
       <div class="muted" style="margin-bottom:2px;">فاتورة رقم #${esc(sale.invoiceNo)} · الكاشير: ${esc(sale.cashierName || '—')}</div>
       <hr class="line">

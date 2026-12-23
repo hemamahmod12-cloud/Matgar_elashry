@@ -173,8 +173,8 @@ test('حالات فارغة بعرض الشبكة، علامة الشعار عل
 test('تسميات الحقول مرتبطة بـfor، وصفوف السجل والاختيار بلوحة المفاتيح', () => {
   const labels = (html + app + cashier).match(/<label for=/g) || [];
   assert.ok(labels.length >= 80, `تسميات مرتبطة: ${labels.length}`);
-  assert.match(app, /data-sale="\$\{s\.id\}" tabindex="0" role="button"/);
-  assert.match(app, /data-pick="\$\{p\.id\}" tabindex="0" role="button"/);
+  assert.match(app, /data-sale="\$\{esc\(s\.id\)\}" tabindex="0" role="button"/);
+  assert.match(app, /data-pick="\$\{esc\(p\.id\)\}" tabindex="0" role="button"/);
   assert.match(app, /<label for="fp_username">/);
   assert.match(app, /id="fpError" class="login-error" role="alert"/);
 });
