@@ -2106,7 +2106,7 @@
   };
   function xlsxEscape(value) {
     return String(value ?? '')
-      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '')
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
   }
@@ -2303,9 +2303,12 @@
       `<cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>` +
       `<sheetData>${rowXml}</sheetData>` +
       (merges.length ? `<mergeCells count="${merges.length}">${merges.join('')}</mergeCells>` : '') +
-      `<pageSetup paperSize="9" orientation="${sheet.landscape ? 'landscape' : 'portrait'}" fitToWidth="1" fitToHeight="0"/>` +
+      // ترتيب ECMA إلزامي: pageMargins قبل pageSetup قبل headerFooter،
+      // ومحتوى oddFooter نصّي (&C توسيط) لا عنصر ابن — عكس ذلك يجعل
+      // Excel يعرض رسالة استرداد ويفتح الملف فارغًا (بلاغ 2026-12-23).
       '<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/>' +
-      '<headerFooter><oddFooter><C>&amp;P / &amp;N</C></oddFooter></headerFooter>' +
+      `<pageSetup paperSize="9" orientation="${sheet.landscape ? 'landscape' : 'portrait'}" fitToWidth="1" fitToHeight="0"/>` +
+      '<headerFooter><oddFooter>&amp;C&amp;P / &amp;N</oddFooter></headerFooter>' +
       '</worksheet>';
   }
   // sheets: [{ name, rows, colWidths?, freezeRows?, landscape?, printTitleRows? }]
