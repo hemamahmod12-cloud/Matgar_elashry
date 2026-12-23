@@ -119,7 +119,8 @@ test('القواعد: فرع المدير في العدّاد لا يرجع لل
 
 test('القواعد: إغلاق الوردية بأرقام ملزمة ومتوقع مربوط', () => {
   assert.match(rules, /request\.resource\.data\.cashDifference is number/);
-  assert.match(rules, /request\.resource\.data\.expectedCash >= 0/);
+  // ح-4: متوقع سالب شرعي (مصروفات فوق الدرج) — السقف العلوي وحده يربطه.
+  assert.doesNotMatch(rules, /request\.resource\.data\.expectedCash >= 0/);
   assert.match(rules, /request\.resource\.data\.expectedCash\n\s+<= oldNum\(resource\.data, 'openingCash'\) \+ oldNum\(resource\.data, 'cashSales'\)/,
     'المتوقع لا يتجاوز الافتتاحي + مبيعات النقدي');
   assert.doesNotMatch(rules, /!\(request\.resource\.data\.cashDifference is number\)/,

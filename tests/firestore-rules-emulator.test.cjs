@@ -426,6 +426,38 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
       assertSucceeds(setDoc(doc(cashier, 'stores/main/customers', '01001234567'),
         { phone: '01001234567', updatedBy: CASHIER_UID }, { merge: true })));
 
+    // ح-4: وردية قديمة مبيعاتها النقدية نصية تُقفل بمتوقع صحيح،
+    // ومتوقع سالب (مصروفات فوق الدرج) يمرّ مع سبب الفارق.
+    await ok('admin creates legacy text-totals shift',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/shifts', 'shift-legacy'), {
+        shiftNo: 9, status: 'open', openedAt: 1700000000000, openedById: CASHIER_UID,
+        openingCash: '200', cashSales: '800', deleted: false
+      })));
+    const legacyClose = writeBatch(cashier);
+    legacyClose.set(doc(cashier, 'stores/main/shifts', 'shift-legacy'), {
+      status: 'closed', closedAt: serverTimestamp(), closingCash: 1000,
+      expectedCash: 1000, cashDifference: 0, updatedAt: serverTimestamp()
+    }, { merge: true });
+    legacyClose.set(doc(cashier, 'stores/main/users', CASHIER_UID),
+      { activeShiftId: null }, { merge: true });
+    await ok('cashier closes legacy text-totals shift at true expected',
+      assertSucceeds(legacyClose.commit()));
+    await ok('admin creates negative-expected shift',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/shifts', 'shift-neg'), {
+        shiftNo: 10, status: 'open', openedAt: 1700000000000, openedById: CASHIER_UID,
+        openingCash: 100, cashSales: 50, deleted: false
+      })));
+    const negClose = writeBatch(cashier);
+    negClose.set(doc(cashier, 'stores/main/shifts', 'shift-neg'), {
+      status: 'closed', closedAt: serverTimestamp(), closingCash: 0,
+      expectedCash: -30, cashDifference: 30,
+      cashDifferenceNote: 'مصروفات فوق الدرج', updatedAt: serverTimestamp()
+    }, { merge: true });
+    negClose.set(doc(cashier, 'stores/main/users', CASHIER_UID),
+      { activeShiftId: null }, { merge: true });
+    await ok('cashier closes shift with negative expected + note',
+      assertSucceeds(negClose.commit()));
+
     assert.ok(passed >= 40, `expected at least 40 checks, got ${passed}`);
     console.log(`firestore rules emulator tests: OK (${passed} checks)`);
   } finally {
