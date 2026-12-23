@@ -1941,6 +1941,10 @@ async function syncOfflineSales(manual = false){
         all[id] = el ? el.value : null;
         return all;
       }, {});
+      // م-17: كل ما بعد استبدال السلة داخل try استعادتها — فشل
+      // تحديث حالة الطابور كان يرمي خارجها فيفقد سلة العميل
+      // الحالي ويوقف بقية الطابور.
+      try{
       setActiveOfflineOperationId(operation.clientOperationId);
       cart = (payload.items || []).map(item => ({...item}));
       const paymentMethod = document.getElementById('paymentMethod');
@@ -1989,13 +1993,22 @@ async function syncOfflineSales(manual = false){
         const exhausted = attempt >= 5;
         const retryDelay = Math.min(60000, 2000 * (2 ** Math.max(0, attempt - 1)));
         recordHealthError('مزامنة فاتورة دون اتصال', error);
-        await window.MatgarOfflineQueue.update(operation.clientOperationId, {
-          status: permanent || exhausted ? 'failed' : 'pending',
-          lastError: error?.message || 'sync-failed',
-          lastErrorAt: Date.now(),
-          nextAttemptAt: permanent || exhausted ? 0 : Date.now() + retryDelay
-        });
+        try{
+          await window.MatgarOfflineQueue.update(operation.clientOperationId, {
+            status: permanent || exhausted ? 'failed' : 'pending',
+            lastError: error?.message || 'sync-failed',
+            lastErrorAt: Date.now(),
+            nextAttemptAt: permanent || exhausted ? 0 : Date.now() + retryDelay
+          });
+        }catch(updateError){
+          // تعذر تسجيل الفشل محليًا: الفاتورة تبقى syncing وتُستعاد
+          // بعد مهلة الركود، ولا يضيع خطأ المزامنة الأصلي ولا السلة.
+          recordHealthError('تحديث حالة طابور المزامنة', updateError);
+        }
         if(!navigator.onLine) break;
+      }
+      }catch(queueError){
+        recordHealthError('تحديث حالة طابور المزامنة', queueError);
       }finally{
         setActiveOfflineOperationId(null);
         cart = originalCart;
