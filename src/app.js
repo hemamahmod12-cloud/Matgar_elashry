@@ -15,7 +15,7 @@ const KEYS = { products:'products', sales:'sales', moves:'moves', categories:'ca
 // تُضاف هنا فقط، والمواضع تنسخ منها (لا تشاركها مباشرة حتى لا يعدّل
 // موضع نسخة الآخر — الكائن مجمّد والنسخ بنشر {...} أو Object.assign
 // على هدف جديد فارغ).
-const DEFAULT_SETTINGS = Object.freeze({ storeName: 'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, kitchenLateMinutes:15, defaultMinQty:5, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false });
+const DEFAULT_SETTINGS = Object.freeze({ storeName: 'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, kitchenLateMinutes:15, kitchenSimpleMode:false, defaultMinQty:5, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false });
 let state = { products: [], deletedProducts: [], sales: [], moves: [], categories: [], settings: { ...DEFAULT_SETTINGS }, users: [], suppliers: [], parked: [], expenses: [], shifts: [], productCosts: [], purchaseOrders: [], stockCounts: [], purchaseOrdersTruncated: false, stockCountsTruncated: false, parkedOrdersTruncated: false };
 window.MatgarAppState = state;
 // مفاتيح نقاط الولاء في إعدادات تاريخية لا تدخل حالة التطبيق ولا
@@ -3795,6 +3795,10 @@ function renderKitchen(){
   // الـ 40 حتى لا يختفي طلب متأخر قديم خلف طلبات أحدث.
   const nowMs = Date.now();
   const lateMinutes = MatgarUtils.kitchenLateSettings(state.settings).kitchenLateMinutes;
+  // وضع المطبخ المبسط (للمدير من الإعدادات): مفعّل = زر «تم» واحد
+  // يُنهي الطلب، مطفأ (الافتراضي والقديم بلا حقل) = أزرار الخطوات
+  // المهنية كما هي. الزر نفسه والمعرّف نفسه في الوضعين.
+  const kitchenSimpleMode = MatgarUtils.kitchenSimpleModeSettings(state.settings).kitchenSimpleMode;
   const lateMs = lateMinutes * 60 * 1000;
   const lateBySaleId = new Map(pendingAll.map(sale => [String(sale.id), MatgarUtils.kitchenOrderLate(sale, nowMs, lateMs)]));
   const lateCount = [...lateBySaleId.values()].filter(entry => entry && entry.late).length;
@@ -3834,7 +3838,7 @@ function renderKitchen(){
         <div class="muted" style="font-size:12px;">${esc(MatgarUtils.orderLabelForSale(sale))} · ${esc(sale.restaurantOrder?.note || 'بدون ملاحظات')}</div>
         ${showCustomer ? `<div class="muted" style="font-size:12.5px;">${isDelivery ? '🚴 توصيل — ' : ''}${customer.hasCustomer ? `${esc(customer.name)}${customer.phone ? ` · <span class="num">${esc(customer.phone)}</span>` : ''} · ${esc(customer.address)}` : 'بيانات العميل: بلا بيانات'}</div>` : ''}
         <div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap;">
-          ${meta.next ? `<button class="btn btn-primary btn-sm" data-kitchen-next="${esc(group.sale.id)}">${meta.nextLabel}</button>` : ''}
+          ${meta.next ? `<button class="btn btn-primary btn-sm" data-kitchen-next="${esc(group.sale.id)}">${kitchenSimpleMode ? 'تم' : meta.nextLabel}</button>` : ''}
           <button class="btn btn-outline btn-sm" data-kitchen-print="${esc(group.sale.id)}" type="button">🖨️ تذكرة مطبخ</button>
         </div>
       </div>`; }).join('');
@@ -3844,33 +3848,47 @@ async function advanceKitchenOrder(saleId){
   if(kitchenAdvancing.has(String(saleId))) return;
   const sale = (state.sales||[]).find(s => String(s.id) === String(saleId));
   if(!sale) return;
-  const current = KITCHEN_STATUS[sale.kitchenStatus || 'new'] || KITCHEN_STATUS.new;
-  if(!current.next) return;
+  // خطة الضغطة: المهني (الافتراضي) خطوة واحدة، والمبسط — إن فعّله
+  // المدير — كل الخطوات حتى «تم التسليم». في الحالتين نفس الكتابات
+  // المتتابعة بالترتيب نفسه (القواعد ترفض القفز)، وبلا تدقيق جديد:
+  // تقديم المطبخ لم يكن يُدقَّق خطوةً خطوةً، فيبقى كما هو.
+  const kitchenSimpleMode = MatgarUtils.kitchenSimpleModeSettings(state.settings).kitchenSimpleMode;
+  const plan = MatgarUtils.kitchenAdvancePlan(sale.kitchenStatus, kitchenSimpleMode);
+  if(!plan.length) return;
   kitchenAdvancing.add(String(saleId));
-  const previousStatus = sale.kitchenStatus;
-  const previousUpdatedAt = sale.kitchenUpdatedAt;
-  sale.kitchenStatus = current.next;
+  // آخر حالة مكتوبة فعلًا عند الخادم/الحفظ: فشل في منتصف الخطة
+  // يرجع بالشاشة إليها لا للأصل، لأن الخادم تقدّم بالفعل.
+  let lastWrittenStatus = sale.kitchenStatus;
+  let lastWrittenUpdatedAt = sale.kitchenUpdatedAt;
+  sale.kitchenStatus = plan[plan.length - 1];
   sale.kitchenUpdatedAt = Date.now();
   renderKitchen(); // رد فعل فوري: بلا رسم يبدو الزر ميتًا أثناء انتظار الحفظ
-  // النموذج الجديد: تحديث حقول المطبخ فقط (القواعد تمنع أي تعديل آخر على الفاتورة).
-  if(!demoMode && COLLECTIONS_BACKEND_ENABLED && typeof MatgarCollections !== 'undefined' && MatgarCollections.updateSaleKitchenStatus){
-    try{ await MatgarCollections.updateSaleKitchenStatus(sale.id, { kitchenStatus: sale.kitchenStatus, kitchenUpdatedAt: sale.kitchenUpdatedAt }); }
-    catch(e){
-      sale.kitchenStatus = previousStatus;
-      sale.kitchenUpdatedAt = previousUpdatedAt;
-      kitchenAdvancing.delete(String(saleId));
-      renderKitchen(); renderTables();
-      toast('تعذر تحديث حالة المطبخ — ' + (e.message || ''));
-      return;
+  try{
+    for(const stepStatus of plan){
+      const stepUpdatedAt = Date.now();
+      // النموذج الجديد: تحديث حقول المطبخ فقط (القواعد تمنع أي تعديل آخر على الفاتورة).
+      if(!demoMode && COLLECTIONS_BACKEND_ENABLED && typeof MatgarCollections !== 'undefined' && MatgarCollections.updateSaleKitchenStatus){
+        await MatgarCollections.updateSaleKitchenStatus(sale.id, { kitchenStatus: stepStatus, kitchenUpdatedAt: stepUpdatedAt });
+      } else {
+        // الحفظ المحلي/التجريبي يكتب الحالة الحالية: ضع خطوة الخطة
+        // قبل كل حفظ حتى تتسلسل الكتابات كما في السحابة.
+        sale.kitchenStatus = stepStatus;
+        sale.kitchenUpdatedAt = stepUpdatedAt;
+        if(!await save('sales')) throw new Error('تعذر الحفظ المحلي');
+      }
+      lastWrittenStatus = stepStatus;
+      lastWrittenUpdatedAt = stepUpdatedAt;
     }
-  } else if(!await save('sales')){
-    sale.kitchenStatus = previousStatus;
-    sale.kitchenUpdatedAt = previousUpdatedAt;
+  }catch(e){
+    sale.kitchenStatus = lastWrittenStatus;
+    sale.kitchenUpdatedAt = lastWrittenUpdatedAt;
     kitchenAdvancing.delete(String(saleId));
     renderKitchen(); renderTables();
-    toast('تعذر تحديث حالة المطبخ');
+    toast('تعذر تحديث حالة المطبخ — ' + (e.message || ''));
     return;
   }
+  sale.kitchenStatus = lastWrittenStatus;
+  sale.kitchenUpdatedAt = lastWrittenUpdatedAt;
   kitchenAdvancing.delete(String(saleId));
   renderKitchen(); renderTables();
   toast(`تم تحديث الطلب إلى: ${KITCHEN_STATUS[sale.kitchenStatus].label}`);
@@ -6298,6 +6316,7 @@ function openSettings(){
     <div class="field"><label>مناطق التوصيل ورسوم كل منطقة</label><div class="muted" style="font-size:12px;margin-bottom:8px;line-height:1.6;">الكاشير يختار المنطقة عند التوصيل فتُضاف رسومها تلقائيًا للإجمالي. بلا منطقة يُستخدم الرسم الافتراضي أعلاه.</div><div id="deliveryZonesList">${MatgarUtils.deliverySettings(state.settings).deliveryZones.map(zone => deliveryZoneRowHtml(zone)).join('')}</div><button class="btn btn-outline btn-block" id="addDeliveryZoneBtn" type="button" style="margin-bottom:8px;">+ إضافة منطقة</button></div>
     <div class="h2" style="margin:14px 0 8px;">المطبخ</div>
     <div class="field"><label for="s_kitchenLateMinutes">حد التأخير في المطبخ (دقائق)</label><input id="s_kitchenLateMinutes" type="number" inputmode="numeric" min="1" max="1440" value="${esc(MatgarUtils.kitchenLateSettings(state.settings).kitchenLateMinutes)}"><div class="muted" style="font-size:12px;margin-top:4px;line-height:1.6;">الطلب اللي يفضل في مرحلة أكتر من المدة دي يظهر أحمر في أول شاشة المطبخ مع شارة «متأخر». الافتراضي 15 دقيقة.</div></div>
+    <div class="field"><label for="s_kitchenSimpleMode">وضع المطبخ المبسط</label><select id="s_kitchenSimpleMode"><option value="0" ${MatgarUtils.kitchenSimpleModeSettings(state.settings).kitchenSimpleMode ? '' : 'selected'}>إيقاف (الافتراضي — خطوات: بدء التحضير ثم جاهز ثم تسليم)</option><option value="1" ${MatgarUtils.kitchenSimpleModeSettings(state.settings).kitchenSimpleMode ? 'selected' : ''}>تشغيل — زر «تم» واحد يجهّز الطلب ويسلّمه</option></select><div class="muted" style="font-size:12px;margin-top:4px;line-height:1.6;">التشغيل يختصر الضغطات بس: ضغطة «تم» واحدة في شاشة المطبخ تُنهي الطلب، والحالات تتكتب بنفس ترتيبها المهني. تغييره للمدير فقط، والكاشير والمطبخ يستخدمونه كما ضبطته.</div></div>
     <div class="field"><label for="s_defaultMinQty">حد التنبيه الافتراضي للأصناف الجديدة</label><input id="s_defaultMinQty" type="number" inputmode="numeric" min="0" max="1000" value="${esc(MatgarUtils.defaultMinQtySettings(state.settings).defaultMinQty)}"><div class="muted" style="font-size:12px;margin-top:4px;line-height:1.6;">الحد اللي يبدأ به أي صنف جديد عند إنشائه؛ تقدر تغيّره لكل صنف من شاشة المنيو. الافتراضي 5.</div></div>
     <button class="btn btn-outline btn-block" id="openCustomersSettingsBtn" type="button" style="margin-bottom:12px;">👥 فتح شاشة العملاء</button>
     <div class="h2" style="margin:14px 0 8px;">الطابعة الحرارية</div>
@@ -6535,6 +6554,14 @@ function openSettings(){
       toast('تمت إزالة الشعار واستعادة الافتراضي ✅');
     });
     document.getElementById('saveSettingsBtn').addEventListener('click', async () => {
+      // حارس دور في الكود لا إخفاء واجهة فقط: حفظ الإعدادات — ومنه
+      // وضع المطبخ المبسط — للمدير فقط، قبل لمس أي قيمة. الكاشير
+      // يستخدم الإعداد كما ضبطه المدير ولا يغيّره (القواعد تمنع
+      // كتابته للإعدادات أصلًا، وهذا يمنع التعديل المحلي الصامت).
+      if(!MatgarUtils.canChangeKitchenSimpleMode(currentUser)){
+        toast('تعديل الإعدادات للمدير فقط');
+        return;
+      }
       const ownerWhatsappRaw = document.getElementById('s_ownerWhatsapp')?.value.trim() || '';
       const ownerWhatsapp = ownerWhatsappRaw
         ? MatgarUtils.normalizeWhatsappNumber(ownerWhatsappRaw)
@@ -6558,6 +6585,20 @@ function openSettings(){
       Object.assign(state.settings, MatgarUtils.kitchenLateSettings({
         kitchenLateMinutes: parseInt(document.getElementById('s_kitchenLateMinutes')?.value, 10)
       }));
+      // وضع المطبخ المبسط عبر الحارس نفسه: الحارس أعلاه أوقف غير
+      // المدير، والتطبيق هنا يعيد الفحص فلا يمر تغيير بلا دور مدير.
+      // في التجريبي يبقى التغيير في الذاكرة فقط (save تجريبيًا لا
+      // يكتب، والخروج يسترجع لقطة ما قبل الدخول) فلا يثبت أبدًا.
+      const kitchenModeApplied = MatgarUtils.applyKitchenSimpleModeSetting(
+        state.settings,
+        document.getElementById('s_kitchenSimpleMode')?.value === '1',
+        currentUser);
+      if(!kitchenModeApplied){
+        state.settings = before;
+        toast('تعديل الإعدادات للمدير فقط');
+        return;
+      }
+      state.settings = kitchenModeApplied;
       Object.assign(state.settings, MatgarUtils.defaultMinQtySettings({
         defaultMinQty: parseInt(document.getElementById('s_defaultMinQty')?.value, 10)
       }));
@@ -6579,7 +6620,9 @@ function openSettings(){
         return;
       }
       logAudit('تعديل الإعدادات', 'settings', { before, after: { ...state.settings } });
-      recordLastSettingsSave();
+      // التجريبي لا يثبّت شيئًا: لا سجل «آخر حفظ» ببيانات تجريبية
+      // فوق سجل الحفظ الحقيقي على هذا الجهاز.
+      if(!demoMode) recordLastSettingsSave();
       document.querySelector('#storeNameBtn').textContent = state.settings.storeName;
       document.title = state.settings.storeName;
       renderStartupNotice();

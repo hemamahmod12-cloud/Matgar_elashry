@@ -236,7 +236,7 @@
       invoiceCounter: invoiceNo + 1, startupNotice: '',
       contactPhone: '01000000000', contactWhatsapp: '', ownerWhatsapp: '',
       contactAddress: 'شارع تجريبي، بجوار الميدان', welcomeLanguage: 'ar',
-      deliveryFee: 20,
+      deliveryFee: 20, kitchenSimpleMode: false,
       printPaperWidth: 80, printAutoReceipt: false, printAutoKitchen: false
     };
 

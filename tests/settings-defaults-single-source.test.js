@@ -52,6 +52,7 @@ test('الإعدادات الافتراضية: القيم الكاملة كما 
     invoiceCounter: 1000, startupNotice: '', contactPhone: '',
     contactWhatsapp: '', ownerWhatsapp: '', contactAddress: '',
     welcomeLanguage: 'ar', deliveryFee: 0, kitchenLateMinutes: 15,
+    kitchenSimpleMode: false,
     defaultMinQty: 5, printPaperWidth: 80, printAutoReceipt: false,
     printAutoKitchen: false
   });
@@ -77,6 +78,7 @@ test('الإعدادات الافتراضية: مستند قديم ناقص ال
   const legacy = { storeName: 'مطعم وكافيه العشري', taxRate: 0, currency: 'ج.م', deliveryFee: 5 };
   const merged = Object.assign({}, d, legacy);
   assert.equal(merged.kitchenLateMinutes, 15);
+  assert.equal(merged.kitchenSimpleMode, false, 'قديم بلا وضع مطبخ مبسط = مهني');
   assert.equal(merged.printAutoReceipt, false);
   assert.equal(merged.defaultMinQty, 5);
   assert.equal(merged.deliveryFee, 5, 'قيمة مخزنة تفوز على الافتراضي');

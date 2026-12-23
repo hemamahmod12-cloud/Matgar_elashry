@@ -57,6 +57,8 @@ test('توصيل: طلب «في الطريق» المعلّق له مخرج بم
 
 test('واجهة: رسم فوري متفائل عند ضغط بدء التحضير/تم التسليم', () => {
   const app = read('src/app.js');
-  assert.match(app, /sale\.kitchenStatus = current\.next;\s*\n\s*sale\.kitchenUpdatedAt = Date\.now\(\);\s*\n\s*renderKitchen\(\);/);
+  // وضع المطبخ المبسط (2026-12-23): الحالة المتفائلة هي نهاية خطة
+  // الضغطة (خطوة مهنية أو «تم» حتى التسليم)، والرسم قبل أي كتابة.
+  assert.match(app, /sale\.kitchenStatus = plan\[plan\.length - 1\];\s*\n\s*sale\.kitchenUpdatedAt = Date\.now\(\);\s*\n\s*renderKitchen\(\);/);
   assert.match(app, /sale\.deliveryStatus = current\.next;\s*\n\s*renderDeliveryBoard\(\);/);
 });

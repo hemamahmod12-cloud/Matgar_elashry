@@ -594,6 +594,44 @@
       : KITCHEN_LATE_DEFAULT_MINUTES;
     return { kitchenLateMinutes: minutes };
   }
+  // وضع المطبخ المبسط (2026-12-23، بأمر صاحب المنصة): الافتراضي
+  // المهني خطوات متتابعة (جديد ← قيد التحضير ← جاهز ← تم التسليم).
+  // المدير وحده يقدر يفعّله من الإعدادات فتصير ضغطة واحدة «تم»
+  // تُنهي الطلب. إعدادات قديمة بلا الحقل — أو بقيمة غير منطقية
+  // نصية/رقمية — تبقى على المهني: لا يُفعَّل الوضع إلا بـ true
+  // صريحة كتبها حفظ إعدادات المدير.
+  function kitchenSimpleModeSettings(settings) {
+    const s = settings || {};
+    return { kitchenSimpleMode: s.kitchenSimpleMode === true };
+  }
+  // خطة انتقالات طلب المطبخ لضغطة واحدة: المهني خطوة واحدة،
+  // والمبسط كل الخطوات المتبقية حتى «تم التسليم» بالترتيب نفسه —
+  // قواعد Firestore لا تسمح بقفزة (new ← served مرفوضة)، فالضغطة
+  // الواحدة تكتب نفس الانتقالات المتتابعة كتابةً كتابةً، لا حالة
+  // جديدة ولا كتابة مختصرة. بلا حالة/حالة مجهولة قديمة = «جديد»
+  // كما في الشاشة والقواعد، و«تم التسليم» بلا خطة.
+  const KITCHEN_STATUS_ORDER = ['new', 'preparing', 'ready', 'served'];
+  function kitchenAdvancePlan(status, simpleMode) {
+    const index = KITCHEN_STATUS_ORDER.indexOf(status);
+    const from = index >= 0 ? index : 0;
+    if (from >= KITCHEN_STATUS_ORDER.length - 1) return [];
+    return simpleMode === true
+      ? KITCHEN_STATUS_ORDER.slice(from + 1)
+      : [KITCHEN_STATUS_ORDER[from + 1]];
+  }
+  // تغيير وضع المطبخ المبسط للمدير فقط — حارس في الكود لا إخفاء
+  // واجهة فقط: الكاشير يستخدم الوضع كما ضبطه المدير ولا يغيّره.
+  // قواعد Firestore أصلًا تمنع غير المدير من كتابة الإعدادات،
+  // وهذا الحارس يمنع حتى التعديل المحلي الصامت قبل الحفظ.
+  function canChangeKitchenSimpleMode(user) {
+    return !!(user && isAdminRole(user.role));
+  }
+  // تطبيق القيمة على نسخة من الإعدادات: غير المدير = null بلا
+  // لمس الأصل، وقيمة غير true صريحة = مطفأ.
+  function applyKitchenSimpleModeSetting(settings, enabled, user) {
+    if (!canChangeKitchenSimpleMode(user)) return null;
+    return { ...(settings || {}), kitchenSimpleMode: enabled === true };
+  }
   function kitchenStageStartMs(sale) {
     return kitchenTimestampMs(sale && sale.kitchenUpdatedAt)
       || kitchenTimestampMs(sale && sale.kitchenCreatedAt)
@@ -3888,7 +3926,7 @@
     PAYMENT_METHODS, paymentPartsOf, paymentAmountOf, paymentCashAmount, paymentLabel,
     normalizeWhatsappNumber, dailyWhatsappSummary, whatsappDailyLink, whatsappExcelSharePlan,
     normalizeCustomerPhone, deliverySettings, deliveryFeeForZone, isDeliverySale, deliveryCustomerSummary, ORDER_TYPES, orderTypeMeta,
-    normalizeOrderType, orderLabelForSale, TABLE_STATUS, tablePickerOptions, normalizeTableReference, otherOpenShifts, kitchenOrderAge, staleKitchenOrders, kitchenOrderGroups, KITCHEN_WARN_MS, KITCHEN_BULK_SERVE_MS, kitchenLateSettings, kitchenOrderLate, kitchenStageStartMs, KITCHEN_LATE_DEFAULT_MINUTES, userRoleLabel, userLastLoginMs, userLastLoginText, userStatusLabel, defaultMinQtySettings, DEFAULT_MIN_QTY_DEFAULT, nextShiftNo, mergeOwnShifts, resolveOfflineShiftId, queuedInvoicesForShift,
+    normalizeOrderType, orderLabelForSale, TABLE_STATUS, tablePickerOptions, normalizeTableReference, otherOpenShifts, kitchenOrderAge, staleKitchenOrders, kitchenOrderGroups, KITCHEN_WARN_MS, KITCHEN_BULK_SERVE_MS, kitchenLateSettings, kitchenSimpleModeSettings, kitchenAdvancePlan, canChangeKitchenSimpleMode, applyKitchenSimpleModeSetting, kitchenOrderLate, kitchenStageStartMs, KITCHEN_LATE_DEFAULT_MINUTES, userRoleLabel, userLastLoginMs, userLastLoginText, userStatusLabel, defaultMinQtySettings, DEFAULT_MIN_QTY_DEFAULT, nextShiftNo, mergeOwnShifts, resolveOfflineShiftId, queuedInvoicesForShift,
     MENU_SECTIONS, menuSectionOf, menuTypeOf, menuSectionLabel, groupMenuBySection, rankProductsBySales,
     receiptPreviewData, lastSuccessfulSale,
     describeFirestoreError,
