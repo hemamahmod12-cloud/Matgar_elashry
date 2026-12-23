@@ -75,7 +75,9 @@ test('سياق المحل من بيانات قديمة ناقصة الحقول �
   assert.match(context, /مبيعات اليوم: 150\.50 ج\.م في 2 فاتورة/);
   assert.match(context, /الأكثر مبيعًا آخر 7 أيام: شاي \(2 مرة/);
   assert.match(context, /أصناف تحتاج توريدًا: شاي \(المتبقي 2 كيس\)/);
-  assert.doesNotMatch(context, /محذوف|وجبة بوصفة|بلا تاريخ|999|777/);
+  // المنيو الكاملة في سياق المدير (2026-12-23) تدرج الأصناف
+  // الحية ومنها أصناف الوصفات — المحذوف والفواتير الشاذة فقط ممنوعة.
+  assert.doesNotMatch(context, /محذوف|بلا تاريخ|999|777/);
   // حالة فارغة تمامًا لا تكسر
   assert.match(ai.buildStoreContext({}, now), /لا مبيعات مسجلة/);
   assert.match(ai.buildStoreContext(null, now), /لا نواقص مخزون/);
@@ -257,7 +259,8 @@ test('قسم الأخطاء: أخطاء حقيقية من بيانات قديم�
   assert.match(context, /عمليات أوفلاين معلقة بلا مزامنة: 2\./);
   assert.match(context, /فرق نقدية في وردية #3: المتوقع 1200\.00 ج\.م والفعلي 900\.00 ج\.م \(فارق -300\.00 ج\.م\)/);
   assert.match(context, /أصناف نافدة تمامًا: شاي\./);
-  assert.doesNotMatch(context, /وجبة بوصفة|بلا حقول|999/);
+  // قسم المنيو يدرج الأصناف الحية؛ الممنوع هو الفاتورة بلا تاريخ.
+  assert.doesNotMatch(context, /999/);
   // بلا أخطاء: تصريح صريح لا اختراع
   assert.match(ai.buildStoreContext({ settings: {}, products: [], sales: [], shifts: [] }, now), /لا أخطاء ظاهرة في البيانات الحالية/);
   assert.match(ai.buildStoreContext({}, now), /لا أخطاء ظاهرة في البيانات الحالية/);
