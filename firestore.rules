@@ -630,7 +630,7 @@ service cloud.firestore {
             (isAdmin(storeId) && !(userId == request.auth.uid
               && (request.resource.data.role != 'admin' || request.resource.data.active != true)))
             || (isStaff(storeId) && userId == request.auth.uid
-              && changedOnly(['activeShiftId', 'name', 'username', 'authEmail']))
+              && changedOnly(['activeShiftId', 'name', 'username', 'authEmail', 'lastLoginAt']))
           );
         allow delete: if isAdmin(storeId) && userId != request.auth.uid;
       }
@@ -900,8 +900,8 @@ service cloud.firestore {
 
       match /shifts/{shiftId} {
         allow get: if isAdmin(storeId)
-          || (isStaff(storeId) && ('openedById' in resource.data)
-            && resource.data.openedById == request.auth.uid);
+          || (isStaff(storeId) && (resource == null
+            || (('openedById' in resource.data) && resource.data.openedById == request.auth.uid)));
         allow list: if isAdmin(storeId)
           || (isStaff(storeId) && ('openedById' in resource.data)
             && resource.data.openedById == request.auth.uid);
@@ -988,7 +988,7 @@ service cloud.firestore {
 
       match /parkedOrders/{orderId} {
         allow get: if isAdmin(storeId)
-          || (isStaff(storeId) && resource.data.createdById == request.auth.uid);
+          || (isStaff(storeId) && (resource == null || resource.data.createdById == request.auth.uid));
         allow list: if isAdmin(storeId)
           || (isStaff(storeId) && resource.data.createdById == request.auth.uid);
         allow create: if (isAdmin(storeId)

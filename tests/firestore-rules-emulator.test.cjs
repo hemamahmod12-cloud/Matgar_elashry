@@ -184,6 +184,33 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
       assertSucceeds(setDoc(doc(cashier, 'stores/main/saleRequests', saleId), pendingRequest)));
     await ok('other cashier cannot read existing sale request',
       assertFails(getDoc(doc(otherCashier, 'stores/main/saleRequests', saleId))));
+
+    // نفس فخ المستند الغائب في الورديات/المعلّقات (ح-1/أس-3):
+    // activeShiftId قد يشير لوردية محذوفة فيقرأها العميل متوقعًا
+    // غيابها — بدون الحارس تُرفض ولا يفتح الكاشير ولا يبيع.
+    await ok('cashier get on missing shift succeeds',
+      assertSucceeds(getDoc(doc(cashier, 'stores/main/shifts', 'shift-deleted'))));
+    await ok('cashier get on missing parked order succeeds',
+      assertSucceeds(getDoc(doc(cashier, 'stores/main/parkedOrders', 'parked-deleted'))));
+    await ok('other cashier cannot read existing shift',
+      assertFails(getDoc(doc(otherCashier, 'stores/main/shifts', 'shift-1'))));
+
+    // آخر دخول الكاشير (أس-1): recordLastLogin يكتب lastLoginAt في
+    // سجله — كان يُرفض فيسجّل خطأ صحة بعد كل دخول. الحقل وحده
+    // مسموح؛ الدور والتفعيل يبقيان مقفلين، والقديم ناقص الحقول
+    // (بلا active/deleted) يمر أيضًا.
+    await ok('cashier updates own lastLoginAt',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/users', CASHIER_UID),
+        { lastLoginAt: 1700000000000 }, { merge: true })));
+    await ok('legacy cashier updates own lastLoginAt',
+      assertSucceeds(setDoc(doc(legacyCashier, 'stores/main/users', LEGACY_CASHIER_UID),
+        { lastLoginAt: 1700000000000 }, { merge: true })));
+    await ok('cashier still cannot change own role',
+      assertFails(setDoc(doc(cashier, 'stores/main/users', CASHIER_UID),
+        { role: 'admin' }, { merge: true })));
+    await ok('cashier still cannot change own active',
+      assertFails(setDoc(doc(cashier, 'stores/main/users', CASHIER_UID),
+        { active: false }, { merge: true })));
     await ok('forged payment parts request is denied',
       assertFails(setDoc(doc(cashier, 'stores/main/saleRequests', 'req-forged'), {
         ...pendingRequest, paymentMethod: 'تقسيم',
