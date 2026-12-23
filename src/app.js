@@ -5011,6 +5011,10 @@ async function handleLoginSubmit(event){
     const userByAuthId = state.users.find(u => u.id === cred.user.uid);
     let user = userByAuthId || findStoreUser(username)
       || (recordData ? { ...recordData, id: cred.user.uid, active: MatgarUtils.isActiveFlag(recordData.active) } : null);
+    // أس-2: سجل قديم معرّفه غير uid المصادقة — currentUser.id يجب
+    // أن يساوي uid دائمًا وإلا رفضت القواعد كل فواتير الكاشير
+    // (cashierId == auth.uid). الهوية من المصادقة لا من المستند.
+    if(user && user.id !== cred.user.uid) user = { ...user, id: cred.user.uid };
     if(user && !isActiveUser(user)){
       try{ await auth.signOut(); }catch(_e){}
       clearOfflineSession(username);
@@ -5026,7 +5030,7 @@ async function handleLoginSubmit(event){
     clearAttempts(username);
     currentUser = user;
     await MatgarUtils.withTimeout(loadAll(), 10000, 'انتهت مهلة تحميل بيانات المحل');
-    currentUser = state.users.find(u => u.id === user.id) || user; // loadAll() بتستبدل state.users، فبنعيد إيجاد نفس المستخدم
+    currentUser = state.users.find(u => u.id === cred.user.uid) || user; // loadAll() بتستبدل state.users، فبنعيد إيجاد نفس المستخدم بمعرّف المصادقة
     if(!isActiveUser(currentUser)){
       try{ await auth.signOut(); }catch(_e){}
       clearOfflineSession(username);

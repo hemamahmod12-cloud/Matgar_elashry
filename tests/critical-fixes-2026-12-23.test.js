@@ -193,3 +193,9 @@ test('ح-15: previousCost محفوظة وتُستعاد عند فشل المنت
   assert.match(body, /if\(previousCost\) state\.productCosts\.push\(previousCost\);/);
   assert.ok(appSrc.indexOf("save('suppliers')") > at);
 });
+
+/* أس-2: currentUser.id يساوي uid المصادقة دائمًا */
+test('أس-2: سجل قديم بمعرّف مختلف لا يسرّب id غير uid', () => {
+  assert.match(appSrc, /if\(user && user\.id !== cred\.user\.uid\) user = \{ \.\.\.user, id: cred\.user\.uid \};/);
+  assert.match(appSrc, /state\.users\.find\(u => u\.id === cred\.user\.uid\) \|\| user/);
+});
