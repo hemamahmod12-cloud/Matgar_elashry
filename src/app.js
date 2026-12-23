@@ -1541,7 +1541,7 @@ function ensureXlsx(){
   return xlsxLoadPromise;
 }
 async function exportProductsCsv(){
-  if(currentUser && currentUser.role !== 'admin'){ toast('تصدير المنيو بالتكلفة للمدير فقط'); return; }
+  if(!MatgarUtils.isAdminUser(currentUser)){ toast('تصدير المنيو بالتكلفة للمدير فقط'); return; }
   // التصدير يشمل الأصناف المخفية (active:false) مع عمود «ظاهر للبيع»،
   // وإلا اختفت من الملف ولم تعد عند الاستيراد. سلة المحذوفات وحدها لا
   // تُصدَّر حتى لا يستعيدها الاستيراد دون قصد.
@@ -1570,6 +1570,7 @@ async function exportProductsCsv(){
   toast(`تم تنزيل ${products.length} منتج كملف Excel منسق`);
 }
 async function importProductsCsv(e){
+  if(!MatgarUtils.isAdminUser(currentUser)){ toast('استيراد المنيو للمدير فقط'); e.target.value = ''; return; }
   if(demoMode){ toast('استيراد المنيو غير متاح في الوضع التجريبي — جرّب إضافة صنف يدويًا'); e.target.value = ''; return; }
   const file = e.target.files[0];
   if(!file) return;
@@ -3230,6 +3231,7 @@ function renderReports(){
    نفس أرقام الشاشة المعروضة (الفترة المختارة): ملخص ثم الفواتير ثم
    الأكثر طلبًا ثم المصروفات، في ملف Excel احترافي منسق بأوراق منفصلة. */
 async function exportReportsCsv(){
+  if(!MatgarUtils.isAdminUser(currentUser)){ toast('تصدير التقرير للمدير فقط'); return; }
   const start = rangeStart();
   // لا تصدير صامت لأرقام ناقصة: أكمل الفترة أولًا أو ألغِ التصدير.
   if(!await ensureSalesHistoryForRange(start, reportRangeLabel())){
@@ -7158,6 +7160,7 @@ function fmtDateTime(ts){
   return d.toLocaleDateString('ar-EG') + ' ' + d.toLocaleTimeString('ar-EG', { hour:'2-digit', minute:'2-digit' });
 }
 async function openAuditLogViewer(){
+  if(!MatgarUtils.isAdminUser(currentUser)){ toast('سجل المراجعة للمدير فقط'); return; }
   if(demoMode){ toast('سجل المراجعة غير متاح في الوضع التجريبي'); return; }
   openModal(`<div class="modal-title">سجل المراجعة</div><div id="auditLogList" class="stack"><div class="empty">جاري التحميل...</div></div>`);
   const entries = await loadAuditLog(80);
@@ -7190,6 +7193,7 @@ async function openAuditLogViewer(){
   }).join('');
 }
 async function openAutoBackupsViewer(){
+  if(!MatgarUtils.isAdminUser(currentUser)){ toast('النسخ السحابية للمدير فقط'); return; }
   if(demoMode){ toast('النسخ السحابية غير متاحة في الوضع التجريبي'); return; }
   openModal(`<div class="modal-title">نسخ سحابية سابقة</div><div id="autoBackupsList" class="stack"><div class="empty">جاري التحميل...</div></div>`);
   const backups = await loadAutoBackups(15);
