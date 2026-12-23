@@ -70,12 +70,25 @@
     }
   }
 
-  // حالة الشريط في ثلاث حالات واضحة: متزامن (أخضر)، أوفلاين (رمادي)،
-  // عمليات معلّقة (برتقالي مع العدد). دالة نقية قابلة للاختبار لوحدها.
-  function syncBarState({ online, queued, demo }) {
+  // حالة الشريط: متزامن (أخضر)، أوفلاين (رمادي)، عمليات معلّقة
+  // (برتقالي مع العدد)، وفاشلة (أحمر بعددها — م-8) تتقدم على
+  // الأخضر والبرتقالي وتظهر حتى أوفلاين، فلا اطمئنان كاذب.
+  // دالة نقية قابلة للاختبار لوحدها.
+  function syncBarState({ online, queued, failed, demo }) {
     if (demo) return { cls: '', text: 'وضع تجريبي — بلا اتصال ببيانات المحل' };
+    const waiting = Math.max(0, Math.floor(Number(queued) || 0));
+    const broken = Math.max(0, Math.floor(Number(failed) || 0));
+    if (broken > 0) {
+      const head = online ? 'متصل' : 'بدون إنترنت';
+      return {
+        cls: 'is-failed',
+        text: waiting > 0
+          ? `${head} — ${broken} فاتورة فاشلة تحتاج مراجعة و${waiting} بانتظار المزامنة`
+          : `${head} — ${broken} فاتورة فاشلة تحتاج مراجعة في مركز المزامنة`
+      };
+    }
     if (!online) return { cls: 'is-offline', text: 'وضع العمل بدون إنترنت' };
-    if (queued > 0) return { cls: 'is-pending', text: `متصل — ${queued} عمليات بانتظار المزامنة` };
+    if (waiting > 0) return { cls: 'is-pending', text: `متصل — ${waiting} عمليات بانتظار المزامنة` };
     return { cls: 'is-online', text: 'متصل — متزامن' };
   }
 
@@ -92,17 +105,24 @@
     const queued = (!demo && global.MatgarOfflineQueue)
       ? await global.MatgarOfflineQueue.count().catch(() => 0)
       : 0;
-    const state = syncBarState({ online, queued, demo });
+    const failed = (!demo && global.MatgarOfflineQueue
+      && typeof global.MatgarOfflineQueue.failedCount === 'function')
+      ? await global.MatgarOfflineQueue.failedCount().catch(() => 0)
+      : 0;
+    const state = syncBarState({ online, queued, failed, demo });
     bar.classList.toggle('is-online', state.cls === 'is-online');
     bar.classList.toggle('is-offline', state.cls === 'is-offline');
     bar.classList.toggle('is-pending', state.cls === 'is-pending');
+    bar.classList.toggle('is-failed', state.cls === 'is-failed');
     text.textContent = state.text;
     const total = await pendingCount();
     count.textContent = String(total);
     count.setAttribute('aria-label', `${total} طلبات معلقة`);
     if (salesCount) {
-      salesCount.hidden = demo || queued === 0;
-      salesCount.textContent = `مبيعات تحتاج مزامنة: ${queued}`;
+      salesCount.hidden = demo || (queued === 0 && failed === 0);
+      salesCount.textContent = failed > 0
+        ? `مبيعات فاشلة: ${failed}${queued > 0 ? ` · تحتاج مزامنة: ${queued}` : ''}`
+        : `مبيعات تحتاج مزامنة: ${queued}`;
     }
     if (sync && demo) {
       sync.textContent = 'البيع التجريبي في الذاكرة فقط';

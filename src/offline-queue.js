@@ -176,6 +176,9 @@
     // فقط — معلّق أو قيد إرسال أو بلا حالة (سجل قديم). list() يبقى
     // للعرض الكامل (بما فيه الفاشل في شاشة الكاشير).
     count() { return allRecords().then(items => items.filter(item => isWaitingStatus(item.status)).length); },
+    // م-8: الفاشل (بما فيه المجهول المطبَّع فاشلًا — ت-8) له عدّاد
+    // مستقل حتى يظهر أحمر في شريط الحالة بدل «متزامن» الأخضر.
+    failedCount() { return allRecords().then(items => items.filter(item => item.status === 'failed').length); },
     isWaitingStatus,
     async update(clientOperationId, patch) {
       const item = await getRecord(clientOperationId);

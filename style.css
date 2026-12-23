@@ -190,6 +190,8 @@ header.topbar .date{color:var(--muted);font-size:12px;line-height:1.45;white-spa
 .offline-status-bar.is-offline{color:var(--muted);background:var(--surface-2);border-color:var(--line-soft)}
 .offline-status-bar.is-pending .connection-dot{background:var(--warn);box-shadow:0 0 0 4px color-mix(in srgb,var(--warn) 18%,transparent)}
 .offline-status-bar.is-pending{color:var(--warn);background:var(--warn-soft);border-color:color-mix(in srgb,var(--warn) 34%,var(--surface))}
+.offline-status-bar.is-failed .connection-dot{background:var(--danger);box-shadow:0 0 0 4px color-mix(in srgb,var(--danger) 18%,transparent)}
+.offline-status-bar.is-failed{color:var(--danger);background:var(--danger-soft);border-color:var(--danger-border)}
 .sync-now-btn{min-height:44px;padding:5px 12px;border:1px solid var(--line-soft);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink);font-size:.88rem;font-weight:600;cursor:pointer}
 .sync-now-btn:hover{background:var(--surface-2)}
 .sync-now-btn:disabled{opacity:.6;cursor:wait}
