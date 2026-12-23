@@ -176,7 +176,7 @@ const doc = (...parts) => [STORE, ...parts].join('/');
 
 /* ---------- حراس القواعد: نفس فئة خطأ isStaff ---------- */
 test('القواعد: كل قراءة حقل قد يغيب محروسة بـ in (لا خطأ يُبطل الشرط)', () => {
-  assert.match(rules, /d\.get\('role', ''\) in/, 'دور الموظف في isStaff');
+  assert.match(rules, /staffRole\(d\) in/, 'دور الموظف المقصوص في isStaff (ح-3)');
   assert.match(rules, /\('initialized' in getAfter\(docRef\(storeId, 'settings', 'bootstrap'\)\)\.data\)/, 'bootstrap.initialized');
   assert.match(rules, /\('adminUid' in getAfter\(docRef\(storeId, 'settings', 'bootstrap'\)\)\.data\)/, 'bootstrap.adminUid');
   assert.match(rules, /part\.keys\(\)\.hasAll\(\['method', 'amount'\]\)/, 'أجزاء الدفع: الطريقة والمبلغ معًا');
@@ -195,7 +195,7 @@ test('القواعد: كل قراءة حقل قد يغيب محروسة بـ in 
   assert.match(rules, /\('nextShiftNo' in resource\.data\)/, 'عدّاد الورديات');
   assert.match(rules, /\('initialized' in request\.resource\.data\)/, 'إنشاء bootstrap');
   // لا يبقى أي قراءة .data.deleted بلا حارس في isStaff
-  assert.match(rules, /!\(d\.get\('deleted', false\) in \[true, 'true', 1\]\)/);
+  assert.match(rules, /!flagOn\(d\.get\('deleted', false\)\)/); // ح-3
 });
 
 /* ---------- حسابات البيع الكاملة بأرقام معروفة ---------- */

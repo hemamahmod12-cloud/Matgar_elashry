@@ -16,8 +16,9 @@ const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 test('قواعد isStaff تحرس deleted وactive معًا فلا يقفل سجل قديم المدير', () => {
   const rules = read('firestore.rules');
   const isStaff = rules.slice(rules.indexOf('function isStaff(storeId)'), rules.indexOf('function isAdmin(storeId)'));
-  assert.match(isStaff, /!\(d\.get\('deleted', false\) in \[true, 'true', 1\]\)/);
-  assert.match(isStaff, /d\.get\('active', true\) in \[true, 'true', 1\]/);
+  // ح-3: جدول flagOn الموحد مع العميل بدل القائمة القديمة.
+  assert.match(isStaff, /flagOn\(d\.get\('active', true\)\)/);
+  assert.match(isStaff, /!flagOn\(d\.get\('deleted', false\)\)/);
   // لا قراءة حقل staffDoc بلا حارس in داخل isStaff
   assert.ok(!/staffDoc\(storeId\)\.data\.deleted != true/.test(isStaff));
 });

@@ -38,6 +38,17 @@
     return value === 'admin' || value === 'administrator'
       || value === 'manager' || value === 'مدير';
   }
+  // ح-3: تطبيع الدور مرة واحدة لصيغة القواعد والواجهة معًا:
+  // 'Admin'/'manager'/'مدير'/مسافات = admin، و'كاشير' = cashier،
+  // وغير ذلك بلا دور. بلا تطبيع كان دور 'كاشير' يُعامل كمدير في
+  // قراءة الحالة، وقائمة تعديل المستخدم تخفض المدير القديم صامتًا.
+  function normalizeRole(role) {
+    const value = String(role == null ? '' : role).trim().toLowerCase();
+    if (value === 'admin' || value === 'administrator'
+      || value === 'manager' || value === 'مدير') return 'admin';
+    if (value === 'cashier' || value === 'كاشير') return 'cashier';
+    return '';
+  }
 
   // قيمة منطقية قديمة نصية/رقمية: 'true'/'1'/1 تعني نعم، و'false'/
   // '0'/0 تعني لا — الفحص بـ !value كان يقلب نص 'false' إلى
@@ -3632,10 +3643,10 @@
   function loginRecordDecision(recordData, username) {
     if (!recordData) return 'missing';
     // boolean قديم نصي/رقمي: 'true'/1 حذف، و'false'/0 إيقاف.
-    if (recordData.deleted === true || recordData.deleted === 'true'
-        || recordData.deleted === 1) return 'deleted';
-    if (recordData.active === false || recordData.active === 'false'
-        || recordData.active === 0) return 'inactive';
+    // ح-3: نفس جدول القواعد flagOn — '1'/'TRUE'/مسافات حذف،
+    // وactive موجود بغير قيمة «نعم» إيقاف (لا نشط ضمنيًا).
+    if (isTrueFlag(recordData.deleted)) return 'deleted';
+    if (recordData.active !== undefined && !isTrueFlag(recordData.active)) return 'inactive';
     const recordUsername = String(recordData.username || '').trim().toLowerCase();
     const wanted = String(username || '').trim().toLowerCase();
     if (recordUsername && wanted && recordUsername !== wanted) return 'username-changed';
@@ -3776,7 +3787,7 @@
   }
 
   global.MatgarUtils = Object.freeze({
-    escapeHtml, isAdminRole, isTrueFlag, isFalseFlag, isReturned, isDeletedFlag, isActiveFlag, normalizeBarcode, barcodeKey, roundMoney, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
+    escapeHtml, isAdminRole, normalizeRole, isTrueFlag, isFalseFlag, isReturned, isDeletedFlag, isActiveFlag, normalizeBarcode, barcodeKey, roundMoney, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
     csvCells, mapCsvHeader, parseCSV, parseCSVWithMeta, prepareMenuImport, importNumber,
     csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary, shiftCloseSummary, storeOverviewSummary, lowStockProducts, currentStockRows,
     PAYMENT_METHODS, paymentPartsOf, paymentAmountOf, paymentCashAmount, paymentLabel,

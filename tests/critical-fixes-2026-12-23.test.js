@@ -54,3 +54,34 @@ test('ح-6: مسار البيع الأوفلاين والمتاح في السل�
   assert.match(appSrc, /offlineReservedCache/);
   assert.match(appSrc, /refreshOfflineReservations\(\);\n  window\.dispatchEvent/);
 });
+
+/* ح-3: أنواع legacy للأعلام والدور */
+test('ح-3: تطبيع الدور يوحد الصيغ القديمة', () => {
+  assert.equal(MatgarUtils.normalizeRole('Admin'), 'admin');
+  assert.equal(MatgarUtils.normalizeRole(' مدير '), 'admin');
+  assert.equal(MatgarUtils.normalizeRole('manager'), 'admin');
+  assert.equal(MatgarUtils.normalizeRole('كاشير'), 'cashier');
+  assert.equal(MatgarUtils.normalizeRole(' cashier '), 'cashier');
+  assert.equal(MatgarUtils.normalizeRole(''), '');
+  assert.equal(MatgarUtils.normalizeRole(null), '');
+  assert.equal(MatgarUtils.normalizeRole(5), '');
+});
+
+test('ح-3: قرار الدخول يقرأ الأعلام كما تقرأها القواعد', () => {
+  const base = { username: 'ahmed', role: 'cashier', active: true };
+  assert.equal(MatgarUtils.loginRecordDecision({ ...base, deleted: '1' }, 'ahmed'), 'deleted');
+  assert.equal(MatgarUtils.loginRecordDecision({ ...base, deleted: ' TRUE ' }, 'ahmed'), 'deleted');
+  assert.equal(MatgarUtils.loginRecordDecision({ ...base, active: '1' }, 'ahmed'), 'ok');
+  assert.equal(MatgarUtils.loginRecordDecision({ ...base, active: 'yes' }, 'ahmed'), 'inactive');
+  assert.equal(MatgarUtils.loginRecordDecision({ username: 'ahmed', role: ' كاشير ' }, 'ahmed'), 'ok');
+  const noActive = { username: 'ahmed', role: 'cashier' };
+  assert.equal(MatgarUtils.loginRecordDecision(noActive, 'ahmed'), 'ok');
+});
+
+test('ح-3: القواعد تستعمل flagOn والدور المقصوص، والعميل يطبع عند القراءة', () => {
+  const rules = read('firestore.rules');
+  assert.match(rules, /function flagOn\(v\)/);
+  assert.match(rules, /v\.trim\(\)\.lower\(\) in \['true', '1'\]/);
+  assert.match(read('src/collections-repository.js'), /role: normalizeRole\(item\.role\)/);
+  assert.match(appSrc, /normalizeRole\(u\.role\)==='admin'/);
+});

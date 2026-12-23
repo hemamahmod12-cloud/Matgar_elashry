@@ -6542,8 +6542,8 @@ function openEditUserForm(u){
     ` : `
       <div class="field"><label for="eu_role">الصلاحية</label>
         <select id="eu_role">
-          <option value="cashier" ${u.role==='cashier'?'selected':''}>كاشير — شاشة البيع فقط</option>
-          <option value="admin" ${u.role==='admin'?'selected':''}>مدير — كل الصلاحيات</option>
+          <option value="cashier" ${MatgarUtils.normalizeRole(u.role)==='cashier'?'selected':''}>كاشير — شاشة البيع فقط</option>
+          <option value="admin" ${MatgarUtils.normalizeRole(u.role)==='admin'?'selected':''}>مدير — كل الصلاحيات</option>
         </select>
       </div>
       <div class="field" style="display:flex;align-items:center;gap:8px;"><input id="eu_active" type="checkbox" ${MatgarUtils.isActiveFlag(u.active) ? 'checked' : ''} style="width:auto;"><label for="eu_active">الحساب مفعّل (إلغاء التفعيل يمنع الدخول فورًا)</label></div>

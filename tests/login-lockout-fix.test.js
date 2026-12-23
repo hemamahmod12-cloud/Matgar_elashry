@@ -113,7 +113,7 @@ test('قرار السجل: غياب active نشط، والإيقاف والحذ�
 
 test('القواعد: سجل قديم بلا active لا يُقفل، وصاحب السجل يقرأ سجله', () => {
   const rules = read('firestore.rules');
-  assert.match(rules, /d\.get\('active', true\) in \[true, 'true', 1\]/);
+  assert.match(rules, /flagOn\(d\.get\('active', true\)\)/); // ح-3: الغائب نشط بجدول موحد
   assert.match(rules, /allow get: if isAdmin\(storeId\) \|\| \(signedIn\(\) && userId == request\.auth\.uid\);/);
   // الإيقاف الصريح ما زال يمنع: isStaff يشترط ألا يكون active == false
   assert.doesNotMatch(rules, /data\.active == true\s*\n\s*&& staffDoc/);

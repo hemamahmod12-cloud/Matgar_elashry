@@ -742,7 +742,7 @@
       // أي مستخدم قديم من غير حقل active يُعامل كنشط (active: true) — الحقل ده
       // إلزامي عند السيرفر (assertActiveStaff)، والمستخدمون المهاجرون من storeData
       // اتنقلوا من غيره. قيمة false الصريحة محفوظة زي ما هي (إيقاف متعمَّد).
-      users: users.filter(item => !isDeletedFlag(item.deleted)).map(item => ({ ...item, active: isActiveFlag(item.active) })),
+      users: users.filter(item => !isDeletedFlag(item.deleted)).map(item => ({ ...item, role: normalizeRole(item.role) || item.role, active: item.active === undefined ? true : isTrueFlag(item.active) })),
       suppliers: suppliers.filter(item => !isDeletedFlag(item.deleted)).map(item => typeof item === 'string' ? { name: item } : item),
       parked: parkedResult.items.filter(item => !isDeletedFlag(item.deleted)),
       expenses: expenses.filter(item => !isDeletedFlag(item.deleted)).map(withDate),
@@ -2626,23 +2626,30 @@
   // role كان يجتاز العميل ثم يُرفض بـ permission-denied عام،
   // فالفحص هنا يرفضه مبكرًا برسالة تحدد السبب (انظر
   // accountInactiveReason وloginRecordDecision).
-  const STAFF_ROLES = ['admin', 'Admin', 'administrator', 'manager', 'مدير', 'cashier', 'كاشير'];
+  // ح-3: نفس تطبيع MatgarUtils.normalizeRole وجدول flagOn في
+  // القواعد: الدور يُقصّ ويُحوَّل، وactive موجود بغير «نعم»
+  // ('1'/'TRUE'/1/true) إيقاف — لا يقرأ الطرفان عكس بعض.
+  function normalizeRole(role) {
+    const value = String(role == null ? '' : role).trim().toLowerCase();
+    if (value === 'admin' || value === 'administrator'
+      || value === 'manager' || value === 'مدير') return 'admin';
+    if (value === 'cashier' || value === 'كاشير') return 'cashier';
+    return '';
+  }
   function hasStaffRole(data) {
-    const role = data && data.role;
-    return typeof role === 'string'
-      ? STAFF_ROLES.includes(role.trim())
-      : STAFF_ROLES.includes(role);
+    return normalizeRole(data && data.role) !== '';
   }
   function accountActive(data) {
     const user = data || {};
-    return isActiveFlag(user.active) && !isDeletedFlag(user.deleted) && hasStaffRole(user);
+    return (user.active === undefined || isTrueFlag(user.active))
+      && !isDeletedFlag(user.deleted) && hasStaffRole(user);
   }
   // سبب الرفض لرسالة واضحة بدل «الحساب غير مفعّل» العامة:
   // 'deleted' | 'inactive' | 'role-missing' | ''.
   function accountInactiveReason(data) {
     const user = data || {};
     if (isDeletedFlag(user.deleted)) return 'deleted';
-    if (!isActiveFlag(user.active)) return 'inactive';
+    if (user.active !== undefined && !isTrueFlag(user.active)) return 'inactive';
     if (!hasStaffRole(user)) return 'role-missing';
     return '';
   }
