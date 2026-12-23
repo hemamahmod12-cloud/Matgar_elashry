@@ -164,3 +164,37 @@ test('ح-13: catch في loadAll يفحص الجلسة قبل أي تصفير و�
     assert.ok(block.indexOf(cleared, catchAt) > catchAt, cleared);
   }
 });
+
+/* أس-1: تحديث ذاتي مصغّر لا سجل كامل */
+test('أس-1: updateOwnUserFields يكتب الحقول المسموحة وحدها ويسقط غيرها', async () => {
+  const updates = [];
+  const ctx = { console, setTimeout, clearTimeout, URLSearchParams,
+    location: { search: '' }, window: {} };
+  ctx.window = ctx;
+  ctx.globalThis = ctx;
+  ctx.firebase = {
+    auth: () => ({ currentUser: { uid: 'legacy-cashier' } }),
+    firestore: () => ({
+      collection: () => ({ doc: () => ({ collection: () => ({
+        doc: id => ({ update: async patch => { updates.push({ id, patch }); } })
+      }) }) })
+    })
+  };
+  vm.createContext(ctx);
+  vm.runInContext(read('src/data-schema.js'), ctx);
+  vm.runInContext(read('src/collections-repository.js'), ctx);
+  const repo = ctx.window.MatgarCollections;
+  const local = { id: 'legacy-cashier', name: 'أحمد', username: 'ahmed',
+    role: 'cashier', active: true, lastLoginAt: 1700000000000 };
+  await repo.updateOwnUserFields(
+    { lastLoginAt: 1700000000000, role: 'admin', active: false }, local);
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].id, 'legacy-cashier');
+  assert.deepEqual(Object.keys(updates[0].patch), ['lastLoginAt']);
+  await repo.updateOwnUserFields({ activeShiftId: 'shift-9' }, local);
+  assert.deepEqual(Object.keys(updates[1].patch), ['activeShiftId']);
+  // الواجهة تستعمل المسار المصغّر، ومؤشر الوردية مصغّر أصلًا.
+  assert.match(appSrc, /updateOwnUserFields\(\s*\{ lastLoginAt: record\.lastLoginAt \}, record\)/);
+  assert.match(repoSrc, /tx\.update\(userRef, \{ activeShiftId: shiftId \}\)/);
+  assert.match(repoSrc, /tx\.update\(userRef, \{ activeShiftId: null \}\)/);
+});

@@ -456,6 +456,18 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     await ok('role Cashier minimal lastLoginAt update succeeds',
       assertSucceeds(setDoc(doc(ctx('upper-cashier-uid'), 'stores/main/users', 'upper-cashier-uid'),
         { lastLoginAt: 1700000000000 }, { merge: true })));
+    // أس-1: كاشير قديم role:' كاشير '/active:'1' — الحفظ
+    // الكامل المطبَّع مرفوض من changedOnly، والمصغّر يمرّ.
+    await ok('legacy arabic-role cashier full normalized merge is denied',
+      assertFails(setDoc(doc(ctx('flag-cashier-uid'), 'stores/main/users', 'flag-cashier-uid'),
+        { role: 'cashier', active: true, deleted: false, lastLoginAt: 1700000000000 },
+        { merge: true })));
+    await ok('legacy arabic-role cashier minimal lastLoginAt succeeds',
+      assertSucceeds(setDoc(doc(ctx('flag-cashier-uid'), 'stores/main/users', 'flag-cashier-uid'),
+        { lastLoginAt: 1700000000000 }, { merge: true })));
+    await ok('legacy arabic-role cashier minimal activeShiftId succeeds',
+      assertSucceeds(setDoc(doc(ctx('flag-cashier-uid'), 'stores/main/users', 'flag-cashier-uid'),
+        { activeShiftId: 'shift-legacy' }, { merge: true })));
 
     // ح-2: تصحيح هاتف العميل القديم إلى معرّفه يمرّ.
     await ok('legacy customer phone corrected to doc id',

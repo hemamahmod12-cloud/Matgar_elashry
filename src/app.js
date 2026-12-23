@@ -319,7 +319,16 @@ function recordLastLogin(user){
   const record = state.users.find(u => u.id === user.id);
   if(!record) return;
   record.lastLoginAt = Date.now();
-  save('users').catch(() => {});
+  // أس-1: كتابة مصغّرة (lastLoginAt وحده) لا حفظ السجل
+  // المطبَّع كاملًا — كاشير قديم role:'كاشير'/active:'1' كان
+  // يُرفض من changedOnly في القواعد عند كل دخول.
+  if(!demoMode && COLLECTIONS_BACKEND_ENABLED
+    && window.MatgarCollections && MatgarCollections.updateOwnUserFields){
+    MatgarCollections.updateOwnUserFields(
+      { lastLoginAt: record.lastLoginAt }, record).catch(() => {});
+  } else {
+    save('users').catch(() => {});
+  }
 }
 function clearOfflineSession(username){
   try{

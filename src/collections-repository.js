@@ -1973,6 +1973,31 @@
     }
   }
 
+  // أس-1 (إعادة مراجعة): تحديث ذاتي مصغّر لسجل المستخدم —
+  // lastLoginAt/activeShiftId فقط، لا السجل المطبَّع كاملًا.
+  // كاشير قديم role:'كاشير'/active:'1' كان حفظه الكامل يكتب
+  // role:'cashier'/active:true مع الحقل فيرفضه changedOnly
+  // في القواعد. مؤشر الوردية في openShift/closeShift مصغّر
+  // أصلًا بـ tx.update؛ آخر دخول يمر من هنا. بعد النجاح تُزامن
+  // لقطة الحفظ التفاضلي بالسجل المحلي حتى لا يعيد save('users')
+  // التالي كتابة السجل كاملًا من أجل هذا الحقل وحده.
+  async function updateOwnUserFields(fields, localRecord) {
+    const uid = currentUid();
+    if (!uid) throw new Error('يجب تسجيل الدخول أولًا');
+    const patch = {};
+    if (fields && fields.lastLoginAt !== undefined) patch.lastLoginAt = fields.lastLoginAt;
+    if (fields && fields.activeShiftId !== undefined) patch.activeShiftId = fields.activeShiftId;
+    if (!Object.keys(patch).length) return false;
+    await withTimeout(collection('users').doc(uid).update(patch), 30000,
+      'انتهت مهلة تحديث سجل المستخدم — تحقق من الاتصال وحاول مرة أخرى');
+    if (localRecord && String(localRecord.id) === String(uid)) {
+      const snapshot = lastWritten.get('users') || new Map();
+      snapshot.set(String(uid), fingerprint(entryFor('users', localRecord, 0).data));
+      lastWritten.set('users', snapshot);
+    }
+    return true;
+  }
+
   // فتح/إغلاق وردية بمعاملة ومؤشر على سجل المستخدم: جهازان لا يفتحان
   // ورديتين لنفس الكاشير، ورقم الوردية من عدّاد ذري لا من طول القائمة.
   async function openShift(shift) {
@@ -3838,6 +3863,7 @@
     relinkUserRecord,
     bootstrapFirstAdmin,
     readOwnShifts,
+    updateOwnUserFields,
     openShift,
     closeShift,
     restoreBackup,
