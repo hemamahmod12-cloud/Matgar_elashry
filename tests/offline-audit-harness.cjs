@@ -168,6 +168,7 @@ function createCashier(options = {}) {
       get pendingOnlineSaleOperation() { return pendingOnlineSaleOperation; },
       get activeOfflineOperationId() { return activeOfflineOperationId; },
       get offlineSyncInProgress() { return offlineSyncInProgress; },
+      setActiveOfflineOperationId,
       ${(options.extract || []).map(name => `${name}`).join(', ')}
     };
   `;

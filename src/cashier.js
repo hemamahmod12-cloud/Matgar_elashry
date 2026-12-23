@@ -1386,8 +1386,16 @@ async function confirmSaleViaCollections(payment, shiftId, payload){
     // بلا نهاية. إعادة المحاولة آمنة — نفس operationId يرجع نفس
     // الطلب/الفاتورة بدل بيع مكرر.
     requestId = await MatgarUtils.withTimeout(MatgarCollections.createSaleRequest({
+    // م-9: القواعد تشترط cashierId = المزامِن الحالي، فالنسبة
+    // الأصلية تُحفظ صراحة والاسم الظاهر اسم صاحب البيع.
     cashierId: currentUser.id,
-    cashierName: currentUser.name,
+    cashierName: payload && 'originalCashierId' in payload
+      ? (payload.originalCashierName || currentUser.name)
+      : currentUser.name,
+    ...(payload && 'originalCashierId' in payload ? {
+      originalCashierId: payload.originalCashierId || null,
+      originalCashierName: payload.originalCashierName || ''
+    } : {}),
     shiftId: shiftId || null,
     items: cart.map(line => ({
       productId: line.productId,
@@ -1749,7 +1757,14 @@ async function confirmSale(options = {}){
         date: fromOfflineQueue ? Number(options.payload?.soldAtMs || Date.now()) : Date.now(),
         items: saleItemsFromCart(cartLines),
         subtotal, discount, tax, total, paymentMethod, paymentParts: payment.paymentParts, cashReceived: payment.cashReceived, received, walletBalance: payment.walletBalance, change, shiftId: saleShiftId,
-        cashierName: currentUser ? currentUser.name : '', restaurantOrder: orderMeta, returned:false,
+        cashierName: fromOfflineQueue && options.payload && 'originalCashierId' in options.payload
+          ? (options.payload.originalCashierName || (currentUser ? currentUser.name : ''))
+          : (currentUser ? currentUser.name : ''),
+        ...(fromOfflineQueue && options.payload && 'originalCashierId' in options.payload ? {
+          originalCashierId: options.payload.originalCashierId || null,
+          originalCashierName: options.payload.originalCashierName || ''
+        } : {}),
+        restaurantOrder: orderMeta, returned:false,
         ...saleCustomerFields(orderMeta, payment, result)
       };
       // مزامنة أوفلاين معادة لفاتورة اكتملت أصلًا: الفاتورة موجودة في
@@ -1925,13 +1940,19 @@ async function syncOfflineSales(manual = false){
   }
   setOfflineSyncInProgress(true);
   let synced = 0;
+  let skippedOtherUser = 0;
+  // م-9: مزامنة المدير اليدوية الصريحة وحدها تُزامن فاتورة
+  // مستخدم آخر/قديمة بلا cashierId (كاشير ترك العمل فلا تعلق
+  // للأبد) مع بقاء النسبة لصاحبها أسفل. التلقائية لا تمسها.
+  const adminManualSync = manual && MatgarUtils.isAdminRole(currentUser?.role);
   try{
-    let skippedOtherUser = 0;
     for(const operation of pending){
       if(!navigator.onLine) break;
       const payload = operation.payload || {};
-      if(String(payload.cashierId || '') !== String(currentUser.id)){
-        // لا تُنسب فاتورة غيرك إليك على جهاز مشترك؛ تبقى لصاحبها.
+      const isOtherUser = String(payload.cashierId || '') !== String(currentUser.id);
+      if(isOtherUser && !adminManualSync){
+        // لا تُنسب فاتورة غيرك إليك على جهاز مشترك؛ تبقى لصاحبها
+        // أو لمزامنة مدير يدوية صريحة.
         skippedOtherUser += 1;
         continue;
       }
@@ -1970,11 +1991,26 @@ async function syncOfflineSales(manual = false){
       // محاولات فاشلة. بلا وردية مفتوحة تُترك للمحاولة (قد تُفتح
       // وردية لاحقًا) فيرفضها confirmSale برسالة واضحة.
       const openShiftNow = currentOpenShift();
-      const resolvedShiftId = MatgarUtils.resolveOfflineShiftId(
+      let resolvedShiftId = MatgarUtils.resolveOfflineShiftId(
         payload.shiftId, state.shifts, openShiftNow ? openShiftNow.id : null);
-      const syncPayload = resolvedShiftId === payload.shiftId
-        ? payload
-        : { ...payload, shiftId: resolvedShiftId };
+      // مدير يزامن فاتورة غيره وورديتها مغلقة/غائبة وبلا وردية
+      // مفتوحة له: بلا وردية بدل معرّف ميت ترفضه المعاملة —
+      // المدير يبيع بلا وردية أصلًا، والفاتورة لا تعلق.
+      if(isOtherUser && adminManualSync && !openShiftNow && payload.shiftId){
+        const foundShift = (state.shifts || [])
+          .find(item => String(item && item.id || '') === String(payload.shiftId));
+        if(!foundShift || foundShift.status !== 'open') resolvedShiftId = null;
+      }
+      const syncPayload = {
+        ...payload,
+        shiftId: resolvedShiftId,
+        // م-9: النسبة الأصلية تبقى مع الفاتورة ولو زامَنها المدير؛
+        // cashierId في الطلب/الفاتورة للمزامِن بقيد القواعد.
+        ...(isOtherUser ? {
+          originalCashierId: payload.cashierId || null,
+          originalCashierName: payload.cashierName || ''
+        } : {})
+      };
       try{
         const sale = await confirmSale({ fromOfflineQueue:true, silent:true, payload: syncPayload });
         if(!sale) throw new Error('offline-sale-not-completed');
@@ -2027,9 +2063,9 @@ async function syncOfflineSales(manual = false){
   }
   if(synced){ markCloudSyncSuccess(); }
   if(manual) toast(synced
-    ? `تمت مزامنة ${synced} فاتورة بنجاح${skippedOtherUser ? ` — و${skippedOtherUser} فاتورة لمستخدم آخر بقيت لصاحبها` : ''}`
+    ? `تمت مزامنة ${synced} فاتورة بنجاح${skippedOtherUser ? ` — و${skippedOtherUser} فاتورة لمستخدم آخر بقيت لصاحبها أو للمدير` : ''}`
     : skippedOtherUser
-      ? 'الفواتير المعلقة تخص مستخدمًا آخر — يجب أن يدخل صاحبها لمزامنتها'
+      ? 'الفواتير المعلقة تخص مستخدمًا آخر — يدخل صاحبها أو يزامنها المدير يدويًا من حسابه'
       : 'لم تتم مزامنة أي فاتورة؛ راجع مركز المزامنة');
 }
 
@@ -2042,7 +2078,12 @@ async function retryOfflineQueue(){
   catch(error){ console.error('offline queue list failed', error); recordHealthError('قراءة طابور المزامنة', error); toast('تعذر قراءة الفواتير المعلقة'); return; }
   // ح-7: إعادة المحاولة اليدوية تصفّر attempts وإلا استبعدتها
   // pending() (attempts>=5) فتبقى عالقة للأبد رغم الزر.
-  await Promise.all(failed.map(item => window.MatgarOfflineQueue.update(item.clientOperationId, { status:'pending', attempts:0, lastError:null, nextAttemptAt:0 })));
+  // م-9: الكاشير يحيي فاشله هو فقط؛ المدير يحيي فاشل غيره أيضًا
+  // لأن مزامنته اليدوية الصريحة هي مسار إكمالها.
+  const revive = failed.filter(item =>
+    MatgarUtils.isAdminRole(currentUser?.role)
+    || String(item.payload?.cashierId || '') === String(currentUser?.id || ''));
+  await Promise.all(revive.map(item => window.MatgarOfflineQueue.update(item.clientOperationId, { status:'pending', attempts:0, lastError:null, nextAttemptAt:0 })));
   await syncOfflineSales(true);
 }
 
@@ -2060,7 +2101,7 @@ async function openOfflineSalesViewer(){
     <div class="stack">
       ${items.length ? items.map(item => `<div class="card" style="padding:10px;">
         <div class="row between"><b>${item.status === 'failed' ? 'فشل الترحيل' : 'بانتظار المزامنة'}</b><span class="muted">${fmtDateShort(item.createdAt)}</span></div>
-        <div class="muted">${(item.payload?.items || []).length} صنف · ${money(item.payload?.total || 0)} · محلي: ${esc(item.clientOperationId.slice(0,8))}</div>
+        <div class="muted">${(item.payload?.items || []).length} صنف · ${money(item.payload?.total || 0)} · محلي: ${esc(item.clientOperationId.slice(0,8))}${item.payload?.cashierName ? ` · صاحبها: ${esc(item.payload.cashierName)}` : ''}</div>
         ${item.lastError ? `<div style="color:var(--danger);font-size:12px;margin-top:5px;">السبب: ${esc(item.lastError === 'insufficient-stock' ? 'المخزون غير كافٍ حاليًا' : item.lastError)}</div>` : ''}
       </div>`).join('') : '<div class="muted">لا توجد عمليات معلقة.</div>'}
     </div>

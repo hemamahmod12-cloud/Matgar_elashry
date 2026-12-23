@@ -133,7 +133,7 @@ test('ح-5: لا حساب مباشر على sale.total أو amount في القو
 /* ح-7: إعادة المحاولة اليدوية تُحيي المستنفدة */
 test('ح-7: retryOfflineQueue يصفّر attempts', () => {
   const at = cashierSrc.indexOf('async function retryOfflineQueue()');
-  assert.match(cashierSrc.slice(at, at + 900), /status:'pending', attempts:0/);
+  assert.match(cashierSrc.slice(at, at + 1600), /status:'pending', attempts:0/);
 });
 
 /* ح-8: بصمة جوهر البيع وخانة لكل عملية */

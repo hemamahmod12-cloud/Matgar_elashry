@@ -3242,10 +3242,21 @@
           reference: String(rawOrder.reference || '').trim().slice(0, 100),
           note: String(rawOrder.note || '').trim().slice(0, 300)
         };
+        // م-9: مدير زامَن فاتورة غيره يدويًا — cashierId للمزامِن
+        // بقيد القواعد (cashierId == auth.uid)، والنسبة الأصلية
+        // والاسم الظاهر لصاحب البيع.
+        const hasOriginalCashier = 'originalCashierId' in saleRequest;
         const sale = {
           invoiceNo,
           cashierId: uid,
-          cashierName: String(actor.name || saleRequest.cashierName || ''),
+          cashierName: hasOriginalCashier
+            ? String(saleRequest.originalCashierName || saleRequest.cashierName || actor.name || '')
+            : String(actor.name || saleRequest.cashierName || ''),
+          ...(hasOriginalCashier ? {
+            originalCashierId: saleRequest.originalCashierId || null,
+            originalCashierName: String(saleRequest.originalCashierName || ''),
+            syncedById: uid
+          } : {}),
           saleRequestId: String(requestId),
           date: soldAtMs,
           soldAt: timestampFromMillis(soldAtMs),
@@ -3401,7 +3412,7 @@
           total,
           byUserId: uid,
           byUserName: String(actor.name || saleRequest.cashierName || ''),
-          details: { invoiceNo, total, shiftId: sale.shiftId, deliveryFee, customerId: sale.customerId, ...(legacyRedeemPoints > 0 ? { loyaltyPointsRedeemed: legacyRedeemPoints, loyaltyDiscount: legacyLoyaltyDiscount } : {}) },
+          details: { invoiceNo, total, shiftId: sale.shiftId, deliveryFee, customerId: sale.customerId, ...(hasOriginalCashier ? { originalCashierId: sale.originalCashierId, originalCashierName: sale.originalCashierName } : {}), ...(legacyRedeemPoints > 0 ? { loyaltyPointsRedeemed: legacyRedeemPoints, loyaltyDiscount: legacyLoyaltyDiscount } : {}) },
           createdAt: now
         });
 
