@@ -256,6 +256,27 @@
     return text;
   }
 
+  // ت-2: حدّ معدل بحث العميل بالهاتف داخل التبويب — البحث مطابقة
+  // كاملة لرقم مطبّع أصلًا، وهذا يمنع التعداد الآلي السريع من
+  // الواجهة وحرق حصة القراءات، بسقف سخي لا يعيق كاشيرًا مشغولًا.
+  // لا يوقف طلبًا مصنوعًا خارج الواجهة (ذاك حدّ قواعد/خادم).
+  function createSearchRateLimiter(options = {}) {
+    const max = Number.isInteger(options.max) && options.max > 0 ? options.max : 60;
+    const windowMs = Number.isFinite(options.windowMs) && options.windowMs > 0
+      ? options.windowMs : 5 * 60 * 1000;
+    const now = typeof options.now === 'function' ? options.now : Date.now;
+    let hits = [];
+    return Object.freeze({
+      tryAcquire() {
+        const at = now();
+        hits = hits.filter(t => at - t < windowMs);
+        if (hits.length >= max) return false;
+        hits.push(at);
+        return true;
+      }
+    });
+  }
+
   // إعدادات التوصيل بقيم افتراضية آمنة وحدود صريحة، من مصدر واحد
   // للواجهة. مفاتيح نقاط قديمة في مستند الإعدادات تُتجاهل تمامًا.
   // مناطق التوصيل (2026-12-23، اختيار صاحب المنصة «سعر مختلف
@@ -4182,7 +4203,7 @@
     csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary, shiftCloseSummary, expenseBelongsToShift, expenseShiftIdFor, storeOverviewSummary, lowStockProducts, currentStockRows,
     PAYMENT_METHODS, paymentPartsOf, paymentPartsCorrupt, paymentAmountOf, paymentCashAmount, paymentLabel,
     normalizeWhatsappNumber, dailyWhatsappSummary, whatsappDailyLink, whatsappExcelSharePlan,
-    normalizeCustomerPhone, deliverySettings, deliveryFeeForZone, isDeliverySale, openDeliveryOrders, deliveryCustomerSummary, ORDER_TYPES, orderTypeMeta,
+    normalizeCustomerPhone, createSearchRateLimiter, deliverySettings, deliveryFeeForZone, isDeliverySale, openDeliveryOrders, deliveryCustomerSummary, ORDER_TYPES, orderTypeMeta,
     normalizeOrderType, orderLabelForSale, TABLE_STATUS, tablePickerOptions, normalizeTableReference, otherOpenShifts, kitchenOrderAge, staleKitchenOrders, kitchenOrderGroups, KITCHEN_WARN_MS, KITCHEN_BULK_SERVE_MS, kitchenLateSettings, kitchenSimpleModeSettings, kitchenAdvancePlan, canChangeKitchenSimpleMode, applyKitchenSimpleModeSetting, kitchenOrderLate, kitchenStageStartMs, KITCHEN_LATE_DEFAULT_MINUTES, userRoleLabel, userLastLoginMs, userLastLoginText, userStatusLabel, defaultMinQtySettings, DEFAULT_MIN_QTY_DEFAULT, nextShiftNo, mergeOwnShifts, resolveOfflineShiftId, queuedInvoicesForShift,
     MENU_SECTIONS, menuSectionOf, menuTypeOf, menuSectionLabel, groupMenuBySection, rankProductsBySales,
     receiptPreviewData, lastSuccessfulSale,

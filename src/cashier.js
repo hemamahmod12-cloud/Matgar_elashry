@@ -281,6 +281,9 @@ function openTablePicker(prefix){
   });
   document.getElementById('tablePickCancelBtn').addEventListener('click', finish);
 }
+// ت-2: سقف سخي لبحوث الهاتف في التبويب (60/5دقائق) ضد التعداد
+// السريع من الواجهة؛ الكاشير المشغول لا يبلغه في عمل طبيعي.
+const phoneSearchLimiter = MatgarUtils.createSearchRateLimiter({ max: 60, windowMs: 5 * 60 * 1000 });
 async function searchCustomerByPhone(prefix){
   const fields = readCustomerFields(prefix);
   if(!fields.phone){ toast('اكتب رقم تليفون صحيح للبحث عن العميل'); return null; }
@@ -299,6 +302,10 @@ async function searchCustomerByPhone(prefix){
     return customer;
   }
   if(!navigator.onLine){ toast('البحث عن العميل يحتاج إنترنت — اكتب بياناته وستُحفظ مع البيع عند المزامنة'); return null; }
+  if(!phoneSearchLimiter.tryAcquire()){
+    toast('بحوث كتير في وقت قصير — استنى دقيقة وحاول تاني، أو اكتب بيانات العميل يدويًا');
+    return null;
+  }
   try{
     const customer = await MatgarCollections.getCustomerByPhone(fields.phone);
     if(customer){
