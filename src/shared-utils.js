@@ -183,6 +183,23 @@
     return s.restaurantOrder?.orderType === 'delivery' || !!s.deliveryStatus;
   }
 
+  // م-24: طلبات التوصيل المفتوحة للوحة — لا خلود لطلب قديم بلا
+  // حالة: يُغلق عند تسليم المطبخ (served) أو تسليم التوصيل أو بعد
+  // 48 ساعة، وبلا تاريخ صالح لا يظهر. الأحدث أولًا والحد بعد الترتيب
+  // حتى لا تحجب القديمة طلبات اليوم.
+  const DELIVERY_BOARD_MAX_AGE_MS = 48 * 3600 * 1000;
+  function openDeliveryOrders(sales, nowMs, limit) {
+    const now = Number(nowMs) || Date.now();
+    const open = (Array.isArray(sales) ? sales : []).filter(sale => {
+      if (!sale || isReturned(sale.returned) || !isDeliverySale(sale)) return false;
+      if (sale.deliveryStatus === 'delivered' || sale.kitchenStatus === 'served') return false;
+      const at = overviewTimestamp(sale.date);
+      return at > 0 && now - at <= DELIVERY_BOARD_MAX_AGE_MS;
+    }).sort((a, b) => overviewTimestamp(b.date) - overviewTimestamp(a.date));
+    const cap = Number(limit);
+    return Number.isFinite(cap) && cap > 0 ? open.slice(0, cap) : open;
+  }
+
   // ملخص بيانات العميل للعرض مع الطلب في كل شاشة: طلب بلا أي
   // بيانات عميل = «بلا بيانات» ولا يعطّل الشاشة. قيم غير نصية
   // (أرقام قديمة) تُحوَّل لنص قبل القص.
@@ -3981,7 +3998,7 @@
     csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary, shiftCloseSummary, expenseBelongsToShift, expenseShiftIdFor, storeOverviewSummary, lowStockProducts, currentStockRows,
     PAYMENT_METHODS, paymentPartsOf, paymentPartsCorrupt, paymentAmountOf, paymentCashAmount, paymentLabel,
     normalizeWhatsappNumber, dailyWhatsappSummary, whatsappDailyLink, whatsappExcelSharePlan,
-    normalizeCustomerPhone, deliverySettings, deliveryFeeForZone, isDeliverySale, deliveryCustomerSummary, ORDER_TYPES, orderTypeMeta,
+    normalizeCustomerPhone, deliverySettings, deliveryFeeForZone, isDeliverySale, openDeliveryOrders, deliveryCustomerSummary, ORDER_TYPES, orderTypeMeta,
     normalizeOrderType, orderLabelForSale, TABLE_STATUS, tablePickerOptions, normalizeTableReference, otherOpenShifts, kitchenOrderAge, staleKitchenOrders, kitchenOrderGroups, KITCHEN_WARN_MS, KITCHEN_BULK_SERVE_MS, kitchenLateSettings, kitchenSimpleModeSettings, kitchenAdvancePlan, canChangeKitchenSimpleMode, applyKitchenSimpleModeSetting, kitchenOrderLate, kitchenStageStartMs, KITCHEN_LATE_DEFAULT_MINUTES, userRoleLabel, userLastLoginMs, userLastLoginText, userStatusLabel, defaultMinQtySettings, DEFAULT_MIN_QTY_DEFAULT, nextShiftNo, mergeOwnShifts, resolveOfflineShiftId, queuedInvoicesForShift,
     MENU_SECTIONS, menuSectionOf, menuTypeOf, menuSectionLabel, groupMenuBySection, rankProductsBySales,
     receiptPreviewData, lastSuccessfulSale,

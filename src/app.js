@@ -4046,11 +4046,9 @@ const DELIVERY_STATUS = {
 function renderDeliveryBoard(){
   const wrap = document.getElementById('deliveryBoard');
   if(!wrap) return;
-  const ordersAll = (state.sales || [])
-    .filter(s => !MatgarUtils.isReturned(s.returned) && (s.restaurantOrder?.orderType === 'delivery' || s.deliveryStatus)
-      && s.deliveryStatus !== 'delivered')
-    .sort((a, b) => Number(a.date || 0) - Number(b.date || 0));
-  const orders = ordersAll.slice(0, 60);
+  // م-24: مفتوحة فقط (لا served/قديم بلا حالة) والأحدث أولًا.
+  const ordersAll = MatgarUtils.openDeliveryOrders(state.sales, Date.now());
+  const orders = MatgarUtils.openDeliveryOrders(state.sales, Date.now(), 60);
   if(!orders.length){
     wrap.innerHTML = '<div class="empty">لا توجد طلبات توصيل مفتوحة الآن.</div>';
     return;

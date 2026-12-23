@@ -96,5 +96,5 @@ test('المطبخ وسجل المبيعات وآخر الفواتير: سطر �
   // آخر الفواتير في النظرة العامة: اسم عميل التوصيل.
   assert.match(app, /🚴 \$\{esc\(MatgarUtils\.deliveryCustomerSummary\(sale\)\.name\)\}/);
   // الدالتان مصدّرتان من الوحدة.
-  assert.match(read('src/shared-utils.js'), /isDeliverySale, deliveryCustomerSummary/);
+  assert.match(read('src/shared-utils.js'), /isDeliverySale, openDeliveryOrders, deliveryCustomerSummary/);
 });
