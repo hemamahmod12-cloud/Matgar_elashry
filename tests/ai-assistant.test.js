@@ -196,7 +196,7 @@ test('الواجهة: حقول المفتاح للمدير فقط، وزر ال�
   // الفتح — يُحمَّل عند أول فتح عبر loadScriptOnce، وSW يخزّنه مسبقًا.
   assert.doesNotMatch(read('index.html'), /<script[^>]*src="src\/ai-assistant\.js"/);
   assert.match(app, /loadScriptOnce\('src\/ai-assistant\.js'\)/);
-  assert.match(read('sw.js'), /'\.\/src\/ai-assistant\.js'/);
+  assert.match(read('sw.js'), /'\.\/src\/ai-assistant\.min\.js'/);
 });
 
 test('زر الفقاعة العائم: في الصفحة داخل #app، وثابت فوق الأشرطة وتحت النوافذ، ويراعي RTL', () => {

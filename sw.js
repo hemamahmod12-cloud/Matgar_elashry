@@ -4,18 +4,18 @@ const CACHE_PREFIX = 'matgar-elashry-shell-';
 // فيبقى الـ SW القديم خادمًا بدل نسخة نصف مخزنة تفتح مكسورة أوفلاين.
 const CORE_SHELL = [
   './index.html',
-  './style.css',
-  './src/app.js',
-  './src/cashier.js',
-  './src/shared-utils.js',
-  './src/data-schema.js',
-  './src/collections-repository.js',
-  './src/store-repository.js',
-  './src/performance-metrics.js',
-  './src/sale-calculator.js',
-  './src/offline-queue.js',
-  './src/offline-status.js',
-  './src/thermal-print.js'
+  './style.min.css',
+  './src/app.min.js',
+  './src/cashier.min.js',
+  './src/shared-utils.min.js',
+  './src/data-schema.min.js',
+  './src/collections-repository.min.js',
+  './src/store-repository.min.js',
+  './src/performance-metrics.min.js',
+  './src/sale-calculator.min.js',
+  './src/offline-queue.min.js',
+  './src/offline-status.min.js',
+  './src/thermal-print.min.js'
 ];
 const SAME_ORIGIN_SHELL = [
   './',
@@ -33,10 +33,10 @@ const SAME_ORIGIN_SHELL = [
   './assets/fonts/ibm-plex-sans-arabic-500-arabic.woff2',
   './assets/fonts/ibm-plex-sans-arabic-600-arabic.woff2',
   './assets/fonts/ibm-plex-sans-arabic-700-arabic.woff2',
-  './src/demo-store.js',
+  './src/demo-store.min.js',
   // المساعد الذكاء الاصطناعي للمدير: المنصة تعمل بدونه، فتخزينه
   // أفضل جهد هنا لا في النواة — فشله لا يوقف التثبيت.
-  './src/ai-assistant.js',
+  './src/ai-assistant.min.js',
   // مكتبة xlsx (882KB) ليست في التخزين المسبق: تُحمَّل كسولًا عند أول
   // استيراد Excel فقط عبر ensureXlsx في app.js، ومعالج fetch بالأسفل
   // يخزّنها وقتها للمرة التالية — فالاستيراد الثاني يعمل أوفلاين،

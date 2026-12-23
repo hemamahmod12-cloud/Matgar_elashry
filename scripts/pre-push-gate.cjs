@@ -68,6 +68,25 @@ function main() {
   if (secrets.length) failures.push('secrets: أنماط سرية في ' + secrets.join(', '));
   else console.log('secrets: نظيف');
 
+  // النسخ المضغوطة المُقدَّمة للزائر يجب أن تطابق مصادرها ببصمة sha256،
+  // وإلا نُشر كود قديم بصمت. إعادة البناء: npm run build:min
+  const crypto = require('crypto');
+  const minStale = [];
+  const minTargets = fs.readdirSync(path.join(ROOT, 'src'))
+    .filter((f) => f.endsWith('.js') && !f.endsWith('.min.js'))
+    .map((f) => [`src/${f}`, `src/${f.replace(/\.js$/, '.min.js')}`]);
+  minTargets.push(['style.css', 'style.min.css']);
+  for (const [src, min] of minTargets) {
+    const minPath = path.join(ROOT, min);
+    if (!fs.existsSync(minPath)) { minStale.push(`${min} مفقود`); continue; }
+    const hash = crypto.createHash('sha256')
+      .update(fs.readFileSync(path.join(ROOT, src), 'utf8')).digest('hex');
+    const head = fs.readFileSync(minPath, 'utf8').slice(0, 200);
+    if (!head.includes(`matgar-min src=${src} sha256=${hash}`)) minStale.push(`${min} لا يطابق ${src}`);
+  }
+  if (minStale.length) failures.push('minified stale (شغّل npm run build:min):\n  ' + minStale.join('\n  '));
+  else console.log(`minified: ${minTargets.length} ملفًا مضغوطًا مطابقًا لمصدره`);
+
   if (!run('git diff --check', 'git', ['diff', '--check'])) failures.push('git diff --check');
   const wf = spawnSync('git', ['diff', '--name-only'], { cwd: ROOT, encoding: 'utf8' });
   const wfChanged = (wf.stdout || '').split('\n').filter((f) => f.startsWith('.github/workflows/'));

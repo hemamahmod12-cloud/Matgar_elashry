@@ -223,9 +223,9 @@ assert.match(repo, /async function normalizeAllRecords/, 'دالة التطبي�
 assert.match(repo, /normalizeAllRecords\s*\n?\s*\}\);/, 'مصدَّرة من المستودع');
 assert.match(repo, /schemaVersion: global\.MatgarSchema\.SCHEMA_VERSION/, 'ختم إصدار المخطط');
 assert.match(repo, /withDefaults\(schemaName/, 'إنشاء/حفظ يمر بالمخطط في entryFor');
-assert.match(indexHtml, /src\/data-schema\.js/, 'وحدة المخطط محملة في الصفحة');
+assert.match(indexHtml, /src\/data-schema\.min\.js/, 'وحدة المخطط محملة في الصفحة');
 assert.match(sw, /matgar-elashry-shell-v71/);
-assert.match(sw, /data-schema\.js/, 'وحدة المخطط في كاش العمل دون إنترنت');
+assert.match(sw, /data-schema\.min\.js/, 'وحدة المخطط في كاش العمل دون إنترنت');
 assert.ok(fs.existsSync(path.join(root, 'docs/DATA-SCHEMA.md')), 'توثيق المخطط موجود');
 
 console.log('data-schema-normalize: كل التأكيدات ناجحة');

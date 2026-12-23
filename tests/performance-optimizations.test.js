@@ -7,7 +7,7 @@ const html = ['index.html', 'src/app.js', 'src/cashier.js', 'style.css']
 const queue = fs.readFileSync('src/offline-queue.js', 'utf8');
 const sw = fs.readFileSync('sw.js', 'utf8');
 
-assert.match(html, /src\/performance-metrics\.js/);
+assert.match(html, /src\/performance-metrics\.min\.js/);
 // النموذج الجديد مفعّل بعد ترحيل البيانات v2 (2026-12-14) — لا رجوع للعلم false
 // إلا مع إعادة الترحيل والقواعد القديمة (firestore.rules.legacy).
 assert.match(html, /const COLLECTIONS_BACKEND_ENABLED = true;/);
@@ -74,11 +74,11 @@ assert.match(html, /function renderOverview\(\)/);
 assert.match(html, /storeOverviewSummary/);
 assert.doesNotMatch(sw, /dark-theme\.css/);
 assert.doesNotMatch(sw, /category-filter-patch\.js/);
-assert.match(sw, /\.\/src\/performance-metrics\.js/);
-assert.match(sw, /\.\/style\.css/);
+assert.match(sw, /\.\/src\/performance-metrics\.min\.js/);
+assert.match(sw, /\.\/style\.min\.css/);
 assert.doesNotMatch(sw, /desktop-layout-fix\.css/);
-assert.match(sw, /\.\/src\/app\.js/);
-assert.match(sw, /\.\/src\/cashier\.js/);
+assert.match(sw, /\.\/src\/app\.min\.js/);
+assert.match(sw, /\.\/src\/cashier\.min\.js/);
 
 const context = { window: {}, performance: { now: () => 100 } };
 context.window.performance = context.performance;

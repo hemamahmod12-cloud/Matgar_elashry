@@ -210,7 +210,7 @@ test('PWA: أيقونات حقيقية الأبعاد وSW v47 يخزن النو
     assert.equal(`${w}x${h}`, icon.sizes, icon.src);
   }
   assert.match(sw, /matgar-elashry-shell-v71/);
-  for (const core of ['./index.html', './style.css', './src/app.js', './src/cashier.js']) {
+  for (const core of ['./index.html', './style.min.css', './src/app.min.js', './src/cashier.min.js']) {
     assert.ok(sw.includes(`'${core}'`), core);
   }
   assert.match(html, /rel="manifest"/);

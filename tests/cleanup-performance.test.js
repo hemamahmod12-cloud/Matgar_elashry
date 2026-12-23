@@ -15,9 +15,9 @@ const sw = fs.readFileSync('sw.js', 'utf8');
 // تنفيذها محفوظ قبل وحدة app.js.
 for (const file of ['shared-utils', 'performance-metrics', 'sale-calculator', 'store-repository',
   'collections-repository', 'offline-queue', 'offline-status']) {
-  assert.match(html, new RegExp(`<script defer src="src/${file}\\.js"></script>`), file);
+  assert.match(html, new RegExp(`<script defer src="src/${file}\\.min\\.js"></script>`), file);
 }
-assert.ok(html.indexOf('src/offline-status.js') < html.indexOf('type="module" src="src/app.js"'));
+assert.ok(html.indexOf('src/offline-status.min.js') < html.indexOf('type="module" src="src/app.min.js"'));
 
 // الكود الميت المؤكد محذوف، والمقصود بقاؤه باقٍ.
 assert.doesNotMatch(repo, /function functionsApi/);

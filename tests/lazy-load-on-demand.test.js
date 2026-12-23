@@ -110,7 +110,7 @@ test('المحمّل: بلا مستند يرفض فورًا بلا وسم', asyn
 /* ---------- التوصيل: الملفات الثلاثة عند الطلب فقط ---------- */
 
 test('الفتح البارد: لا وسوم script حرصة للملفات الثلاثة في index.html', () => {
-  for (const file of ['src/thermal-print.js', 'src/demo-store.js', 'src/ai-assistant.js']) {
+  for (const file of ['src/thermal-print.min.js', 'src/demo-store.min.js', 'src/ai-assistant.min.js']) {
     assert.doesNotMatch(indexSrc, new RegExp(`<script[^>]*src="${file.replace(/\//g, '\\/')}"`), `${file} ما زال يُحمَّل عند الفتح`);
   }
   // 8 وسوم محلية مؤجلة + app.js كوحدة = 9 ملفات حرصة بدل 12.
@@ -119,14 +119,14 @@ test('الفتح البارد: لا وسوم script حرصة للملفات ال
 });
 
 test('الفتح البارد: الحجم الحريص أقل من قبل التخفيف (سقف لا رقم ثابت)', () => {
-  const eager = ['src/shared-utils.js', 'src/data-schema.js', 'src/performance-metrics.js',
-    'src/sale-calculator.js', 'src/store-repository.js', 'src/collections-repository.js',
-    'src/offline-queue.js', 'src/offline-status.js', 'src/app.js'];
+  const eager = ['src/shared-utils.min.js', 'src/data-schema.min.js', 'src/performance-metrics.min.js',
+    'src/sale-calculator.min.js', 'src/store-repository.min.js', 'src/collections-repository.min.js',
+    'src/offline-queue.min.js', 'src/offline-status.min.js', 'src/app.min.js'];
   const total = eager.reduce((n, f) => n + fs.statSync(path.join(root, f)).size, 0);
   // كان 995,746 لحظة التخفيف وقبلها 1,062,652؛ الرقم الثابت كان
   // ينكسر مع أي إصلاح عميل، فالثابت الحقيقي: الحريص تحت سقف ما
   // قبل التخفيف، والمؤجل خارج الفتح البارد فعلًا.
-  assert.ok(total < 1062652, `الحجم الحريص: ${total} تجاوز سقف ما قبل التخفيف`);
+  assert.ok(total < 700000, `الحجم الحريص: ${total} تجاوز سقف ما قبل التخفيف`);
   const lazy = ['src/thermal-print.js', 'src/demo-store.js', 'src/ai-assistant.js']
     .reduce((n, f) => n + fs.statSync(path.join(root, f)).size, 0);
   assert.ok(lazy > 0, 'الملفات المؤجلة موجودة وخارج الحريص');
@@ -160,7 +160,7 @@ test('التوصيل: الطباعة تُحمَّل عند أول طباعة، �
 
 test('التوصيل: التخزين المسبق في SW ما زال يشمل الملفات الثلاثة (أوفلاين)', () => {
   const sw = read('sw.js');
-  for (const file of ['./src/thermal-print.js', './src/demo-store.js', './src/ai-assistant.js']) {
+  for (const file of ['./src/thermal-print.min.js', './src/demo-store.min.js', './src/ai-assistant.min.js']) {
     assert.ok(sw.includes(`'${file}'`), `${file} غائب من تخزين SW المسبق`);
   }
   assert.match(sw, /matgar-elashry-shell-v71/);

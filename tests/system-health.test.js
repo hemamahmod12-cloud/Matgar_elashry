@@ -141,7 +141,7 @@ assert.match(html, /installHealthErrorCapture/);
 assert.match(html, /matgar-health-errors-v1/);
 assert.match(html, /addEventListener\('error'/);
 assert.match(html, /addEventListener\('unhandledrejection'/);
-assert.ok(html.indexOf('installHealthErrorCapture') < html.indexOf('src/app.js'));
+assert.ok(html.indexOf('installHealthErrorCapture') < html.indexOf('src/app.min.js'));
 
 // مصادر الأخطاء موصولة صراحة: حفظ، اشتراكات، مزامنة، بيع، نسخ احتياطي.
 assert.match(app, /function recordHealthError\(source, error\)/);

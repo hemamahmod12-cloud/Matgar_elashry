@@ -1,0 +1,1 @@
+{"description":"مطعم وكافيه العشري — تبعيات بناء فقط (ضغط الكود)؛ المنصة نفسها بلا تبعيات تشغيل","devDependencies":{"clean-css":"5.3.3","terser":"5.51.4"},"name":"matgar-elashry","private":true,"scripts":{"build:min":"node scripts/build-min.cjs","gate":"node scripts/pre-push-gate.cjs","test":"node --test tests/*.test.js"}}
