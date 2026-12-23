@@ -118,15 +118,17 @@ test('تقرير طرق الدفع ينسب كل جزء لطريقته', () => {
   assert.equal(report.payments.reduce((sum, p) => sum + p.total, 0), report.totals.revenue);
 });
 
-test('فاتورة قديمة أحادية سليمة في كل القراءات، وأجزاء فاسدة لا تُنسب جزئيًا', () => {
+test('فاتورة قديمة أحادية سليمة في كل القراءات، وأجزاء فاسدة تُعلَّم ولا تُنسب', () => {
   assert.deepEqual(plain(MatgarUtils.paymentPartsOf(legacySale)),
     [{ method: 'نقدي', amount: 50 }]);
   assert.equal(MatgarUtils.paymentLabel(legacySale), 'نقدي');
   assert.equal(MatgarUtils.paymentCashAmount(legacySale), 50);
   assert.match(MatgarUtils.paymentLabel(splitSale), /تقسيم: نقدي 60\.00 \+ بطاقة 40\.00/);
+  // م-10: الفاسدة تُعلَّم ولا تُعاد نسبتها نقديًا.
   const corrupt = { ...splitSale, paymentParts: [{ method: 'نقدي', amount: 10 }] };
-  assert.deepEqual(plain(MatgarUtils.paymentPartsOf(corrupt)),
-    [{ method: 'نقدي', amount: 100 }]);
+  assert.deepEqual(plain(MatgarUtils.paymentPartsOf(corrupt)), []);
+  assert.equal(MatgarUtils.paymentPartsCorrupt(corrupt), true);
+  assert.equal(MatgarUtils.paymentCashAmount(corrupt), 0);
 });
 
 /* ---------- معاملة البيع والاسترجاع (محاكاة) ---------- */

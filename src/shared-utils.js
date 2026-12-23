@@ -1237,36 +1237,46 @@
      الفاتورة الجديدة تحمل paymentParts = [{ method, amount }] مجموعها
      الإجمالي، وpaymentMethod إما الطريقة الواحدة أو «تقسيم». الفاتورة
      القديمة بلا أجزاء تُقرأ كجزء واحد بطريقتها وإجماليها، فتعمل كل
-     العروض والتقارير والاسترجاع عليها كما كانت. أجزاء فاسدة (طريقة
-     مجهولة/مكررة/مجموع لا يطابق الإجمالي) لا تُنسب جزئيًا أبدًا:
-     يُرجع للقراءة القديمة كاملة حتى لا تتسرب أرقام ناقصة للتقارير. */
+     العروض والتقارير والاسترجاع عليها كما كانت. م-10: أجزاء فاسدة
+     (طريقة مجهولة/مكررة/مجموع لا يطابق الإجمالي/«تقسيم» بلا أجزاء
+     صالحة) تُعلَّم فاسدة ولا تُعاد نسبتها نقديًا — إعادة النسبة كانت
+     تضخّم الدرج وتكذب في تقارير الطرق بصمت. الفاسدة بلا أجزاء
+     مقروءة ([]) فلا يدخل مبلغها درجًا ولا تقرير طريقة. */
   const PAYMENT_METHODS = ['نقدي', 'بطاقة', 'محفظة'];
-  function paymentPartsOf(sale) {
+  const CORRUPT_PAYMENT_LABEL = 'دفع فاسد — راجع الفاتورة';
+  function validPaymentParts(sale) {
     const total = Number(sale && sale.total) || 0;
     const raw = sale && Array.isArray(sale.paymentParts) ? sale.paymentParts : null;
-    if (raw && raw.length >= 1 && raw.length <= 3) {
-      const seen = new Set();
-      const parts = [];
-      let valid = true;
-      for (const part of raw) {
-        const method = part && String(part.method || '');
-        const amount = Number(part && part.amount);
-        if (!PAYMENT_METHODS.includes(method) || seen.has(method)
-            || !Number.isFinite(amount) || amount < 0
-            || (raw.length > 1 && amount <= 0)) {
-          valid = false;
-          break;
-        }
-        seen.add(method);
-        parts.push({ method, amount: roundMoney(amount) });
-      }
-      const sum = parts.reduce((acc, part) => acc + part.amount, 0);
-      if (valid && Math.round(sum * 100) === Math.round(total * 100)) {
-        return PAYMENT_METHODS
-          .filter(method => seen.has(method))
-          .map(method => parts.find(part => part.method === method));
-      }
+    if (!raw || raw.length < 1 || raw.length > 3) return null;
+    const seen = new Set();
+    const parts = [];
+    for (const part of raw) {
+      const method = part && String(part.method || '');
+      const amount = Number(part && part.amount);
+      if (!PAYMENT_METHODS.includes(method) || seen.has(method)
+          || !Number.isFinite(amount) || amount < 0
+          || (raw.length > 1 && amount <= 0)) return null;
+      seen.add(method);
+      parts.push({ method, amount: roundMoney(amount) });
     }
+    const sum = parts.reduce((acc, part) => acc + part.amount, 0);
+    if (Math.round(sum * 100) !== Math.round(total * 100)) return null;
+    return PAYMENT_METHODS
+      .filter(method => seen.has(method))
+      .map(method => parts.find(part => part.method === method));
+  }
+  function paymentPartsCorrupt(sale) {
+    if (!sale || typeof sale !== 'object') return false;
+    if (validPaymentParts(sale)) return false;
+    const hasParts = sale.paymentParts !== undefined && sale.paymentParts !== null
+      && !(Array.isArray(sale.paymentParts) && sale.paymentParts.length === 0);
+    return hasParts || sale.paymentMethod === 'تقسيم';
+  }
+  function paymentPartsOf(sale) {
+    const valid = validPaymentParts(sale);
+    if (valid) return valid;
+    if (paymentPartsCorrupt(sale)) return [];
+    const total = Number(sale && sale.total) || 0;
     const legacyMethod = PAYMENT_METHODS.includes(sale && sale.paymentMethod)
       ? sale.paymentMethod
       : 'نقدي';
@@ -1279,8 +1289,10 @@
   function paymentCashAmount(sale) {
     return paymentAmountOf(sale, 'نقدي');
   }
-  // وصف عربي جاهز للعرض: «نقدي» أو «تقسيم: نقدي 60.00 ج.م + بطاقة 40.00 ج.م».
+  // وصف عربي جاهز للعرض: «نقدي» أو «تقسيم: نقدي 60.00 ج.م + بطاقة 40.00 ج.م»
+  // أو علامة الفساد صراحة (م-10).
   function paymentLabel(sale, formatAmount) {
+    if (paymentPartsCorrupt(sale)) return CORRUPT_PAYMENT_LABEL;
     const parts = paymentPartsOf(sale);
     if (parts.length <= 1) return parts[0] ? parts[0].method : 'نقدي';
     const format = typeof formatAmount === 'function'
@@ -3923,7 +3935,7 @@
     escapeHtml, isAdminRole, normalizeRole, isTrueFlag, isFalseFlag, isReturned, isDeletedFlag, isActiveFlag, normalizeBarcode, barcodeKey, roundMoney, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
     csvCells, mapCsvHeader, parseCSV, parseCSVWithMeta, prepareMenuImport, importNumber,
     csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary, shiftCloseSummary, storeOverviewSummary, lowStockProducts, currentStockRows,
-    PAYMENT_METHODS, paymentPartsOf, paymentAmountOf, paymentCashAmount, paymentLabel,
+    PAYMENT_METHODS, paymentPartsOf, paymentPartsCorrupt, paymentAmountOf, paymentCashAmount, paymentLabel,
     normalizeWhatsappNumber, dailyWhatsappSummary, whatsappDailyLink, whatsappExcelSharePlan,
     normalizeCustomerPhone, deliverySettings, deliveryFeeForZone, isDeliverySale, deliveryCustomerSummary, ORDER_TYPES, orderTypeMeta,
     normalizeOrderType, orderLabelForSale, TABLE_STATUS, tablePickerOptions, normalizeTableReference, otherOpenShifts, kitchenOrderAge, staleKitchenOrders, kitchenOrderGroups, KITCHEN_WARN_MS, KITCHEN_BULK_SERVE_MS, kitchenLateSettings, kitchenSimpleModeSettings, kitchenAdvancePlan, canChangeKitchenSimpleMode, applyKitchenSimpleModeSetting, kitchenOrderLate, kitchenStageStartMs, KITCHEN_LATE_DEFAULT_MINUTES, userRoleLabel, userLastLoginMs, userLastLoginText, userStatusLabel, defaultMinQtySettings, DEFAULT_MIN_QTY_DEFAULT, nextShiftNo, mergeOwnShifts, resolveOfflineShiftId, queuedInvoicesForShift,

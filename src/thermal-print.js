@@ -83,15 +83,30 @@
     if (global.MatgarUtils && typeof global.MatgarUtils.paymentPartsOf === 'function') {
       return global.MatgarUtils.paymentPartsOf(sale);
     }
+    // نسخة احتياطية بلا shared-utils: نفس قاعدة م-10 — أجزاء فاسدة
+    // أو «تقسيم» بلا أجزاء صالحة = بلا أجزاء مقروءة، لا نقدي كامل.
     const total = num(sale && sale.total);
     const raw = sale && Array.isArray(sale.paymentParts) ? sale.paymentParts : null;
-    if (raw && raw.length) {
-      const parts = raw
-        .filter(part => part && PAYMENT_METHODS.includes(String(part.method || '')))
-        .map(part => ({ method: String(part.method), amount: num(part.amount) }));
+    if (raw && raw.length >= 1 && raw.length <= 3) {
+      const seen = new Set();
+      const parts = [];
+      let valid = true;
+      for (const part of raw) {
+        const method = part && String(part.method || '');
+        const amount = Number(part && part.amount);
+        if (!PAYMENT_METHODS.includes(method) || seen.has(method)
+            || !Number.isFinite(amount) || amount < 0
+            || (raw.length > 1 && amount <= 0)) { valid = false; break; }
+        seen.add(method);
+        parts.push({ method, amount });
+      }
       const sum = parts.reduce((acc, part) => acc + part.amount, 0);
-      if (parts.length && Math.round(sum * 100) === Math.round(total * 100)) return parts;
+      if (valid && Math.round(sum * 100) === Math.round(total * 100)) return parts;
+      return [];
     }
+    const hasParts = sale && sale.paymentParts !== undefined && sale.paymentParts !== null
+      && !(Array.isArray(sale.paymentParts) && sale.paymentParts.length === 0);
+    if (hasParts || (sale && sale.paymentMethod === 'تقسيم')) return [];
     const method = PAYMENT_METHODS.includes(sale && sale.paymentMethod)
       ? sale.paymentMethod : 'نقدي';
     return [{ method, amount: total }];
@@ -200,7 +215,7 @@
         payment += line('النقدي المستلم', money(sale.cashReceived ?? sale.received, currency));
       }
     } else {
-      payment += line('طريقة الدفع', parts[0] ? parts[0].method : 'نقدي');
+      payment += line('طريقة الدفع', parts[0] ? parts[0].method : 'دفع فاسد — راجع الفاتورة');
       payment += line('المستلم', money(sale.received, currency));
     }
     payment += line('الباقي', money(sale.change, currency));

@@ -1111,7 +1111,7 @@ function receiptPaymentLines(sale, lineClass){
       lines.push(`<div class="${lineClass}"><span>النقدي المستلم</span><span class="num">${money(sale.cashReceived ?? sale.received)}</span></div>`);
     }
   } else {
-    lines.push(`<div class="${lineClass}"><span>طريقة الدفع</span><span class="num">${esc(parts[0]?.method || sale.paymentMethod || 'نقدي')}</span></div>`);
+    lines.push(`<div class="${lineClass}"><span>طريقة الدفع</span><span class="num">${esc(MatgarUtils.paymentLabel(sale))}</span></div>`);
     lines.push(`<div class="${lineClass}"><span>المستلم</span><span class="num">${money(sale.received)}</span></div>`);
   }
   lines.push(`<div class="${lineClass}"><span>الباقي</span><span class="num">${money(sale.change)}</span></div>`);
