@@ -7310,41 +7310,48 @@ let normalizeRecordsInProgress = false;
 // مكدّسة فوق أي نافذة مفتوحة بلا استبدال محتواها — تأكيد فوق
 // نموذج صنف مفتوح لا يدمر النموذج تحته (كان سبب بقاء confirm
 // الأصلي في مواضع النماذج حتى v63).
+// ت-14: طبقات تأكيد متداخلة — معرفات فريدة وبحث داخل الطبقة نفسها،
+// وEscape/Enter للطبقة العليا فقط.
+let confirmOverlayStack = [];
 function confirmOverlay(title, message, confirmLabel, withInput, inputLabel){
   return new Promise(resolve => {
     let settled = false;
+    const layerId = uid();
     const overlay = document.createElement('div');
     overlay.className = 'confirm-overlay';
     overlay.innerHTML = `<div class="confirm-card" role="alertdialog" aria-modal="true" aria-label="${esc(title)}">
       <div class="modal-title">${esc(title)}</div>
       <p style="line-height:1.9;white-space:pre-line;">${esc(message)}</p>
-      ${withInput ? `<label class="field"><span>${esc(inputLabel || '')}</span><input id="confirmOverlayInput" type="text" autocomplete="off"></label>` : ''}
+      ${withInput ? `<label class="field"><span>${esc(inputLabel || '')}</span><input id="confirmOverlayInput-${esc(layerId)}" data-confirm-input type="text" autocomplete="off"></label>` : ''}
       <div class="row" style="gap:8px;justify-content:flex-end;">
-        <button class="btn btn-outline" id="confirmOverlayCancel" type="button">إلغاء</button>
-        <button class="btn btn-primary" id="confirmOverlayOk" type="button">${esc(confirmLabel || 'تأكيد')}</button>
+        <button class="btn btn-outline" id="confirmOverlayCancel-${esc(layerId)}" data-confirm-cancel type="button">إلغاء</button>
+        <button class="btn btn-primary" id="confirmOverlayOk-${esc(layerId)}" data-confirm-ok type="button">${esc(confirmLabel || 'تأكيد')}</button>
       </div></div>`;
+    const inputEl = () => overlay.querySelector('[data-confirm-input]');
     const finish = value => {
       if(settled) return;
       settled = true;
+      confirmOverlayStack = confirmOverlayStack.filter(item => item !== overlay);
       document.removeEventListener('keydown', onKey, true);
       overlay.remove();
       resolve(value);
     };
     const onKey = e => {
+      if(confirmOverlayStack[confirmOverlayStack.length - 1] !== overlay) return;
       if(e.key === 'Escape'){ e.stopPropagation(); finish(withInput ? null : false); }
-      if(e.key === 'Enter' && withInput && e.target.id === 'confirmOverlayInput'){
-        finish(document.getElementById('confirmOverlayInput')?.value ?? '');
+      if(e.key === 'Enter' && withInput && e.target === inputEl()){
+        finish(inputEl()?.value ?? '');
       }
     };
     document.addEventListener('keydown', onKey, true);
     overlay.addEventListener('click', e => { if(e.target === overlay) finish(withInput ? null : false); });
     document.body.appendChild(overlay);
-    document.getElementById('confirmOverlayOk')?.addEventListener('click', () =>
-      finish(withInput ? (document.getElementById('confirmOverlayInput')?.value ?? '') : true));
-    document.getElementById('confirmOverlayCancel')?.addEventListener('click', () =>
+    confirmOverlayStack.push(overlay);
+    overlay.querySelector('[data-confirm-ok]')?.addEventListener('click', () =>
+      finish(withInput ? (inputEl()?.value ?? '') : true));
+    overlay.querySelector('[data-confirm-cancel]')?.addEventListener('click', () =>
       finish(withInput ? null : false));
-    (withInput ? document.getElementById('confirmOverlayInput')
-      : document.getElementById('confirmOverlayCancel'))?.focus({ preventScroll: true });
+    (withInput ? inputEl() : overlay.querySelector('[data-confirm-cancel]'))?.focus({ preventScroll: true });
   });
 }
 function confirmInApp(title, message, confirmLabel){

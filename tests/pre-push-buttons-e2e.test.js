@@ -380,12 +380,15 @@ async function loadPlatform(){
   // طبقة التأكيد داخل المنصة (v64) تُجاب من نفس طوابير confirm/prompt
   // القديمة: قيمة promptQueue لحقل الإدخال، وfalse في confirmQueue إلغاء.
   const answerConfirmOverlay = () => {
-    const ok = doc.getElementById('confirmOverlayOk');
+    // ت-14: معرفات فريدة لكل طبقة — تُجاب الطبقة العليا بسمات data-*
+    const overlays = doc.querySelectorAll('.confirm-overlay');
+    const top = overlays[overlays.length - 1];
+    const ok = top?.querySelector('[data-confirm-ok]');
     if(!ok) return false;
-    const input = doc.getElementById('confirmOverlayInput');
+    const input = top.querySelector('[data-confirm-input]');
     if(input){ input.value = promptQueue.length ? promptQueue.shift() : ''; ok.click(); return true; }
     const answer = confirmQueue.length ? confirmQueue.shift() : true;
-    (answer ? ok : doc.getElementById('confirmOverlayCancel')).click();
+    (answer ? ok : top.querySelector('[data-confirm-cancel]')).click();
     return true;
   };
   const tick = async (ms = 0) => {
