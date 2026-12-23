@@ -232,6 +232,26 @@
     if (current) return current;
     return String(payloadShiftId);
   }
+  // م-6: فواتير وردية ما زالت في طابور الأوفلاين (منتظرة أو
+  // فاشلة أو مجهولة الحالة=فاشلة) — إغلاق الوردية قبل مزامنتها
+  // يجعل النقد المتوقع ناقصًا ثم يُنسب إيرادها لوردية أخرى.
+  function queuedInvoicesForShift(records, shiftId) {
+    const target = shiftId === null || shiftId === undefined ? '' : String(shiftId);
+    let count = 0;
+    let total = 0;
+    if (target) {
+      (Array.isArray(records) ? records : []).forEach(record => {
+        const payload = record && record.payload;
+        if (!payload || payload.shiftId === null || payload.shiftId === undefined) return;
+        if (String(payload.shiftId) !== target) return;
+        const status = record.status ? String(record.status).trim().toLowerCase() : '';
+        if (status === 'done' || status === 'synced' || status === 'completed') return;
+        count += 1;
+        total += Number(payload.total) || 0;
+      });
+    }
+    return { count, total: roundMoney(total) };
+  }
   /* ============ فصل المنيو: أكل / مشروبات / حلويات / أخرى ============
      قاعدة غير متماثلة (مراجعة حية 2026-12-20: المنيو كله ظهر «أكل»
      لأن الاستيراد/النموذج/التصدير ختموا type:'food' افتراضيًا على
@@ -3851,7 +3871,7 @@
     PAYMENT_METHODS, paymentPartsOf, paymentAmountOf, paymentCashAmount, paymentLabel,
     normalizeWhatsappNumber, dailyWhatsappSummary, whatsappDailyLink, whatsappExcelSharePlan,
     normalizeCustomerPhone, deliverySettings, deliveryFeeForZone, isDeliverySale, deliveryCustomerSummary, ORDER_TYPES, orderTypeMeta,
-    normalizeOrderType, orderLabelForSale, TABLE_STATUS, tablePickerOptions, normalizeTableReference, otherOpenShifts, kitchenOrderAge, staleKitchenOrders, kitchenOrderGroups, KITCHEN_WARN_MS, KITCHEN_BULK_SERVE_MS, kitchenLateSettings, kitchenOrderLate, kitchenStageStartMs, KITCHEN_LATE_DEFAULT_MINUTES, userRoleLabel, userLastLoginMs, userLastLoginText, userStatusLabel, defaultMinQtySettings, DEFAULT_MIN_QTY_DEFAULT, nextShiftNo, mergeOwnShifts, resolveOfflineShiftId,
+    normalizeOrderType, orderLabelForSale, TABLE_STATUS, tablePickerOptions, normalizeTableReference, otherOpenShifts, kitchenOrderAge, staleKitchenOrders, kitchenOrderGroups, KITCHEN_WARN_MS, KITCHEN_BULK_SERVE_MS, kitchenLateSettings, kitchenOrderLate, kitchenStageStartMs, KITCHEN_LATE_DEFAULT_MINUTES, userRoleLabel, userLastLoginMs, userLastLoginText, userStatusLabel, defaultMinQtySettings, DEFAULT_MIN_QTY_DEFAULT, nextShiftNo, mergeOwnShifts, resolveOfflineShiftId, queuedInvoicesForShift,
     MENU_SECTIONS, menuSectionOf, menuTypeOf, menuSectionLabel, groupMenuBySection, rankProductsBySales,
     receiptPreviewData, lastSuccessfulSale,
     describeFirestoreError,

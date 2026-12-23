@@ -5250,6 +5250,19 @@ function updateShiftBadge(){
     + (otherCount ? ` · ${otherCount} وردية مفتوحة لكاشير آخر — اضغط لإدارتها` : '');
 }
 function shiftSales(shift){ return (state.sales||[]).filter(s => s.shiftId === shift.id && !MatgarUtils.isReturned(s.returned)); }
+// م-6: منع إغلاق وردية وفواتيرها في طابور الأوفلاين — النقد
+// المتوقع سيكون ناقصًا، وعند المزامنة تُعاد نسبتها لوردية أخرى.
+// يرجع رسالة المنع أو '' إن كان الإغلاق آمنًا. تعذر قراءة
+// الطابور يمنع أيضًا (لا إغلاق أعمى على نقد غير محسوب).
+async function queuedShiftCloseBlock(shiftId){
+  if(demoMode || !window.MatgarOfflineQueue) return '';
+  let records;
+  try{ records = await window.MatgarOfflineQueue.list(); }
+  catch(_error){ return 'تعذر فحص فواتير المزامنة المعلقة — حدّث الصفحة وحاول إغلاق الوردية مرة أخرى'; }
+  const queued = MatgarUtils.queuedInvoicesForShift(records, shiftId);
+  if(!queued.count) return '';
+  return `لا تُغلق الوردية الآن: ${queued.count} فاتورة من هذه الوردية لم تُزامَن بعد (${money(queued.total)}) — زامِنها من مركز المزامنة أولًا حتى يدخل نقدها في ملخص الإغلاق`;
+}
 async function openShiftManager(){
   // القرار (فتح/إغلاق) يُبنى على حالة الخادم لا على حالة قديمة: بلا
   // هذا التجديد كان مدير الوردية يعرض إغلاق وردية مغلقة أصلًا، أو
@@ -5315,6 +5328,7 @@ async function openShiftManager(){
   const cardSales = sales.reduce((n,s)=>n+MatgarUtils.paymentAmountOf(s,'بطاقة'),0);
   const walletSales = sales.reduce((n,s)=>n+MatgarUtils.paymentAmountOf(s,'محفظة'),0);
   const expectedCash = shiftCash.expectedCash;
+  const queuedBlock = await queuedShiftCloseBlock(shift.id);
   openModal(`<div class="modal-title">الوردية #${shift.shiftNo}</div>
     <div class="card" style="margin-bottom:12px;">
       <div class="rline"><span>بدأت</span><b>${fmtDateShort(shift.openedAt)}</b></div>
@@ -5331,6 +5345,7 @@ async function openShiftManager(){
       <div class="rline"><span>− مصروفات الوردية</span><b>-${money(shiftCash.shiftExpenses)}</b></div>
       <div class="rline"><span>النقد المتوقع</span><b>${money(expectedCash)}</b></div>
       ${shiftCash.unassignedCount ? `<div class="rline" style="color:var(--danger)"><span>فواتير قديمة بلا وردية في نفس الفترة (غير محسوبة هنا)</span><b>${shiftCash.unassignedCount} فاتورة - ${money(shiftCash.unassignedTotal)}</b></div>` : ''}
+      ${queuedBlock ? `<div class="rline" style="color:var(--danger)"><span>${esc(queuedBlock)}</span></div>` : ''}
     </div>
     <div class="field"><label for="shiftClosingCash">النقد الفعلي عند الإغلاق</label><input id="shiftClosingCash" type="number" inputmode="decimal" value="${expectedCash}"></div>
     <div class="rline" id="shiftCashDiffLine"><span>الفارق عن المتوقع</span><b class="num" id="shiftCashDiff">${money(0)}</b></div>
@@ -5356,6 +5371,12 @@ async function openShiftManager(){
     if(!demoMode && COLLECTIONS_BACKEND_ENABLED && !navigator.onLine){
       closeShiftBtn.disabled = false;
       toast('لا يوجد اتصال بالإنترنت — أغلق الوردية بعد عودة الاتصال');
+      return;
+    }
+    const queuedBlockNow = await queuedShiftCloseBlock(shift.id);
+    if(queuedBlockNow){
+      closeShiftBtn.disabled = false;
+      toast(queuedBlockNow);
       return;
     }
     const originalText = closeShiftBtn.textContent;
@@ -5425,6 +5446,12 @@ async function closeOtherCashierShift(shiftId, afterClose){
   const shift = (state.shifts || []).find(s => String(s.id) === String(shiftId) && s.status === 'open' && !MatgarUtils.isDeletedFlag(s.deleted));
   if(!shift){ toast('الوردية غير مفتوحة الآن — أعد فتح اللوحة للتحقق'); return; }
   if(String(shift.openedById || '') === String(currentUser.id || '')){ toast('هذه ورديتك — أغلقها من شارة الوردية'); return; }
+  const queuedBlockOther = await queuedShiftCloseBlock(shift.id);
+  if(queuedBlockOther){
+    toast(queuedBlockOther);
+    if(typeof afterClose === 'function') afterClose(); else openSystemHealth();
+    return;
+  }
   const expectedCash = MatgarUtils.shiftCashSummary(shift, state.sales, state.expenses).expectedCash;
   const otherSummary = MatgarUtils.shiftCloseSummary(shift, state.sales, state.expenses, expectedCash);
   // تأكيد داخل المنصة لا حوار متصفح أصلي (نفس سبب تسليم القديم).
