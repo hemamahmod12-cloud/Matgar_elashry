@@ -155,3 +155,12 @@ test('ح-8: خريطة معلّقات متعددة وتوافق الصيغة ا�
   const fp = cashierSrc.slice(at, at + 900);
   assert.doesNotMatch(fp, /cashReceived|restaurantOrder|paymentParts/);
 });
+
+/* ح-12: سباق الحفظ */
+test('ح-12: كتابات نفس المفتاح متسلسلة بسلسلة انتظار', () => {
+  assert.match(appSrc, /const saveChains = new Map\(\);/);
+  const at = appSrc.indexOf('function save(which)');
+  const body = appSrc.slice(at, at + 2200);
+  assert.match(body, /if\(previous\) await previous;/);
+  assert.ok(body.indexOf('await previous') < body.indexOf('writeState(which'));
+});

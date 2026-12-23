@@ -788,6 +788,9 @@ function simpleHash(str){
 /* آخر خطأ حفظ فعلي (من save) ليُعرض سببه الصريح عند فشل حذف صنف،
    بدل رسالة عامة بلا سبب — يُصفَّر مع كل محاولة حفظ جديدة. */
 let lastSaveError = null;
+// ح-12: سلسلة كتابة لكل مفتاح — حفظة ثانية لا تبدأ كتابتها قبل
+// انتهاء الأولى، فلا تكتب لقطة أقدم فوق الأحدث عند بطء الشبكة.
+const saveChains = new Map();
 function save(which){
   if(demoMode){ if(which === 'products') invalidateProductIndex(); return Promise.resolve(true); }
   if(!storageOK){
@@ -805,10 +808,16 @@ function save(which){
     if(demoMode){ resolvePromise(true); return; }
     perfStart(`save.${which}`);
     try{
-      const value = JSON.stringify(state[which]);
-      const result = COLLECTIONS_BACKEND_ENABLED
-        ? await MatgarCollections.writeState(which, state[which])
-        : await storageSet(KEYS[which], value);
+      const previous = saveChains.get(which);
+      let releaseChain;
+      saveChains.set(which, new Promise(resolve => { releaseChain = resolve; }));
+      try{
+        if(previous) await previous;
+        const value = JSON.stringify(state[which]);
+        var result = COLLECTIONS_BACKEND_ENABLED
+          ? await MatgarCollections.writeState(which, state[which])
+          : await storageSet(KEYS[which], value);
+      }finally{ releaseChain(); }
       if(result === false){
         recordHealthError(`حفظ البيانات (${which})`, 'رفضت قاعدة البيانات الحفظ');
       }else if(navigator.onLine && COLLECTIONS_BACKEND_ENABLED){
