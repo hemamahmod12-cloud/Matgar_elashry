@@ -827,6 +827,20 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     await ok('qty update on deleted text-true product is denied',
       assertFails(delBatch.commit()));
 
+    // م-4: الحذف الناعم على معلّقة غائبة مرفوض في القواعد (لهذا
+    // يتجاهله العميل قبل الـ batch)، وعلى موجودة لصاحبها يمرّ.
+    await ok('soft-delete merge on missing parked order is denied',
+      assertFails(setDoc(doc(cashier, 'stores/main/parkedOrders', 'park-gone'),
+        { deleted: true }, { merge: true })));
+    await ok('cashier creates own parked order',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/parkedOrders', 'park-m4'), {
+        createdById: CASHIER_UID, deleted: false,
+        items: [{ productId: 'p1', qty: 1 }]
+      })));
+    await ok('cashier soft-deletes own existing parked order',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/parkedOrders', 'park-m4'),
+        { deleted: true }, { merge: true })));
+
     assert.ok(passed >= 40, `expected at least 40 checks, got ${passed}`);
     console.log(`firestore rules emulator tests: OK (${passed} checks)`);
   } finally {

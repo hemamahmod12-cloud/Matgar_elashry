@@ -887,11 +887,23 @@
     if (SOFT_DELETE_ON_REMOVE.has(name)) {
       previous.forEach((_print, id) => {
         if (!next.has(id)) {
-          ops.push({ ref: collection(collectionNameFor(name)).doc(id), data: { deleted: true } });
+          ops.push({ ref: collection(collectionNameFor(name)).doc(id), data: { deleted: true }, softDelete: true });
         }
       });
     }
-    await commitSets(ops);
+    // م-4: حذف ناعم لمستند حُذف فعليًا من جهاز آخر يُتجاهل — الدمج
+    // على مستند غائب يتحول إنشاءً ترفضه القواعد (معلّقة بلا
+    // createdById/items) فيفشل الحفظ كله. قراءة وجود فقط عند وجود
+    // حذف ناعم فعلًا؛ فشل القراءة يبقي العملية لتظهر رسالتها الحقيقية.
+    const softDeletes = ops.filter(op => op.softDelete);
+    let liveOps = ops;
+    if (softDeletes.length) {
+      const exists = await Promise.all(softDeletes.map(op =>
+        op.ref.get().then(snap => snap.exists).catch(() => true)));
+      const dead = new Set(softDeletes.filter((_op, i) => !exists[i]));
+      if (dead.size) liveOps = ops.filter(op => !dead.has(op));
+    }
+    await commitSets(liveOps);
     // اللقطة تُحدَّث بعد نجاح الكتابة فقط — لو فشلت، تبقى القديمة فيُعاد
     // إرسال نفس التغييرات في الحفظ التالي بدل ضياعها.
     lastWritten.set(name, next);
