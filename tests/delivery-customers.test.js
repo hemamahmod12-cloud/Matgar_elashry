@@ -463,7 +463,7 @@ test('قواعد العملاء: قائمة وحذف للمدير، ونقاط �
   assert.match(rules, /function validCustomerCreate\(data, customerId\)/);
   assert.match(rules, /function customerPointsAfterSale\(sale\)/);
   assert.doesNotMatch(rules, /hasAll\(\['name', 'phone', 'address', 'points'/);
-  assert.match(rules, /resource\.data\.deliveryStatus == 'new'\s*\n\s*&& request\.resource\.data\.deliveryStatus == 'on_way'/);
+  assert.match(rules, /resource\.data\.get\('deliveryStatus', null\) == 'new'\s*\n\s*&& request\.resource\.data\.deliveryStatus == 'on_way'/);
   assert.match(rules, /data\.total - \(data\.subtotal - data\.discount/);
 });
 

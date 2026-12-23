@@ -199,7 +199,7 @@ test('قاعدتا تحديث الوردية والمنتج تتسامحان م�
 test('عدّاد الفواتير يتحقق من فاتورة ما بعد المعاملة في الإنشاء والتحديث', () => {
   const matches = rules.match(/&& validCounterSaleLink\(storeId\)/g) || [];
   assert.equal(matches.length, 2, 'فرعا إنشاء وتحديث العدّاد للكاشير');
-  assert.match(rules, /!\('deliveryStatus' in resource\.data\)\s*\n\s*&& request\.resource\.data\.deliveryStatus == 'on_way'/);
+  assert.match(rules, /resource\.data\.restaurantOrder\.get\('orderType', ''\) == 'delivery'/); // م-3: غائبة الحالة لنوع توصيل فقط
 });
 
 /* ---------- مسار البيع على بيانات قديمة ---------- */

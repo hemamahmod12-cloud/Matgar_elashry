@@ -563,7 +563,11 @@ service cloud.firestore {
         // م-2: القديم الكسري/النصي يُقرأ oldNum كما في العميل (ceil) —
         // فاتورة أرضية تحت عدّاد 5000.7 مرفوضة، و5001 تمرّ.
         && (resource == null
-            || sale.invoiceNo >= oldNum(resource.data, 'nextInvoiceNo'));
+            || sale.invoiceNo >= oldNum(resource.data, 'nextInvoiceNo'))
+        // م-3: سقف قفزة الرقم فوق عدّاد سليم (+10000 لفجوة عدّاد
+        // إعدادات قديم شرعية) — لا فاتورة برقم ضخم مصطنع يقفز بالعدّاد.
+        && (resource == null || oldNum(resource.data, 'nextInvoiceNo') < 1000
+            || sale.invoiceNo <= oldNum(resource.data, 'nextInvoiceNo') + 10000);
     }
     function validSaleRequestComplete(storeId, requestId) {
       let sale = existsAfter(docRef(storeId, 'sales', requestId))
@@ -573,6 +577,29 @@ service cloud.firestore {
         && (!('loyaltyBalanceAfter' in request.resource.data)
             || request.resource.data.loyaltyBalanceAfter
                 == sale.get('loyaltyBalanceAfter', null));
+    }
+
+    // م-3: منشأ العميل ثابت بيد الموظف — يُكتب فقط شفاءً لغائب/فارغ
+    // كما يفعل customerBackfill حرفيًا، ولا تُستبدل قيمة قائمة.
+    function customerOriginKept() {
+      return (!(resource.data.get('createdBy', '') is string
+            && resource.data.createdBy.size() > 0)
+          || request.resource.data.createdBy == resource.data.createdBy)
+        && (resource.data.get('createdAt', null) == null
+          || request.resource.data.createdAt == resource.data.createdAt);
+    }
+    // م-3: قيد تدقيق بيع/استرجاع الكاشير مربوط بفاتورة حقيقية له
+    // بعد المعاملة (targetId كما يكتبه العميل) وحالتها ورقمها.
+    function auditSaleBound(storeId) {
+      let d = request.resource.data;
+      let sale = d.get('targetId', '') is string && d.targetId.size() > 0
+          && existsAfter(docRef(storeId, 'sales', d.targetId))
+        ? getAfter(docRef(storeId, 'sales', d.targetId)).data : {};
+      return !(d.action in ['بيع فاتورة', 'استرجاع فاتورة'])
+        || (sale.get('cashierId', '') == request.auth.uid
+          && sale.get('returned', false) == (d.action == 'استرجاع فاتورة')
+          && d.details.get('invoiceNo', sale.get('invoiceNo', 0))
+              == sale.get('invoiceNo', 0));
     }
 
     match /stores/{storeId} {
@@ -628,7 +655,7 @@ service cloud.firestore {
             (isStaff(storeId)
               && changedOnly(['qty', 'updatedAt', 'updatedBy', 'lastStockMoveId', 'lastSaleId', 'deleted'])
               && (!('deleted' in request.resource.data) || request.resource.data.deleted == false)
-              && (!('deleted' in resource.data) || resource.data.deleted != true)
+              && !flagOn(resource.data.get('deleted', false))
               && request.resource.data.updatedBy == request.auth.uid
               && productQtyChangeHasMove(storeId, productId))
             || isAdmin(storeId)
@@ -734,20 +761,22 @@ service cloud.firestore {
                   && !(resource.data.kitchenStatus in ['new', 'preparing', 'ready', 'served'])
                   && request.resource.data.kitchenStatus == 'preparing')
             ))
-          // توصيل: صاحب الفاتورة أو المدير، انتقال للأمام فقط.
+          // توصيل (م-3): صاحب الفاتورة، للأمام فقط، وطلب توصيل فعلًا
+          // وغير مرتجع — صالة (null بلا نوع توصيل) لا تتحول «في الطريق».
+          // قديمة بلا حالة/حالة فاسدة ونوعها توصيل تُعامل «جديد» كما
+          // في لوحة التوصيل بالعميل حرفيًا.
           || (changedOnly(['deliveryStatus', 'deliveryUpdatedAt'])
             && (isAdmin(storeId) || resource.data.cashierId == request.auth.uid)
+            && !flagOn(resource.data.get('returned', false))
             && (
-              (('deliveryStatus' in resource.data) && resource.data.deliveryStatus == 'new'
+              (resource.data.get('deliveryStatus', null) == 'new'
                 && request.resource.data.deliveryStatus == 'on_way')
-              || (('deliveryStatus' in resource.data) && resource.data.deliveryStatus == 'on_way'
+              || (resource.data.get('deliveryStatus', null) == 'on_way'
                 && request.resource.data.deliveryStatus == 'delivered')
-              // فاتورة توصيل قديمة بلا deliveryStatus تُعامل «جديد» —
-              // كما يفعل فرع المطبخ مع kitchenStatus الغائبة.
-              || (!('deliveryStatus' in resource.data)
-                && request.resource.data.deliveryStatus == 'on_way')
-              || (('deliveryStatus' in resource.data)
-                && resource.data.deliveryStatus == null
+              || (resource.data.get('restaurantOrder', {}) is map
+                && resource.data.restaurantOrder.get('orderType', '') == 'delivery'
+                && !(resource.data.get('deliveryStatus', null)
+                    in ['new', 'on_way', 'delivered'])
                 && request.resource.data.deliveryStatus == 'on_way')
             ))
           // استرجاع: ضمن معاملة طلب استرجاع مكتمل لصاحب الفاتورة/المدير. فاتورة قديمة بلا returned تُعامل كغير مرتجعة (كما في العميل !s.returned) —
@@ -903,7 +932,7 @@ service cloud.firestore {
                 // النوع غير الرقمي كان يمرّ من الثغرة فيمرّ الإغلاق.
                 && ('cashDifference' in request.resource.data)
                 && request.resource.data.cashDifference is number
-                && request.resource.data.closingCash is number
+                && money(request.resource.data.closingCash)
                 && request.resource.data.expectedCash is number
                 && math.abs(request.resource.data.cashDifference
                     - (request.resource.data.closingCash
@@ -1006,6 +1035,10 @@ service cloud.firestore {
                   'totalSpent', 'lastSaleId', 'createdAt', 'createdBy',
                   'updatedAt', 'updatedBy'])
               && request.resource.data.updatedBy == request.auth.uid
+              && customerOriginKept()
+              && (!(resource.data.get('lastSaleId', '') is string)
+                  || request.resource.data.get('lastSaleId', '')
+                      == resource.data.get('lastSaleId', ''))
               && ((('points' in resource.data)
                     && request.resource.data.points == resource.data.points)
                   || (!('points' in resource.data)
@@ -1021,6 +1054,7 @@ service cloud.firestore {
                   'ordersCount', 'totalSpent', 'lastOrderAt', 'lastSaleId',
                   'lastReturnSaleId', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'])
               && request.resource.data.updatedBy == request.auth.uid
+              && customerOriginKept()
               && customerUpdatedBySale(storeId, customerId))
             // المدير: تعديل واستعادة (المنشئ الأصلي قد يختلف).
             || isAdmin(storeId)
@@ -1042,7 +1076,8 @@ service cloud.firestore {
             || (isStaff(storeId)
               // عيب 23: «تعديل حساب شخصي» فعل كاشير شرعي (الكاشير يغيّر اسمه/كلمته من الإعدادات) وكان مرفوضًا هنا فيُبتلع الفشل بصمت في logAudit؛ إضافته
               // أأمن من تخطّي التدقيق، إذ يبقي أثرًا قابلًا للمراجعة لتغيير بيانات الدخول.
-              && request.resource.data.action in ['بيع فاتورة', 'استرجاع فاتورة', 'تسجيل دخول', 'تسجيل خروج', 'تسجيل خروج تلقائي (عدم نشاط)', 'تعديل حساب شخصي']));
+              && request.resource.data.action in ['بيع فاتورة', 'استرجاع فاتورة', 'تسجيل دخول', 'تسجيل خروج', 'تسجيل خروج تلقائي (عدم نشاط)', 'تعديل حساب شخصي']
+              && auditSaleBound(storeId)));
         allow update, delete: if isAdmin(storeId);
       }
 

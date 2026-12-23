@@ -380,9 +380,10 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
         { merge: true })));
 
     // سجل المراجعة: details خريطة دائمًا، وإجراء الكاشير مقيد.
-    await ok('cashier audit entry with map details',
+    await ok('cashier audit entry with map details bound to own sale',
       assertSucceeds(setDoc(doc(cashier, 'stores/main/auditLog', 'audit-1'), {
-        action: 'بيع فاتورة', byUserId: CASHIER_UID, details: { invoiceNo: 1000 }
+        action: 'بيع فاتورة', targetType: 'sales', targetId: saleId,
+        byUserId: CASHIER_UID, details: { invoiceNo: 1000 }
       })));
     await ok('audit entry with string details is denied',
       assertFails(setDoc(doc(cashier, 'stores/main/auditLog', 'audit-2'), {
@@ -674,6 +675,157 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     await ok('cashier heals missing-field shift counter to 1',
       assertSucceeds(setDoc(doc(cashier, 'stores/main/invoiceCounters', 'shift'),
         { nextShiftNo: 1, updatedAt: serverTimestamp() }, { merge: true })));
+
+    // م-3: صلاحيات كاشير أوسع مما يجب — منشأ عميل، تدقيق مربوط،
+    // توصيل لطلب توصيل غير مرتجع، closingCash بحدود money، سقف
+    // قفزة رقم الفاتورة، ومنتج deleted نصي لا تُخصم كميته.
+    const custRef = 'stores/main/customers/01001234567';
+    await ok('cashier profile edit keeps customer origin',
+      assertSucceeds(setDoc(doc(cashier, custRef),
+        { name: 'عميل قديم', address: 'عنوان جديد', updatedBy: CASHIER_UID },
+        { merge: true })));
+    await ok('cashier cannot rewrite customer createdBy',
+      assertFails(setDoc(doc(cashier, custRef),
+        { createdBy: OTHER_CASHIER_UID, updatedBy: CASHIER_UID }, { merge: true })));
+    await ok('cashier cannot rewrite customer createdAt',
+      assertFails(setDoc(doc(cashier, custRef),
+        { createdAt: serverTimestamp(), updatedBy: CASHIER_UID }, { merge: true })));
+    await ok('cashier cannot rewrite customer lastSaleId in profile edit',
+      assertFails(setDoc(doc(cashier, custRef),
+        { lastSaleId: 'forged-sale', updatedBy: CASHIER_UID }, { merge: true })));
+    await seed('stores/main/customers/01009998877', {
+      name: 'ناقص', phone: '01009998877', address: '', ordersCount: 0, totalSpent: 0
+    });
+    await ok('cashier backfills missing customer origin fields',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/customers/01009998877'), {
+        name: 'ناقص', phone: '01009998877', address: 'عنوان', ordersCount: 0,
+        totalSpent: 0, lastSaleId: '', createdAt: serverTimestamp(),
+        createdBy: CASHIER_UID, updatedAt: serverTimestamp(), updatedBy: CASHIER_UID
+      }, { merge: true })));
+    await ok('cashier audit sale entry bound to real own sale',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/auditLog', 'audit-m3-sale'), {
+        action: 'بيع فاتورة', targetType: 'sales', targetId: 'sale-m2',
+        byUserId: CASHIER_UID, details: { invoiceNo: 5001, total: 10 }
+      })));
+    await ok('cashier audit sale entry without target is denied',
+      assertFails(setDoc(doc(cashier, 'stores/main/auditLog', 'audit-m3-none'), {
+        action: 'بيع فاتورة', byUserId: CASHIER_UID, details: { invoiceNo: 5001 }
+      })));
+    await ok('cashier audit sale entry for missing sale is denied',
+      assertFails(setDoc(doc(cashier, 'stores/main/auditLog', 'audit-m3-missing'), {
+        action: 'بيع فاتورة', targetId: 'no-such-sale',
+        byUserId: CASHIER_UID, details: { invoiceNo: 1 }
+      })));
+    await seed('stores/main/sales/sale-other', {
+      invoiceNo: 700, cashierId: OTHER_CASHIER_UID, items: [{ productId: 'p1', qty: 1 }],
+      subtotal: 10, discount: 0, tax: 0, total: 10, paymentMethod: 'نقدي',
+      received: 10, change: 0, returned: false, createdAt: serverTimestamp()
+    });
+    await ok('cashier audit sale entry for other cashier sale is denied',
+      assertFails(setDoc(doc(cashier, 'stores/main/auditLog', 'audit-m3-other'), {
+        action: 'بيع فاتورة', targetId: 'sale-other',
+        byUserId: CASHIER_UID, details: { invoiceNo: 700 }
+      })));
+    await ok('cashier audit sale entry with wrong invoiceNo is denied',
+      assertFails(setDoc(doc(cashier, 'stores/main/auditLog', 'audit-m3-num'), {
+        action: 'بيع فاتورة', targetId: 'sale-m2',
+        byUserId: CASHIER_UID, details: { invoiceNo: 9999 }
+      })));
+    await ok('cashier audit return entry bound to returned own sale',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/auditLog', 'audit-m3-ret'), {
+        action: 'استرجاع فاتورة', targetType: 'sales', targetId: 'sale-1',
+        byUserId: CASHIER_UID, details: { invoiceNo: 999 }
+      })));
+    await ok('cashier audit return entry for non-returned sale is denied',
+      assertFails(setDoc(doc(cashier, 'stores/main/auditLog', 'audit-m3-ret2'), {
+        action: 'استرجاع فاتورة', targetId: 'sale-m2',
+        byUserId: CASHIER_UID, details: { invoiceNo: 5001 }
+      })));
+    const deliverySale = (id, extra) => seed('stores/main/sales/' + id, {
+      invoiceNo: 800, cashierId: CASHIER_UID, items: [{ productId: 'p1', qty: 1 }],
+      subtotal: 10, discount: 0, tax: 0, total: 10, paymentMethod: 'نقدي',
+      received: 10, change: 0, returned: false, createdAt: serverTimestamp(), ...extra
+    });
+    await deliverySale('sale-dinein', {
+      deliveryStatus: null, restaurantOrder: { orderType: 'dine_in' } });
+    await ok('dine-in sale cannot become on_way',
+      assertFails(setDoc(doc(cashier, 'stores/main/sales', 'sale-dinein'),
+        { deliveryStatus: 'on_way' }, { merge: true })));
+    await deliverySale('sale-delivery', {
+      deliveryStatus: 'new', restaurantOrder: { orderType: 'delivery' } });
+    await ok('delivery sale new to on_way',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/sales', 'sale-delivery'),
+        { deliveryStatus: 'on_way' }, { merge: true })));
+    await ok('delivery sale on_way to delivered',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/sales', 'sale-delivery'),
+        { deliveryStatus: 'delivered' }, { merge: true })));
+    await deliverySale('sale-delivery-returned', {
+      deliveryStatus: 'new', returned: true,
+      restaurantOrder: { orderType: 'delivery' } });
+    await ok('returned delivery sale cannot become on_way',
+      assertFails(setDoc(doc(cashier, 'stores/main/sales', 'sale-delivery-returned'),
+        { deliveryStatus: 'on_way' }, { merge: true })));
+    await deliverySale('sale-delivery-legacy', {
+      restaurantOrder: { orderType: 'delivery' } });
+    await ok('legacy delivery sale without status to on_way',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/sales', 'sale-delivery-legacy'),
+        { deliveryStatus: 'on_way' }, { merge: true })));
+    await deliverySale('sale-delivery-noro', { deliveryStatus: 'new' });
+    await ok('legacy delivery sale without restaurantOrder to on_way',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/sales', 'sale-delivery-noro'),
+        { deliveryStatus: 'on_way' }, { merge: true })));
+    await ok('admin creates shift for closingCash bounds',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/shifts', 'shift-m3'), {
+        shiftNo: 30, status: 'open', openedAt: 1700000000000, openedById: CASHIER_UID,
+        openingCash: 100, cashSales: 0, deleted: false
+      })));
+    await ok('close with negative closingCash is denied',
+      assertFails(setDoc(doc(cashier, 'stores/main/shifts', 'shift-m3'), {
+        status: 'closed', closedAt: serverTimestamp(), closingCash: -5,
+        expectedCash: 100, cashDifference: -105, cashDifferenceNote: 'فرق',
+        updatedAt: serverTimestamp()
+      }, { merge: true })));
+    await ok('close with closingCash above money cap is denied',
+      assertFails(setDoc(doc(cashier, 'stores/main/shifts', 'shift-m3'), {
+        status: 'closed', closedAt: serverTimestamp(), closingCash: 100000001,
+        expectedCash: 100, cashDifference: 99999901, cashDifferenceNote: 'فرق',
+        updatedAt: serverTimestamp()
+      }, { merge: true })));
+    await seed('stores/main/invoiceCounters/main', { nextInvoiceNo: 7000 });
+    await ok('cashier creates pending request (jump attempt)',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/saleRequests', 'sale-m3-jump'), {
+        cashierId: CASHIER_UID, status: 'pending',
+        items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0,
+        total: 10, paymentMethod: 'نقدي'
+      })));
+    const jumpBatch = writeBatch(cashier);
+    jumpBatch.set(doc(cashier, 'stores/main/saleRequests', 'sale-m3-jump'),
+      { status: 'completed', saleId: 'sale-m3-jump', invoiceNo: 999999, completedAt: serverTimestamp() },
+      { merge: true });
+    jumpBatch.set(doc(cashier, 'stores/main/sales', 'sale-m3-jump'), {
+      invoiceNo: 999999, cashierId: CASHIER_UID, saleRequestId: 'sale-m3-jump',
+      items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 10,
+      paymentMethod: 'نقدي', received: 10, change: 0, returned: false,
+      createdAt: serverTimestamp()
+    });
+    jumpBatch.set(doc(cashier, 'stores/main/invoiceCounters', 'main'),
+      { nextInvoiceNo: 1000000, lastSaleId: 'sale-m3-jump', lastCashierId: CASHIER_UID },
+      { merge: true });
+    await ok('invoice number jump far above counter is denied',
+      assertFails(jumpBatch.commit()));
+    await seed('stores/main/products/p-del-text',
+      { name: 'محذوف نصي', qty: 10, sellPrice: 10, deleted: 'true' });
+    const delBatch = writeBatch(cashier);
+    delBatch.set(doc(cashier, 'stores/main/products', 'p-del-text'),
+      { qty: 9, deleted: false, updatedAt: serverTimestamp(), updatedBy: CASHIER_UID,
+        lastStockMoveId: 'sale-m2_p-del-text', lastSaleId: 'sale-m2' }, { merge: true });
+    delBatch.set(doc(cashier, 'stores/main/stockMoves', 'sale-m2_p-del-text'), {
+      productId: 'p-del-text', productName: 'محذوف نصي', type: 'out', qty: 1,
+      reason: 'بيع', saleId: 'sale-m2', source: 'sale', byUserId: CASHIER_UID,
+      createdAt: serverTimestamp()
+    });
+    await ok('qty update on deleted text-true product is denied',
+      assertFails(delBatch.commit()));
 
     assert.ok(passed >= 40, `expected at least 40 checks, got ${passed}`);
     console.log(`firestore rules emulator tests: OK (${passed} checks)`);

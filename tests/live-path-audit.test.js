@@ -182,7 +182,7 @@ test('القواعد: كل قراءة حقل قد يغيب محروسة بـ in 
   assert.match(rules, /part\.keys\(\)\.hasAll\(\['method', 'amount'\]\)/, 'أجزاء الدفع: الطريقة والمبلغ معًا');
   assert.match(rules, /\('kitchenStatus' in resource\.data\) && resource\.data\.kitchenStatus == 'new'/, 'حالة المطبخ: new');
   assert.match(rules, /\('kitchenStatus' in resource\.data\) && resource\.data\.kitchenStatus == 'preparing'/, 'حالة المطبخ: preparing');
-  assert.match(rules, /\('deliveryStatus' in resource\.data\) && resource\.data\.deliveryStatus == 'new'/, 'حالة التوصيل: new');
+  assert.match(rules, /resource\.data\.get\('deliveryStatus', null\) == 'new'/, 'حالة التوصيل: new محروسة بـ get');
   assert.match(rules, /sale\.get\('returned', false\) == true \? -1 : 1/, 'إشارة الاسترجاع في مجاميع الوردية');
   assert.match(rules, /sale\.get\('cashierId', ''\) == request\.auth\.uid/, 'صاحب الفاتورة في مجاميع الوردية');
   assert.match(rules, /sale\.get\('shiftId', ''\) == shiftId/, 'وردية الفاتورة في مجاميع الوردية');
