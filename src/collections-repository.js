@@ -2015,7 +2015,8 @@
       if (counterPre && counterPre.exists) {
         const rawNext = counterPre.data().nextShiftNo;
         if (!(Number.isInteger(rawNext) && rawNext >= 1)) {
-          const healed = Math.max(1, Math.floor(numberOrZero(rawNext) || 1));
+          // م-2: لأعلى لا أرضية — 5.7 تعني أن 5 مستعملة، فالشفاء 6.
+          const healed = Math.max(1, Math.ceil(numberOrZero(rawNext) || 1));
           try {
             await collection('invoiceCounters').doc('shift').set(
               { nextShiftNo: healed, updatedAt: serverTimestamp() }, { merge: true });
@@ -3224,9 +3225,11 @@
         // settings.invoiceCounter القديمة المكررة تُقرأ هنا كحد
         // أدنى فقط حتى لا يُعاد استعمال رقم فاتورة تاريخية إن كانت
         // أعلى، والتطبيع يحذفها بعد رفع العدّاد فوقها.
-        const legacySettingsCounter = Math.floor(numberOrZero(settings.invoiceCounter));
+        // م-2: تقريب لأعلى لا أرضية — عدّاد كسري 5000.7 يعني أن 5000
+        // تحت العدّاد أصلًا، وأخذها يعيد رقمًا وترفضه القواعد.
+        const legacySettingsCounter = Math.ceil(numberOrZero(settings.invoiceCounter));
         const invoiceNo = Math.max(1000, legacySettingsCounter,
-          counterSnap.exists ? Math.floor(numberOrZero(counterSnap.data().nextInvoiceNo) || 1000) : 1000);
+          counterSnap.exists ? Math.ceil(numberOrZero(counterSnap.data().nextInvoiceNo) || 1000) : 1000);
         const now = serverTimestamp();
         const saleRef = collection('sales').doc(String(requestId));
         const soldAtMs = offlineSnapshot

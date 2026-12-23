@@ -20,6 +20,6 @@ test('قواعد v58: قراءات مخزنة بـ let ومساعدا فروق �
   // الحماية الجوهرية باقية
   assert.match(rules, /data\.discount == 0 \|\| isAdmin\(storeId\)/);
   assert.match(rules, /counter\.get\('nextInvoiceNo', 0\) == data\.invoiceNo \+ 1/);
-  assert.match(rules, /sale\.invoiceNo >= resource\.data\.nextInvoiceNo/);
+  assert.match(rules, /sale\.invoiceNo >= oldNum\(resource\.data, 'nextInvoiceNo'\)/);
   assert.ok(rules.split('\n').length < 1100, 'القواعد أقصر من v57');
 });

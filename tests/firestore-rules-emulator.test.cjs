@@ -566,6 +566,115 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     await ok('cashier return of text-total 125.50 invoice on text shift',
       assertSucceeds(textReturnBatch.commit()));
 
+    // م-2: عدّادات legacy — كاشير بمعاملة بيع حقيقية فوق عدّاد
+    // فواتير كسري، وشفاء عدّاد ورديات نصي/كسري/فاسد قبل الفتح.
+    const seed = async (path, data) => testEnv.withSecurityRulesDisabled(async context => {
+      await setDoc(doc(context.firestore(), path), data);
+    });
+    await seed('stores/main/invoiceCounters/main', { nextInvoiceNo: 5000.7 });
+    await ok('admin creates open shift for fractional-counter sale',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/shifts', 'shift-m2'), {
+        shiftNo: 20, status: 'open', openedAt: 1700000000000, openedById: CASHIER_UID,
+        openingCash: 0, deleted: false, totalSales: 0, cashSales: 0,
+        cardSales: 0, walletSales: 0, salesCount: 0
+      })));
+    await ok('cashier creates pending request (fractional counter)',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/saleRequests', 'sale-m2'), {
+        cashierId: CASHIER_UID, status: 'pending', shiftId: 'shift-m2',
+        items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0,
+        total: 10, paymentMethod: 'نقدي'
+      })));
+    const m2Batch = writeBatch(cashier);
+    m2Batch.set(doc(cashier, 'stores/main/saleRequests', 'sale-m2'),
+      { status: 'completed', saleId: 'sale-m2', invoiceNo: 5001, completedAt: serverTimestamp() },
+      { merge: true });
+    m2Batch.set(doc(cashier, 'stores/main/sales', 'sale-m2'), {
+      invoiceNo: 5001, cashierId: CASHIER_UID, saleRequestId: 'sale-m2',
+      items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 10,
+      paymentMethod: 'نقدي', received: 10, change: 0, returned: false,
+      shiftId: 'shift-m2', kitchenStatus: 'new', createdAt: serverTimestamp()
+    });
+    m2Batch.set(doc(cashier, 'stores/main/invoiceCounters', 'main'),
+      { nextInvoiceNo: 5002, lastSaleId: 'sale-m2', lastCashierId: CASHIER_UID }, { merge: true });
+    m2Batch.set(doc(cashier, P),
+      { qty: 17, updatedAt: serverTimestamp(), updatedBy: CASHIER_UID,
+        lastStockMoveId: 'sale-m2_p1', lastSaleId: 'sale-m2' }, { merge: true });
+    m2Batch.set(doc(cashier, 'stores/main/stockMoves', 'sale-m2_p1'), {
+      productId: 'p1', productName: 'شاي', type: 'out', qty: 1, reason: 'بيع',
+      saleId: 'sale-m2', source: 'sale', byUserId: CASHIER_UID, createdAt: serverTimestamp()
+    });
+    m2Batch.set(doc(cashier, 'stores/main/shifts', 'shift-m2'), {
+      totalSales: 10, cashSales: 10, cardSales: 0, walletSales: 0, salesCount: 1,
+      lastSaleId: 'sale-m2', updatedAt: serverTimestamp()
+    }, { merge: true });
+    await ok('cashier sale at ceil 5001 over fractional counter 5000.7',
+      assertSucceeds(m2Batch.commit()));
+    await seed('stores/main/invoiceCounters/main', { nextInvoiceNo: 6000.7 });
+    await ok('cashier creates pending request (floor attempt)',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/saleRequests', 'sale-m2-floor'), {
+        cashierId: CASHIER_UID, status: 'pending', shiftId: 'shift-m2',
+        items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0,
+        total: 10, paymentMethod: 'نقدي'
+      })));
+    const floorBatch = writeBatch(cashier);
+    floorBatch.set(doc(cashier, 'stores/main/saleRequests', 'sale-m2-floor'),
+      { status: 'completed', saleId: 'sale-m2-floor', invoiceNo: 6000, completedAt: serverTimestamp() },
+      { merge: true });
+    floorBatch.set(doc(cashier, 'stores/main/sales', 'sale-m2-floor'), {
+      invoiceNo: 6000, cashierId: CASHIER_UID, saleRequestId: 'sale-m2-floor',
+      items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 10,
+      paymentMethod: 'نقدي', received: 10, change: 0, returned: false,
+      shiftId: 'shift-m2', kitchenStatus: 'new', createdAt: serverTimestamp()
+    });
+    floorBatch.set(doc(cashier, 'stores/main/invoiceCounters', 'main'),
+      { nextInvoiceNo: 6001, lastSaleId: 'sale-m2-floor', lastCashierId: CASHIER_UID }, { merge: true });
+    await ok('floor invoice 6000 under fractional counter 6000.7 is denied',
+      assertFails(floorBatch.commit()));
+    // شفاء عدّاد الورديات: قفز/مساس بحقول أخرى/عدّاد سليم = مرفوض؛
+    // القيمة المشتقة (نصي/كسري لأعلى/فاسد إلى 1) تمرّ ثم الفتح الحقيقي.
+    await seed('stores/main/invoiceCounters/shift', { nextShiftNo: '7' });
+    await ok('cashier cannot heal shift counter by jumping',
+      assertFails(setDoc(doc(cashier, 'stores/main/invoiceCounters', 'shift'),
+        { nextShiftNo: 99, updatedAt: serverTimestamp() }, { merge: true })));
+    await ok('cashier heal cannot touch lastShiftId',
+      assertFails(setDoc(doc(cashier, 'stores/main/invoiceCounters', 'shift'),
+        { nextShiftNo: 7, lastShiftId: 'forged', updatedAt: serverTimestamp() }, { merge: true })));
+    await ok('cashier heals text shift counter 7',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/invoiceCounters', 'shift'),
+        { nextShiftNo: 7, updatedAt: serverTimestamp() }, { merge: true })));
+    await ok('cashier cannot standalone-bump a healthy shift counter',
+      assertFails(setDoc(doc(cashier, 'stores/main/invoiceCounters', 'shift'),
+        { nextShiftNo: 8, updatedAt: serverTimestamp() }, { merge: true })));
+    const openBatch = writeBatch(cashier);
+    openBatch.set(doc(cashier, 'stores/main/shifts', 'shift-m2-open'), {
+      shiftNo: 7, status: 'open', openedAt: 1700000000000, openedById: CASHIER_UID,
+      openedByName: 'Cashier', openingCash: 100, openingNote: '', totalSales: 0,
+      cashSales: 0, cardSales: 0, walletSales: 0, salesCount: 0, deleted: false,
+      createdAt: serverTimestamp(), updatedAt: serverTimestamp()
+    });
+    openBatch.set(doc(cashier, 'stores/main/invoiceCounters', 'shift'),
+      { nextShiftNo: 8, lastShiftId: 'shift-m2-open', lastCashierId: CASHIER_UID,
+        updatedAt: serverTimestamp() }, { merge: true });
+    openBatch.set(doc(cashier, 'stores/main/users', CASHIER_UID),
+      { activeShiftId: 'shift-m2-open' }, { merge: true });
+    await ok('cashier opens shift 7 after healing text counter',
+      assertSucceeds(openBatch.commit()));
+    await seed('stores/main/invoiceCounters/shift', { nextShiftNo: 9.7 });
+    await ok('cashier heals fractional shift counter 9.7 up to 10',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/invoiceCounters', 'shift'),
+        { nextShiftNo: 10, updatedAt: serverTimestamp() }, { merge: true })));
+    await seed('stores/main/invoiceCounters/shift', { nextShiftNo: 'abc' });
+    await ok('legacy cashier cannot heal garbage counter to 50',
+      assertFails(setDoc(doc(legacyCashier, 'stores/main/invoiceCounters', 'shift'),
+        { nextShiftNo: 50, updatedAt: serverTimestamp() }, { merge: true })));
+    await ok('legacy cashier heals garbage shift counter to 1',
+      assertSucceeds(setDoc(doc(legacyCashier, 'stores/main/invoiceCounters', 'shift'),
+        { nextShiftNo: 1, updatedAt: serverTimestamp() }, { merge: true })));
+    await seed('stores/main/invoiceCounters/shift', {});
+    await ok('cashier heals missing-field shift counter to 1',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/invoiceCounters', 'shift'),
+        { nextShiftNo: 1, updatedAt: serverTimestamp() }, { merge: true })));
+
     assert.ok(passed >= 40, `expected at least 40 checks, got ${passed}`);
     console.log(`firestore rules emulator tests: OK (${passed} checks)`);
   } finally {
