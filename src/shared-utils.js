@@ -3680,6 +3680,42 @@
   // فالمتصل يجب أن يتحقق من الحالة قبل إعادة المحاولة؛ إعادة إغلاق
   // وردية مغلقة أصلًا مرفوضة برسالة صريحة فإعادة المحاولة آمنة.
   const OPERATION_TIMEOUT_MS = 20000;
+  // تحميل سكربت عند الطلب فقط (تقليل الفتح البارد): وعد واحد لكل
+  // مسار — استدعاء ثانٍ أثناء التحميل يعيد نفس الوعد بلا وسم جديد.
+  // مهلة 10 ثوانٍ افتراضيًا؛ الفشل يزيل الوسم ويمسح الوعد فتعيد
+  // المحاولة لاحقًا. docOverride للاختبار (مستند وهمي)؛ بدونه
+  // يستخدم document العام إن وجد.
+  const scriptLoadPromises = new Map();
+  function loadScriptOnce(src, docOverride, timeoutMs) {
+    const cached = scriptLoadPromises.get(src);
+    if (cached) return cached;
+    const promise = new Promise((resolve, reject) => {
+      const doc = docOverride || (typeof document !== 'undefined' ? document : null);
+      if (!doc || typeof doc.createElement !== 'function' || !doc.head || typeof doc.head.appendChild !== 'function') {
+        reject(new Error('script-load-no-document'));
+        return;
+      }
+      const script = doc.createElement('script');
+      script.src = src;
+      const limit = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 10000;
+      const timer = setTimeout(() => {
+        if (typeof script.remove === 'function') script.remove();
+        scriptLoadPromises.delete(src);
+        reject(Object.assign(new Error('انتهت مهلة تحميل السكربت'), { code: 'script-load-timeout' }));
+      }, limit);
+      script.onload = () => { clearTimeout(timer); resolve(true); };
+      script.onerror = () => {
+        clearTimeout(timer);
+        if (typeof script.remove === 'function') script.remove();
+        scriptLoadPromises.delete(src);
+        reject(Object.assign(new Error('تعذر تحميل السكربت'), { code: 'script-load-failed' }));
+      };
+      doc.head.appendChild(script);
+    });
+    scriptLoadPromises.set(src, promise);
+    return promise;
+  }
+
   function withTimeout(promise, ms, message) {
     const limit = Number.isFinite(ms) && ms > 0 ? ms : OPERATION_TIMEOUT_MS;
     let timer = null;
@@ -3708,7 +3744,7 @@
     MENU_SECTIONS, menuSectionOf, menuTypeOf, menuSectionLabel, groupMenuBySection, rankProductsBySales,
     receiptPreviewData, lastSuccessfulSale,
     describeFirestoreError,
-    withTimeout, OPERATION_TIMEOUT_MS,
+    withTimeout, OPERATION_TIMEOUT_MS, loadScriptOnce,
     normalizeRecipe, hasRecipe, recipeDeductions, costMapOf, costValueOf,
     recipeUnitCost, productUnitCost, saleItemUnitCost, saleItemLabel,
     checkLocalSaleStock, isPermanentSyncError, availableServings,

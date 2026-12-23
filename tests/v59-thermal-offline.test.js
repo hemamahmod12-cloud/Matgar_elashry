@@ -140,7 +140,10 @@ test('عيب 3: المزامنة تطبع تذكرة المطبخ بعد نجا�
   const syncBlock = cashierSrc.slice(cashierSrc.indexOf('async function syncOfflineSales'));
   assert.match(syncBlock, /await window\.MatgarOfflineQueue\.remove\(operation\.clientOperationId\);/);
   const afterRemove = syncBlock.slice(syncBlock.indexOf('await window.MatgarOfflineQueue.remove'));
-  assert.match(afterRemove, /if\(MatgarPrint\.normalizeSettings\(state\.settings\)\.printAutoKitchen\) printKitchenTicket\(sale\);/);
+  // 2026-12-23 (تخفيف الفتح البارد): المكوّن يُحمَّل صامتًا أولًا،
+  // ثم يُفحص الإعداد وتُطبع التذكرة — الفشل الصامت لا يكسر المزامنة.
+  assert.match(afterRemove, /if\(\(await ensurePrintModule\(true\)\) && MatgarPrint\.normalizeSettings\(state\.settings\)\.printAutoKitchen\) printKitchenTicket\(sale\);/);
+  assert.match(afterRemove, /catch\(_printError\)\{\}/);
 });
 
 /* ---------- العيب 4: فحص مخزون الأوفلاين محليًا ---------- */

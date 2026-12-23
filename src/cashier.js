@@ -1952,7 +1952,7 @@ async function syncOfflineSales(manual = false){
         // فتظهر في KDS، وتُطبع تذكرتها هنا إن كان إعداد الطباعة
         // التلقائية مفعّلًا — حجب النافذة المنبثقة لا يكسر المزامنة.
         try{
-          if(MatgarPrint.normalizeSettings(state.settings).printAutoKitchen) printKitchenTicket(sale);
+          if((await ensurePrintModule(true)) && MatgarPrint.normalizeSettings(state.settings).printAutoKitchen) printKitchenTicket(sale);
         }catch(_printError){}
       }catch(error){
         // أخطاء دائمة (ومنها نفاد مخزون الخادم في processSaleRequest)
@@ -2068,7 +2068,22 @@ function printOptions(){
     demo: isDemoMode()
   };
 }
+// مكوّن الطباعة يُحمّل عند الطلب لا عند الفتح البارد (16KB):
+// أول طباعة تحمّله، وبعدها يبقى محمّلًا. الفشل برسالة صريحة إلا في
+// مسار المزامنة الصامت (silent) حيث حجب النافذة لا يكسر المزامنة.
+function ensurePrintModule(silent){
+  if(window.MatgarPrint) return Promise.resolve(true);
+  return window.MatgarUtils.loadScriptOnce('src/thermal-print.js').then(() => {
+    if(window.MatgarPrint) return true;
+    if(!silent) toast('تعذر تحميل مكوّن الطباعة — تحقق من الاتصال وحاول مرة أخرى');
+    return false;
+  }).catch(() => {
+    if(!silent) toast('تعذر تحميل مكوّن الطباعة — تحقق من الاتصال وحاول مرة أخرى');
+    return false;
+  });
+}
 function doPrintSale(sale){
+  if(!window.MatgarPrint){ ensurePrintModule().then(ok => { if(ok) doPrintSale(sale); }); return; }
   openPrintDocument(
     MatgarPrint.receiptDocument(sale, printOptions()),
     'اسمح بالنوافذ المنبثقة لطباعة الفاتورة على الطابعة الحرارية'
@@ -2093,6 +2108,7 @@ function printSale(sale){
   document.getElementById('confirmPrintBtn')?.addEventListener('click', () => { doPrintSale(sale); closeModal(); });
 }
 function printKitchenTicket(sale){
+  if(!window.MatgarPrint){ ensurePrintModule().then(ok => { if(ok) printKitchenTicket(sale); }); return; }
   openPrintDocument(
     MatgarPrint.kitchenDocument(sale, printOptions()),
     'اسمح بالنوافذ المنبثقة لطباعة تذكرة المطبخ'
@@ -2106,7 +2122,8 @@ function printKitchenTicket(sale){
 // ضغطة «اطبع»، فلم تكن تلقائية أصلًا، وكانت تستبدل نافذة نجاح البيع.
 // نافذتان (إيصال + تذكرة) قد يحجب المتصفح ثانيتهما — يُعلَن ذلك
 // في الإعدادات، والزر اليدوي متاح دائمًا.
-function autoPrintAfterSale(sale){
+async function autoPrintAfterSale(sale){
+  if(!(await ensurePrintModule())) return;
   const cfg = MatgarPrint.normalizeSettings(state.settings);
   if(cfg.printAutoReceipt) doPrintSale(sale);
   if(cfg.printAutoKitchen) printKitchenTicket(sale);

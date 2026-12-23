@@ -190,7 +190,10 @@ test('الواجهة: حقول المفتاح للمدير فقط، وزر ال�
   assert.match(app, /buildStoreContext\(state, Date\.now\(\), window\.MatgarUtils, \{ pendingOffline: lastOfflinePendingCount \}\)/);
   // قيمة المفتاح لا تُعرض في الخانة أبدًا
   assert.doesNotMatch(app, /aiKeyInput[^>]*value=/);
-  assert.match(read('index.html'), /<script defer src="src\/ai-assistant\.js"><\/script>/);
+  // 2026-12-23 (تخفيف الفتح البارد): المساعد لم يعد وسم script عند
+  // الفتح — يُحمَّل عند أول فتح عبر loadScriptOnce، وSW يخزّنه مسبقًا.
+  assert.doesNotMatch(read('index.html'), /<script[^>]*src="src\/ai-assistant\.js"/);
+  assert.match(app, /loadScriptOnce\('src\/ai-assistant\.js'\)/);
   assert.match(read('sw.js'), /'\.\/src\/ai-assistant\.js'/);
 });
 

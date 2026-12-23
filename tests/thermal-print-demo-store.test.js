@@ -151,7 +151,10 @@ test('الواجهة: إعدادات مدير للورق والتلقائي مع
   assert.ok(app.includes('لا توجد طباعة صامتة مضمونة'));
   assert.ok(app.includes('حوار طباعة المتصفح'));
   assert.ok(app.includes('لا QR على الإيصال حاليًا'));
-  assert.ok(app.includes('MatgarPrint.normalizeSettings({'));
+  // الحفظ يطبّع إعدادات الطباعة عبر المُغلّف الآمن (يفوّض للمكوّن
+  // بعد تحميله، ويطبّق نفس التطبيع محليًا قبله).
+  assert.ok(app.includes('normalizePrintSettings({'));
+  assert.ok(app.includes('function normalizePrintSettings(input){'));
 });
 
 test('الواجهة: إعادة طباعة من السجل، تذكرة من المطبخ والإيصال، وطباعة تلقائية بعد البيع', () => {
@@ -324,10 +327,17 @@ test('المتجر التجريبي للمدير فقط: لا دخول من شا
   assert.ok(!exit.includes('signOut'), 'لا خروج Auth حقيقي');
 });
 
-test('تحميل الملفين الجديدين وكاش SW v38 يشملهما', () => {
-  assert.ok(index.includes('src/thermal-print.js'));
-  assert.ok(index.includes('src/demo-store.js'));
-  assert.ok(sw.includes('matgar-elashry-shell-v68'));
+test('تحميل الملفين عند الطلب وكاش SW v69 ما زال يشملهما', () => {
+  // 2026-12-23 (تخفيف الفتح البارد): الملفات الثلاثة (طباعة/تجريبي/
+  // مساعد) لم تعد وسوم script عند الفتح — تُحمَّل عند أول استخدام
+  // عبر loadScriptOnce، لكن SW ما زال يخزّنها مسبقًا فتعمل أوفلاين.
+  assert.ok(!index.match(/<script[^>]*src="src\/thermal-print\.js"/), 'وسم الطباعة لا يُحمَّل عند الفتح');
+  assert.ok(!index.match(/<script[^>]*src="src\/demo-store\.js"/), 'وسم التجريبي لا يُحمَّل عند الفتح');
+  assert.ok(!index.match(/<script[^>]*src="src\/ai-assistant\.js"/), 'وسم المساعد لا يُحمَّل عند الفتح');
+  assert.ok(app.includes("loadScriptOnce('src/demo-store.js')"), 'التجريبي يُحمَّل عند الدخول');
+  assert.ok(app.includes("loadScriptOnce('src/ai-assistant.js')"), 'المساعد يُحمَّل عند الفتح');
+  assert.ok(cashier.includes("loadScriptOnce('src/thermal-print.js')"), 'الطباعة تُحمَّل عند أول طباعة');
+  assert.ok(sw.includes('matgar-elashry-shell-v69'));
   assert.ok(sw.includes('src/thermal-print.js'));
   assert.ok(sw.includes('src/demo-store.js'));
 });

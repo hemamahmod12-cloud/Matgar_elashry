@@ -347,5 +347,5 @@ test('و: سطر التسوية ظاهر في شاشة التقارير', () => 
 });
 
 test('الكاش v61', () => {
-  assert.match(read('sw.js'), /matgar-elashry-shell-v68/);
+  assert.match(read('sw.js'), /matgar-elashry-shell-v69/);
 });

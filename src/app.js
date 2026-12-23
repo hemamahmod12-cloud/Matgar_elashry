@@ -1382,6 +1382,32 @@ function downloadXlsxFile(bytes, filename){
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+async function ensureDemoStore(){
+  if(window.MatgarDemo) return true;
+  try{ await MatgarUtils.loadScriptOnce('src/demo-store.js'); }
+  catch(_e){ toast('المتجر التجريبي غير متاح الآن — تحقق من الاتصال وأعد فتح الصفحة'); return false; }
+  if(!window.MatgarDemo){ toast('المتجر التجريبي غير متاح الآن — أعد فتح الصفحة'); return false; }
+  return true;
+}
+async function ensureAiAssistant(){
+  if(window.MatgarAI) return true;
+  try{ await MatgarUtils.loadScriptOnce('src/ai-assistant.js'); }
+  catch(_e){ toast('المساعد غير متاح الآن — تحقق من الاتصال وأعد فتح الصفحة'); return false; }
+  if(!window.MatgarAI){ toast('المساعد غير متاح الآن — أعد فتح الصفحة'); return false; }
+  return true;
+}
+// تطبيع إعدادات الطباعة: مكوّن الطباعة يُحمّل عند الطلب، وقبل
+// اكتماله يُطبَّق نفس التطبيع محليًا حتى لا تُحجب الإعدادات أو
+// يفشل حفظها بلا إنترنت.
+function normalizePrintSettings(input){
+  if(window.MatgarPrint) return MatgarPrint.normalizeSettings(input);
+  const s = input || {};
+  return {
+    printPaperWidth: Number(s.printPaperWidth) === 58 ? 58 : 80,
+    printAutoReceipt: s.printAutoReceipt === true,
+    printAutoKitchen: s.printAutoKitchen === true
+  };
+}
 let xlsxLoadPromise = null;
 // مهلة تحميل مكوّن Excel: شبكة معلّقة لا تعلّق الاستيراد بلا نهاية.
 const XLSX_LOAD_TIMEOUT_MS = 20000;
@@ -4556,7 +4582,7 @@ async function enterDemoStore(){
     toast('المتجر التجريبي للمدير فقط');
     return;
   }
-  if(!window.MatgarDemo){ toast('المتجر التجريبي غير متاح الآن — أعد فتح الصفحة'); return; }
+  if(!(await ensureDemoStore())) return;
   demoEntering = true;
   try{
     // حفظ حقيقي معلّق في نافذة debounce: مؤقته كان يرى demoMode
@@ -5874,7 +5900,7 @@ async function openAiAssistant(){
   const isAdmin = currentUser && currentUser.role === 'admin';
   const isCashier = currentUser && currentUser.role === 'cashier';
   if(!currentUser || (!isAdmin && !isCashier)){ toast('المساعد الذكاء الاصطناعي للمدير والكاشير فقط'); return; }
-  if(!window.MatgarAI){ toast('المساعد غير متاح الآن — أعد فتح الصفحة'); return; }
+  if(!(await ensureAiAssistant())) return;
   syncAiKeyCloudStore();
   const hasKey = !!(await fetchAiKeyForAssistant());
   const hints = isAdmin
@@ -6002,10 +6028,10 @@ function openSettings(){
     <div class="h2" style="margin:14px 0 8px;">الطابعة الحرارية</div>
     <div class="muted" style="font-size:12px;margin-bottom:10px;line-height:1.7;">إيصال العميل وتذكرة المطبخ بعرض ورق الطابعة الحرارية (58 أو 80مم) عبر طباعة المتصفح. بصراحة: سيظهر حوار طباعة المتصفح وتختار منه الطابعة بنفسك — لا توجد طباعة صامتة مضمونة من صفحة ويب، ولا QR على الإيصال حاليًا حتى لا نضيف مكتبة ثقيلة. الطباعة التلقائية تفتح نافذة الطباعة بعد البيع/عند إرسال الطلب للمطبخ، وقد يحجبها المتصفح إن لم تسمح بالنوافذ المنبثقة لهذا الموقع — وإن فعّلت الإيصال والتذكرة معًا قد يحجب الثانية، فاطبعها يدويًا من زرها.</div>
     <div class="field-row">
-      <div class="field"><label for="s_printPaperWidth">عرض الورق</label><select id="s_printPaperWidth"><option value="80" ${MatgarPrint.normalizeSettings(state.settings).printPaperWidth === 80 ? 'selected' : ''}>80مم (الأشهر)</option><option value="58" ${MatgarPrint.normalizeSettings(state.settings).printPaperWidth === 58 ? 'selected' : ''}>58مم (صغيرة)</option></select></div>
-      <div class="field"><label for="s_printAutoReceipt">طباعة الإيصال تلقائيًا بعد البيع</label><select id="s_printAutoReceipt"><option value="0" ${MatgarPrint.normalizeSettings(state.settings).printAutoReceipt ? '' : 'selected'}>إيقاف</option><option value="1" ${MatgarPrint.normalizeSettings(state.settings).printAutoReceipt ? 'selected' : ''}>تشغيل</option></select></div>
+      <div class="field"><label for="s_printPaperWidth">عرض الورق</label><select id="s_printPaperWidth"><option value="80" ${normalizePrintSettings(state.settings).printPaperWidth === 80 ? 'selected' : ''}>80مم (الأشهر)</option><option value="58" ${normalizePrintSettings(state.settings).printPaperWidth === 58 ? 'selected' : ''}>58مم (صغيرة)</option></select></div>
+      <div class="field"><label for="s_printAutoReceipt">طباعة الإيصال تلقائيًا بعد البيع</label><select id="s_printAutoReceipt"><option value="0" ${normalizePrintSettings(state.settings).printAutoReceipt ? '' : 'selected'}>إيقاف</option><option value="1" ${normalizePrintSettings(state.settings).printAutoReceipt ? 'selected' : ''}>تشغيل</option></select></div>
     </div>
-    <div class="field"><label for="s_printAutoKitchen">طباعة تذكرة المطبخ تلقائيًا عند إرسال الطلب</label><select id="s_printAutoKitchen"><option value="0" ${MatgarPrint.normalizeSettings(state.settings).printAutoKitchen ? '' : 'selected'}>إيقاف</option><option value="1" ${MatgarPrint.normalizeSettings(state.settings).printAutoKitchen ? 'selected' : ''}>تشغيل</option></select></div>
+    <div class="field"><label for="s_printAutoKitchen">طباعة تذكرة المطبخ تلقائيًا عند إرسال الطلب</label><select id="s_printAutoKitchen"><option value="0" ${normalizePrintSettings(state.settings).printAutoKitchen ? '' : 'selected'}>إيقاف</option><option value="1" ${normalizePrintSettings(state.settings).printAutoKitchen ? 'selected' : ''}>تشغيل</option></select></div>
     <div class="field"><label for="s_startupNotice">إشعار يظهر عند فتح المنصة</label><textarea id="s_startupNotice" rows="3" maxlength="500" placeholder="اكتب الإعلان أو التنبيه الذي تريد ظهوره بعد تسجيل الدخول...">${esc(state.settings.startupNotice || state.settings.announcement || state.settings.notification || '')}</textarea><div class="muted" style="font-size:12px;margin-top:4px;">يظهر لكل المستخدمين بعد الدخول في كل مرة تُفتح فيها المنصة. اتركه فارغًا لإخفائه.</div></div>
     <div class="field">
       <label>شعار المنصة</label>
@@ -6261,7 +6287,7 @@ function openSettings(){
         defaultMinQty: parseInt(document.getElementById('s_defaultMinQty')?.value, 10)
       }));
       state.settings = stripLoyaltySettings(state.settings);
-      Object.assign(state.settings, MatgarPrint.normalizeSettings({
+      Object.assign(state.settings, normalizePrintSettings({
         printPaperWidth: parseInt(document.getElementById('s_printPaperWidth')?.value, 10),
         printAutoReceipt: document.getElementById('s_printAutoReceipt')?.value === '1',
         printAutoKitchen: document.getElementById('s_printAutoKitchen')?.value === '1'
