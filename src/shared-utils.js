@@ -3677,6 +3677,35 @@
     });
     return Number.isFinite(servings) ? Math.max(0, servings) : 0;
   }
+  // م-25: دمج سطور شراء مكررة لنفس الصنف — الكمية مجموع،
+  // والتكلفة متوسط مرجح، والمستلم مجموع مقصوص على المطلوب المدمج.
+  // بلا دمج كان كل سطر مكرر يأخذ كامل المستلم فيتضاعف الاستلام.
+  function mergePurchaseLines(lines) {
+    const byId = new Map();
+    (Array.isArray(lines) ? lines : []).forEach(line => {
+      const productId = String((line && line.productId) || '').trim();
+      const qty = roundQty(line && line.qty);
+      if (!productId || !(qty > 0)) return;
+      const unitCost = roundMoney(Math.max(0, Number(line.unitCost) || 0));
+      const receivedQty = Math.max(0, roundQty(line.receivedQty));
+      const existing = byId.get(productId);
+      if (!existing) {
+        byId.set(productId, {
+          productId, qty, unitCost,
+          receivedQty: Math.min(qty, receivedQty)
+        });
+        return;
+      }
+      const mergedQty = roundQty(existing.qty + qty);
+      existing.unitCost = mergedQty > 0
+        ? roundMoney((existing.qty * existing.unitCost + qty * unitCost) / mergedQty)
+        : existing.unitCost;
+      existing.qty = mergedQty;
+      existing.receivedQty = Math.min(mergedQty,
+        roundQty(existing.receivedQty + receivedQty));
+    });
+    return [...byId.values()];
+  }
   // إجماليات أمر شراء من سطوره: المطلوب والمستلم والمتبقي وقيمتها.
   function purchaseOrderTotals(order) {
     const lines = Array.isArray(order && order.items) ? order.items : [];
@@ -3741,7 +3770,10 @@
   function stockCountLines(products, counted, productCosts) {
     const counts = counted || {};
     return (Array.isArray(products) ? products : [])
+      // م-25: صنف بوصفة لا يُعدّ كمخزون — كميته غير مستخدمة
+      // ومكوناته هي المخزون الفعلي الذي يُجرد.
       .filter(product => product && !isDeletedFlag(product.deleted)
+        && !hasRecipe(product)
         && counts[String(product.id)] !== undefined
         && counts[String(product.id)] !== null
         && String(counts[String(product.id)]).trim() !== '')
@@ -4009,7 +4041,7 @@
     checkLocalSaleStock, queuedReservedQuantities, productsWithQueuedReservations,
     isPermanentSyncError, isNetworkSyncError, nextOfflineRetryDelayMs, availableServings,
     PURCHASE_STATUS_LABELS, purchaseOrderTotals,
-    applyPurchaseReceipt, stockCountLines, stockCountTotals, stockCountXlsxSheets,
+    applyPurchaseReceipt, mergePurchaseLines, stockCountLines, stockCountTotals, stockCountXlsxSheets,
     storePeriodReport, storePeriodReportCached, periodReportFingerprint,
     periodReportCsvRows, periodReportXlsxSheets, backupXlsxSheets, buildStyledXlsx, monthSummaryRange,
     createPasswordVerifier, verifyPasswordVerifier,

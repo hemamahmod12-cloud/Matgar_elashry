@@ -1311,8 +1311,10 @@
         if (!productSnap.exists || isDeletedFlag(productSnap.data().deleted)) {
           throw new Error('أحد أصناف الجرد غير موجود');
         }
-        const costSnap = await tx.get(collection('productCosts').doc(String(productId)));
         const product = productSnap.data();
+        // م-25: صنف بوصفة لا يُعدّ كمخزون — مكوناته هي المخزون.
+        if (Array.isArray(product.recipe) && product.recipe.length) continue;
+        const costSnap = await tx.get(collection('productCosts').doc(String(productId)));
         const systemQty = roundQty(product.qty);
         const countedQty = Math.max(0, roundQty(counted[productId]));
         const diff = roundQty(countedQty - systemQty);
@@ -1339,6 +1341,9 @@
           unit: String(product.unit || ''), systemQty, countedQty, diff,
           unitCost, diffValue: roundCents(diff * unitCost)
         });
+      }
+      if (!lines.length) {
+        throw new Error('لا أصناف مخزون للجرد — أصناف الوصفات تُجرد مكوناتها');
       }
       const now = serverTimestamp();
       const saved = {
@@ -1394,6 +1399,8 @@
         if (!snap.exists || isDeletedFlag(snap.data().deleted)) {
           throw new Error(`صنف الجرد غير موجود: ${line.name || line.productId}`);
         }
+        // م-25: سطر قديم لصنف بوصفة لا يُسوّى — كميته غير مستخدمة.
+        if (Array.isArray(snap.data().recipe) && snap.data().recipe.length) continue;
         productSnaps.set(String(line.productId), snap);
         const systemQty = roundQty(snap.data().qty);
         const countedQty = Math.max(0, roundQty(line.countedQty));

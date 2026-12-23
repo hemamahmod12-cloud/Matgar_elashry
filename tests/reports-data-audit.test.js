@@ -417,7 +417,7 @@ test('اكتمال المصاريف: نافذة الدخول معلَّمة وج
   assert.deepEqual(plain(fetched.map(e => [e.id, e.amount])), [['old1', 500]]);
 });
 
-test('جرد صنف بوصفة سحابيًا: تكلفة من المكونات لا صفر', async () => {
+test('م-25: جرد صنف بوصفة سحابيًا مرفوض — تُجرد مكوناته لا هو', async () => {
   const seed = seedMenu();
   seed['stores/main/products/latte'] = {
     name: 'لاتيه', qty: 0, sellPrice: 60, deleted: false, active: true,
@@ -427,9 +427,11 @@ test('جرد صنف بوصفة سحابيًا: تكلفة من المكونات 
   seed['stores/main/productCosts/milk'] = { buyPrice: 30 };
   const fake = makeFakeFirestore(seed);
   const repo = loadRepository(fake);
-  const count = await repo.createStockCount({ counted: { latte: 2 }, note: '' });
-  assert.equal(count.lines[0].unitCost, 6); // 0.2 × 30
-  assert.equal(count.lines[0].diffValue, 12);
+  await assert.rejects(repo.createStockCount({ counted: { latte: 2 }, note: '' }),
+    /أصناف الوصفات تُجرد مكوناتها/);
+  const count = await repo.createStockCount({ counted: { latte: 2, milk: 8 }, note: '' });
+  assert.deepEqual(plain(count.lines.map(l => l.productId)), ['milk']);
+  assert.equal(count.lines[0].diff, -2);
 });
 
 /* ---------- قواعد: حراس حقول غائبة (فحص مصدري، لا محاكي) ---------- */

@@ -2699,11 +2699,13 @@ function openPurchaseOrderForm(order){
     <button class="btn btn-primary btn-block" id="savePurchaseOrderBtn">${editing ? 'حفظ الأمر' : 'إنشاء الأمر'}</button>
   `);
   const rowsWrap = document.getElementById('purchaseRows');
-  const readRows = () => [...rowsWrap.querySelectorAll('.purchase-row')].map(row => ({
-    productId: row.querySelector('.purchase-product')?.value || '',
-    qty: parseFloat(row.querySelector('.purchase-qty')?.value) || 0,
-    unitCost: parseFloat(row.querySelector('.purchase-cost')?.value) || 0
-  })).filter(line => line.productId && line.qty > 0);
+  // م-25: سطور مكررة لنفس الصنف تُدمج قبل الحفظ/المجموع.
+  const readRows = () => MatgarUtils.mergePurchaseLines(
+    [...rowsWrap.querySelectorAll('.purchase-row')].map(row => ({
+      productId: row.querySelector('.purchase-product')?.value || '',
+      qty: parseFloat(row.querySelector('.purchase-qty')?.value) || 0,
+      unitCost: parseFloat(row.querySelector('.purchase-cost')?.value) || 0
+    })));
   const refreshTotal = () => {
     document.getElementById('purchaseTotalLabel').textContent =
       money(readRows().reduce((sum, line) => sum + line.qty * line.unitCost, 0));
@@ -2738,8 +2740,9 @@ function openPurchaseOrderForm(order){
       if(db && storageMode === 'firebase'){
         saved = await MatgarCollections.savePurchaseOrder(payload);
       } else {
-        const receivedById = new Map((editing ? (order.items || []) : [])
-          .map(line => [String(line.productId), Math.max(0, Number(line.receivedQty) || 0)]));
+        const receivedById = new Map(MatgarUtils.mergePurchaseLines(
+          editing ? (order.items || []) : [])
+          .map(line => [String(line.productId), line.receivedQty]));
         saved = { ...payload, id: payload.id || uid(), date: editing ? (order.date || Date.now()) : Date.now(),
           items: lines.map(line => ({ ...line, name: findProduct(line.productId)?.name || '',
             receivedQty: Math.min(line.qty, receivedById.get(String(line.productId)) || 0) })),
@@ -2878,7 +2881,9 @@ function openStockCountDetail(count){
       if(db && storageMode === 'firebase'){
         result = await MatgarCollections.confirmStockCount(count.id);
       } else {
-        const lines = (count.lines || []).map(line => {
+        const lines = (count.lines || [])
+          .filter(line => !MatgarUtils.hasRecipe(findProduct(line.productId)))
+          .map(line => {
           const product = findProduct(line.productId);
           const systemQty = Number(product?.qty) || 0;
           const diff = Math.round((line.countedQty - systemQty) * 1000000) / 1000000;
@@ -2928,9 +2933,9 @@ function openStockCountForm(){
     <div class="stack" id="countRows" style="max-height:44vh;overflow:auto;">
       ${products.map(product => `
         <div class="row count-row" data-name="${esc(String(product.name || '').toLowerCase())}" style="gap:8px;align-items:end;">
-          <div style="flex:2;"><b>${esc(product.name)}</b><div class="muted">نظام ${esc(product.qty)} ${esc(product.unit || '')}${MatgarUtils.hasRecipe(product) ? ' · صنف بوصفة (اجرد مكوناته)' : ''}</div></div>
+          <div style="flex:2;"><b>${esc(product.name)}</b><div class="muted">نظام ${esc(product.qty)} ${esc(product.unit || '')}${MatgarUtils.hasRecipe(product) ? ' · صنف بوصفة — اجرد مكوناته' : ''}</div></div>
           <div class="field" style="flex:1;margin:0;"><label>العدّ الفعلي</label>
-            <input class="count-qty" data-product="${esc(product.id)}" type="number" inputmode="decimal" min="0" step="any" placeholder="—"></div>
+            <input class="count-qty" data-product="${esc(product.id)}" type="number" inputmode="decimal" min="0" step="any" placeholder="${MatgarUtils.hasRecipe(product) ? 'مكوناته تُجرد' : '—'}" ${MatgarUtils.hasRecipe(product) ? 'disabled' : ''}></div>
         </div>`).join('') || '<div class="empty">لا توجد أصناف للجرد.</div>'}
     </div>
     <div class="field" style="margin-top:10px;"><label for="count_note">ملاحظة (اختياري)</label><input id="count_note" placeholder="مثال: جرد آخر الشهر"></div>
