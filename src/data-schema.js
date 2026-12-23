@@ -212,9 +212,23 @@
       .filter(Boolean)
       .slice(0, 50);
   }
+  // ح-9 (إعادة مراجعة): مبلغ حاضر غير مقروء داخل قائمة (سعر
+  // سطر/جزء دفع/تكلفة شراء) لا يُصفَّر بصمت — القواعد لا
+  // تتحقق من هذه الحقول الداخلية عند تحديث المدير، فيُترك
+  // كما هو ويُبلَّغ. المقروء يصبح رقمًا بقيمته كالمعتاد.
+  function moneyOrKeep(value, unfixable, label) {
+    const parsed = num(value);
+    if (parsed === null || parsed < 0) {
+      if (Array.isArray(unfixable)) {
+        unfixable.push(`مبلغ غير مقروء في حقل ${label} — تُرك كما هو، راجعه`);
+      }
+      return value;
+    }
+    return roundCents(Math.min(100000000, parsed));
+  }
   // سطور فاتورة/طلب: الكمية والسعر أرقام بقيمتهما، والاسم مقصوص
   // لحد القواعد. السطر نفسه لا يُحذف أبدًا من فاتورة تاريخية.
-  function normalizeSaleItems(items) {
+  function normalizeSaleItems(items, unfixable) {
     if (!Array.isArray(items)) return null;
     return items.map(item => {
       if (!item || typeof item !== 'object') return item;
@@ -222,7 +236,7 @@
       if (has(item, 'name')) out.name = str(item.name, 200);
       if (has(item, 'qty')) out.qty = qtyValue(item.qty);
       ['price', 'sellPrice', 'unitPrice', 'total', 'lineTotal', 'lineDiscount', 'discount'].forEach(field => {
-        if (has(item, field)) out[field] = moneyValue(item[field]);
+        if (has(item, field)) out[field] = moneyOrKeep(item[field], unfixable, `items.${field}`);
       });
       return out;
     });
@@ -385,7 +399,7 @@
       } else if (invoiceNo >= 1) p.ensure('invoiceNo', invoiceNo);
       else unfixable.push('فاتورة بلا رقم صالح — تُركت كما هي');
       p.ensure('cashierId', str(data.cashierId, 128));
-      const items = normalizeSaleItems(data.items);
+      const items = normalizeSaleItems(data.items, unfixable);
       if (items === null || items.length === 0) unfixable.push('فاتورة بلا سطور صالحة — تُركت كما هي');
       else p.set('items', items);
       ['subtotal', 'discount', 'tax', 'total', 'received', 'change',
@@ -405,8 +419,17 @@
         unfixable.push('طريقة دفع غير معروفة جُعلت «نقدي» — راجع الفاتورة');
       }
       if (Array.isArray(data.paymentParts)) {
-        p.set('paymentParts', data.paymentParts.map(part => (part && typeof part === 'object'
-          ? { method: str(part.method, 20), amount: moneyValue(part.amount) } : part)));
+        p.set('paymentParts', data.paymentParts.map(part => {
+          if (!part || typeof part !== 'object') return part;
+          // مبلغ غائب أصلًا: صفر مع بلاغ (تركه غائبًا يكسر
+          // بنية الجزء)؛ الحاضر غير المقروء يُترك ويُبلَّغ.
+          if (!has(part, 'amount')) {
+            unfixable.push('جزء دفع بلا مبلغ — جُعل صفرًا، راجع الفاتورة');
+            return { method: str(part.method, 20), amount: 0 };
+          }
+          return { method: str(part.method, 20),
+            amount: moneyOrKeep(part.amount, unfixable, 'paymentParts.amount') };
+        }));
       }
       p.ensure('returned', boolOr(data.returned, false, unfixable, 'data.returned'));
       // التاريخان وجهان لحقيقة واحدة: يُكمل أحدهما من الآخر، ولا
@@ -462,12 +485,13 @@
     parkedOrders(id, data, ctx, p, unfixable) {
       p.ensure('deleted', boolOr(data.deleted, false, unfixable, 'data.deleted'));
       p.ensure('createdById', str(data.createdById, 128));
-      const items = normalizeSaleItems(data.items);
+      const items = normalizeSaleItems(data.items, unfixable);
       if (items === null) { p.set('items', []); unfixable.push('طلب معلق بلا سطور — فُرّغت سطوره'); }
       else p.set('items', items);
       const dateMs = tsMillis(data.date) || tsMillis(data.createdAt);
       if (dateMs && typeof data.date !== 'number') p.set('date', dateMs);
-      if (has(data, 'total')) p.set('total', moneyValue(data.total));
+      // إجمالي معلق غير مقروء يُترك ويُبلَّغ (القواعد لا تشترط نوعه).
+      moneyField(p, data, 'total', unfixable, true);
       if (has(data, 'customerName')) p.set('customerName', str(data.customerName, 100));
       if (has(data, 'customerPhone')) p.set('customerPhone', str(data.customerPhone, 15));
     },
@@ -482,7 +506,7 @@
           if (has(item, 'qty')) out.qty = qtyValue(item.qty);
           if (has(item, 'receivedQty')) out.receivedQty = qtyValue(item.receivedQty);
           ['cost', 'unitCost', 'buyPrice', 'total'].forEach(field => {
-            if (has(item, field)) out[field] = moneyValue(item[field]);
+            if (has(item, field)) out[field] = moneyOrKeep(item[field], unfixable, `items.${field}`);
           });
           if (has(item, 'name')) out.name = str(item.name, 200);
           return out;
@@ -493,7 +517,9 @@
         p.ensure('status', 'received');
         unfixable.push('حالة أمر شراء غير معروفة — جُعلت مستلمة حتى لا يُستلم مرتين، راجعها');
       } else p.ensure('status', 'draft');
-      p.ensure('totalCost', moneyValue(data.totalCost));
+      // totalCost تشترطه القواعد رقمًا (validPurchaseOrder):
+      // غير المقروء يُصفَّر مع بلاغ صريح لا بصمت، كالمجاميع.
+      moneyField(p, data, 'totalCost', unfixable, false, true);
       p.ensure('deleted', boolOr(data.deleted, false, unfixable, 'data.deleted'));
       const dateMs = tsMillis(data.date) || tsMillis(data.createdAt);
       if (dateMs && typeof data.date !== 'number') p.set('date', dateMs);

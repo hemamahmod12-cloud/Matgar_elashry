@@ -7197,15 +7197,24 @@ async function normalizeRecordsFlow(){
     });
     const lines = Object.values(report.collections)
       .map(entry => `${entry.label}: ${entry.changed} مصلح من ${entry.total}`
-        + (entry.unfixable.length ? ` — ${entry.unfixable.length} بلا إصلاح (تُركت كما هي)` : ''))
+        + (entry.unfixable.length ? ` — ${entry.unfixable.length} بلا إصلاح كامل` : ''))
       .join('\n');
+    // ح-9: تفاصيل ما لم يُصلح نصيًا لا عدده فقط — المدير يرى
+    // أي سجل وأي حقل ولماذا، بسقف عرض حتى لا تغرق النافذة.
+    const unfixableDetails = Object.values(report.collections)
+      .flatMap(entry => entry.unfixable.map(item => `• ${entry.label} (${item.id}): ${item.reason}`));
+    const detailText = unfixableDetails.length
+      ? `\n\nتفاصيل بلا إصلاح كامل:\n${unfixableDetails.slice(0, 50).join('\n')}`
+        + (unfixableDetails.length > 50 ? `\n…و${unfixableDetails.length - 50} أخرى` : '')
+      : '';
     // قيد المراجعة يكتبه normalizeAllRecords وحده ببنية موحدة —
     // كتابة ثانية هنا كانت تنتج قيدًا مكررًا لنفس العملية.
     await loadAll();
     renderAll();
     await confirmInApp('اكتمل تنظيف وتطبيع السجلات ✅',
       `${lines}\n\nإجمالي المصلح: ${report.written} من ${report.totalDocs} سجل.`
-      + (report.totalUnfixable ? `\nسجلات تُركت كما هي لاستحالة إصلاحها دون اختراع بيانات: ${report.totalUnfixable}.` : ''),
+      + (report.totalUnfixable ? `\nبلا إصلاح كامل دون اختراع بيانات: ${report.totalUnfixable}.` : '')
+      + detailText,
       'تمام');
   }catch(e){
     console.error('normalize records failed', e);

@@ -100,3 +100,49 @@ test('ح-4/ح-5: بيع واسترجاع الوردية يستعملان oldNumV
   assert.ok(repoSrc.includes('/^-?[0-9]+(\\.[0-9]+)?$/'));
   assert.ok(rulesSrc.includes("matches('^-?[0-9]+(\\\\.[0-9]+)?$')"));
 });
+
+/* ح-9: لا تصفير صامت داخل القوائم/المعلق/الشراء */
+test('ح-9: سعر سطر وجزء دفع غير مقروءين يُتركان ويُبلَّغان لا يُصفَّران', () => {
+  const sale = {
+    invoiceNo: 1001, cashierId: 'c1', date: 1700000000000, total: 100,
+    paymentMethod: 'تقسيم',
+    items: [{ name: 'شاي', qty: 1, price: 'عشرة جنيهات' }, { name: 'قهوة', qty: 2, price: '25.50' }],
+    paymentParts: [{ method: 'نقدي', amount: '٦٠' }, { method: 'بطاقة', amount: 'أربعون' }]
+  };
+  const { patch, unfixable } = Schema.normalizeRecord('sales', 's1', sale, {});
+  assert.equal(patch.items[0].price, 'عشرة جنيهات');
+  assert.equal(patch.items[1].price, 25.5);
+  assert.equal(patch.paymentParts[0].amount, 60);
+  assert.equal(patch.paymentParts[1].amount, 'أربعون');
+  assert.ok(unfixable.some(r => r.includes('items.price')));
+  assert.ok(unfixable.some(r => r.includes('paymentParts.amount')));
+});
+
+test('ح-9: إجمالي معلق غير مقروء يُترك ويُبلَّغ، والمقروء يصبح رقمًا', () => {
+  const bad = Schema.normalizeRecord('parkedOrders', 'pk1',
+    { createdById: 'c1', items: [{ name: 'شاي', qty: 1, price: 10 }], total: 'مائة' }, {});
+  assert.equal('total' in bad.patch, false);
+  assert.ok(bad.unfixable.some(r => r.includes('total')));
+  const good = Schema.normalizeRecord('parkedOrders', 'pk2',
+    { createdById: 'c1', items: [], total: '125.50' }, {});
+  assert.equal(good.patch.total, 125.5);
+});
+
+test('ح-9: تكلفة شراء غير مقروءة تُترك، وtotalCost يُصفَّر ببلاغ لأن القواعد تشترطه رقمًا', () => {
+  const po = {
+    supplierName: 'مورد', status: 'received', totalCost: 'ألف جنيه',
+    items: [{ name: 'بن', qty: 2, cost: 'غالي', total: '500' }]
+  };
+  const { patch, unfixable } = Schema.normalizeRecord('purchaseOrders', 'po1', po, {});
+  assert.equal(patch.items[0].cost, 'غالي');
+  assert.equal(patch.items[0].total, 500);
+  assert.equal(patch.totalCost, 0);
+  assert.ok(unfixable.some(r => r.includes('items.cost')));
+  assert.ok(unfixable.some(r => r.includes('totalCost') && r.includes('صفرًا')));
+});
+
+test('ح-9: واجهة التطبيع تعرض تفاصيل بلا إصلاح لا العدد فقط', () => {
+  assert.match(appSrc, /unfixableDetails/);
+  assert.match(appSrc, /تفاصيل بلا إصلاح كامل/);
+  assert.match(appSrc, /item\.reason/);
+});
