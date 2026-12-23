@@ -3491,6 +3491,25 @@
     if (PERMANENT_SYNC_ERROR_MESSAGES.includes(text)) return true;
     return PERMANENT_SYNC_ERROR_PREFIXES.some(prefix => text.startsWith(prefix));
   }
+  // م-7: مهلة مؤقّت إعادة المزامنة = أقرب nextAttemptAt مستقبلي
+  // بين المنتظرين (معلّق/بلا حالة، محاولات لم تُستنفد). النصي
+  // الرقمي يُقرأ بقيمته والفاسد يُتجاهل (مستحق الآن بعد تطبيع
+  // الطابور — ت-8). لا مستقبلي = null فلا مؤقّت.
+  function nextOfflineRetryDelayMs(records, nowMs) {
+    const now = Number(nowMs) || Date.now();
+    let nearest = null;
+    (Array.isArray(records) ? records : []).forEach(record => {
+      if (!record) return;
+      const status = record.status ? String(record.status).trim().toLowerCase() : '';
+      if (status && status !== 'pending') return;
+      const attempts = Number(record.attempts);
+      if (Number.isFinite(attempts) && attempts >= 5) return;
+      const at = Number(record.nextAttemptAt);
+      if (!Number.isFinite(at) || at <= now) return;
+      if (nearest === null || at < nearest) nearest = at;
+    });
+    return nearest === null ? null : nearest - now;
+  }
   // المتاح للبيع فعليًا: صنف بوصفة يتحدد بأضيق مكوناته، وغيره بكمية
   // مخزونه. productsById خريطة أو مصفوفة أصناف.
   function availableServings(product, products) {
@@ -3840,7 +3859,7 @@
     normalizeRecipe, hasRecipe, recipeDeductions, costMapOf, costValueOf,
     recipeUnitCost, productUnitCost, saleItemUnitCost, saleItemLabel,
     checkLocalSaleStock, queuedReservedQuantities, productsWithQueuedReservations,
-    isPermanentSyncError, availableServings,
+    isPermanentSyncError, nextOfflineRetryDelayMs, availableServings,
     PURCHASE_STATUS_LABELS, purchaseOrderTotals,
     applyPurchaseReceipt, stockCountLines, stockCountTotals, stockCountXlsxSheets,
     storePeriodReport, storePeriodReportCached, periodReportFingerprint,

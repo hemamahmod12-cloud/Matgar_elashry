@@ -1882,6 +1882,27 @@ async function confirmSale(options = {}){
   }
 }
 
+// م-7: مؤقّت إعادة محاولة بأقرب nextAttemptAt — فشل عابر كان
+// يضبط الاستحقاق ولا شيء يوقظ المزامنة عند حلوله فتنتظر الفاتورة
+// حدث online/فتح/يدوي رغم عودة الخادم. سقف 60 ثانية (أقصى
+// تراجع) وإطلاق مبكر يعيد الجدولة من syncOfflineSales نفسها.
+let offlineRetryTimer = null;
+async function scheduleOfflineRetry(){
+  if(isDemoMode() || !window.MatgarOfflineQueue) return;
+  let delay = null;
+  try{
+    delay = MatgarUtils.nextOfflineRetryDelayMs(
+      await window.MatgarOfflineQueue.list(), Date.now());
+  }catch(_error){ return; }
+  if(offlineRetryTimer){ clearTimeout(offlineRetryTimer); offlineRetryTimer = null; }
+  if(delay === null) return;
+  offlineRetryTimer = setTimeout(() => {
+    offlineRetryTimer = null;
+    syncOfflineSales(false);
+  }, Math.min(delay, 60000));
+  if(offlineRetryTimer && typeof offlineRetryTimer.unref === 'function') offlineRetryTimer.unref();
+}
+
 async function syncOfflineSales(manual = false){
   if(isDemoMode()) return;
   if(!window.MatgarOfflineQueue || !navigator.onLine || offlineSyncInProgress || !currentUser) return;
@@ -1899,6 +1920,7 @@ async function syncOfflineSales(manual = false){
   if(!pending.length){
     if(manual) toast('لا توجد مبيعات معلقة للمزامنة');
     dispatchOfflineQueueChanged();
+    scheduleOfflineRetry();
     return;
   }
   setOfflineSyncInProgress(true);
@@ -1988,6 +2010,7 @@ async function syncOfflineSales(manual = false){
     setOfflineSyncInProgress(false);
     scheduleRender();
     dispatchOfflineQueueChanged();
+    scheduleOfflineRetry();
   }
   if(synced){ markCloudSyncSuccess(); }
   if(manual) toast(synced
@@ -2036,6 +2059,9 @@ async function openOfflineSalesViewer(){
 }
 
 window.addEventListener('matgar:sync-offline-queue', () => { syncOfflineSales(false); });
+// فتح المنصة وفاتورة تنتظر استحقاقها: المؤقّت يُجدول من الآن
+// لا من أول مزامنة (م-7).
+scheduleOfflineRetry();
 // المزامنة اليدوية من شريط الحالة: نفس مسار الإرسال لكن بنتيجة
 // معلنة (toast)؛ إشعار الانتهاء يعيد زر الشريط لحالته، والنتيجة
 // نفسها تظهر للمستخدم سواء نجحت أو فشلت.
