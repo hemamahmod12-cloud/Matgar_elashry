@@ -3692,7 +3692,7 @@ function openSaleDetail(saleId){
       <hr class="line">
       ${(Array.isArray(s.items) ? s.items : []).map(i => `<div class="rline"><span>${esc(saleItemLabel(i))} × ${esc(i.qty)}</span><span class="num">${money(Math.max(0, saleItemPrice(i)*i.qty - Number(i.discount ?? i.lineDiscount ?? 0)))}</span></div>`).join('')}
       <hr class="line">
-      <div class="rline"><span>الإجمالي الفرعي</span><span class="num">${money(s.subtotal ?? s.total)}</span></div>
+      <div class="rline"><span>الإجمالي الفرعي</span><span class="num">${money(Number.isFinite(Number(s.subtotal)) && s.subtotal !== null && s.subtotal !== undefined && String(s.subtotal).trim() !== '' ? s.subtotal : (Array.isArray(s.items) && s.items.length ? s.items.reduce((sum,i)=>sum+Math.max(0, saleItemPrice(i)*(Number(i.qty)||0)-(Number(i.discount ?? i.lineDiscount)||0)),0) : s.total))}</span></div>
       ${s.discount ? `<div class="rline"><span>الخصم</span><span class="num">-${money(s.discount)}</span></div>` : ''}
       ${receiptTotalsLines(s, 'rline')}
       ${s.tax ? `<div class="rline"><span>الضريبة</span><span class="num">${money(s.tax)}</span></div>` : ''}
@@ -3703,7 +3703,7 @@ function openSaleDetail(saleId){
       ${MatgarUtils.paymentPartsOf(s).map(part => `<div class="rline"><span>${esc(part.method)}</span><span class="num">${money(part.amount)}</span></div>`).join('')}
       ${MatgarUtils.paymentCashAmount(s) > 0 ? `<div class="rline"><span>النقدي المستلم</span><span class="num">${money(s.cashReceived ?? s.received)}</span></div>` : ''}` : `
       <div class="rline"><span>طريقة الدفع</span><span class="num">${esc(MatgarUtils.paymentLabel(s))}</span></div>
-      <div class="rline"><span>المستلم</span><span class="num">${money(s.received)}</span></div>`}
+      <div class="rline"><span>المستلم</span><span class="num">${money(s.received ?? s.total)}</span></div>`}
       <div class="rline"><span>الباقي</span><span class="num">${money(s.change)}</span></div>
     </div>
     <div class="row" style="gap:8px; margin-bottom:10px;"><button class="btn btn-outline" id="reprintSaleBtn" style="flex:1;">🖨️ إعادة طباعة</button>${MatgarUtils.isReturned(s.returned) ? '' : '<button class="btn btn-danger" id="returnSaleBtn" style="flex:1;">استرجاع الفاتورة</button>'}</div>

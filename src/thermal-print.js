@@ -180,6 +180,18 @@
     const cfg = normalizeSettings(opts.settings || { printPaperWidth: opts.paperWidth });
     const currency = opts.currency || 'ج.م';
     const items = Array.isArray(sale && sale.items) ? sale.items : [];
+    // م-11: حقل غائب/غير رقمي لا يُطبع صفرًا مضللًا — الفرعي يُشتق
+    // من سطور الفاتورة، والمستلم لغير النقدي من الإجمالي.
+    const presentNum = value => (value === null || value === undefined
+      || String(value).trim() === '' || !Number.isFinite(Number(value)))
+      ? null : Number(value);
+    const linesSubtotal = items.reduce((sum, item) => sum + Math.max(0,
+      num(item && item.qty) * num(item && (item.price ?? item.unitPrice))
+      - num(item && (item.discount ?? item.lineDiscount))), 0);
+    const derivedSubtotal = items.length ? linesSubtotal
+      : num(sale.total) + num(sale.discount) + num(sale.loyaltyDiscount)
+        - num(sale.tax) - num(sale.deliveryFee);
+    const subtotal = presentNum(sale.subtotal) ?? Math.max(0, derivedSubtotal);
     const rows = items.map(item => {
       const qty = num(item.qty);
       const price = num(item.price ?? item.unitPrice);
@@ -194,7 +206,7 @@
     }).join('');
 
     // سطور الحساب: لا يظهر سطر صفري، والإجمالي دائمًا.
-    let totals = line('الإجمالي الفرعي', money(sale.subtotal ?? sale.total, currency));
+    let totals = line('الإجمالي الفرعي', money(subtotal, currency));
     if (num(sale.discount) > 0) totals += line('الخصم', '-' + money(sale.discount, currency));
     if (num(sale.loyaltyDiscount) > 0) {
       totals += line('خصم نقاط تاريخي', '-' + money(sale.loyaltyDiscount, currency));
@@ -204,21 +216,35 @@
     totals += '<div class="line total"><span>الإجمالي</span>'
       + '<span class="num">' + esc(money(sale.total, currency)) + '</span></div>';
 
-    // الدفع: الأجزاء عند التقسيم، والمستلم والباقي دائمًا.
+    // الدفع: الأجزاء عند التقسيم، والمستلم والباقي دائمًا. م-11:
+    // مستلم غائب لغير النقدي = الإجمالي (حُصّل بالضبط)، وللنقدي =
+    // الإجمالي على الأقل لا صفر؛ ونقدي التقسيم الغائب = جزء النقدي.
+    // الباقي الغائب يُشتق من المستلم الفعلي ناقص الإجمالي.
     const parts = paymentPartsOf(sale);
     let payment = '';
+    let effectiveReceived = presentNum(sale.received);
     if (parts.length > 1) {
       payment += line('طريقة الدفع', 'تقسيم');
       parts.forEach(part => { payment += line(part.method, money(part.amount, currency)); });
       const cashPart = parts.find(part => part.method === 'نقدي');
       if (cashPart) {
-        payment += line('النقدي المستلم', money(sale.cashReceived ?? sale.received, currency));
+        const cashReceived = presentNum(sale.cashReceived)
+          ?? (effectiveReceived !== null
+            ? Math.max(cashPart.amount, effectiveReceived - (num(sale.total) - cashPart.amount))
+            : cashPart.amount);
+        payment += line('النقدي المستلم', money(cashReceived, currency));
+        effectiveReceived = num(sale.total) - cashPart.amount + cashReceived;
+      } else if (effectiveReceived === null) {
+        effectiveReceived = num(sale.total);
       }
     } else {
       payment += line('طريقة الدفع', parts[0] ? parts[0].method : 'دفع فاسد — راجع الفاتورة');
-      payment += line('المستلم', money(sale.received, currency));
+      if (effectiveReceived === null) effectiveReceived = num(sale.total);
+      payment += line('المستلم', money(effectiveReceived, currency));
     }
-    payment += line('الباقي', money(sale.change, currency));
+    const change = presentNum(sale.change)
+      ?? Math.max(0, (effectiveReceived ?? num(sale.total)) - num(sale.total));
+    payment += line('الباقي', money(change, currency));
 
     // العميل والتوصيل، وسطور نقاط فاتورة تاريخية إن وُجدت أصلًا.
     let customer = '';
