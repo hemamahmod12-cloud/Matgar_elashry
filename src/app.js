@@ -388,20 +388,32 @@ async function readOfflineSession(username, password){
     return { user:{ ...session.user, active:true }, reason:'', savedAt, needsUpgrade:!session.verifier };
   }catch(_e){ return null; }
 }
+// ت-10: علامة dirty تحمل وقت التعديل المحلي حتى لا تدهس مزامنتها
+// نسخة سحابية أحدث. صيغة قديمة (مصفوفة مفاتيح نصية) تُقرأ بوقت
+// مجهول null وتعامل بحذر عند الرفع.
+function readOfflineDirtyEntries(){
+  try{
+    const raw = JSON.parse(localStorage.getItem(OFFLINE_DIRTY_KEY) || '[]');
+    if(!Array.isArray(raw)) return [];
+    return raw.map(item => typeof item === 'string'
+      ? { key: item, at: null }
+      : (item && typeof item.key === 'string'
+        ? { key: item.key, at: Number(item.at) > 0 ? Number(item.at) : null }
+        : null)).filter(Boolean);
+  }catch(_e){ return []; }
+}
 function markOfflineDirty(key){
   try{
-    const keys = JSON.parse(localStorage.getItem(OFFLINE_DIRTY_KEY) || '[]');
-    if(!keys.includes(key)){ keys.push(key); localStorage.setItem(OFFLINE_DIRTY_KEY, JSON.stringify(keys)); }
+    const entries = readOfflineDirtyEntries().filter(item => item.key !== key);
+    entries.push({ key, at: Date.now() });
+    localStorage.setItem(OFFLINE_DIRTY_KEY, JSON.stringify(entries));
   }catch(_e){}
 }
 function readOfflineDirty(){
-  try{
-    const keys = JSON.parse(localStorage.getItem(OFFLINE_DIRTY_KEY) || '[]');
-    return Array.isArray(keys) ? keys : [];
-  }catch(_e){ return []; }
+  return readOfflineDirtyEntries().map(item => item.key);
 }
 function clearOfflineDirty(key){
-  try{ localStorage.setItem(OFFLINE_DIRTY_KEY, JSON.stringify(readOfflineDirty().filter(item => item !== key))); }catch(_e){}
+  try{ localStorage.setItem(OFFLINE_DIRTY_KEY, JSON.stringify(readOfflineDirtyEntries().filter(item => item.key !== key))); }catch(_e){}
 }
 function loginEmailCandidates(username, knownUser){
   const normalized = normalizeUsername(username);
@@ -431,11 +443,24 @@ function findStoreUser(username){
   return state.users.find(u => normalizeUsername(u.username) === normalized);
 }
 
+// ت-10: نسخة storeData الأخيرة التي قرأناها/كتبناها لكل مفتاح؛
+// الكتابة التالية مشروطة بها فلا تدهس كتابة جهاز آخر أحدث.
+const storeDataVersions = new Map();
 async function fsGet(key){
+  if(typeof firestoreRepository.getMeta === 'function'){
+    const meta = await firestoreRepository.getMeta(key);
+    storeDataVersions.set(key, meta.exists ? meta.updatedAt : null);
+    return meta.value;
+  }
   return firestoreRepository.get(key);
 }
-async function fsSet(key, value){
-  return firestoreRepository.set(key, value);
+async function fsSet(key, value, expectedUpdatedAt){
+  const options = expectedUpdatedAt !== undefined
+    ? { expectedUpdatedAt }
+    : (storeDataVersions.has(key) ? { expectedUpdatedAt: storeDataVersions.get(key) } : undefined);
+  const result = await firestoreRepository.set(key, value, options);
+  if(typeof result === 'number') storeDataVersions.set(key, result);
+  return result;
 }
 
 /* ---- IndexedDB fallback — used automatically when Firebase/Claude storage aren't reachable ---- */
@@ -543,6 +568,13 @@ async function storageSet(key, value){
   if(db){
     try{
       const result = await fsSet(key, value);
+      // ت-10: تعارض نسخة = جهاز آخر كتب أحدث؛ لا ندهسه ولا نسمّم
+      // كاش القراءة بقيمة لم تُحفظ.
+      if(result === false){
+        recordHealthError(`حفظ البيانات (${key})`, 'نسخة أحدث على جهاز آخر — لم يُدهس التعديل الأحدث');
+        storageReadCache.delete(key);
+        return false;
+      }
       storageReadCache.set(key, { value, at: Date.now() });
       return result;
     }
@@ -569,15 +601,32 @@ async function syncDirtyLocalData(){
   // بعد العمل دون إنترنت تظل storageMode = browser-offline حتى تعود الشبكة؛
   // لا تجعل هذه الحالة المزامنة تخرج مبكرًا، ما دام Firestore والمستخدم متاحين.
   if(!navigator.onLine || !db || !currentUser) return;
-  const dirtyKeys = readOfflineDirty();
+  const dirtyEntries = readOfflineDirtyEntries();
   // لا شيء محلي بانتظار الرفع: لا إعادة تحميل كاملة ولا إعادة اشتراك —
   // كانت كل عودة للشبكة تكلّف قراءة المتجر كله من جديد بلا سبب.
-  if(!dirtyKeys.length) return;
+  if(!dirtyEntries.length) return;
   let uploaded = 0;
-  for(const key of dirtyKeys){
+  for(const { key, at } of dirtyEntries){
     try{
       const value = await idbGet(key);
-      if(value != null){ await fsSet(key, value); clearOfflineDirty(key); uploaded += 1; }
+      if(value == null){ clearOfflineDirty(key); continue; }
+      // ت-10: لا رفع فوق سحابة أحدث من التعديل المحلي؛ علامة قديمة
+      // بلا وقت مع مستند سحابي موجود = لا دليل أن المحلي أحدث،
+      // فتُترك السحابة وتُسجَّل ملاحظة بدل دهس صامت.
+      const meta = typeof firestoreRepository.getMeta === 'function'
+        ? await firestoreRepository.getMeta(key) : null;
+      if(meta && meta.exists && (at === null || (meta.updatedAt !== null && meta.updatedAt > at))){
+        recordHealthError(`رفع تعديل محلي (${key})`, 'النسخة السحابية أحدث من التعديل المحلي — لم تُدهس');
+        clearOfflineDirty(key);
+        continue;
+      }
+      const result = await fsSet(key, value, meta ? (meta.exists ? meta.updatedAt : null) : undefined);
+      if(result === false){
+        recordHealthError(`رفع تعديل محلي (${key})`, 'تعارض نسخة أثناء الرفع — لم تُدهس النسخة الأحدث');
+        clearOfflineDirty(key);
+        continue;
+      }
+      clearOfflineDirty(key); uploaded += 1;
     }catch(error){ console.warn('تعذر رفع التعديل المحلي:', key, error); recordHealthError(`رفع تعديل محلي (${key})`, error); }
   }
   if(uploaded) await loadAll();
@@ -997,9 +1046,13 @@ function startRealtimeSync(){
     return;
   }
   Object.entries(KEYS).forEach(([stateKey, docKey]) => {
-    const unsub = firestoreRepository.subscribe(docKey, raw => {
+    const unsub = firestoreRepository.subscribe(docKey, (raw, snapshot) => {
       if(demoMode || !currentUser) return;
       if(raw == null) return;
+      // ت-10: الحالة استُبدلت بنسخة الاشتراك، فشرط الكتابة التالية
+      // هو نسختها هي لا نسخة قراءة أقدم.
+      const snapVersion = snapshot && snapshot.exists ? Number(snapshot.data()?.updatedAt) : NaN;
+      storeDataVersions.set(docKey, Number.isFinite(snapVersion) && snapVersion > 0 ? snapVersion : null);
       let parsed;
       try{ parsed = JSON.parse(raw); }catch(e){ return; }
       state[stateKey] = stateKey === 'settings'
