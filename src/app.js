@@ -584,7 +584,17 @@ function createClientOperationId(){
 }
 
 function dispatchOfflineQueueChanged(){
+  refreshOfflineReservations();
   window.dispatchEvent(new CustomEvent('offline-queue-changed'));
+}
+// ح-6: حجز كميات فواتير الطابور المعلّقة من «المتاح» عند الإضافة
+// للسلة. يُحدَّث مع كل تغيير في الطابور وعند أول حساب.
+let offlineReservedCache = null;
+function refreshOfflineReservations(){
+  if(!window.MatgarOfflineQueue || typeof window.MatgarOfflineQueue.list !== 'function') return;
+  window.MatgarOfflineQueue.list()
+    .then(records => { offlineReservedCache = MatgarUtils.queuedReservedQuantities(records); })
+    .catch(() => {});
 }
 
 async function loadAll(){
@@ -989,7 +999,18 @@ async function cleanupLegacyPasswordHashes(){
    أصلًا. تكلفة الوصفة تُحسب حيًا من تكاليف مكوناتها. */
 function unitCostOf(product){ return MatgarUtils.productUnitCost(product, state.productCosts); }
 function availableServingsFor(product){
-  return MatgarUtils.availableServings(product, [...state.products, ...(state.deletedProducts || [])]);
+  if(offlineReservedCache === null) refreshOfflineReservations();
+  const all = [...state.products, ...(state.deletedProducts || [])];
+  if(!offlineReservedCache || !offlineReservedCache.size){
+    return MatgarUtils.availableServings(product, all);
+  }
+  const adjusted = all.map(item => {
+    if(!item || typeof item.qty !== 'number' || !Number.isFinite(item.qty)) return item;
+    const held = offlineReservedCache.get(String(item.id)) || 0;
+    return held > 0 ? { ...item, qty: item.qty - held } : item;
+  });
+  const self = product && adjusted.find(item => item && String(item.id) === String(product.id));
+  return MatgarUtils.availableServings(self || product, adjusted);
 }
 // مجموعات إرجاع فاتورة: مكونات الوصفة المجمدة في السطر، أو كمية
 // الصنف نفسه لسطر بلا وصفة أو فاتورة قديمة.

@@ -1,0 +1,56 @@
+/* إصلاحات الأخطاء الحرجة 2026-12-23 (ح-2..ح-15 + أس-2).
+   كل مجموعة ببيانات قديمة/ناقصة/خاطئة النوع، لا نظيفة فقط. */
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { test } = require('node:test');
+
+const root = path.resolve(__dirname, '..');
+const read = file => fs.readFileSync(path.join(root, file), 'utf8');
+
+const context = { window: {} };
+vm.createContext(context);
+vm.runInContext(read('src/shared-utils.js'), context);
+const { MatgarUtils } = context.window;
+const cashierSrc = read('src/cashier.js');
+const appSrc = read('src/app.js');
+
+/* ح-6: بيع أوفلاين متكرر لنفس آخر قطعة */
+test('ح-6: فاتورة معلّقة تحجز آخر قطعة فلا تُباع ثانية', () => {
+  const products = [{ id: 'p1', name: 'آخر قطعة', qty: 1 }];
+  const queued = [{ status: 'pending', payload: { items: [{ productId: 'p1', qty: 1 }] } }];
+  const adjusted = MatgarUtils.productsWithQueuedReservations(products, queued);
+  assert.equal(adjusted[0].qty, 0);
+  assert.equal(products[0].qty, 1); // الأصل لا يُمس
+  assert.equal(
+    MatgarUtils.checkLocalSaleStock([{ productId: 'p1', qty: 1 }], adjusted),
+    'المخزون غير كافٍ للمنتج: آخر قطعة');
+});
+
+test('ح-6: حجز مكونات الوصفة، وسجل قديم بلا حالة، وفاشل لا يحجز', () => {
+  const records = [
+    // سجل قديم بلا status وبلا factor: وصفة مجمدة تحجز المكون.
+    { payload: { items: [{ productId: 'drink', qty: 2, recipe: [{ productId: 'beans', qty: 0.05 }] }] } },
+    { status: 'failed', payload: { items: [{ productId: 'beans', qty: 99 }] } },
+    { status: 'done', payload: { items: [{ productId: 'sugar', qty: 5 }] } },
+    // سجل فاسد بلا items/كمية نصية: يُتجاهل بلا انهيار.
+    { status: 'pending', payload: {} },
+    { status: 'syncing', payload: { items: [{ productId: 'sugar', qty: '2' }, { qty: 3 }] } }
+  ];
+  const reserved = MatgarUtils.queuedReservedQuantities(records);
+  assert.equal(reserved.get('beans'), 0.1);
+  assert.equal(reserved.get('sugar'), 2);
+  assert.equal(reserved.has('drink'), false);
+  // كمية قديمة غير رقمية تبقى كما هي ليُبلَّغ سببها الصحيح.
+  const adjusted = MatgarUtils.productsWithQueuedReservations(
+    [{ id: 'sugar', name: 'سكر' }, { id: 'beans', name: 'بن', qty: 0.4 }], records);
+  assert.equal(adjusted[0].qty, undefined);
+  assert.equal(adjusted[1].qty, 0.3);
+});
+
+test('ح-6: مسار البيع الأوفلاين والمتاح في السلة يستعملان الحجز', () => {
+  assert.match(cashierSrc, /productsWithQueuedReservations\(/);
+  assert.match(appSrc, /offlineReservedCache/);
+  assert.match(appSrc, /refreshOfflineReservations\(\);\n  window\.dispatchEvent/);
+});

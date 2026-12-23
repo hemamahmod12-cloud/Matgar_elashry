@@ -3402,6 +3402,48 @@
     }
     return null;
   }
+  // ح-6: كميات محجوزة بفواتير الطابور المعلّقة (لم تُزامَن بعد).
+  // بلا حجز كان كل بيع أوفلاين يرى نفس الكمية فيُباع آخر قطعة
+  // مرتين وتموت الفاتورة الزائدة عند المزامنة بعد قبض الثمن.
+  // سجل بلا حالة = معلّق قديم يُحجز؛ failed/done لا يُحجز.
+  function queuedReservedQuantities(records) {
+    const totals = new Map();
+    const add = (id, qty) => {
+      if (!id || !(qty > 0)) return;
+      totals.set(String(id), roundQty((totals.get(String(id)) || 0) + qty));
+    };
+    (Array.isArray(records) ? records : []).forEach(record => {
+      const status = record && record.status;
+      if (status === 'failed' || status === 'done' || status === 'synced' || status === 'completed') return;
+      const items = record && record.payload && Array.isArray(record.payload.items)
+        ? record.payload.items : [];
+      items.forEach(line => {
+        const qty = Number(line && line.qty) || 0;
+        if (!(qty > 0)) return;
+        const recipe = normalizeRecipe(line && line.recipe);
+        if (recipe.length) {
+          recipeDeductions([{ qty, recipe, factor: line.factor }])
+            .forEach(d => add(d.productId, d.qty));
+        } else if (line && line.productId) {
+          const factor = Number(line.factor) > 0 ? Number(line.factor) : 1;
+          add(line.productId, roundQty(qty * factor));
+        }
+      });
+    });
+    return totals;
+  }
+  // نسخ من المنتجات بكميات منقوص منها حجز الطابور، للفحص المحلي
+  // وحساب المتاح. الكمية غير الرقمية (قديمة ناقصة) تبقى كما هي
+  // ليُبلَّغ سببها الصحيح بدل «غير كافٍ» المضللة.
+  function productsWithQueuedReservations(products, records) {
+    const reserved = queuedReservedQuantities(records);
+    if (!reserved.size) return Array.isArray(products) ? products : [];
+    return (Array.isArray(products) ? products : []).map(product => {
+      if (!product || typeof product.qty !== 'number' || !Number.isFinite(product.qty)) return product;
+      const held = reserved.get(String(product.id)) || 0;
+      return held > 0 ? { ...product, qty: roundQty(product.qty - held) } : product;
+    });
+  }
   // أخطاء مزامنة دائمة: إعادة المحاولة لن تصلحها (5 محاولات بلا
   // داعٍ)، فتُعلَّم فاشلة من أول مرة وتبقى للمراجعة اليدوية.
   // القائمة الصريحة لرسائل ثابتة، والبادئات لرسائل الخادم التي
@@ -3747,7 +3789,8 @@
     withTimeout, OPERATION_TIMEOUT_MS, loadScriptOnce,
     normalizeRecipe, hasRecipe, recipeDeductions, costMapOf, costValueOf,
     recipeUnitCost, productUnitCost, saleItemUnitCost, saleItemLabel,
-    checkLocalSaleStock, isPermanentSyncError, availableServings,
+    checkLocalSaleStock, queuedReservedQuantities, productsWithQueuedReservations,
+    isPermanentSyncError, availableServings,
     PURCHASE_STATUS_LABELS, purchaseOrderTotals,
     applyPurchaseReceipt, stockCountLines, stockCountTotals, stockCountXlsxSheets,
     storePeriodReport, storePeriodReportCached, periodReportFingerprint,

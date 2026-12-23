@@ -1611,9 +1611,15 @@ async function confirmSale(options = {}){
     // الطابور ثم تموت عند المزامنة بعد 5 محاولات. الوصفة المجمدة
     // للسطر تُفحص مكوناتها، والكميات مجمّعة لكل مستند كما يفعل
     // الخادم — ورسائله هي رسائل الخادم نفسها فتُعامل كدائمة.
+    // ح-6: فواتير الطابور المعلّقة تحجز كمياتها محليًا، فلا يُباع
+    // آخر قطعة مرتين أوفلاين. فشل قراءة الطابور لا يمنع البيع
+    // (الحجز حماية إضافية، والخادم هو الحكم عند المزامنة).
+    let queuedRecords = [];
+    try{ queuedRecords = await window.MatgarOfflineQueue.list(); }catch(e){ queuedRecords = []; }
     const offlineStockError = MatgarUtils.checkLocalSaleStock(
       cartLines.map(line => ({ ...line, recipe: frozenRecipeFor(line), factor: 1 })),
-      [...state.products, ...(state.deletedProducts || [])]);
+      MatgarUtils.productsWithQueuedReservations(
+        [...state.products, ...(state.deletedProducts || [])], queuedRecords));
     if(offlineStockError){
       toast(offlineStockError);
       return null;
