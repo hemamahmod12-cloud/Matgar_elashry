@@ -1558,17 +1558,22 @@ async function importProductsCsv(e){
     summary.merged.forEach(product => { delete product.buyPrice; });
     const importMove = { id: uid(), date: Date.now(), productId:null, productName:'استيراد جماعي', type:'in', qty: summary.added + summary.updated, reason: `إضافة ${summary.added} وتحديث ${summary.updated} منتج` };
     const previousLocalState = { products: state.products, deletedProducts: state.deletedProducts, productCosts: state.productCosts, categories: state.categories, moves: state.moves };
-    let stage = 'categories';
+    // دفعة واحدة ذرية حتى 400 عملية: فئات + أصناف + تكاليف في batch
+    // واحد، فالفشل لا يترك فئات يتيمة ولا منيو نصف مستوردة. فوق 400
+    // عملية تُنفذ على دفعات متتالية، وإعادة الاستيراد نفسه تُكملها
+    // لأن الكتابة merge بنفس المعرّفات.
+    const newCategories = summary.categories.filter(category => !state.categories.includes(category));
+    const importOpCount = newCategories.length + summary.writes.length + importedCosts.length;
+    const importAtomic = importOpCount <= 400;
+    let stage = 'import';
     try{
       if(db && storageMode === 'firebase'){
-        // الفئات أولًا: إن فشل حفظ الأصناف بعدها تبقى فئات جديدة فقط،
-        // ولا تظهر منيو نصف مستوردة بلا فئاتها.
-        const newCategories = summary.categories.filter(category => !state.categories.includes(category));
-        await MatgarCollections.bulkSave('categories', newCategories);
-        stage = 'products';
-        await MatgarCollections.bulkSave('products', summary.writes);
+        await MatgarCollections.bulkSaveMany([
+          { name: 'categories', items: newCategories },
+          { name: 'products', items: summary.writes },
+          { name: 'productCosts', items: importedCosts }
+        ]);
         if(importedCosts.length){
-          await MatgarCollections.bulkSave('productCosts', importedCosts);
           const costById = new Map(state.productCosts.map(cost => [String(cost.id), cost]));
           importedCosts.forEach(cost => costById.set(String(cost.id), cost));
           state.productCosts = [...costById.values()];
@@ -1604,15 +1609,19 @@ async function importProductsCsv(e){
         renderAll();
       }
       const code = err && err.code ? String(err.code) : '';
+      // دفعة واحدة حتى 400 عملية: الفشل يعني لم يُحفظ شيء. فوقها
+      // الدفعات المتتالية قد تكون حفظت جزءًا، وإعادة الاستيراد نفسه
+      // (نفس المعرّفات) تُكمل الباقي بلا تكرار.
+      const savedNote = importAtomic
+        ? 'لم يُحفظ شيء.'
+        : 'قد يكون جزء من الاستيراد حُفظ — أعد تنفيذ الاستيراد نفسه ليكتمل.';
       let message;
       if(code === 'permission-denied'){
-        message = 'رفضت قواعد Firestore الاستيراد — تأكد أنك مسجل كمدير وأن حسابك نشط، ثم حاول مرة أخرى. لم تُحفظ الأصناف.';
+        message = `رفضت قواعد Firestore الاستيراد — تأكد أنك مسجل كمدير وأن حسابك نشط، ثم حاول مرة أخرى. ${savedNote}`;
       }else if(!navigator.onLine || ['unavailable','deadline-exceeded','network-request-failed'].includes(code)){
-        message = stage === 'products'
-          ? 'انقطع الاتصال أثناء حفظ الأصناف — قد تكون الفئات الجديدة أُضيفت، لكن المنيو لم تتغير. حاول مرة أخرى عند عودة الشبكة.'
-          : 'انقطع الاتصال قبل حفظ الأصناف — لم تتغير المنيو. حاول مرة أخرى عند عودة الشبكة.';
-      }else if(stage === 'products'){
-        message = `تعذر حفظ الأصناف (${code || (err && err.message) || 'خطأ غير معروف'}) — قد تكون الفئات الجديدة أُضيفت، لكن المنيو لم تتغير.`;
+        message = `انقطع الاتصال أثناء حفظ الاستيراد — ${savedNote} حاول مرة أخرى عند عودة الشبكة.`;
+      }else if(stage === 'import'){
+        message = `تعذر حفظ الاستيراد (${code || (err && err.message) || 'خطأ غير معروف'}) — ${savedNote}`;
       }else{
         message = `تعذر إتمام الاستيراد (${code || (err && err.message) || 'خطأ غير معروف'}) ولم تُحفظ الأصناف.`;
       }

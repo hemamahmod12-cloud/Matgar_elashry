@@ -1438,6 +1438,31 @@
     return true;
   }
 
+  // حفظ دفعة واحدة عبر عدة مجموعات: الاستيراد الجماعي كان يحفظ
+  // الفئات أولًا ثم الأصناف ثم التكاليف، ففشل الأصناف يترك فئات
+  // يتيمة بلا أصناف ومنيو نصف مستوردة. هنا كل الكتابات في استدعاء
+  // commitSets واحد — وحتى 400 عملية تُنفذ ذريًا في batch واحد؛
+  // فوقها يقطّع commitSets كل 400، وإعادة نفس الاستيراد تُكمل
+  // الباقي لأن الكتابة merge بنفس المعرّفات (لا تكرار).
+  async function bulkSaveMany(groups) {
+    const perGroup = (Array.isArray(groups) ? groups : []).map(group => ({
+      name: group.name,
+      entries: (Array.isArray(group.items) ? group.items : []).map((item, index) => entryFor(group.name, item, index))
+    })).filter(group => group.entries.length);
+    if (!perGroup.length) return true;
+    await commitSets(perGroup.flatMap(group => group.entries.map(entry => ({
+      ref: collection(collectionNameFor(group.name)).doc(entry.id),
+      data: entry.data
+    }))));
+    // لقطة الحفظ التفاضلي لكل مجموعة، كما يفعل bulkSave.
+    for (const group of perGroup) {
+      const snapshot = lastWritten.get(group.name) || new Map();
+      group.entries.forEach(entry => snapshot.set(entry.id, fingerprint(entry.data)));
+      lastWritten.set(group.name, snapshot);
+    }
+    return true;
+  }
+
   function subscribeCollection(name, onChange, onError) {
     return collection(name).onSnapshot(snapshot => {
       const items = snapshot.docs.map(item => withDate({ ...item.data(), id: item.id }));
@@ -3783,6 +3808,7 @@
     createStockCount,
     confirmStockCount,
     bulkSave,
+    bulkSaveMany,
     deleteProduct,
     getProduct,
     cleanupLegacyPasswordHashes,
