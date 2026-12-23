@@ -261,8 +261,7 @@ if(db) firestoreRepository = MatgarStore.createStoreRepository(db);
 
 // بيحول اسم المستخدم لصيغة إيميل صالحة لـ Firebase Auth (مش محتاج يكون إيميل حقيقي)
 function usernameToEmail(username){
-  const clean = String(username).toLowerCase().trim().replace(/[^a-z0-9._-]/g, '');
-  return `${clean || 'user'}@matgar-elashry.app`;
+  return MatgarUtils.internalEmailForUsername(username);
 }
 function authEmailCacheKey(username){
   return `matgar-auth-email:${normalizeUsername(username)}`;
@@ -4965,6 +4964,8 @@ async function handleLoginSubmit(event){
     const fullname = document.getElementById('l_fullname').value.trim();
     if(!fullname){ errEl.textContent = 'من فضلك أدخل اسمك'; errEl.style.display = 'block'; return; }
     if(password.length < 6){ errEl.textContent = 'كلمة المرور 6 أحرف على الأقل (شرط أساسي من نظام الحماية)'; errEl.style.display = 'block'; return; }
+    const setupNameProblem = MatgarUtils.usernameEmailProblem(username, state.users);
+    if(setupNameProblem){ errEl.textContent = setupNameProblem; errEl.style.display = 'block'; return; }
     try{
       let cred = null;
       try{
@@ -6936,7 +6937,11 @@ function openEditUserForm(u){
       return;
     }
     if(!currentPw){ errEl.textContent = 'أدخل كلمة مرورك الحالية للتأكيد'; errEl.style.display = 'block'; return; }
-    if(usernameChanged && state.users.some(x => x.id !== u.id && normalizeUsername(x.username) === normalizeUsername(newUsername))){ errEl.textContent = 'اسم المستخدم ده مستخدم بالفعل'; errEl.style.display = 'block'; return; }
+    if(usernameChanged && state.users.some(x => String(x.id) !== String(u.id) && normalizeUsername(x.username) === normalizeUsername(newUsername))){ errEl.textContent = 'اسم المستخدم ده مستخدم بالفعل'; errEl.style.display = 'block'; return; }
+    if(usernameChanged){
+      const nameProblem = MatgarUtils.usernameEmailProblem(newUsername, state.users, u.id);
+      if(nameProblem){ errEl.textContent = nameProblem; errEl.style.display = 'block'; return; }
+    }
     try{
       if(auth && auth.currentUser){
         // استخدم البريد المرتبط بجلسة Firebase الحالية؛ فقد يكون الاسم القديم
@@ -7068,6 +7073,8 @@ function openUserForm(){
     const role = document.getElementById('u_role').value;
     if(!name || !username || password.length < 6){ toast('املأ البيانات، وكلمة المرور 6 أحرف على الأقل'); return; }
     if(findStoreUser(username)){ toast('اسم المستخدم مستخدم بالفعل'); return; }
+    const newNameProblem = MatgarUtils.usernameEmailProblem(username, state.users);
+    if(newNameProblem){ toast(newNameProblem); return; }
     // قفل ضد الضغط المزدوج أثناء إنشاء الحساب.
     const saveUserBtn = document.getElementById('saveUserBtn');
     if(saveUserBtn.disabled) return;

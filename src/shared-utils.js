@@ -42,6 +42,37 @@
   // 'Admin'/'manager'/'مدير'/مسافات = admin، و'كاشير' = cashier،
   // وغير ذلك بلا دور. بلا تطبيع كان دور 'كاشير' يُعامل كمدير في
   // قراءة الحالة، وقائمة تعديل المستخدم تخفض المدير القديم صامتًا.
+  // م-19: البريد الداخلي مشتق من اسم المستخدم بحذف كل غير
+  // اللاتيني — اسمان عربيان مختلفان كانا يتحولان لنفس
+  // user@... فيتصادمان. الاسم المقبول هو الذي يساوي صورته
+  // المنظفة حرفيًا، ولا يصطدم ببريد مستخدم موجود (مشتق من
+  // اسمه القديم أو محفوظ في authEmail). يرجع رسالة أو ''.
+  function internalEmailForUsername(username) {
+    const clean = String(username || '').toLowerCase().trim()
+      .replace(/[^a-z0-9._-]/g, '');
+    return `${clean || 'user'}@matgar-elashry.app`;
+  }
+  function usernameEmailProblem(username, existingUsers, excludeId) {
+    const normalized = String(username || '').trim().toLowerCase();
+    const clean = normalized.replace(/[^a-z0-9._-]/g, '');
+    if (!clean || clean !== normalized
+      || !/^[a-z0-9][a-z0-9._-]*$/.test(clean) || clean.endsWith('.')
+      || clean.includes('..')) {
+      return 'اسم المستخدم يجب أن يكون بحروف لاتينية وأرقام فقط (ويمكن . _ - بينها) بلا مسافات أو حروف عربية — الاسم العربي يتصادم مع غيره في حساب الدخول';
+    }
+    const email = internalEmailForUsername(normalized);
+    const clash = (Array.isArray(existingUsers) ? existingUsers : []).some(user => {
+      if (!user) return false;
+      if (excludeId !== undefined && excludeId !== null
+        && String(user.id) === String(excludeId)) return false;
+      const saved = String(user.authEmail || '').trim().toLowerCase();
+      return saved === email
+        || internalEmailForUsername(user.username) === email;
+    });
+    return clash
+      ? 'اسم المستخدم ده يتصادم مع حساب دخول موجود — اختر اسمًا مختلفًا'
+      : '';
+  }
   function normalizeRole(role) {
     const value = String(role == null ? '' : role).trim().toLowerCase();
     if (value === 'admin' || value === 'administrator'
@@ -4039,7 +4070,7 @@
   }
 
   global.MatgarUtils = Object.freeze({
-    escapeHtml, isAdminRole, normalizeRole, isTrueFlag, isFalseFlag, isReturned, isDeletedFlag, isActiveFlag, normalizeBarcode, barcodeKey, roundMoney, sumMoneyField, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
+    escapeHtml, isAdminRole, normalizeRole, internalEmailForUsername, usernameEmailProblem, isTrueFlag, isFalseFlag, isReturned, isDeletedFlag, isActiveFlag, normalizeBarcode, barcodeKey, roundMoney, sumMoneyField, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
     csvCells, mapCsvHeader, parseCSV, parseCSVWithMeta, prepareMenuImport, importNumber,
     csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary, shiftCloseSummary, expenseBelongsToShift, expenseShiftIdFor, storeOverviewSummary, lowStockProducts, currentStockRows,
     PAYMENT_METHODS, paymentPartsOf, paymentPartsCorrupt, paymentAmountOf, paymentCashAmount, paymentLabel,
