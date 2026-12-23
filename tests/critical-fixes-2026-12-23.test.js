@@ -175,3 +175,12 @@ test('ح-13: catch يصفّر كل المجموعات ونتيجة متأخرة 
   assert.match(body, /loadSessionStale\(\)/);
   assert.match(body, /state\.settings = \{ \.\.\.DEFAULT_SETTINGS \};/);
 });
+
+/* ح-14: استعادة محلية بتراجع عند الفشل */
+test('ح-14: لقطة قبل الاستبدال واستعادتها عند فشل الحفظ', () => {
+  const at = appSrc.indexOf('restoreSnapshot');
+  assert.ok(at > 0);
+  const body = appSrc.slice(at, at + 3500);
+  assert.match(body, /Object\.assign\(state, restoreSnapshot\);/);
+  assert.ok(body.indexOf('restoreSnapshot') < body.indexOf('state.products = data.products'));
+});

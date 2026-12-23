@@ -7101,6 +7101,17 @@ function importBackup(e){
         return;
       }
       // الوضع المحلي القديم: لا إعلان نجاح إلا بعد نجاح كل الحفظات.
+      // ح-14: لقطة عميقة قبل الاستبدال؛ فشل أي حفظ يعيد الحالة
+      // السابقة كما كانت بدل عرض بيانات نسخة لم تُحفظ.
+      const restoreSnapshot = JSON.parse(JSON.stringify({
+        products: state.products, deletedProducts: state.deletedProducts,
+        sales: state.sales, moves: state.moves, categories: state.categories,
+        settings: state.settings, suppliers: state.suppliers,
+        parked: state.parked, expenses: state.expenses, shifts: state.shifts,
+        productCosts: state.productCosts, purchaseOrders: state.purchaseOrders,
+        stockCounts: state.stockCounts
+      }));
+      try{
       state.products = data.products;
       state.deletedProducts = data.products.filter(item => MatgarUtils.isDeletedFlag(item.deleted));
       state.sales = data.sales;
@@ -7124,6 +7135,12 @@ function importBackup(e){
       state.products.forEach(item => { if(item) delete item.buyPrice; });
       const results = await Promise.all(['products','sales','moves','categories','settings','suppliers','parked','expenses','shifts','productCosts','purchaseOrders','stockCounts'].map(save));
       if(results.some(result => result !== true)) throw new Error('restore-save-failed');
+      }catch(restoreError){
+        Object.assign(state, restoreSnapshot);
+        invalidateProductIndex();
+        renderAll();
+        throw restoreError;
+      }
       state.products = data.products.filter(item => !MatgarUtils.isDeletedFlag(item.deleted));
       invalidateProductIndex();
       closeModal();
