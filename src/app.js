@@ -316,7 +316,7 @@ function withNormalizedRole(user){
 // أفضل جهد: فشل الحفظ لا يمنع الدخول ولا يظهر رسالة.
 function recordLastLogin(user){
   if(!user || !user.id) return;
-  const record = state.users.find(u => u.id === user.id);
+  const record = MatgarUtils.findById(state.users, user.id);
   if(!record) return;
   record.lastLoginAt = Date.now();
   // أس-1: كتابة مصغّرة (lastLoginAt وحده) لا حفظ السجل
@@ -1080,7 +1080,7 @@ async function cleanupLegacyPasswordHashes(){
           delete copy.passwordHash;
           return copy;
         });
-      currentUser = state.users.find(user => user.id === currentUser.id) || currentUser;
+      currentUser = MatgarUtils.findById(state.users, currentUser.id) || currentUser;
     }
   }catch(e){ console.warn('تعذر تنظيف هاشات كلمات المرور القديمة:', e); }
 }
@@ -3653,9 +3653,9 @@ document.getElementById('expensesList').addEventListener('click', async e => {
   if(!del) return;
   if(!await confirmInApp('حذف مصروف', 'حذف هذا المصروف نهائيًا؟', 'حذف')) return;
   const id = del.getAttribute('data-delexpense');
-  const exp = (state.expenses||[]).find(x => x.id === id);
+  const exp = MatgarUtils.findById(state.expenses, id);
   const previousExpenses = state.expenses;
-  state.expenses = (state.expenses||[]).filter(x => x.id !== id);
+  state.expenses = (state.expenses||[]).filter(x => !MatgarUtils.sameId(x.id, id));
   if(!await save('expenses')){
     state.expenses = previousExpenses;
     toast('تعذر حذف المصروف — لم يُحذف. تحقق من الاتصال وحاول مرة أخرى');
@@ -3713,7 +3713,7 @@ document.getElementById('salesHistory').addEventListener('keydown', e => {
   if(row && (e.key === 'Enter' || e.key === ' ')){ e.preventDefault(); openSaleDetail(row.getAttribute('data-sale')); }
 });
 function openSaleDetail(saleId){
-  const s = state.sales.find(x => x.id === saleId);
+  const s = MatgarUtils.findById(state.sales, saleId);
   if(!s) return;
   openModal(`
     <div class="modal-title">فاتورة #${esc(s.invoiceNo ?? '—')} ${MatgarUtils.isReturned(s.returned)?'<span class="pill pill-bad">مرتجعة</span>':''}</div>
@@ -4183,7 +4183,7 @@ async function renderCustomers(){
   try{
     let list = await loadCustomers(false);
     // بحث برقم كامل غير موجود في القائمة المسقوفة: قراءة مستند واحد.
-    if(!demoMode && phoneTerm && !list.some(c => c.id === phoneTerm)){
+    if(!demoMode && phoneTerm && !list.some(c => MatgarUtils.sameId(c.id, phoneTerm))){
       const found = await MatgarCollections.getCustomerByPhone(phoneTerm);
       if(found) list = [found, ...list];
     }
@@ -4227,7 +4227,7 @@ function openCustomerForm(customer){
     try{
       if(demoMode){
         const phone = MatgarUtils.normalizeCustomerPhone(profile.phone);
-        const existing = demoCustomers.find(c => c.id === phone);
+        const existing = MatgarUtils.findById(demoCustomers, phone);
         if(existing) Object.assign(existing, { name: profile.name, address: profile.address });
         else demoCustomers.unshift({ id: phone, phone, name: profile.name, address: profile.address, ordersCount: 0, totalSpent: 0 });
       } else {
@@ -4258,8 +4258,8 @@ function openCustomerForm(customer){
 }
 async function openCustomerHistory(customerId){
   const customer = demoMode
-    ? demoCustomers.find(c => c.id === customerId)
-    : customersCache.find(c => c.id === customerId)
+    ? MatgarUtils.findById(demoCustomers, customerId)
+    : MatgarUtils.findById(customersCache, customerId)
       || await MatgarCollections.getCustomerByPhone(customerId).catch(() => null);
   openModal(`
     <div class="modal-title">${esc(customer?.name || 'عميل')} · <span class="num">${esc(customer?.phone || customerId)}</span></div>
@@ -4268,7 +4268,7 @@ async function openCustomerHistory(customerId){
   `);
   try{
     const sales = demoMode
-      ? (state.sales || []).filter(s => s.customerId === customerId).slice(0, 50)
+      ? (state.sales || []).filter(s => MatgarUtils.sameId(s.customerId, customerId)).slice(0, 50)
       : await MatgarCollections.listCustomerSales(customerId, 50);
     const wrap = document.getElementById('customerHistoryList');
     if(!wrap) return;
@@ -4321,17 +4321,17 @@ document.getElementById('customersList')?.addEventListener('click', async e => {
   if(openBtn) openCustomerHistory(openBtn.getAttribute('data-customer-open'));
   if(editBtn){
     const customer = (demoMode ? demoCustomers : customersCache)
-      .find(c => c.id === editBtn.getAttribute('data-customer-edit'));
+      .find(c => MatgarUtils.sameId(c.id, editBtn.getAttribute('data-customer-edit')));
     if(customer) openCustomerForm(customer);
   }
   if(deleteBtn){
     const id = deleteBtn.getAttribute('data-customer-delete');
-    const customer = (demoMode ? demoCustomers : customersCache).find(c => c.id === id);
+    const customer = MatgarUtils.findById(demoMode ? demoCustomers : customersCache, id);
     if(!await confirmInApp('حذف عميل', `حذف العميل ${customer?.name || id} نهائيًا؟ فواتيره القديمة تبقى كما هي.`, 'حذف العميل')) return;
     try{
-      if(demoMode) demoCustomers = demoCustomers.filter(c => c.id !== id);
+      if(demoMode) demoCustomers = demoCustomers.filter(c => !MatgarUtils.sameId(c.id, id));
       else await MatgarCollections.deleteCustomer(id);
-      customersCache = customersCache.filter(c => c.id !== id);
+      customersCache = customersCache.filter(c => !MatgarUtils.sameId(c.id, id));
       logAudit('حذف عميل', 'customers', { phone: id });
       toast('تم حذف العميل');
       renderCustomers();
@@ -6804,19 +6804,19 @@ function renderUsersList(){
     return `
     <div class="row between" style="padding:8px 0; border-bottom:1px solid var(--line-soft);">
       <div>
-        <div style="font-weight:700; font-size:13.5px;">${esc(u.name)} ${u.id===currentUser.id?'(أنت)':''}</div>
+        <div style="font-weight:700; font-size:13.5px;">${esc(u.name)} ${MatgarUtils.sameId(u.id, currentUser.id)?'(أنت)':''}</div>
         <div class="muted">${MatgarUtils.userRoleLabel(u.role)} · ${esc(u.username)} · ${status}${lastLogin ? ` · ${esc(lastLogin)}` : ''}</div>
       </div>
       <div class="row" style="gap:6px;">
         <button class="btn btn-outline btn-sm" data-edituser="${u.id}">تعديل</button>
-        ${u.id!==currentUser.id ? `<button class="btn ${active ? 'btn-danger' : 'btn-outline'} btn-sm" data-toggleuser="${u.id}">${active ? 'إيقاف' : 'تفعيل'}</button>` : ''}
-        ${u.id!==currentUser.id ? `<button class="btn btn-danger btn-sm" data-deluser="${u.id}">حذف</button>` : ''}
+        ${!MatgarUtils.sameId(u.id, currentUser.id) ? `<button class="btn ${active ? 'btn-danger' : 'btn-outline'} btn-sm" data-toggleuser="${u.id}">${active ? 'إيقاف' : 'تفعيل'}</button>` : ''}
+        ${!MatgarUtils.sameId(u.id, currentUser.id) ? `<button class="btn btn-danger btn-sm" data-deluser="${u.id}">حذف</button>` : ''}
       </div>
     </div>`;
   }).join('');
   wrap.querySelectorAll('[data-edituser]').forEach(btn => {
     btn.addEventListener('click', () => {
-      const u = state.users.find(x => x.id === btn.getAttribute('data-edituser'));
+      const u = MatgarUtils.findById(state.users, btn.getAttribute('data-edituser'));
       if(u) openEditUserForm(u);
     });
   });
@@ -6824,7 +6824,7 @@ function renderUsersList(){
     btn.addEventListener('click', async () => {
       if(demoMode){ toast('إدارة المستخدمين غير متاحة في الوضع التجريبي'); return; }
       const targetId = btn.getAttribute('data-toggleuser');
-      const u = state.users.find(x => x.id === targetId);
+      const u = MatgarUtils.findById(state.users, targetId);
       if(!u) return;
       const stopping = MatgarUtils.isActiveFlag(u.active) && !MatgarUtils.isDeletedFlag(u.deleted);
       if(!await confirmInApp(stopping ? 'إيقاف مستخدم' : 'تفعيل مستخدم',
@@ -6851,7 +6851,7 @@ function renderUsersList(){
       if(demoMode){ toast('حذف المستخدمين غير متاح في الوضع التجريبي'); return; }
       if(!await confirmInApp('حذف مستخدم', 'حذف هذا المستخدم؟', 'حذف المستخدم')) return;
       const targetId = btn.getAttribute('data-deluser');
-      const u = state.users.find(x => x.id === targetId);
+      const u = MatgarUtils.findById(state.users, targetId);
       if(!u) return;
       // حذف سجل المستخدم من المتجر (الخطة المجانية بدون دوال سحابية).
       // حساب الدخول (Auth) يبقى موجودًا ويُحذف يدويًا من Firebase console؛
@@ -6866,7 +6866,7 @@ function renderUsersList(){
         toast('تعذر حذف المستخدم — ' + (e && e.message ? e.message : ''));
         return;
       }
-      state.users = state.users.filter(x => x.id !== targetId);
+      state.users = state.users.filter(x => !MatgarUtils.sameId(x.id, targetId));
       clearOfflineSession(u.username);
       await save('users');
       logAudit('حذف مستخدم', 'users', { name: u.name, username: u.username });
@@ -6882,7 +6882,7 @@ function renderUsersList(){
 // سيرفر خلفي (Firebase Auth بيسمح للمستخدم يغيّر بياناته هو بس، مش حد تاني بالنيابة عنه).
 function openEditUserForm(u){
   if(demoMode){ toast('إدارة المستخدمين غير متاحة في الوضع التجريبي'); return; }
-  const isSelf = u.id === currentUser.id;
+  const isSelf = MatgarUtils.sameId(u.id, currentUser.id);
   // ت-3: اسم المستخدم مقفل للكاشير في القواعد (لا فحص تكرار ممكن
   // هناك) — يُعطَّل الحقل ويُرفض التغيير قبل لمس Auth حتى لا يتغير
   // الباسورد ثم يفشل حفظ Firestore. المدير يغيّر اسمه هو كالمعتاد.
@@ -7021,7 +7021,7 @@ function openEditUserForm(u){
    يحتاج دخولًا واحدًا بالإنترنت بالباسورد الجديد قبل أن يعمل الدخول
    دون إنترنت على جهازه. */
 async function resetUserPassword(u){
-  const isSelf = u.id === currentUser.id;
+  const isSelf = MatgarUtils.sameId(u.id, currentUser.id);
   openModal(`
     <div class="modal-title">إعادة تعيين كلمة مرور ${esc(u.name)}</div>
     <div class="muted" style="margin-bottom:12px; line-height:1.7;">سيُنشأ حساب دخول جديد لنفس اسم المستخدم (${esc(u.username)}) بالباسورد الجديد، ويبطل الباسورد القديم فورًا. حساب الدخول القديم يبقى في Firebase Console ويُحذف يدويًا لاحقًا.</div>
@@ -7339,7 +7339,7 @@ async function normalizeRecordsFlow(){
   if(demoMode){ toast('تنظيف وتطبيع السجلات غير متاح في الوضع التجريبي'); return; }
   // إعادة إيجاد المستخدم الحالي من أحدث قائمة: نسخة جلسة قديمة قد
   // تحمل دورًا ناقصًا فيُرفض المدير الحقيقي خطأً.
-  if(currentUser) currentUser = state.users.find(u => u.id === currentUser.id) || currentUser;
+  if(currentUser) currentUser = MatgarUtils.findById(state.users, currentUser.id) || currentUser;
   if(!currentUser || !MatgarUtils.isAdminRole(currentUser.role)){ toast('تنظيف وتطبيع السجلات للمدير فقط'); return; }
   if(normalizeRecordsInProgress){ toast('جارٍ تنظيف وتطبيع السجلات...'); return; }
   if(!navigator.onLine){ toast('لا يوجد اتصال بالإنترنت — التطبيع يحتاج اتصالًا'); return; }
@@ -7726,7 +7726,7 @@ async function tryRestoreAuthSession(){
     currentUser = withNormalizedRole(record);
     await MatgarUtils.withTimeout(loadAll(), 10000, 'انتهت مهلة تحميل بيانات المحل');
     if(demoMode) return false; // التجريبي بدأ أثناء الاستعادة: لا نقاطعه
-    const fresh = state.users.find(u => u.id === record.id);
+    const fresh = MatgarUtils.findById(state.users, record.id);
     if(fresh && !isActiveUser(fresh)){
       currentUser = null;
       try{ await auth.signOut(); }catch(_e){}

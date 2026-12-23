@@ -31,7 +31,7 @@ test('زر التطبيع: تأكيد داخل المنصة وحارس دور م
   assert.ok(!/\bconfirm\(/.test(flow), 'لا confirm أصلي في تدفق التطبيع');
   assert.ok(!/\balert\(/.test(flow), 'لا alert أصلي في تدفق التطبيع');
   assert.ok(flow.includes('MatgarUtils.isAdminRole(currentUser.role)'), 'حارس دور متسامح');
-  assert.ok(flow.includes('state.users.find'), 'إعادة إيجاد المستخدم من أحدث قائمة');
+  assert.ok(flow.includes('MatgarUtils.findById(state.users'), 'إعادة إيجاد المستخدم من أحدث قائمة');
   const repo = fs.readFileSync('src/collections-repository.js', 'utf8');
   assert.ok(repo.includes('MatgarUtils.isAdminRole'), 'حارس المستودع متسامح أيضًا');
 });

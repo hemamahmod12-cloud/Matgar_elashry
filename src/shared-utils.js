@@ -78,6 +78,17 @@
   function isAdminUser(user) {
     return !!user && typeof user === 'object' && normalizeRole(user.role) === 'admin';
   }
+  // م-23: معرّف قديم رقمي في السجل ونصي من DOM — مقارنة
+  // صارمة كانت تجعل الزر لا يفعل شيئًا. الفارغ لا يطابق شيئًا.
+  function sameId(a, b) {
+    if (a === null || a === undefined || b === null || b === undefined) return false;
+    const left = String(a); const right = String(b);
+    return left !== '' && left === right;
+  }
+  function findById(list, id) {
+    return (Array.isArray(list) ? list : [])
+      .find(item => item && sameId(item.id, id));
+  }
   function normalizeRole(role) {
     const value = String(role == null ? '' : role).trim().toLowerCase();
     if (value === 'admin' || value === 'administrator'
@@ -4098,7 +4109,7 @@
   }
 
   global.MatgarUtils = Object.freeze({
-    escapeHtml, isAdminRole, normalizeRole, internalEmailForUsername, usernameEmailProblem, isAdminUser, isTrueFlag, isFalseFlag, isReturned, isDeletedFlag, isActiveFlag, normalizeBarcode, barcodeKey, roundMoney, sumMoneyField, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
+    escapeHtml, isAdminRole, normalizeRole, internalEmailForUsername, usernameEmailProblem, isAdminUser, sameId, findById, isTrueFlag, isFalseFlag, isReturned, isDeletedFlag, isActiveFlag, normalizeBarcode, barcodeKey, roundMoney, sumMoneyField, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
     csvCells, mapCsvHeader, parseCSV, parseCSVWithMeta, prepareMenuImport, importNumber,
     csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary, shiftCloseSummary, expenseBelongsToShift, expenseShiftIdFor, storeOverviewSummary, lowStockProducts, currentStockRows,
     PAYMENT_METHODS, paymentPartsOf, paymentPartsCorrupt, paymentAmountOf, paymentCashAmount, paymentLabel,
