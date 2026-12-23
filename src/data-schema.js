@@ -188,7 +188,7 @@
     return Math.min(max || 1000000, Math.round(parsed * 1000000) / 1000000);
   }
 
-  function normalizeRecipeList(recipe, selfId) {
+  function normalizeRecipeList(recipe, selfId, unfixable) {
     const byId = new Map();
     (Array.isArray(recipe) ? recipe : []).forEach(entry => {
       const productId = str(entry && entry.productId).trim();
@@ -197,14 +197,18 @@
       if (qty === null || qty <= 0 || qty > 1000000) return;
       byId.set(productId, Math.round(((byId.get(productId) || 0) + qty) * 1000000) / 1000000);
     });
-    return [...byId.entries()].slice(0, 50).map(([productId, qty]) => ({ productId, qty }));
+    const entries = [...byId.entries()];
+    if (entries.length > 50 && Array.isArray(unfixable)) {
+      unfixable.push(`وصفة أطول من 50 مكونًا — قُصّت ${entries.length - 50} مكونًا، راجعها`);
+    }
+    return entries.slice(0, 50).map(([productId, qty]) => ({ productId, qty }));
   }
   // أحجام/إضافات: قائمة عناصر {name, price} بأنواع سليمة؛ العنصر
   // بلا اسم يُحذف من القائمة (لا يُباع حجم مجهول)، والسعر النصي
   // يصبح رقمًا بقيمته.
-  function normalizeOptionsList(list) {
+  function normalizeOptionsList(list, unfixable, field) {
     if (!Array.isArray(list)) return [];
-    return list
+    const mapped = list
       .map(entry => {
         if (!entry || typeof entry !== 'object') return null;
         const name = str(entry.name, 100).trim();
@@ -216,8 +220,11 @@
         }
         return out;
       })
-      .filter(Boolean)
-      .slice(0, 50);
+      .filter(Boolean);
+    if (mapped.length > 50 && Array.isArray(unfixable)) {
+      unfixable.push(`قائمة ${field || 'أحجام/إضافات'} أطول من 50 — قُصّت ${mapped.length - 50} عنصرًا، راجعها`);
+    }
+    return mapped.slice(0, 50);
   }
   // ح-9 (إعادة مراجعة): مبلغ حاضر غير مقروء داخل قائمة (سعر
   // سطر/جزء دفع/تكلفة شراء) لا يُصفَّر بصمت — القواعد لا
@@ -268,9 +275,9 @@
       p.ensure('barcode', str(data.barcode, 64).trim());
       p.ensure('unit', str(data.unit, 30));
       p.ensure('minQty', qtyValue(data.minQty));
-      p.ensure('sizes', normalizeOptionsList(data.sizes));
-      p.ensure('modifiers', normalizeOptionsList(data.modifiers));
-      p.ensure('recipe', normalizeRecipeList(data.recipe, id));
+      p.ensure('sizes', normalizeOptionsList(data.sizes, unfixable, 'sizes'));
+      p.ensure('modifiers', normalizeOptionsList(data.modifiers, unfixable, 'modifiers'));
+      p.ensure('recipe', normalizeRecipeList(data.recipe, id, unfixable));
       // buyPrice مكانه productCosts؛ الترحيل يسبق التطبيع في
       // المستودع، وما بقي هنا تعارض تكلفة يُبلَّغ ولا يُمسح.
       if (has(data, 'buyPrice')) {
@@ -367,7 +374,13 @@
       else if (has(data, 'status') && data.status !== '') {
         p.ensure('status', 'closed');
         unfixable.push('حالة وردية غير معروفة — جُعلت مغلقة بالاتجاه الآمن، راجعها');
-      } else p.ensure('status', tsMillis(data.closedAt) ? 'closed' : 'open');
+      } else if (ctx.forCreation) p.ensure('status', 'open');
+      else {
+        // م-15: وردية تاريخية بلا حالة لا تولد «مفتوحة» شبحًا —
+        // تُغلق بالاتجاه الآمن وتُبلَّغ ليراجعها المدير.
+        p.ensure('status', 'closed');
+        unfixable.push('حالة وردية غائبة — جُعلت مغلقة بالاتجاه الآمن لا مفتوحة، راجعها');
+      }
       const openedMs = tsMillis(data.openedAt) || tsMillis(data.date)
         || tsMillis(data.createdAt) || tsMillis(data.closedAt);
       if (typeof data.openedAt !== 'number' || !Number.isFinite(data.openedAt)) {
@@ -418,6 +431,19 @@
       });
       if (has(data, 'loyaltyBalanceAfter') && data.loyaltyBalanceAfter !== null) {
         p.set('loyaltyBalanceAfter', countValue(data.loyaltyBalanceAfter));
+      }
+      // م-15: غياب جوهري يُبلَّغ ولا يُخترع — إجمالي غائب لا
+      // يصبح صفرًا، وطريقة غائبة لا تصبح نقديًا إلا اشتقاقًا
+      // من أجزاء دفع موجودة فعلًا.
+      if (!has(data, 'total')) {
+        unfixable.push('فاتورة بلا إجمالي (total) — تُركت بلا إجمالي، راجعها');
+      }
+      if (!has(data, 'paymentMethod')) {
+        if (Array.isArray(data.paymentParts) && data.paymentParts.length) {
+          p.set('paymentMethod', 'تقسيم');
+        } else {
+          unfixable.push('فاتورة بلا طريقة دفع (paymentMethod) — تُركت كما هي، راجعها');
+        }
       }
       const methods = ['نقدي', 'بطاقة', 'محفظة', 'تقسيم'];
       if (has(data, 'paymentMethod') && !methods.includes(data.paymentMethod)) {
@@ -507,6 +533,9 @@
       if (!Array.isArray(data.items) || data.items.length === 0) {
         unfixable.push('أمر شراء بلا سطور صالحة — تُرك كما هو');
       } else {
+        if (data.items.length > 200) {
+          unfixable.push(`أمر شراء أطول من 200 سطر — قُصّت ${data.items.length - 200} سطرًا، راجعه`);
+        }
         p.set('items', data.items.slice(0, 200).map(item => {
           if (!item || typeof item !== 'object') return item;
           const out = { ...item };
@@ -540,6 +569,9 @@
       if (!Array.isArray(data.lines) || data.lines.length === 0) {
         unfixable.push('جلسة جرد بلا سطور — تُركت كما هي');
       } else {
+        if (data.lines.length > 500) {
+          unfixable.push(`جلسة جرد أطول من 500 سطر — قُصّت ${data.lines.length - 500} سطرًا، راجعها`);
+        }
         p.set('lines', data.lines.slice(0, 500).map(line => {
           if (!line || typeof line !== 'object') return line;
           const out = { ...line };
@@ -625,7 +657,7 @@
   // والأنواع تُظبط قبل أي كتابة، فلا يولد سجل ناقص أبدًا.
   function withDefaults(collection, data, ctx) {
     const record = { ...(data && typeof data === 'object' ? data : {}) };
-    const { patch } = normalizeRecord(collection, record.id || '', record, ctx);
+    const { patch } = normalizeRecord(collection, record.id || '', record, { ...(ctx || {}), forCreation: true });
     Object.entries(patch).forEach(([field, value]) => {
       if (value === DELETE_FIELD) delete record[field];
       else record[field] = value;
