@@ -21,8 +21,8 @@
   };
 
   const arabicDigitsToLatin = text => String(text)
-    .replace(/[٠-٩]/g, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)));
-    ;
+    .replace(/[٠-٩]/g, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
+    .replace(/[۰-۹]/g, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)));
 
   function escapeHtml(value) {
     if (value === null || value === undefined) return '';
@@ -113,9 +113,15 @@
       .reduce((sum, row) => sum + (Number(row && row[field]) || 0), 0));
   }
 
+  // ت-6: تقريب عشري آمن — 1.005*100 بالفاصلة العائمة 100.4999
+  // فينزل لقرش أقل؛ الإزاحة النصية e2 تقرأ العشري كما كُتب.
   function roundMoney(value) {
     const num = Number(value) || 0;
-    return Math.round(num * 100) / 100;
+    if (!Number.isFinite(num)) return 0;
+    const sign = num < 0 ? -1 : 1;
+    const abs = Math.abs(num);
+    const shifted = Number(abs + 'e2');
+    return sign * Math.round(Number.isFinite(shifted) ? shifted : abs * 100) / 100;
   }
 
   /* ===== العملاء والتوصيل =====

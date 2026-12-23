@@ -15,17 +15,35 @@
   const PAYMENT_METHODS = ['نقدي', 'بطاقة', 'محفظة'];
   const SPLIT_METHOD = 'تقسيم';
 
+  // ت-6: أرقام عربية مشرقية/فارسية وفاصلة عربية تُقرأ عند الإدخال
+  // («١٠» خصمًا = 10 لا صفرًا صامتًا).
+  function parseNumber(value) {
+    if (typeof value === 'string') {
+      const normalized = value.trim()
+        .replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+        .replace(/[۰-۹]/g, d => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+        .replace(/٫/g, '.').replace(/٬/g, '');
+      return Number(normalized);
+    }
+    return Number(value);
+  }
   function toNonNegativeNumber(value) {
-    const number = Number(value);
+    const number = parseNumber(value);
     return Number.isFinite(number) ? Math.max(0, number) : 0;
   }
 
+  // ت-6: تقريب عشري آمن لنصف القرش (إزاحة نصية لا ضرب عائم).
   function roundCents(value) {
-    return Math.round((Number(value) || 0) * 100) / 100;
+    const num = parseNumber(value) || 0;
+    if (!Number.isFinite(num)) return 0;
+    const sign = num < 0 ? -1 : 1;
+    const abs = Math.abs(num);
+    const shifted = Number(abs + 'e2');
+    return sign * Math.round(Number.isFinite(shifted) ? shifted : abs * 100) / 100;
   }
 
   function cents(value) {
-    return Math.round((Number(value) || 0) * 100);
+    return Math.round(roundCents(value) * 100);
   }
 
   // تطبيع أجزاء الدفع: دمج تكرار نفس الطريقة، ترتيب ثابت
@@ -37,7 +55,7 @@
     let invalid = false;
     (Array.isArray(parts) ? parts : []).forEach(part => {
       const method = part && String(part.method || '');
-      const amount = Number(part && part.amount);
+      const amount = parseNumber(part && part.amount);
       if (!PAYMENT_METHODS.includes(method) || !Number.isFinite(amount) || amount < 0) {
         invalid = true;
         return;

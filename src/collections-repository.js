@@ -2773,15 +2773,20 @@
       : new Error('الحساب غير مفعّل');
   }
 
+  // ت-6: تقريب عشري آمن لنصف القرش (إزاحة نصية لا ضرب عائم).
   function roundCents(value) {
-    return Math.round(numberOrZero(value) * 100) / 100;
+    const num = numberOrZero(value);
+    const sign = num < 0 ? -1 : 1;
+    const abs = Math.abs(num);
+    const shifted = Number(abs + 'e2');
+    return sign * Math.round(Number.isFinite(shifted) ? shifted : abs * 100) / 100;
   }
 
   const MONEY_EPSILON = 0.01;
   const PAYMENT_METHODS = ['نقدي', 'بطاقة', 'محفظة'];
 
   function centsOf(value) {
-    return Math.round(numberOrZero(value) * 100);
+    return Math.round(roundCents(value) * 100);
   }
 
   // تحقق كامل من دفع طلب البيع داخل المعاملة (القواعد تتحقق من البنية

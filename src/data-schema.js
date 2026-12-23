@@ -63,7 +63,14 @@
     }
     return null;
   }
-  const roundCents = value => Math.round(value * 100) / 100;
+  // ت-6: تقريب عشري آمن لنصف القرش.
+  const roundCents = value => {
+    const num = Number(value) || 0;
+    const sign = num < 0 ? -1 : 1;
+    const abs = Math.abs(num);
+    const shifted = Number(abs + 'e2');
+    return sign * Math.round(Number.isFinite(shifted) ? shifted : abs * 100) / 100;
+  };
   function tsMillis(value) {
     if (!value) return 0;
     if (typeof value === 'number') return Number.isFinite(value) ? value : 0;

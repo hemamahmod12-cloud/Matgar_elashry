@@ -490,7 +490,8 @@
   function cleanAmount(value, max) {
     const number = Number(value);
     if (!Number.isFinite(number) || number < 0 || number > max) return null;
-    return Math.round(number * 100) / 100;
+    const shifted = Number(Math.abs(number) + 'e2');
+    return Math.round(Number.isFinite(shifted) ? shifted : number * 100) / 100;
   }
   function validateAction(raw) {
     if (!raw || typeof raw !== 'object' || !ACTION_TYPES.includes(raw.type)) return null;

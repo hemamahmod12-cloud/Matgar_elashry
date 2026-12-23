@@ -500,7 +500,7 @@ function setLineDiscount(lineKey, value){
   if(!line) return;
   if(currentUser?.role !== 'admin' && Number(value) > 0){ toast('الخصم يحتاج صلاحية المدير'); line.discount = 0; return; }
   const maxD = Math.max(0, (Number(line.price) || 0) * (Number(line.qty) || 0));
-  line.discount = Math.max(0, Math.min(parseFloat(value) || 0, maxD));
+  line.discount = Math.max(0, Math.min(MatgarUtils.importNumber(value), maxD));
 }
 function removeCartLine(lineKey){
   cart = cart.filter(c => cartLineKey(c) !== String(lineKey));
@@ -1064,7 +1064,7 @@ const SPLIT_PART_FIELDS = [
 function readSplitPartsFromModal(){
   return SPLIT_PART_FIELDS.map(([method, id]) => ({
     method,
-    amount: parseFloat(document.getElementById(id)?.value) || 0
+    amount: MatgarUtils.importNumber(document.getElementById(id)?.value)
   }));
 }
 function calculateModalPayment(lines){
@@ -1082,13 +1082,13 @@ function calculateModalPayment(lines){
       ...base,
       paymentMethod: 'تقسيم',
       paymentParts: readSplitPartsFromModal(),
-      cashReceived: parseFloat(document.getElementById('cashReceived')?.value) || 0
+      cashReceived: MatgarUtils.importNumber(document.getElementById('cashReceived')?.value)
     });
   }
   return MatgarSales.calculateSale({
     ...base,
     paymentMethod: method,
-    received: parseFloat(document.getElementById('cashReceived')?.value) || 0
+    received: MatgarUtils.importNumber(document.getElementById('cashReceived')?.value)
   });
 }
 // رسالة عربية واحدة لأخطاء الدفع، بدل رموز إنجليزية تصل للكاشير.
