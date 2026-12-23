@@ -163,5 +163,5 @@ test('التوصيل: التخزين المسبق في SW ما زال يشمل �
   for (const file of ['./src/thermal-print.min.js', './src/demo-store.min.js', './src/ai-assistant.min.js']) {
     assert.ok(sw.includes(`'${file}'`), `${file} غائب من تخزين SW المسبق`);
   }
-  assert.match(sw, /matgar-elashry-shell-v72/);
+  assert.match(sw, /matgar-elashry-shell-v73/);
 });
