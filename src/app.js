@@ -5973,7 +5973,7 @@ async function openAiAssistant(){
   syncAiKeyCloudStore();
   const hasKey = !!(await fetchAiKeyForAssistant());
   const hints = isAdmin
-    ? 'اسأل عن محلك، مثل: «مبيعات اليوم كام؟» أو «إيه الأصناف اللي قربت تخلص؟» أو «إيه الأخطاء اللي في المحل؟» — الرد من بيانات المنصة نفسها.'
+    ? 'اسأل عن محلك، مثل: «مبيعات اليوم كام؟» أو «اقترح عليا أصناف أضيفها للمنيو» أو «ضيف صنف عصير قصب بسعر 40» — أرقام المحل من بيانات المنصة، والاقتراحات من خبرة عامة، وأي إجراء لا يُنفذ إلا بعد تأكيدك.'
     : 'اسأل عن شغلك، مثل: «سعر الشاي كام؟» أو «إيه المتوفر في المنيو؟» أو «إزاي أعلّق فاتورة؟» — الرد من بيانات المنصة نفسها.';
   const noKeyNote = isAdmin
     ? 'لسه ما دخلتش مفتاح Gemini — ادخله من الإعدادات الأول عشان المساعد يشتغل. المفتاح مجاني من aistudio.google.com، ومحفوظ في المنصة للمدير بس — يشتغل على كل أجهزتك.'
@@ -5985,6 +5985,7 @@ async function openAiAssistant(){
     <div class="field"><label for="aiQuestionInput">سؤالك</label><textarea id="aiQuestionInput" rows="3" placeholder="اكتب سؤالك هنا..."></textarea></div>
     <button class="btn btn-primary btn-block" id="aiAskBtn" type="button" style="margin-bottom:10px;">اسأل المساعد</button>
     <div class="card" id="aiAnswerBox" style="display:none;line-height:1.8;white-space:normal;"></div>
+    <div class="card" id="aiProposalBox" style="display:none;line-height:1.8;margin-top:10px;"></div>
   `);
   document.getElementById('aiAskBtn')?.addEventListener('click', async () => {
     const askBtn = document.getElementById('aiAskBtn');
@@ -6008,11 +6009,148 @@ async function openAiAssistant(){
         answerBox.style.display = 'block';
         answerBox.innerHTML = esc(result.ok ? result.answer : result.message).replace(/\n/g, '<br>');
       }
+      // بطاقة إجراء مقترح (مدير فقط): لا تنفيذ إلا بضغطة تأكيد،
+      // وإلغاء يخفيها بلا أي أثر. اقتراح جديد يستبدل القديم.
+      const proposalBox = document.getElementById('aiProposalBox');
+      if(proposalBox){
+        proposalBox.style.display = 'none';
+        proposalBox.innerHTML = '';
+        if(result.ok && isAdmin && result.proposal){
+          const proposal = result.proposal;
+          const currency = (state.settings && state.settings.currency) || 'ج.م';
+          proposalBox.innerHTML = '<div style="font-weight:700;margin-bottom:6px;">إجراء مقترح — لن يُنفذ إلا بتأكيدك</div>'
+            + '<div style="margin-bottom:10px;">' + esc(window.MatgarAI.describeAction(proposal, currency)) + '</div>'
+            + '<div class="row" style="gap:8px;">'
+            + '<button class="btn btn-primary" id="aiConfirmActionBtn" type="button">تأكيد التنفيذ</button>'
+            + '<button class="btn btn-ghost" id="aiCancelActionBtn" type="button">إلغاء</button></div>';
+          proposalBox.style.display = 'block';
+          document.getElementById('aiCancelActionBtn')?.addEventListener('click', () => {
+            proposalBox.style.display = 'none';
+            proposalBox.innerHTML = '';
+            toast('تم إلغاء الاقتراح — لم يُنفذ شيء');
+          });
+          document.getElementById('aiConfirmActionBtn')?.addEventListener('click', async (event) => {
+            const confirmBtn = event.currentTarget;
+            if(confirmBtn.disabled) return;
+            confirmBtn.disabled = true;
+            confirmBtn.textContent = 'جاري التنفيذ...';
+            const outcome = await executeAiProposal(proposal);
+            proposalBox.style.display = 'none';
+            proposalBox.innerHTML = '';
+            toast(outcome.message);
+          });
+        }
+      }
     }finally{
       askBtn.disabled = false;
       askBtn.textContent = originalText;
     }
   });
+}
+// تنفيذ إجراء اقترحه المساعد — لا يُستدعى إلا من ضغطة تأكيد
+// المدير على بطاقة الاقتراح. نفس مسارات حفظ النماذج والتراجع
+// عند الفشل (ح-15 للتكلفة)، وسجل تدقيق لكل تنفيذ. التجريبي
+// والكاشير ممنوعان هنا أيضًا لا في الواجهة فقط.
+async function executeAiProposal(proposal){
+  if(demoMode) return { ok:false, message:'المساعد غير متاح في الوضع التجريبي' };
+  if(!currentUser || currentUser.role !== 'admin') return { ok:false, message:'تنفيذ إجراءات المساعد للمدير فقط' };
+  if(!proposal || !window.MatgarAI || !window.MatgarAI.validateAction(proposal)){
+    return { ok:false, message:'اقتراح غير صالح — لم يُنفذ شيء' };
+  }
+  if(proposal.type === 'add_product'){
+    const dup = MatgarUtils.findDuplicateProduct(state.products,
+      { name: proposal.name, barcode: '' }, null, state.deletedProducts);
+    if(dup) return { ok:false, message:'الصنف «' + proposal.name + '» موجود بالفعل أو في سلة المحذوفات — لم يُضف' };
+    let categoryAdded = false;
+    if(proposal.category && !state.categories.includes(proposal.category)){
+      state.categories.push(proposal.category);
+      categoryAdded = true;
+      if(!await save('categories')){
+        state.categories = state.categories.filter(c => c !== proposal.category);
+        return { ok:false, message:'تعذر حفظ الفئة الجديدة — لم يُضف الصنف' };
+      }
+    }
+    const productId = uid();
+    const data = {
+      id: productId, name: proposal.name, deleted: false, barcode: '',
+      category: proposal.category || state.categories[0] || 'عام',
+      sellPrice: proposal.sellPrice, minQty: proposal.minQty || 0, recipe: [],
+      needsPrice: false, unit: proposal.unit || 'قطعة', supplier: '',
+      expiryDate: '', type: MatgarUtils.menuTypeOf({ category: proposal.category }),
+      description: '', active: true, preparationTime: 0, kitchenStation: 'main',
+      sizes: [], modifiers: [],
+      qty: (db && storageMode === 'firebase') ? 0 : (proposal.qty || 0)
+    };
+    try{
+      if(db && storageMode === 'firebase'){
+        await MatgarCollections.saveProductCost(productId, proposal.buyPrice || 0, 0);
+      }
+      const costById = new Map(state.productCosts.map(cost => [String(cost.id), cost]));
+      costById.set(String(productId), { id: productId, buyPrice: proposal.buyPrice || 0, recipeCost: 0 });
+      state.productCosts = [...costById.values()];
+      if(!(db && storageMode === 'firebase')) await save('productCosts');
+    }catch(_costErr){
+      if(categoryAdded){ state.categories = state.categories.filter(c => c !== proposal.category); await save('categories'); }
+      return { ok:false, message:'تعذر حفظ تكلفة الصنف في مكانها السري — لم يُضف الصنف' };
+    }
+    state.products.push(data);
+    if(!await save('products')){
+      state.products = state.products.filter(item => item.id !== productId);
+      state.productCosts = state.productCosts.filter(cost => String(cost.id) !== String(productId));
+      if(db && storageMode === 'firebase'){
+        try{ await MatgarCollections.saveProductCost(productId, 0, 0); }catch(_e){ /* أفضل جهد */ }
+      } else { await save('productCosts'); }
+      if(categoryAdded){ state.categories = state.categories.filter(c => c !== proposal.category); await save('categories'); }
+      return { ok:false, message:'تعذر حفظ الصنف — تحقق من الاتصال وحاول مرة أخرى' };
+    }
+    if(proposal.qty > 0 && db && storageMode === 'firebase'){
+      try{
+        const savedMove = await MatgarCollections.createStockMove({
+          productId, productName: data.name, type:'in', qty: proposal.qty, reason:'رصيد افتتاحي'
+        });
+        data.qty = savedMove.newQty;
+        state.moves.unshift(savedMove);
+      }catch(_moveErr){ toast('تمت إضافة الصنف، لكن حركة الرصيد الافتتاحي لم تُحفظ'); }
+    } else if(proposal.qty > 0){
+      state.moves.unshift({ id: uid(), date: Date.now(), productId, productName: data.name, type:'in', qty: proposal.qty, reason:'رصيد افتتاحي' });
+      await save('moves');
+    }
+    logAudit('إضافة منتج عبر المساعد', 'products', { name: data.name, id: data.id, sellPrice: data.sellPrice });
+    renderProdMgmt(); renderPosChips(); renderPosList(); renderStockView();
+    return { ok:true, message:'تمت إضافة «' + data.name + '» للمنيو' };
+  }
+  if(proposal.type === 'change_price'){
+    const product = state.products.find(p => p && !MatgarUtils.isDeletedFlag(p.deleted)
+      && String(p.name || '').trim() === proposal.productName);
+    if(!product) return { ok:false, message:'الصنف «' + proposal.productName + '» غير موجود في المنيو الحالية — لم يتغير شيء' };
+    const previousPrice = product.sellPrice;
+    const previousNeedsPrice = product.needsPrice;
+    product.sellPrice = proposal.newPrice;
+    product.needsPrice = false;
+    if(!await save('products')){
+      product.sellPrice = previousPrice;
+      product.needsPrice = previousNeedsPrice;
+      return { ok:false, message:'تعذر حفظ السعر الجديد — بقي السعر كما هو' };
+    }
+    logAudit('تغيير سعر عبر المساعد', 'products', { name: product.name, id: product.id, from: previousPrice, to: proposal.newPrice });
+    renderProdMgmt(); renderPosChips(); renderPosList();
+    return { ok:true, message:'تم تغيير سعر «' + product.name + '» إلى ' + money(proposal.newPrice) };
+  }
+  // add_expense: نفس مسار نموذج المصروف وتراجعه.
+  if(!requireCloudForSensitiveWrite()) return { ok:false, message:'الاتصال السحابي غير متاح — لم يُسجل المصروف' };
+  const exp = {
+    id: uid(), date: Date.now(), amount: proposal.amount,
+    category: EXPENSE_CATEGORIES.includes(proposal.category) ? proposal.category : 'أخرى',
+    note: proposal.note || '', byUserName: currentUser ? currentUser.name : '', deleted: false
+  };
+  state.expenses = [exp, ...(state.expenses || [])];
+  if(!await save('expenses')){
+    state.expenses = state.expenses.filter(e => e.id !== exp.id);
+    return { ok:false, message:'تعذر حفظ المصروف — لم يُسجل' };
+  }
+  logAudit('إضافة مصروف عبر المساعد', 'expenses', { category: exp.category, amount: exp.amount });
+  renderReports(); renderExpensesList();
+  return { ok:true, message:'تم تسجيل مصروف ' + money(exp.amount) + ' (' + exp.category + ')' };
 }
 // صف منطقة توصيل في الإعدادات (2026-12-23): اسم + رسوم + حذف.
 // الحذف بلا id (زر تفويض بـ data-zone-remove)؛ القراءة من الصفوف

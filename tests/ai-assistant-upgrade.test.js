@@ -130,3 +130,28 @@ test('askGemini: الاقتراح للمدير فقط، والكاشير يُن�
   assert.equal(cashier.proposal, null);
   assert.doesNotMatch(cashier.answer, /action|add_expense/);
 });
+
+test('الواجهة: بطاقة اقتراح بتأكيد وإلغاء، وتنفيذ بحراس وتدقيق وتراجع', () => {
+  const app = read('src/app.js');
+  assert.match(app, /id="aiProposalBox"/);
+  assert.match(app, /id="aiConfirmActionBtn"[^>]*>تأكيد التنفيذ/);
+  assert.match(app, /id="aiCancelActionBtn"[^>]*>إلغاء/);
+  assert.match(app, /result\.ok && isAdmin && result\.proposal/);
+  assert.match(app, /executeAiProposal\(proposal\)/);
+  const fn = app.slice(app.indexOf('async function executeAiProposal'), app.indexOf('// صف منطقة توصيل في الإعدادات'));
+  assert.match(fn, /if\(demoMode\)/);
+  assert.match(fn, /currentUser\.role !== 'admin'/);
+  assert.match(fn, /validateAction\(proposal\)/);
+  assert.match(fn, /findDuplicateProduct/);
+  assert.match(fn, /saveProductCost/);
+  assert.match(fn, /logAudit\('إضافة منتج عبر المساعد'/);
+  assert.match(fn, /logAudit\('تغيير سعر عبر المساعد'/);
+  assert.match(fn, /logAudit\('إضافة مصروف عبر المساعد'/);
+  assert.match(fn, /requireCloudForSensitiveWrite\(\)/);
+  // لا تنفيذ تلقائي: الاستدعاء الوحيد داخل معالج زر التأكيد
+  const calls = app.match(/executeAiProposal\(/g) || [];
+  assert.equal(calls.length, 2); // التعريف + معالج التأكيد
+  // حراس التجريبي والمفتاح كما هي (ح-10/ح-11)
+  assert.match(app, /if\(demoMode\)\{ toast\('المساعد الذكاء الاصطناعي غير متاح في الوضع التجريبي'\)/);
+  assert.match(app, /ensureAiAssistant\(\)\)\) return; \/\/ ح-11/);
+});
