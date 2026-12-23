@@ -4851,6 +4851,11 @@ function logout(reason){
   // أي تسجيل خروج (صريح أو تلقائي لعدم النشاط) يلغي الدخول دون إنترنت
   // على هذا الجهاز حتى الدخول التالي بالإنترنت.
   clearOfflineSession();
+  // م-12: النسخة المحلية من مفتاح Gemini لا تبقى على الجهاز بعد
+  // الخروج فيستخدمها حساب كاشير تالٍ؛ المدير يجلبها من السحابة
+  // عند دخوله التالي (مخزن السحابة للمدير فقط). مسح مباشر بالمفتاح
+  // نفسه لأن وحدة المساعد كسولة وقد لا تكون محملة أصلًا.
+  try{ localStorage.removeItem('matgar-gemini-key-v1'); }catch(_e){}
   if(reason === 'idle') stashCartForIdleLogout();
   else { try{ localStorage.removeItem(STASHED_CART_KEY); }catch(_e){} }
   currentUser = null;

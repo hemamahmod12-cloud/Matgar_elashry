@@ -135,6 +135,11 @@
   function isDeletedFlag(value) {
     return value === true || value === 1 || value === '1' || value === 'true';
   }
+  // م-12: مخفي عن البيع بكل صيغه القديمة — الغائب ظاهر (سجل قديم).
+  function isHiddenFlag(value) {
+    return value === false || value === 0
+      || (typeof value === 'string' && ['false', '0'].includes(value.trim().toLowerCase()));
+  }
   function invoiceLabel(sale) {
     const no = sale && (sale.invoiceNo ?? sale.invoiceNumber ?? sale.id);
     return no === undefined || no === null || no === '' ? 'بلا رقم' : 'فاتورة #' + String(no);
@@ -289,7 +294,7 @@
         : num(p.buyPrice);
       const qty = num(p.qty);
       const unit = String(p.unit || '').trim();
-      const inactive = p.active === false || p.active === 'false' || p.active === 0;
+      const inactive = isHiddenFlag(p.active);
       lines.push('  • ' + name + ' — ' + category + ' — بيع ' + money(sell) + ' ' + currency
         + ' — تكلفة ' + (cost > 0 ? money(cost) + ' ' + currency : 'غير مسجلة')
         + ' — كمية ' + qty + (unit ? ' ' + unit : '')
@@ -402,7 +407,7 @@
     const dayMs = 24 * 60 * 60 * 1000;
 
     const products = Array.isArray(data.products) ? data.products : [];
-    const liveProducts = products.filter(p => p && !isDeletedFlag(p.deleted));
+    const liveProducts = products.filter(p => p && !isDeletedFlag(p.deleted) && !isHiddenFlag(p.active));
     let outNames = new Set();
     if (utils && typeof utils.lowStockProducts === 'function') {
       try {
@@ -434,10 +439,12 @@
       .map(sale => ({ sale, time: saleTime(sale) }))
       .filter(entry => entry.time > 0 && entry.time >= todayStart - 6 * dayMs && entry.time < todayStart + dayMs);
     const soldCount = new Map();
+    const visibleNames = new Set(liveProducts
+      .map(p => String(p.name || '').trim()).filter(Boolean));
     sales.forEach(({ sale }) => {
       (Array.isArray(sale.items) ? sale.items : []).forEach(item => {
         const name = String((item && (item.name || item.nameSnapshot)) || '').trim();
-        if (!name) return;
+        if (!name || !visibleNames.has(name)) return;
         soldCount.set(name, (soldCount.get(name) || 0) + num(item.qty));
       });
     });
