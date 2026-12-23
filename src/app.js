@@ -9,7 +9,14 @@ import { cart, toast, openModal, closeModal, setModalCloseOverride, renderPosChi
 const KEYS = { products:'products', sales:'sales', moves:'moves', categories:'categories', settings:'settings', users:'users', suppliers:'suppliers', parked:'parked', expenses:'expenses', shifts:'shifts', productCosts:'productCosts', purchaseOrders:'purchaseOrders', stockCounts:'stockCounts' };
 // productCosts/purchaseOrders/stockCounts للمدير فقط: الكاشير يستلمها
 // فارغة دائمًا ولا يقرأها من Firestore (القواعد تمنعها عنه).
-let state = { products: [], deletedProducts: [], sales: [], moves: [], categories: [], settings: { storeName: 'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, kitchenLateMinutes:15, defaultMinQty:5, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false }, users: [], suppliers: [], parked: [], expenses: [], shifts: [], productCosts: [], purchaseOrders: [], stockCounts: [], purchaseOrdersTruncated: false, stockCountsTruncated: false, parkedOrdersTruncated: false };
+// القيم الافتراضية للإعدادات — مصدر واحد مجمّد: كانت مكررة حرفيًا في
+// 5 مواضع (حالة أولية + قراءة سحابة + قراءة محلية + اشتراك لحظي)،
+// فتعديل موضع دون الباقي كان يخلق سلوكًا مختلفًا. أي قيمة جديدة
+// تُضاف هنا فقط، والمواضع تنسخ منها (لا تشاركها مباشرة حتى لا يعدّل
+// موضع نسخة الآخر — الكائن مجمّد والنسخ بنشر {...} أو Object.assign
+// على هدف جديد فارغ).
+const DEFAULT_SETTINGS = Object.freeze({ storeName: 'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, kitchenLateMinutes:15, defaultMinQty:5, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false });
+let state = { products: [], deletedProducts: [], sales: [], moves: [], categories: [], settings: { ...DEFAULT_SETTINGS }, users: [], suppliers: [], parked: [], expenses: [], shifts: [], productCosts: [], purchaseOrders: [], stockCounts: [], purchaseOrdersTruncated: false, stockCountsTruncated: false, parkedOrdersTruncated: false };
 window.MatgarAppState = state;
 // مفاتيح نقاط الولاء في إعدادات تاريخية لا تدخل حالة التطبيق ولا
 // تُعاد كتابتها؛ حفظ الإعدادات التالي يحذفها من المستند نفسه.
@@ -603,7 +610,7 @@ async function loadAll(){
       state.sales = next.sales || [];
       state.moves = next.moves || [];
       state.categories = next.categories?.length ? next.categories : ['وجبات','مشروبات ساخنة','مشروبات باردة','حلويات','إضافات'];
-      state.settings = Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, kitchenLateMinutes:15, defaultMinQty:5, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false }, stripLoyaltySettings(next.settings));
+      state.settings = Object.assign({}, DEFAULT_SETTINGS, stripLoyaltySettings(next.settings));
       state.users = next.users || [];
       state.suppliers = next.suppliers || [];
       state.parked = next.parked || [];
@@ -635,7 +642,7 @@ async function loadAll(){
     state.sales       = s  ? JSON.parse(s)  : [];
     state.moves       = m  ? JSON.parse(m)  : [];
     state.categories = c  ? JSON.parse(c)  : ['وجبات','مشروبات ساخنة','مشروبات باردة','حلويات','إضافات'];
-    state.settings   = st ? Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, kitchenLateMinutes:15, defaultMinQty:5, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false }, stripLoyaltySettings(JSON.parse(st))) : { storeName: 'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, kitchenLateMinutes:15, defaultMinQty:5, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false };
+    state.settings   = st ? Object.assign({}, DEFAULT_SETTINGS, stripLoyaltySettings(JSON.parse(st))) : { ...DEFAULT_SETTINGS };
     state.users       = u  ? JSON.parse(u)  : [];
     state.suppliers   = sup ? JSON.parse(sup) : [];
     state.parked       = pk ? JSON.parse(pk) : [];
@@ -892,7 +899,7 @@ function startRealtimeSync(){
       let parsed;
       try{ parsed = JSON.parse(raw); }catch(e){ return; }
       state[stateKey] = stateKey === 'settings'
-        ? Object.assign({ storeName:'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, kitchenLateMinutes:15, defaultMinQty:5, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false }, stripLoyaltySettings(parsed))
+        ? Object.assign({}, DEFAULT_SETTINGS, stripLoyaltySettings(parsed))
         : parsed;
       if(stateKey === 'settings') renderStartupNotice();
       const modalOpen = document.getElementById('modalBack').classList.contains('open');

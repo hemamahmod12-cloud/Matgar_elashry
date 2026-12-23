@@ -80,8 +80,11 @@ test('حد التنبيه الافتراضي: حقل إعدادات للمدير
   assert.match(appSrc, /id="s_defaultMinQty"/);
   assert.match(appSrc, /defaultMinQtySettings\(\{\s*defaultMinQty: parseInt\(document\.getElementById\('s_defaultMinQty'\)/);
   assert.match(appSrc, /minQty: editing\?p\.minQty:MatgarUtils\.defaultMinQtySettings\(state\.settings\)\.defaultMinQty/);
+  // الافتراضي 5 في مصدر واحد فقط (DEFAULT_SETTINGS) بعد توحيد
+  // الإعدادات الافتراضية 2026-12-23 — كان مكررًا في 5 مواضع.
   const defaults = appSrc.match(/defaultMinQty:5/g) || [];
-  assert.equal(defaults.length, 5, 'الافتراضي 5 في مواضع الإعدادات (أحد الأسطر فيه نسختان)');
+  assert.equal(defaults.length, 1, 'الافتراضي 5 في مصدر واحد فقط (DEFAULT_SETTINGS)');
+  assert.match(appSrc, /const DEFAULT_SETTINGS = Object\.freeze\(\{[^}]*defaultMinQty:5/);
 });
 
 test('منع البيع عند النفاد: الحارس موجود ورسالته «خلص من المخزون» — مصدر', () => {
