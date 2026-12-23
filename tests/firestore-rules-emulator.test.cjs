@@ -52,6 +52,10 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
       await u('flag-cashier-uid', { name: 'F', username: 'f', role: ' كاشير ', active: '1' });
       await u('deleted-flag-uid', { name: 'D', username: 'd', role: 'cashier', active: true, deleted: '1' });
       await u('garbage-active-uid', { name: 'G', username: 'g', role: 'cashier', active: 'yes' });
+      // إعادة مراجعة ح-3: حالة أحرف الدور وعلم بمسافات.
+      await u('upper-admin-uid', { name: 'UA', username: 'ua', role: 'ADMIN', active: ' 1 ' });
+      await u('upper-cashier-uid', { name: 'UC', username: 'uc', role: 'Cashier', active: ' 1 ' });
+      await u('upper-manager-uid', { name: 'UM', username: 'um', role: 'MANAGER', active: true });
       await setDoc(doc(db, 'stores/main/settings', 'main'), { storeName: 'مطعم وكافيه العشري' });
       await setDoc(doc(db, 'stores/main/products', 'p1'),
         { name: 'شاي', qty: 20, sellPrice: 10, deleted: false, category: 'مشروبات-ساخنة' });
@@ -420,6 +424,15 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
       assertFails(getDoc(doc(ctx('deleted-flag-uid'), P))));
     await ok('garbage active value is denied',
       assertFails(getDoc(doc(ctx('garbage-active-uid'), P))));
+    await ok('role ADMIN + active spaced 1 reads product',
+      assertSucceeds(getDoc(doc(ctx('upper-admin-uid'), P))));
+    await ok('role Cashier + active spaced 1 reads product',
+      assertSucceeds(getDoc(doc(ctx('upper-cashier-uid'), P))));
+    await ok('role MANAGER reads product (admin)',
+      assertSucceeds(getDoc(doc(ctx('upper-manager-uid'), P))));
+    await ok('role Cashier minimal lastLoginAt update succeeds',
+      assertSucceeds(setDoc(doc(ctx('upper-cashier-uid'), 'stores/main/users', 'upper-cashier-uid'),
+        { lastLoginAt: 1700000000000 }, { merge: true })));
 
     // ح-2: تصحيح هاتف العميل القديم إلى معرّفه يمرّ.
     await ok('legacy customer phone corrected to doc id',

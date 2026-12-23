@@ -56,8 +56,10 @@
   // مرتجعة. نفس قاعدة boolOr في data-schema (بلا افتراضي هنا:
   // الغائب يُعامل كـ false في isTrueFlag).
   function isTrueFlag(value) {
-    return value === true || value === 1 || value === '1'
-      || (typeof value === 'string' && value.trim().toLowerCase() === 'true');
+    // ح-3 (إعادة مراجعة): ' 1 ' نعم كما في flagOn بالقواعد —
+    // القصّ قبل مقارنة 'true'/'1' معًا لا 'true' وحدها.
+    return value === true || value === 1
+      || (typeof value === 'string' && ['true', '1'].includes(value.trim().toLowerCase()));
   }
   function isFalseFlag(value) {
     return value === false || value === 0 || value === '0'

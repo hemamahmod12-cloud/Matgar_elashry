@@ -88,8 +88,10 @@
   // shared-utils وboolOr في data-schema: 'true'/'1'/1 نعم،
   // و'false'/'0'/0 لا، والغائب false هنا (لا افتراضي).
   function isTrueFlag(value) {
-    return value === true || value === 1 || value === '1'
-      || (typeof value === 'string' && value.trim().toLowerCase() === 'true');
+    // ح-3 (إعادة مراجعة): ' 1 ' نعم كما في flagOn بالقواعد —
+    // القصّ قبل مقارنة 'true'/'1' معًا لا 'true' وحدها.
+    return value === true || value === 1
+      || (typeof value === 'string' && ['true', '1'].includes(value.trim().toLowerCase()));
   }
   function isFalseFlag(value) {
     return value === false || value === 0 || value === '0'

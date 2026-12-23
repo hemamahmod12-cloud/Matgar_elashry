@@ -99,8 +99,11 @@
   // والغائب/غير المفهوم يرجع الافتراضي الموثق للحقل.
   function boolOr(value, fallback, unfixable, field) {
     if (isBool(value)) return value;
-    if (value === 'true' || value === 1 || value === '1') return true;
-    if (value === 'false' || value === 0 || value === '0') return false;
+    // نفس جدول flagOn/isTrueFlag: قصّ وحالة أحرف (' 1 '/' TRUE ').
+    if (value === 1 || (typeof value === 'string'
+      && ['true', '1'].includes(value.trim().toLowerCase()))) return true;
+    if (value === 0 || (typeof value === 'string'
+      && ['false', '0'].includes(value.trim().toLowerCase()))) return false;
     if (value === undefined || value === null) return fallback;
     // قيمة حاضرة غير مفهومة («yes»/«disabled») لا تنقلب للافتراضي
     // الخطر (نشط/غير محذوف/غير مرتجع): تذهب للاتجاه المقيّد الآمن
@@ -316,9 +319,10 @@
       const roleRaw = String(data.role || '').trim().toLowerCase();
       if (roleRaw === 'admin' || roleRaw === 'manager' || roleRaw === 'administrator' || roleRaw === 'مدير') {
         p.set('role', 'admin');
-      } else if (roleRaw === 'كاشير') {
+      } else if (roleRaw === 'كاشير' || roleRaw === 'cashier') {
+        // 'Cashier' تُكتب cashier صراحة (p.set لا يكتب إن تطابقت).
         p.set('role', 'cashier');
-      } else if (roleRaw !== 'cashier') {
+      } else {
         p.set('role', 'cashier');
         unfixable.push('دور غير معروف جُعل «كاشير» — ارفعه من شاشة المستخدمين إن كان مديرًا');
       }

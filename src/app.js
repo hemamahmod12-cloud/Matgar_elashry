@@ -298,8 +298,19 @@ function rememberAuthEmail(username, email){
   try{ localStorage.setItem(authEmailCacheKey(username), String(email).trim().toLowerCase()); }catch(_e){}
 }
 function isActiveUser(user){
-  // مستخدم قديم بلا حقل active يُعامل كنشط؛ الإيقاف صريح فقط (false).
-  return !!user && MatgarUtils.isActiveFlag(user.active) && !MatgarUtils.isDeletedFlag(user.deleted);
+  // ح-3: نفس حكم loginRecordDecision والقواعد — الغائب نشط
+  // (سجل قديم)، والحاضر بغير قيمة «نعم» ('yes' مثلًا) إيقاف،
+  // لا نشط ضمنيًا كما كان isActiveFlag يقرأه.
+  return !!user && (user.active === undefined || MatgarUtils.isTrueFlag(user.active))
+    && !MatgarUtils.isDeletedFlag(user.deleted);
+}
+// ح-3: دور currentUser يُطبَّع قبل loadAll حتى يرى readState
+// 'Cashier'/'كاشير' كاشيرًا (مقارنته صارمة role==='cashier')،
+// و'ADMIN'/'MANAGER' مديرًا في كل فحوص الواجهة الصارمة.
+function withNormalizedRole(user){
+  if(!user) return user;
+  const role = MatgarUtils.normalizeRole(user.role);
+  return role ? { ...user, role } : user;
 }
 // تسجيل آخر دخول للمستخدم في سجله — يظهر في بطاقة المستخدمين عند المدير.
 // أفضل جهد: فشل الحفظ لا يمنع الدخول ولا يظهر رسالة.
@@ -4866,7 +4877,7 @@ async function handleLoginSubmit(event){
       return;
     }
     const offlineUser = offlineSession.user;
-    currentUser = offlineUser;
+    currentUser = withNormalizedRole(offlineUser);
     await loadAll();
     const localUser = state.users.find(u => u.id === offlineUser.id || normalizeUsername(u.username) === username);
     if(localUser && !isActiveUser(localUser)){
@@ -4884,7 +4895,7 @@ async function handleLoginSubmit(event){
       errEl.style.display = 'block';
       return;
     }
-    if(localUser) currentUser = localUser;
+    if(localUser) currentUser = withNormalizedRole(localUser);
     // جلسة قديمة بالهاش الضعيف تُرقّى إلى PBKDF2 دون تمديد مدتها.
     if(offlineSession.needsUpgrade) await cacheOfflineSession(username, password, currentUser, offlineSession.savedAt);
     recordLastLogin(currentUser);
@@ -4916,7 +4927,7 @@ async function handleLoginSubmit(event){
         throw Object.assign(new Error('user-inactive'), { code:'auth/user-inactive' });
       }
       if(existing && existing.id === admin.id){
-        currentUser = existing;
+        currentUser = withNormalizedRole(existing);
       } else if(COLLECTIONS_BACKEND_ENABLED){
         // دفعة ذرية: سجل المدير + علامة الإعداد + الإعدادات + العدّادات.
         // القواعد ترفضها إن كان المتجر مهيأ أصلًا، ولا نجاح قبل التحقق.
@@ -4928,7 +4939,7 @@ async function handleLoginSubmit(event){
         if(!await save('users')) throw Object.assign(new Error('users-save-failed'), { code:'store/users-save-failed' });
       }
       await MatgarUtils.withTimeout(loadAll(), 10000, 'انتهت مهلة تحميل بيانات المحل');
-      currentUser = state.users.find(u => u.id === admin.id) || currentUser;
+      currentUser = withNormalizedRole(state.users.find(u => u.id === admin.id) || currentUser);
       if(!isActiveUser(currentUser)){
         try{ if(auth) await auth.signOut(); }catch(_e){}
         clearOfflineSession(username);
@@ -5010,7 +5021,7 @@ async function handleLoginSubmit(event){
     // للتحقق، والتحميل الوحيد يحدث بعد تعيين currentUser بالأسفل.
     const userByAuthId = state.users.find(u => u.id === cred.user.uid);
     let user = userByAuthId || findStoreUser(username)
-      || (recordData ? { ...recordData, id: cred.user.uid, active: MatgarUtils.isActiveFlag(recordData.active) } : null);
+      || (recordData ? { ...recordData, id: cred.user.uid, active: recordData.active === undefined ? true : MatgarUtils.isTrueFlag(recordData.active) } : null);
     // أس-2: سجل قديم معرّفه غير uid المصادقة — currentUser.id يجب
     // أن يساوي uid دائمًا وإلا رفضت القواعد كل فواتير الكاشير
     // (cashierId == auth.uid). الهوية من المصادقة لا من المستند.
@@ -5028,9 +5039,9 @@ async function handleLoginSubmit(event){
       throw Object.assign(new Error('user-record-missing'), { code:'auth/user-record-missing' });
     }
     clearAttempts(username);
-    currentUser = user;
+    currentUser = withNormalizedRole(user);
     await MatgarUtils.withTimeout(loadAll(), 10000, 'انتهت مهلة تحميل بيانات المحل');
-    currentUser = state.users.find(u => u.id === cred.user.uid) || user; // loadAll() بتستبدل state.users، فبنعيد إيجاد نفس المستخدم بمعرّف المصادقة
+    currentUser = withNormalizedRole(state.users.find(u => u.id === cred.user.uid) || user); // loadAll() بتستبدل state.users، فبنعيد إيجاد نفس المستخدم بمعرّف المصادقة
     if(!isActiveUser(currentUser)){
       try{ await auth.signOut(); }catch(_e){}
       clearOfflineSession(username);
@@ -7532,7 +7543,7 @@ async function tryRestoreAuthSession(){
       return false;
     }
     if(demoMode) return false;
-    currentUser = record;
+    currentUser = withNormalizedRole(record);
     await MatgarUtils.withTimeout(loadAll(), 10000, 'انتهت مهلة تحميل بيانات المحل');
     if(demoMode) return false; // التجريبي بدأ أثناء الاستعادة: لا نقاطعه
     const fresh = state.users.find(u => u.id === record.id);
@@ -7541,7 +7552,7 @@ async function tryRestoreAuthSession(){
       try{ await auth.signOut(); }catch(_e){}
       return false;
     }
-    currentUser = fresh || record;
+    currentUser = withNormalizedRole(fresh || record);
     showApp();
     return true;
   }catch(_e){ currentUser = null; return false; }

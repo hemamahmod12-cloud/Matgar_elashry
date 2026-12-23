@@ -34,17 +34,17 @@ service cloud.firestore {
       return v == true || v == 1 || (v is string && v.trim().lower() in ['true', '1']);
     }
     function staffRole(d) {
-      return d.get('role', '') is string ? d.get('role', '').trim() : '';
+      return d.get('role', '') is string ? d.get('role', '').trim().lower() : '';
     }
     function isStaff(storeId) {
       let d = signedIn() ? staffData(storeId) : {};
       return staffRole(d) in
-            ['admin', 'Admin', 'administrator', 'manager', 'مدير', 'cashier', 'كاشير']
+            ['admin', 'administrator', 'manager', 'مدير', 'cashier', 'كاشير']
         && flagOn(d.get('active', true)) && !flagOn(d.get('deleted', false));
     }
     function isAdmin(storeId) {
       let d = signedIn() ? staffData(storeId) : {};
-      return staffRole(d) in ['admin', 'Admin', 'administrator', 'manager', 'مدير']
+      return staffRole(d) in ['admin', 'administrator', 'manager', 'مدير']
         && flagOn(d.get('active', true)) && !flagOn(d.get('deleted', false));
     }
     // قيمة رقمية قديمة أو صفر (حقل غائب/خاطئ النوع)، وفرق مجموع
@@ -96,8 +96,8 @@ service cloud.firestore {
     // صريحة. الإنشاء يبقى صارمًا بـ validUser.
     function validUserUpdate(data) {
       return data.keys().hasAll(['role'])
-        && data.role in
-            ['admin', 'Admin', 'administrator', 'manager', 'مدير', 'cashier', 'كاشير']
+        && data.role is string && data.role.trim().lower() in
+            ['admin', 'administrator', 'manager', 'مدير', 'cashier', 'كاشير']
         && ((data.name is string && data.name.size() > 0 && data.name.size() <= 100)
             || (!('name' in data) && !('name' in resource.data)))
         && ((data.username is string && data.username.size() > 0 && data.username.size() <= 100)
