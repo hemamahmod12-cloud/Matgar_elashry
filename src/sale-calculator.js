@@ -146,7 +146,18 @@
   }
 
   function validatePayment(payment = {}) {
+    // ت-7: إجمالي صفر/سالب/فاسد ليس بيعًا — السلة الفارغة تمنعه
+    // عمليًا لكن التحقق نفسه يجب أن يرفضه لا يقبله صامتًا.
+    const rawTotal = parseNumber(payment.total);
+    if (!Number.isFinite(rawTotal) || cents(rawTotal) <= 0) {
+      throw new Error('invalid-total');
+    }
     const total = toNonNegativeNumber(payment.total);
+    // ت-7: أجزاء متعددة باسم طريقة واحدة تناقض — التقسيم اسمه تقسيم.
+    if (Array.isArray(payment.paymentParts) && payment.paymentParts.length > 1
+        && payment.paymentMethod !== SPLIT_METHOD) {
+      throw new Error('invalid-payment-parts');
+    }
     const walletBalance = toNonNegativeNumber(payment.walletBalance);
 
     if (Array.isArray(payment.paymentParts) && payment.paymentParts.length > 0

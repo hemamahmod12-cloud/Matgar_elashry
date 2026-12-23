@@ -1099,6 +1099,7 @@ function paymentErrorMessage(error){
   if(code === 'payment-parts-mismatch') return 'مجموع أجزاء الدفع لا يساوي إجمالي الفاتورة — عدّل الأجزاء حتى يكتمل المجموع';
   if(code === 'invalid-payment-parts') return 'تقسيم الدفع يحتاج جزأين على الأقل بمبالغ موجبة';
   if(code === 'invalid-payment-method') return 'طريقة الدفع غير صالحة';
+  if(code === 'invalid-total') return 'إجمالي الفاتورة صفر — لا بيع بلا مبلغ';
   return '';
 }
 // سطور الدفع في الإيصال المعروض والمطبوع: الأجزاء بمبالغها عند
