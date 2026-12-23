@@ -184,3 +184,12 @@ test('ح-14: لقطة قبل الاستبدال واستعادتها عند فش
   assert.match(body, /Object\.assign\(state, restoreSnapshot\);/);
   assert.ok(body.indexOf('restoreSnapshot') < body.indexOf('state.products = data.products'));
 });
+
+/* ح-15: تكلفة الصنف تتراجع عند فشل حفظ الصنف */
+test('ح-15: previousCost محفوظة وتُستعاد عند فشل المنتج، والمورد بعد النجاح', () => {
+  assert.match(appSrc, /const previousCost = state\.productCosts\.find/);
+  const at = appSrc.indexOf('const productsSaved = await save');
+  const body = appSrc.slice(at, at + 1600);
+  assert.match(body, /if\(previousCost\) state\.productCosts\.push\(previousCost\);/);
+  assert.ok(appSrc.indexOf("save('suppliers')") > at);
+});

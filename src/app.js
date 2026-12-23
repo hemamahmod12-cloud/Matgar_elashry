@@ -2136,15 +2136,13 @@ function openProductForm(p, overrides){
       failSave(errEl.textContent);
       return;
     }
-    if(data.supplier && !state.suppliers.includes(data.supplier)){
-      state.suppliers.push(data.supplier);
-      if(!await save('suppliers')) toast('تم حفظ الصنف لكن تعذر حفظ المورد في القائمة');
-    }
     const saveBtn = document.getElementById('saveProdBtn');
     saveBtn.disabled = true; saveBtn.textContent = 'جاري الحفظ...';
     // التكلفة أولًا في مكانها السري: فشلها يوقف الحفظ قبل لمس
-    // المنتج، ونجاحها مع فشل المنتج يترك تكلفة يتيمة غير ضارة.
+    // المنتج. ح-15: نجاحها مع فشل المنتج كان يترك تكلفة معدّلة
+    // تفسد الربح — التكلفة السابقة محفوظة للتراجع عند الفشل.
     const productId = editing ? p.id : uid();
+    const previousCost = state.productCosts.find(cost => String(cost.id) === String(productId)) || null;
     data.id = productId;
     try{
       if(db && storageMode === 'firebase'){
@@ -2182,6 +2180,18 @@ function openProductForm(p, overrides){
     delete data.openingQty;
     const productsSaved = await save('products');
     if(!productsSaved){
+      // ح-15: تراجع التكلفة لما كانت عليه محليًا وسحابيًا.
+      state.productCosts = state.productCosts.filter(cost => String(cost.id) !== String(productId));
+      if(previousCost) state.productCosts.push(previousCost);
+      if(db && storageMode === 'firebase'){
+        try{
+          await MatgarCollections.saveProductCost(productId,
+            previousCost ? previousCost.buyPrice : 0,
+            previousCost ? previousCost.recipeCost : 0);
+        }catch(_e){ /* التراجع السحابي أفضل جهد؛ الصحة سجلت الفشل الأصلي */ }
+      } else {
+        await save('productCosts');
+      }
       if(editing && originalProduct) Object.assign(currentProduct, originalProduct);
       else {
         state.products = state.products.filter(item => item.id !== data.id);
@@ -2192,6 +2202,10 @@ function openProductForm(p, overrides){
       saveBtn.disabled = false;
       saveBtn.textContent = editing ? 'حفظ التعديلات' : 'إضافة الصنف';
       return;
+    }
+    if(data.supplier && !state.suppliers.includes(data.supplier)){
+      state.suppliers.push(data.supplier);
+      if(!await save('suppliers')) toast('تم حفظ الصنف لكن تعذر حفظ المورد في القائمة');
     }
     if(!editing && openingQty > 0){
       // الرصيد الافتتاحي حركة مخزون يدوية صحيحة عبر المستودع — بعد نجاح
