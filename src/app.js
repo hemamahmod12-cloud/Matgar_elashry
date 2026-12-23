@@ -601,11 +601,16 @@ async function loadAll(){
   if(demoMode) return;
   perfStart('loadAll');
   dataLoadFailed = false;
+  // ح-13: معرّف جلسة التحميل — نتيجة متأخرة بعد دخول مستخدم آخر
+  // لا تستبدل حالته ببيانات جلسة سابقة.
+  const loadSessionUserId = currentUser?.id || null;
+  const loadSessionStale = () => (currentUser?.id || null) !== loadSessionUserId;
   try{
     // المسار الجديد يقرأ كل كيان من مستند مستقل؛ لا نخلط بينه وبين
     // مستندات storeData القديمة إلا إذا بقي العلم مغلقًا.
     if(COLLECTIONS_BACKEND_ENABLED){
       const next = await MatgarCollections.readState(currentUser);
+      if(loadSessionStale()) return;
       historyWindowStartMs = next.historyWindowStart || 0;
       salesLoadedFromMs = next.salesLoadedFromMs || historyWindowStartMs;
       salesHistoryCompleteFromMs = next.salesHistoryCompleteFromMs ?? historyWindowStartMs;
@@ -645,6 +650,7 @@ async function loadAll(){
     // من Firebase للعمل في محاولة لاحقة.
     firebaseReadFailed = false;
     const results = await Promise.all(Object.values(KEYS).map(k => storageGet(k).catch(() => null)));
+    if(loadSessionStale()) return;
     const [p, s, m, c, st, u, sup, pk, ex, sh, pc, po, sc] = results;
     const legacyProducts = p ? JSON.parse(p) : [];
     state.products   = legacyProducts.filter(item => !MatgarUtils.isDeletedFlag(item.deleted));
@@ -681,9 +687,22 @@ async function loadAll(){
     storageOK = false;
     storageMode = 'none';
     dataLoadFailed = true;
-    // فشل تحميل البيانات: حالة فارغة وخطأ واضح — لا منتجات تجريبية قابلة للبيع.
+    // ح-13: فشل التحميل يصفّر كل الحالة لا المنتجات فقط — بيانات
+    // جلسة سابقة (مبيعات/مستخدمون/تكاليف/إعدادات) لا تبقى معروضة
+    // لمستخدم جديد، والخطأ واضح.
     state.products = [];
     state.deletedProducts = [];
+    state.sales = [];
+    state.moves = [];
+    state.users = [];
+    state.suppliers = [];
+    state.parked = [];
+    state.expenses = [];
+    state.shifts = [];
+    state.productCosts = [];
+    state.purchaseOrders = [];
+    state.stockCounts = [];
+    state.settings = { ...DEFAULT_SETTINGS };
     state.categories = ['وجبات','مشروبات ساخنة','مشروبات باردة','حلويات','إضافات'];
     state.purchaseOrdersTruncated = false;
     state.stockCountsTruncated = false;

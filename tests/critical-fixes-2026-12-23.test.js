@@ -164,3 +164,14 @@ test('ح-12: كتابات نفس المفتاح متسلسلة بسلسلة ان
   assert.match(body, /if\(previous\) await previous;/);
   assert.ok(body.indexOf('await previous') < body.indexOf('writeState(which'));
 });
+
+/* ح-13: فشل loadAll لا يترك بيانات جلسة سابقة */
+test('ح-13: catch يصفّر كل المجموعات ونتيجة متأخرة تُلغى بمعرّف جلسة', () => {
+  const at = appSrc.indexOf('async function loadAll()');
+  const body = appSrc.slice(at, at + 6000);
+  for (const field of ['sales', 'users', 'expenses', 'shifts', 'productCosts', 'parked']) {
+    assert.match(body, new RegExp(`state\\.${field} = \\[\\];`));
+  }
+  assert.match(body, /loadSessionStale\(\)/);
+  assert.match(body, /state\.settings = \{ \.\.\.DEFAULT_SETTINGS \};/);
+});
