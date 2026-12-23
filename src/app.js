@@ -6378,10 +6378,9 @@ function openSettings(){
       const input = document.getElementById('aiKeyInput');
       const value = input?.value.trim() || '';
       if(!value){ toast('الصق مفتاح Gemini الأول'); return; }
-      if(!window.MatgarAI){
-        toast('المساعد غير متاح الآن — أعد فتح الصفحة');
-        return;
-      }
+      // ح-11: وحدة المساعد كسولة التحميل؛ حمّلها هنا بدل رفض الحفظ
+      // إن فتح المدير الإعدادات قبل فتح المساعد مرة.
+      if(!(await ensureAiAssistant())) return;
       syncAiKeyCloudStore();
       const result = await window.MatgarAI.saveKeyAsync(value);
       if(!result.ok){
@@ -6400,10 +6399,7 @@ function openSettings(){
     });
     document.getElementById('aiClearKeyBtn')?.addEventListener('click', async () => {
       if(demoMode){ toast('مسح مفتاح Gemini غير متاح في الوضع التجريبي'); return; }
-      if(!window.MatgarAI){
-        toast('المساعد غير متاح الآن — أعد فتح الصفحة');
-        return;
-      }
+      if(!(await ensureAiAssistant())) return; // ح-11
       syncAiKeyCloudStore();
       const result = await window.MatgarAI.clearKeyAsync();
       if(!result.ok){

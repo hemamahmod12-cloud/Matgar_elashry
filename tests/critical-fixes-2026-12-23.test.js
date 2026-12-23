@@ -93,3 +93,12 @@ test('ح-10: حراس demo على المساعد وحفظ/مسح/قراءة ال
   assert.match(appSrc, /if\(demoMode\)\{ toast\('مسح مفتاح Gemini غير متاح في الوضع التجريبي'\); return; \}/);
   assert.match(appSrc, /if\(demoMode \|\| !window\.MatgarAI\) return '';/);
 });
+
+/* ح-11: حفظ/مسح المفتاح في الإعدادات قبل فتح المساعد */
+test('ح-11: زرا المفتاح يحمّلان وحدة المساعد كسولة التحميل أولًا', () => {
+  const saveAt = appSrc.indexOf("getElementById('aiSaveKeyBtn')");
+  const clearAt = appSrc.indexOf("getElementById('aiClearKeyBtn')");
+  assert.ok(saveAt > 0 && clearAt > saveAt);
+  assert.match(appSrc.slice(saveAt, clearAt), /await ensureAiAssistant\(\)/);
+  assert.match(appSrc.slice(clearAt, clearAt + 400), /await ensureAiAssistant\(\)/);
+});
