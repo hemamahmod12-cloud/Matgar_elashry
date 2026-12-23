@@ -5260,7 +5260,7 @@ async function openShiftManager(){
         }
         return shift;
       })(), MatgarUtils.OPERATION_TIMEOUT_MS, 'انتهت مهلة إغلاق الوردية');
-      closeModal(); updateShiftBadge(); printShift(closedShift, sales); toast('تم إغلاق الوردية وحفظ ملخصها' + (expectedChanged ? ` — أُعيد حساب النقد المتوقع لحظة الإغلاق (${money(freshExpectedCash)} بدل ${money(expectedCash)})` : ''));
+      closeModal(); updateShiftBadge(); printShift(closedShift); toast('تم إغلاق الوردية وحفظ ملخصها' + (expectedChanged ? ` — أُعيد حساب النقد المتوقع لحظة الإغلاق (${money(freshExpectedCash)} بدل ${money(expectedCash)})` : ''));
       // قيد مراجعة للفارق عند المدير فقط: قواعد سجل المراجعة تسمح
       // للكاشير بأفعال محددة ليس منها إغلاق وردية، فكتابته منه مرفوضة.
       if(cashDifferenceNote && currentUser && currentUser.role === 'admin'){ logAudit('إغلاق وردية بفارق', 'shifts', { shiftNo: shift.shiftNo, cashDifference: summary.cashDifference, reason: cashDifferenceNote }); }
@@ -5316,7 +5316,11 @@ async function closeOtherCashierShift(shiftId, afterClose){
       : 'تعذر إغلاق الوردية — ' + (e.message || 'تحقق من الاتصال'));
   }
 }
-function printShift(shift, sales){
+function printShift(shift){
+  // المبيعات تُحسب لحظة الطباعة لا لحظة فتح نافذة الإدارة: قائمة
+  // لحظة الفتح كانت تُمرَّر هنا، فمبيعات وصلت بين الفتح والإغلاق
+  // ظهرت في الملخص المؤكد ولم تظهر في الإيصال المطبوع.
+  const sales = shiftSales(shift);
   const popup = window.open('', '_blank', 'width=420,height=720');
   if(!popup){ toast('اسمح بالنوافذ المنبثقة لطباعة ملخص الوردية'); return; }
   const total = sales.reduce((n,s)=>n+Number(s.total||0),0);
