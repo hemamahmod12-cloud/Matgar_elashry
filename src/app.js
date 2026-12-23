@@ -1697,7 +1697,9 @@ async function importProductsCsv(e){
     summary.writes.forEach(write => { delete write.buyPrice; });
     summary.merged.forEach(product => { delete product.buyPrice; });
     const importMove = { id: uid(), date: Date.now(), productId:null, productName:'استيراد جماعي', type:'in', qty: summary.added + summary.updated, reason: `إضافة ${summary.added} وتحديث ${summary.updated} منتج` };
-    const previousLocalState = { products: state.products, deletedProducts: state.deletedProducts, productCosts: state.productCosts, categories: state.categories, moves: state.moves };
+    // نسخ المصفوفات: unshift على moves كان يلوث اللقطة نفسها فيبقى
+    // أثر الاستيراد بعد التراجع (ت-13).
+    const previousLocalState = { products: [...state.products], deletedProducts: [...state.deletedProducts], productCosts: [...state.productCosts], categories: [...state.categories], moves: [...state.moves] };
     // دفعة واحدة ذرية حتى 400 عملية: فئات + أصناف + تكاليف في batch
     // واحد، فالفشل لا يترك فئات يتيمة ولا منيو نصف مستوردة. فوق 400
     // عملية تُنفذ على دفعات متتالية، وإعادة الاستيراد نفسه تُكملها
