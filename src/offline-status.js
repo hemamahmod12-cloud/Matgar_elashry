@@ -201,13 +201,32 @@ if ('serviceWorker' in navigator) {
       });
   }, { once: true });
   // نسخة جديدة تتولى التحكم (skipWaiting) تعني كودًا جديدًا منشورًا:
-  // إعادة تحميل واحدة لكل جلسة تبويب حتى لا يظل المستخدم على نسخة
-  // قديمة دون أن يضغط تحديثًا يدويًا، وبلا حلقة إعادة تحميل.
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
+  // إعادة تحميل حتى لا يظل المستخدم على نسخة قديمة دون تحديث يدوي.
+  // م-14: (أ) أول تولٍّ عند التثبيت الأول (clients.claim بلا متحكم
+  // سابق) ليس تحديثًا فلا إعادة؛ (ب) الإعادة تُؤجل ما دامت سلة
+  // مفتوحة أو مودال مفتوحًا حتى لا تضيع سلة بيع في الذاكرة؛
+  // (ج) بلا حارس «مرة لكل تبويب» — تحديث ثانٍ في نفس التبويب
+  // يستحق إعادة أيضًا، والحلقة مستحيلة لأن المتحكم بعد الإعادة
+  // هو نفسه فلا حدث جديد.
+  let hadController = !!navigator.serviceWorker.controller;
+  let reloadPending = false;
+  const swReloadBusy = () => {
     try {
-      if (sessionStorage.getItem('matgar-sw-controller-reload') === '1') return;
-      sessionStorage.setItem('matgar-sw-controller-reload', '1');
-    } catch (_e) { /* تخزين الجلسة غير متاح: لا إعادة تحميل */ return; }
+      if (typeof window.__matgarCartCount === 'function'
+          && window.__matgarCartCount() > 0) return true;
+    } catch (_e) { /* عدّاد غير متاح: لا يمنع الإعادة */ }
+    const modal = document.getElementById('modalBack');
+    return !!(modal && modal.classList && modal.classList.contains('open'));
+  };
+  const reloadWhenIdle = () => {
+    if (swReloadBusy()) { setTimeout(reloadWhenIdle, 3000); return; }
+    reloadPending = false;
     window.location.reload();
+  };
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController) { hadController = true; return; }
+    if (reloadPending) return; // إعادة مجدولة أصلًا تلتقط الأحدث
+    reloadPending = true;
+    reloadWhenIdle();
   });
 }

@@ -82,14 +82,38 @@ self.addEventListener('install', event => {
   })());
 });
 
+// ملفات runtime تُخزَّن عند أول استخدام لا في التخزين المسبق
+// (xlsx كسولًا، والخطوط اللاتينية عند الحاجة): حذف الكاش القديم
+// كان يمحوها فينكسر استيراد Excel أوفلاين بعد كل تحديث (م-14).
+function isRuntimeAsset(url) {
+  try {
+    const { pathname } = new URL(url);
+    return pathname.endsWith('/src/xlsx.full.min.js')
+      || pathname.includes('/assets/fonts/');
+  } catch (_) { return false; }
+}
+
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     // كاشات منصتنا القديمة فقط؛ كاشات أي تطبيق آخر على نفس الأصل
     // ليست ملكنا ولا تُحذف.
     const keys = await caches.keys();
-    await Promise.all(keys
-      .filter(key => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)
-      .map(key => caches.delete(key)));
+    const oldKeys = keys.filter(key => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME);
+    // م-14: رحّل ملفات runtime الغائبة عن الكاش الجديد قبل الحذف؛
+    // أصول النواة لا تُرحَّل (القديمة منها قد لا تتفق مع الجديد).
+    if (oldKeys.length) {
+      const current = await caches.open(CACHE_NAME);
+      for (const oldKey of oldKeys) {
+        const old = await caches.open(oldKey);
+        for (const request of await old.keys()) {
+          if (!isRuntimeAsset(request.url)) continue;
+          if (await current.match(request)) continue;
+          const response = await old.match(request);
+          if (response) await current.put(request, response);
+        }
+      }
+    }
+    await Promise.all(oldKeys.map(key => caches.delete(key)));
     await self.clients.claim();
   })());
 });

@@ -5786,7 +5786,7 @@ function lastSettingsSaveText(){
 }
 /* تحديث نسخة المنصة الآن: طريق حتمي للنسخة الجديدة. registration.update()
    يفحص خادمًا جديدًا؛ إن وُجدت نسخة منتظرة تُعاد الصفحة فورًا فتتولى
-   (وcontrollerchange يعيد التحميل مرة لكل جلسة)، وإن لم توجد يُقال
+   (وcontrollerchange يعيد التحميل عند الخمول بلا سلة)، وإن لم توجد يُقال
    صراحة إن النسخة أحدث نسخة — بلا صمت وبلا تبويب قديم عالق. */
 async function refreshAppVersion(){
   if(!('serviceWorker' in navigator)){ toast('المتصفح لا يدعم Service Worker — حدّث المتصفح'); return; }

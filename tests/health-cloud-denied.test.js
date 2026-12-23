@@ -53,11 +53,15 @@ test('الاشتراكات اللحظية للمدير بلا فلتر موار�
   assert.match(sales, /allow list: if isAdmin\(storeId\)/);
 });
 
-test('تحديث الكاش الاستباقي: تسجيل SW يستدعي update وإعادة تحميل واحدة عند تولي نسخة جديدة', () => {
+test('تحديث الكاش الاستباقي: تسجيل SW يستدعي update وإعادة تحميل مؤجلة للخمول عند تولي نسخة جديدة (م-14)', () => {
   const offline = read('src/offline-status.js');
   assert.ok(offline.includes('registration.update()'), 'update عند التسجيل');
   assert.ok(offline.includes("addEventListener('controllerchange'"), 'مستمع تولي متحكم جديد');
-  assert.ok(offline.includes('matgar-sw-controller-reload'), 'حارس جلسة ضد حلقة إعادة التحميل');
+  // م-14: لا حارس «مرة لكل تبويب» (كان يجمّد التحديث الثاني)؛
+  // الحماية الآن: أول تولٍّ بلا متحكم لا يعيد، والإعادة تنتظر
+  // سلة فارغة ومودال مغلقًا — السلوك مثبت في sw-update-m14.
+  assert.ok(!offline.includes('matgar-sw-controller-reload'), 'حارس المرة الواحدة أزيل');
+  assert.ok(offline.includes('__matgarCartCount'), 'تأجيل الإعادة أثناء سلة مفتوحة');
   assert.ok(offline.includes('window.location.reload()'), 'إعادة تحميل لالتقاط النسخة الجديدة');
   assert.match(read('sw.js'), /matgar-elashry-shell-v73/);
   assert.ok(read('sw.js').includes('skipWaiting()'), 'SW الجديد يتولى فورًا');

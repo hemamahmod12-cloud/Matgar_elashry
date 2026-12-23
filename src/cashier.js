@@ -2,6 +2,9 @@ import { state, save, currentUser, isDemoMode, demoCustomers, debounce, money, e
 /* ---------------- cart state (in-memory only) ---------------- */
 let cart = []; // {productId, name, price, qty, discount, size, factor, modifiers} — بلا أي تكلفة: سرية للمدير
 export function setCart(value){ cart = value; }
+// م-14: offline-status يؤجل إعادة تحميل تحديث SW ما دامت سلة
+// مفتوحة (السلة في الذاكرة فقط) — عدّاد فقط، بلا بيانات سلة.
+window.__matgarCartCount = () => cart.length;
 let restaurantOrder = { orderType:'dine_in', reference:'', note:'', deliveryZone:'' };
 function readRestaurantOrder(){
   const orderType = MatgarUtils.normalizeOrderType(document.getElementById('payOrderType')?.value || document.getElementById('orderType')?.value || restaurantOrder.orderType || 'dine_in');
