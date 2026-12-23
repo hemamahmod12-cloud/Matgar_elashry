@@ -7187,12 +7187,9 @@ async function openAuditLogViewer(){
   if(!wrap) return; // المودال اتقفل قبل ما التحميل يخلص
   if(entries === null){ wrap.innerHTML = '<div class="empty">تعذر تحميل سجل المراجعة — تحقق من الاتصال وصلاحية المدير.</div>'; return; }
   if(entries.length === 0){ wrap.innerHTML = '<div class="empty">مفيش تسجيلات لسه.</div>'; return; }
-  const auditTime = e => {
-    const value = e.createdAt ?? e.at;
-    if(typeof value === 'number') return value;
-    if(value && typeof value.toMillis === 'function') return value.toMillis();
-    if(value && typeof value.seconds === 'number') return value.seconds * 1000;
-    return Date.now();
+  const auditTimeLabel = e => {
+    const ms = MatgarUtils.auditTimeMs(e);
+    return ms === null ? 'بلا وقت' : fmtDateTime(ms);
   };
   wrap.innerHTML = entries.map(e => {
     // قيود البيع/الاسترجاع من معاملة Firestore تحمل invoiceNo/total في
@@ -7204,7 +7201,7 @@ async function openAuditLogViewer(){
     <div class="card">
       <div class="row between">
         <div style="font-weight:700; font-size:13.5px;">${esc(e.action)}</div>
-        <div class="muted" style="font-size:12px;">${fmtDateTime(auditTime(e))}</div>
+        <div class="muted" style="font-size:12px;">${esc(auditTimeLabel(e))}</div>
       </div>
       <div class="muted" style="font-size:12.5px;">بواسطة: ${esc(e.byUserName || e.byUserId || 'غير معروف')}</div>
       ${Object.keys(details).length ? `<div class="muted" style="font-size:12px; margin-top:4px;">${Object.entries(details).map(([k,v])=>`${esc(k)}: ${esc(typeof v==='object'?JSON.stringify(v):v)}`).join(' · ')}</div>` : ''}

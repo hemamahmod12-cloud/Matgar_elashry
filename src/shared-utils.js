@@ -105,6 +105,21 @@
   // الأصل — حفظ الشعار كان يكتب state.settings القديمة ثم
   // يعيد فتح النموذج فتضيع تعديلات الاسم/الهاتف غير المحفوظة.
   // extra.logoDataUrl: قيمة = شعار جديد، null = إزالة.
+  // ت-16: وقت قيد المراجعة بصيغه القديمة؛ الغائب/الفاسد null لا «الآن».
+  function auditTimeMs(entry) {
+    const value = entry && typeof entry === 'object' ? (entry.createdAt ?? entry.at) : null;
+    let ms = null;
+    if (typeof value === 'number') ms = value;
+    else if (typeof value === 'string' && value.trim()) {
+      ms = /^\d+(\.\d+)?$/.test(value.trim()) ? Number(value.trim()) : Date.parse(value);
+    } else if (value && typeof value.toMillis === 'function') {
+      try { ms = value.toMillis(); } catch (_e) { ms = null; }
+    } else if (value && typeof value.seconds === 'number') {
+      ms = value.seconds * 1000 + Math.floor((Number(value.nanoseconds) || 0) / 1e6);
+    }
+    return Number.isFinite(ms) && ms > 0 ? ms : null;
+  }
+
   function mergeSettingsForm(current, form, extra) {
     const base = current && typeof current === 'object' ? current : {};
     const values = form && typeof form === 'object' ? form : {};
@@ -4150,7 +4165,7 @@
   }
 
   global.MatgarUtils = Object.freeze({
-    escapeHtml, isAdminRole, normalizeRole, internalEmailForUsername, usernameEmailProblem, isAdminUser, sameId, findById, cloneCartSnapshot, mergeSettingsForm, isTrueFlag, isFalseFlag, isReturned, isDeletedFlag, isActiveFlag, normalizeBarcode, barcodeKey, roundMoney, sumMoneyField, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
+    escapeHtml, isAdminRole, normalizeRole, internalEmailForUsername, usernameEmailProblem, isAdminUser, sameId, findById, cloneCartSnapshot, mergeSettingsForm, auditTimeMs, isTrueFlag, isFalseFlag, isReturned, isDeletedFlag, isActiveFlag, normalizeBarcode, barcodeKey, roundMoney, sumMoneyField, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
     csvCells, mapCsvHeader, parseCSV, parseCSVWithMeta, prepareMenuImport, importNumber,
     csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary, shiftCloseSummary, expenseBelongsToShift, expenseShiftIdFor, storeOverviewSummary, lowStockProducts, currentStockRows,
     PAYMENT_METHODS, paymentPartsOf, paymentPartsCorrupt, paymentAmountOf, paymentCashAmount, paymentLabel,
