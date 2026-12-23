@@ -6825,11 +6825,15 @@ function renderUsersList(){
 function openEditUserForm(u){
   if(demoMode){ toast('إدارة المستخدمين غير متاحة في الوضع التجريبي'); return; }
   const isSelf = u.id === currentUser.id;
+  // ت-3: اسم المستخدم مقفل للكاشير في القواعد (لا فحص تكرار ممكن
+  // هناك) — يُعطَّل الحقل ويُرفض التغيير قبل لمس Auth حتى لا يتغير
+  // الباسورد ثم يفشل حفظ Firestore. المدير يغيّر اسمه هو كالمعتاد.
+  const usernameLocked = isSelf && MatgarUtils.normalizeRole(currentUser.role) !== 'admin';
   openModal(`
     <div class="modal-title">تعديل بيانات ${isSelf ? '(أنت)' : esc(u.name)}</div>
     <div class="field"><label for="eu_name">الاسم</label><input id="eu_name" value="${esc(u.name)}"></div>
     ${isSelf ? `
-      <div class="field"><label for="eu_username">اسم المستخدم (للدخول)</label><input id="eu_username" value="${esc(u.username)}" autocomplete="off"></div>
+      <div class="field"><label for="eu_username">اسم المستخدم (للدخول)</label><input id="eu_username" value="${esc(u.username)}" autocomplete="off" ${usernameLocked ? 'disabled' : ''}>${usernameLocked ? '<div class="muted" style="font-size:12px;">اسم المستخدم لا يتغير إلا بواسطة المدير.</div>' : ''}</div>
       <div class="field"><label for="eu_password">كلمة المرور الجديدة (اتركها فاضية لو مش عايز تغيّرها)</label><input id="eu_password" type="password"></div>
       <hr class="line">
       <div class="field"><label for="eu_currentpw">كلمة المرور الحالية (للتأكيد)</label><input id="eu_currentpw" type="password"></div>
@@ -6882,6 +6886,7 @@ function openEditUserForm(u){
     if(!newUsername){ errEl.textContent = 'من فضلك أدخل اسم المستخدم'; errEl.style.display = 'block'; return; }
     if(newPassword && newPassword.length < 6){ errEl.textContent = 'كلمة المرور 6 أحرف على الأقل'; errEl.style.display = 'block'; return; }
     const usernameChanged = newUsername !== u.username;
+    if(usernameChanged && usernameLocked){ errEl.textContent = 'اسم المستخدم لا يتغير إلا بواسطة المدير'; errEl.style.display = 'block'; return; }
     if(!usernameChanged && !newPassword){
       // مفيش تغيير في بيانات الدخول، بس تحديث الاسم — نتيجة الحفظ
       // تُفحص هنا كما في مسار تعديل الغير: تجاهلها كان يغلق النافذة

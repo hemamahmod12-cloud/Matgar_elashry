@@ -605,7 +605,7 @@ service cloud.firestore {
             (isAdmin(storeId) && !(userId == request.auth.uid
               && (request.resource.data.role != 'admin' || request.resource.data.active != true)))
             || (isStaff(storeId) && userId == request.auth.uid
-              && changedOnly(['activeShiftId', 'name', 'username', 'authEmail', 'lastLoginAt']))
+              && changedOnly(['activeShiftId', 'name', 'authEmail', 'lastLoginAt'])) // ت-3: username مقفل للموظف (لا فحص تكرار ممكن في القواعد)
           );
         allow delete: if isAdmin(storeId) && userId != request.auth.uid;
       }

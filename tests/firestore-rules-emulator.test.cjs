@@ -875,6 +875,21 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
         action: 'تسجيل دخول', byUserId: CASHIER_UID, details: { username: 'ahmed' }
       })));
 
+    // ت-3: الكاشير لا يغيّر اسم مستخدمه؛ الاسم وآخر دخول يمران،
+    // والمدير يغيّر اسم مستخدمه هو.
+    await ok('cashier cannot change own username',
+      assertFails(setDoc(doc(cashier, 'stores/main/users', CASHIER_UID),
+        { username: 'manager1' }, { merge: true })));
+    await ok('legacy cashier cannot change own username',
+      assertFails(setDoc(doc(legacyCashier, 'stores/main/users', LEGACY_CASHIER_UID),
+        { username: 'ahmed' }, { merge: true })));
+    await ok('cashier still changes own display name',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/users', CASHIER_UID),
+        { name: 'Cashier Ahmed' }, { merge: true })));
+    await ok('admin changes own username',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/users', ADMIN_UID),
+        { username: 'manager2' }, { merge: true })));
+
     assert.ok(passed >= 40, `expected at least 40 checks, got ${passed}`);
     console.log(`firestore rules emulator tests: OK (${passed} checks)`);
   } finally {
