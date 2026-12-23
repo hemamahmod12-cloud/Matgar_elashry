@@ -170,8 +170,20 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
       items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 10,
       paymentMethod: 'نقدي'
     };
+    // فحص الوجود قبل الإنشاء (get-first في createSaleRequest منذ
+    // 2026-12-17): الكاشير يقرأ طلبًا غير موجود بعد — بدون حارس
+    // resource == null في القواعد تُرفض القراءة ويقف كل بيع كاشير
+    // قبل أن يبدأ (المدير يعدّي بـ isAdmin فلا يظهر العيب عنده).
+    await ok('cashier get-first on missing sale request succeeds',
+      assertSucceeds(getDoc(doc(cashier, 'stores/main/saleRequests', saleId))));
+    await ok('cashier get-first on missing return request succeeds',
+      assertSucceeds(getDoc(doc(cashier, 'stores/main/returnRequests', 'ret-missing'))));
+    await ok('cashier get-first on missing sale succeeds',
+      assertSucceeds(getDoc(doc(cashier, 'stores/main/sales', 'sale-missing'))));
     await ok('cashier creates pending sale request',
       assertSucceeds(setDoc(doc(cashier, 'stores/main/saleRequests', saleId), pendingRequest)));
+    await ok('other cashier cannot read existing sale request',
+      assertFails(getDoc(doc(otherCashier, 'stores/main/saleRequests', saleId))));
     await ok('forged payment parts request is denied',
       assertFails(setDoc(doc(cashier, 'stores/main/saleRequests', 'req-forged'), {
         ...pendingRequest, paymentMethod: 'تقسيم',

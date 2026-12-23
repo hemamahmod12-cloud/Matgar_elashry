@@ -740,8 +740,9 @@ service cloud.firestore {
       }
 
       match /sales/{saleId} {
-        allow get: if isAdmin(storeId)
-          || (isStaff(storeId) && resource.data.cashierId == request.auth.uid);
+        // resource == null: فحص وجود قبل الإنشاء — بدونه يُرفض الكاشير.
+        allow get: if isAdmin(storeId) || (isStaff(storeId)
+          && (resource == null || resource.data.cashierId == request.auth.uid));
         allow list: if isAdmin(storeId)
           || (isStaff(storeId) && resource.data.cashierId == request.auth.uid);
         // إنشاء مباشر بلا طلب مكتمل وعدّاد مطابق ممنوع. المدير في
@@ -816,8 +817,9 @@ service cloud.firestore {
       }
 
       match /saleRequests/{requestId} {
-        allow get: if isAdmin(storeId)
-          || (isStaff(storeId) && resource.data.cashierId == request.auth.uid);
+        // resource == null: فحص وجود قبل الإنشاء — بدونه يُرفض الكاشير.
+        allow get: if isAdmin(storeId) || (isStaff(storeId)
+          && (resource == null || resource.data.cashierId == request.auth.uid));
         allow list: if isAdmin(storeId);
         allow create: if isStaff(storeId) && validRequest(request.resource.data);
         allow update: if isStaff(storeId)
@@ -833,8 +835,9 @@ service cloud.firestore {
       }
 
       match /returnRequests/{requestId} {
-        allow get: if isAdmin(storeId)
-          || (isStaff(storeId) && resource.data.cashierId == request.auth.uid);
+        // resource == null: فحص وجود قبل الإنشاء — بدونه يُرفض الكاشير.
+        allow get: if isAdmin(storeId) || (isStaff(storeId)
+          && (resource == null || resource.data.cashierId == request.auth.uid));
         allow list: if isAdmin(storeId);
         allow create: if isStaff(storeId)
           && request.resource.data.cashierId == request.auth.uid
