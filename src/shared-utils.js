@@ -1301,10 +1301,47 @@
     return 'تقسيم: ' + parts.map(part => `${part.method} ${format(part.amount)}`).join(' + ');
   }
 
+  // م-18: مصروف الوردية يُخصم مرة واحدة من ورديته فقط. المربوط
+  // صراحةً بـ shiftId لورديته مهما كان تاريخه؛ والقديم بلا ربط
+  // يُنسب حتميًا لأقدم وردية متداخلة واحدة (لا يُخصم من كل
+  // المتداخلات)، وبغياب قائمة الورديات يبقى داخل نافذة الزمن كما كان.
+  function expenseBelongsToShift(expense, shift, allShifts, nowMs) {
+    if (!expense || isDeletedFlag(expense.deleted) || !shift) return false;
+    const bound = expense.shiftId !== null && expense.shiftId !== undefined
+      && String(expense.shiftId).trim() !== '';
+    if (bound) return String(expense.shiftId) === String(shift.id ?? '');
+    const at = overviewTimestamp(expense.date);
+    const openedAt = overviewTimestamp(shift.openedAt);
+    const closedAt = shift.closedAt ? overviewTimestamp(shift.closedAt)
+      : (Number(nowMs) || Date.now());
+    if (!(at >= openedAt && at <= closedAt)) return false;
+    if (!Array.isArray(allShifts) || !allShifts.length) return true;
+    const candidates = allShifts
+      .filter(item => item && !isDeletedFlag(item.deleted)
+        && overviewTimestamp(item.openedAt) <= at
+        && at <= (item.closedAt ? overviewTimestamp(item.closedAt)
+          : (Number(nowMs) || Date.now())))
+      .sort((a, b) => overviewTimestamp(a.openedAt) - overviewTimestamp(b.openedAt)
+        || String(a.id ?? '').localeCompare(String(b.id ?? '')));
+    return candidates.length > 0
+      && String(candidates[0].id ?? '') === String(shift.id ?? '');
+  }
+  // ختم مصروف جديد بورديته: وردية المنشئ المفتوحة، وإلا الوردية
+  // المفتوحة الوحيدة في المحل، وإلا بلا ربط (نسبة حتمية عند القراءة)
+  // بدل تخمين وردية كاشير آخر عند تعدد المفتوحات.
+  function expenseShiftIdFor(shifts, userId) {
+    const open = (Array.isArray(shifts) ? shifts : [])
+      .filter(shift => shift && shift.status === 'open' && !isDeletedFlag(shift.deleted));
+    const own = open.find(shift => userId
+      && String(shift.openedById || '') === String(userId));
+    if (own) return String(own.id);
+    return open.length === 1 ? String(open[0].id) : '';
+  }
+
   // ملخص نقد الوردية: رصيد الافتتاح + مبيعات نقدية غير مرتجعة للوردية
   // − مصروفات الوردية (تاريخها داخل زمن الوردية). النقد المتوقع القديم
   // كان يتجاهل المصروفات فيضخّم الدرج.
-  function shiftCashSummary(shift, sales, expenses, nowMs) {
+  function shiftCashSummary(shift, sales, expenses, nowMs, allShifts) {
     const openedAt = overviewTimestamp(shift.openedAt);
     const closedAt = shift.closedAt ? overviewTimestamp(shift.closedAt) : (Number(nowMs) || Date.now());
     // النقد الفعلي في الدرج: جزء النقدي فقط من كل فاتورة (المقسّمة
@@ -1313,7 +1350,7 @@
       .filter(s => String(s.shiftId ?? '') === String(shift.id ?? '') && s.shiftId != null && !isReturned(s.returned))
       .reduce((sum, s) => sum + paymentCashAmount(s), 0);
     const shiftExpenses = (Array.isArray(expenses) ? expenses : [])
-      .filter(e => !isDeletedFlag(e.deleted) && overviewTimestamp(e.date) >= openedAt && overviewTimestamp(e.date) <= closedAt)
+      .filter(e => expenseBelongsToShift(e, shift, allShifts, closedAt))
       .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
     // رسوم التوصيل في الوردية: من فواتيرها غير المرتجعة،
     // للعرض في ملخص الوردية (النقد نفسه محسوب من أجزاء الدفع أعلاه،
@@ -1344,8 +1381,8 @@
   // الوردية فقط (غير المرتجعة)؛ النقدي من أجزاء الدفع لا من الإجمالي
   // فالمقسّمة لا تدخل بكاملها؛ مبالغ نصية/ناقصة تُعامل كصفر؛ وردية
   // بلا فواتير = ملخص أصفار. الفارق يُقاس بتسامح نصف قرش كالواجهة.
-  function shiftCloseSummary(shift, sales, expenses, closingCash, nowMs) {
-    const cash = shiftCashSummary(shift, sales, expenses, nowMs);
+  function shiftCloseSummary(shift, sales, expenses, closingCash, nowMs, allShifts) {
+    const cash = shiftCashSummary(shift, sales, expenses, nowMs, allShifts);
     const ownSales = (Array.isArray(sales) ? sales : [])
       .filter(s => s && s.shiftId != null && String(s.shiftId) === String(shift.id ?? '') && !isReturned(s.returned));
     const cardSales = ownSales.reduce((sum, s) => sum + paymentAmountOf(s, 'بطاقة'), 0);
@@ -1505,7 +1542,7 @@
       .sort((a, b) => overviewTimestamp(b.openedAt) - overviewTimestamp(a.openedAt));
     const openShift = openShifts[0] || null;
     const shiftCash = openShift
-      ? shiftCashSummary(openShift, visibleSales, data.expenses, nowMs)
+      ? shiftCashSummary(openShift, visibleSales, data.expenses, nowMs, data.shifts)
       : null;
 
     const kitchenStatuses = ['new', 'preparing', 'ready'];
@@ -1797,7 +1834,7 @@
       .sort((a, b) => a.openedAt - b.openedAt)
       .map(({ shift, openedAt, closedAt }) => {
         const ownSales = salesByShift.get(String(shift.id)) || [];
-        const cash = shiftCashSummary(shift, ownSales, allExpenses, endMs);
+        const cash = shiftCashSummary(shift, ownSales, allExpenses, endMs, data.shifts);
         const expectedCash = closedAt !== null && Number.isFinite(Number(shift.expectedCash)) && shift.expectedCash !== undefined && shift.expectedCash !== null
           ? Number(shift.expectedCash)
           : cash.expectedCash;
@@ -3934,7 +3971,7 @@
   global.MatgarUtils = Object.freeze({
     escapeHtml, isAdminRole, normalizeRole, isTrueFlag, isFalseFlag, isReturned, isDeletedFlag, isActiveFlag, normalizeBarcode, barcodeKey, roundMoney, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
     csvCells, mapCsvHeader, parseCSV, parseCSVWithMeta, prepareMenuImport, importNumber,
-    csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary, shiftCloseSummary, storeOverviewSummary, lowStockProducts, currentStockRows,
+    csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary, shiftCloseSummary, expenseBelongsToShift, expenseShiftIdFor, storeOverviewSummary, lowStockProducts, currentStockRows,
     PAYMENT_METHODS, paymentPartsOf, paymentPartsCorrupt, paymentAmountOf, paymentCashAmount, paymentLabel,
     normalizeWhatsappNumber, dailyWhatsappSummary, whatsappDailyLink, whatsappExcelSharePlan,
     normalizeCustomerPhone, deliverySettings, deliveryFeeForZone, isDeliverySale, deliveryCustomerSummary, ORDER_TYPES, orderTypeMeta,

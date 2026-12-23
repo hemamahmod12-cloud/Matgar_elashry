@@ -287,7 +287,7 @@ test('19: معرّف عميل مولّد لا يُختم كهاتف، والها
 test('20: معالج الإغلاق يعيد حساب المتوقع لحظة التأكيد لا لحظة فتح النافذة', () => {
   const fn = app.slice(app.indexOf("getElementById('closeShiftBtn').addEventListener"));
   const handler = fn.slice(0, fn.indexOf('async function closeOtherCashierShift'));
-  assert.match(handler, /const summary = MatgarUtils\.shiftCloseSummary\(shift, state\.sales, state\.expenses, closingCash\);/);
+  assert.match(handler, /const summary = MatgarUtils\.shiftCloseSummary\(shift, state\.sales, state\.expenses, closingCash, Date\.now\(\), state\.shifts\);/);
   assert.match(handler, /const freshExpectedCash = summary\.expectedCash;/);
   assert.match(handler, /closeShift\(shift\.id, \{\s*closedAt: Date\.now\(\), closingCash, expectedCash: freshExpectedCash/);
   assert.match(handler, /shift\.expectedCash = freshExpectedCash; shift\.cashDifference = closingCash - freshExpectedCash/);

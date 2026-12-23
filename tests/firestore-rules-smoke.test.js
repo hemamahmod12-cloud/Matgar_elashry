@@ -35,7 +35,7 @@ assert.match(rules, /resource\.data\.kitchenStatus == 'new' && request\.resource
 assert.match(rules, /changedOnly\(\['returned', 'returnedAt', 'returnedBy', 'returnRequestId',/);
 assert.match(rules, /getAfter\(docRef\(storeId, 'returnRequests', request\.resource\.data\.returnRequestId\)\)\.data\.saleId == saleId/);
 // الورديات والمصروفات والموردون والحركات ليست قراءة/كتابة عامة للكاشير.
-assert.match(rules, /match \/expenses\/\{expenseId\} \{\s*allow read: if isAdmin\(storeId\);/);
+assert.match(rules, /match \/expenses\/\{expenseId\} \{[\s\S]*?allow read: if isAdmin\(storeId\)\s*\|\| \(isStaff\(storeId\)/); // م-18: مربوط وردية الكاشير فقط
 assert.match(rules, /match \/suppliers\/\{supplierId\} \{\s*allow read: if isAdmin\(storeId\);/);
 assert.match(rules, /match \/stockMoves\/\{moveId\} \{\s*allow read: if isAdmin\(storeId\);/);
 assert.match(rules, /resource\.data\.openedById == request\.auth\.uid/);

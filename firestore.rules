@@ -954,7 +954,16 @@ service cloud.firestore {
       }
 
       match /expenses/{expenseId} {
-        allow read: if isAdmin(storeId);
+        // م-18: الكاشير يقرأ مصروف ورديته هو فقط (مربوط بـ shiftId
+        // ومالك الوردية هو) حتى يغلق بمتوقع يخصم مصروفاته؛ غير
+        // المربوط ومصروفات الغير للمدير وحده.
+        allow read: if isAdmin(storeId)
+          || (isStaff(storeId)
+            && resource.data.get('shiftId', '') is string
+            && resource.data.get('shiftId', '').size() > 0
+            && exists(docRef(storeId, 'shifts', resource.data.shiftId))
+            && get(docRef(storeId, 'shifts', resource.data.shiftId)).data.get('openedById', '')
+              == request.auth.uid);
         allow create: if isAdmin(storeId)
           && ('amount' in request.resource.data) && request.resource.data.amount is number
           && request.resource.data.amount >= 0

@@ -61,7 +61,7 @@ test('المدير: أحدث وردية مفتوحة ونقدها المتوقع
   const summary = summaryFor({ id: 'admin', role: 'admin' });
   assert.equal(summary.shift.id, 'sh2');
   assert.equal(summary.shift.openShiftCount, 2);
-  assert.equal(summary.shift.expectedCash, 170);
+  assert.equal(summary.shift.expectedCash, 200); // م-18: المصروف القديم بلا ربط يُنسب مرة واحدة لأقدم وردية متداخلة (sh1) لا لوردية العرض أيضًا
   assert.deepEqual(plain(summary.kitchen.counts), { new: 1, preparing: 1, ready: 2 });
   assert.equal(summary.kitchen.total, 4);
   assert.equal(summary.kitchen.oldest.invoiceNo, 0);
@@ -78,7 +78,7 @@ test('الكاشير: لا يرى إلا مبيعاته وورديته ولا ت
   assert.equal(summary.today.changePercent, -50);
   assert.equal(summary.shift.id, 'sh2');
   assert.equal(summary.shift.openShiftCount, 1);
-  assert.equal(summary.shift.expectedCash, 170);
+  assert.equal(summary.shift.expectedCash, 200); // م-18: المصروف القديم بلا ربط يُنسب مرة واحدة لأقدم وردية متداخلة (sh1) لا لوردية العرض أيضًا
   assert.deepEqual(plain(summary.kitchen.counts), { new: 1, preparing: 0, ready: 1 });
   assert.equal(summary.kitchen.oldest.invoiceNo, 1);
   assert.deepEqual(plain(summary.lowStock), []);

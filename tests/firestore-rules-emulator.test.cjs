@@ -964,6 +964,33 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     await ok('cashier still reads settings main',
       assertSucceeds(getDoc(doc(cashier, 'stores/main/settings', 'main'))));
 
+
+    // م-18: مصروفات الوردية — الكاشير يقرأ مربوط ورديته فقط.
+    await seed('stores/main/expenses/exp-own',
+      { amount: 70, date: 1700000000000, shiftId: 'shift-1', deleted: false });
+    await seed('stores/main/expenses/exp-unbound',
+      { amount: 55, date: 1700000000000, deleted: false });
+    await seed('stores/main/shifts/shift-other', {
+      shiftNo: 99, status: 'open', openedAt: 1700000000000,
+      openedById: OTHER_CASHIER_UID, openingCash: 0, deleted: false,
+      totalSales: 0, cashSales: 0, cardSales: 0, walletSales: 0, salesCount: 0
+    });
+    await seed('stores/main/expenses/exp-other',
+      { amount: 88, date: 1700000000000, shiftId: 'shift-other', deleted: false });
+    await ok('cashier reads expense bound to own shift',
+      assertSucceeds(getDoc(doc(cashier, 'stores/main/expenses', 'exp-own'))));
+    await ok('cashier lists expenses of own shift',
+      assertSucceeds(getDocs(query(collection(cashier, 'stores/main/expenses'),
+        where('shiftId', '==', 'shift-1')))));
+    await ok('cashier cannot read unbound expense',
+      assertFails(getDoc(doc(cashier, 'stores/main/expenses', 'exp-unbound'))));
+    await ok('cashier cannot read other shift expense',
+      assertFails(getDoc(doc(cashier, 'stores/main/expenses', 'exp-other'))));
+    await ok('other cashier cannot read this shift expense',
+      assertFails(getDoc(doc(ctx(OTHER_CASHIER_UID), 'stores/main/expenses', 'exp-own'))));
+    await ok('admin reads any expense',
+      assertSucceeds(getDoc(doc(admin, 'stores/main/expenses', 'exp-unbound'))));
+
     assert.ok(passed >= 40, `expected at least 40 checks, got ${passed}`);
     console.log(`firestore rules emulator tests: OK (${passed} checks)`);
   } finally {

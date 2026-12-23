@@ -607,8 +607,8 @@
         .then(snap => (snap.exists ? [{ id: snap.id, ...snap.data() }] : []))
       : readCollection('users');
     const windowStart = historyWindowStart();
-    // قراءات الدخول مسقوفة وبحسب الدور: الكاشير لا يقرأ المصروفات ولا
-    // الموردين أصلًا، ووردياته وطلباته المعلقة هو فقط؛ المدير يقرأ
+    // قراءات الدخول مسقوفة وبحسب الدور: الكاشير يقرأ مصروفات ورديته
+    // المفتوحة فقط ولا الموردين، ووردياته وطلباته المعلقة هو فقط؛ المدير يقرأ
     // مصروفات النافذة وأحدث الورديات والطلبات المعلقة. التاريخ الأقدم
     // يصل عند الطلب للتقارير/النسخة الكاملة، فلا تنمو قراءة الدخول
     // بلا حد مع عمر المحل.
@@ -621,23 +621,6 @@
       .then(items => ({ items: items.slice(0, 200), truncated: items.length > 200 }));
     // حد +1 لكشف القصّ: مصروفات مقصوصة أو أقدم من النافذة يجب أن
     // تُعلِّم التقرير «جزئي» لا أن تظهر صفرًا صامتًا.
-    const expensesPromise = isCashier
-      ? Promise.resolve({ items: [], completeFromMs: windowStart, truncated: false })
-      : collection('expenses').where('date', '>=', windowStart).orderBy('date', 'desc').limit(3001).get()
-          .then(docsFromSnapshot)
-          .then(items => {
-            const truncated = items.length > 3000;
-            const kept = truncated ? items.slice(0, 3000) : items;
-            const oldest = kept.length ? timestampMillis(kept[kept.length - 1].date) : windowStart;
-            return { items: kept, truncated, completeFromMs: truncated ? oldest + 1 : windowStart };
-          })
-          .catch(err => {
-            // مصروفات قديمة بلا date أو فهرس غير جاهز: لا نكسر الدخول،
-            // لكن لا نقرأ التاريخ كله أيضًا، والاكتمال غير معروف.
-            if (!isIndexError(err)) throw err;
-            return collection('expenses').limit(3000).get().then(docsFromSnapshot)
-              .then(items => ({ items, truncated: items.length >= 3000, completeFromMs: null }));
-          });
     const shiftsLimit = isCashier ? 100 : 300;
     const shiftsPromise = (isCashier
       ? collection('shifts').where('openedById', '==', String(currentUser.id))
@@ -654,6 +637,41 @@
           ? Math.min(...items.slice(0, shiftsLimit).map(shift => timestampMillis(shift.openedAt)))
           : windowStart
       }));
+    // م-18: الكاشير يقرأ مصروفات وردياته المفتوحة المربوطة بها فقط
+    // (القواعد تتحقق من مالك الوردية) — بلا مصروفات كان يغلق بمتوقع
+    // بلا خصم بينما المدير يحسبها. المدير كما كان بنافذة التاريخ.
+    const expensesPromise = isCashier
+      ? shiftsPromise.then(async shiftsResult => {
+          const openIds = shiftsResult.items
+            .filter(shift => shift && shift.status === 'open'
+              && !isDeletedFlag(shift.deleted)
+              && String(shift.openedById || '') === String(currentUser.id))
+            .map(shift => String(shift.id)).slice(0, 10);
+          if (!openIds.length) {
+            return { items: [], completeFromMs: windowStart, truncated: false };
+          }
+          const snapshot = await collection('expenses')
+            .where('shiftId', 'in', openIds).limit(501).get();
+          const items = docsFromSnapshot(snapshot);
+          return {
+            items: items.slice(0, 500),
+            truncated: items.length > 500,
+            completeFromMs: windowStart
+          };
+        })
+      : collection('expenses').where('date', '>=', windowStart).orderBy('date', 'desc').limit(3001).get()
+          .then(docsFromSnapshot)
+          .then(items => {
+            const truncated = items.length > 3000;
+            const kept = truncated ? items.slice(0, 3000) : items;
+            const oldest = kept.length ? timestampMillis(kept[kept.length - 1].date) : windowStart;
+            return { items: kept, truncated, completeFromMs: truncated ? oldest + 1 : windowStart };
+          })
+          .catch(err => {
+            if (!isIndexError(err)) throw err;
+            return collection('expenses').limit(3000).get().then(docsFromSnapshot)
+              .then(items => ({ items, truncated: items.length >= 3000, completeFromMs: null }));
+          });
     // مجموعات المدير فقط: التكلفة السرية وأوامر الشراء والجرد.
     // الكاشير لا يطلبها أصلًا (القواعد تمنعها عنه منعًا كاملًا)،
     // وأوامر الشراء/الجرد بسقف أحدث ما يكفي الشاشة حمايةً للحصة،
@@ -1983,6 +2001,19 @@
       if (!isIndexError(err)) throw err;
       return readFiltered('shifts', 'openedById', '==', String(uid));
     }
+  }
+
+  // م-18: مصروفات وردية بعينها (المربوطة بها بـ shiftId) — الكاشير
+  // يقرأ مصروفات ورديته فقط بقاعدة تتحقق من مالك الوردية، والمدير
+  // يجدّد بها قبل الإغلاق. سقف 501 يكشف القصّ بدل إخفائه.
+  async function readShiftExpenses(shiftId) {
+    const id = String(shiftId || '').trim();
+    if (!id) return [];
+    const snapshot = await collection('expenses')
+      .where('shiftId', '==', id).limit(501).get();
+    return docsFromSnapshot(snapshot)
+      .filter(item => !isDeletedFlag(item.deleted))
+      .slice(0, 500);
   }
 
   // أس-1 (إعادة مراجعة): تحديث ذاتي مصغّر لسجل المستخدم —
@@ -3889,6 +3920,7 @@
     relinkUserRecord,
     bootstrapFirstAdmin,
     readOwnShifts,
+    readShiftExpenses,
     updateOwnUserFields,
     openShift,
     closeShift,

@@ -344,7 +344,7 @@
       let actual = null;
       if (utils && typeof utils.shiftCashSummary === 'function') {
         try {
-          expected = num(utils.shiftCashSummary(shift, data.sales, data.expenses, now).expectedCash);
+          expected = num(utils.shiftCashSummary(shift, data.sales, data.expenses, now, data.shifts).expectedCash);
         } catch (_e) { expected = null; }
       }
       if (expected === null && Number.isFinite(Number(shift.expectedCash))) {

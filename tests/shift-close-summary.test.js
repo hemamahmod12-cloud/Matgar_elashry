@@ -85,7 +85,7 @@ test('الواجهة: تأكيد بالملخص قبل الإغلاق، وسبب
   assert.match(appJs, /لا يُغلق الفرق بصمت/, 'الرسالة تمنع الإغلاق الصامت');
   assert.match(appJs, /سبب الفارق \(مختصر، إجباري\)/, 'حقل سبب إجباري');
   assert.match(appJs, /اكتب سبب الفرق المختصر أولًا — لا يُغلق الفرق بلا سبب/, 'سبب فارغ يوقف الإغلاق');
-  assert.match(appJs, /shiftCloseSummary\(shift, state\.sales, state\.expenses, closingCash\)/, 'الملخص من الدالة النقية');
+  assert.match(appJs, /shiftCloseSummary\(shift, state\.sales, state\.expenses, closingCash, Date\.now\(\), state\.shifts\)/, 'الملخص من الدالة النقية');
   assert.match(appJs, /cashDifferenceNote = String\(reason \|\| ''\)\.trim\(\)\.slice\(0, 200\)/, 'السبب يُقصّ ويُحفظ');
   assert.match(appJs, /cashDifferenceNote \? \{ cashDifferenceNote \} : \{\}/, 'السبب يُمرَّر لمعاملة الإغلاق');
   assert.match(appJs, /سبب الفارق<\/span><b>\$\{esc\(shift\.cashDifferenceNote\)\}<\/b>/, 'السبب يُطبع في ملخص الوردية');
