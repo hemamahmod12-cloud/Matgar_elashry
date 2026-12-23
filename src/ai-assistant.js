@@ -19,8 +19,11 @@
 
   const KEY_STORAGE = 'matgar-gemini-key-v1';
   const CLOUD_KEY_DOC = 'aiKey';
-  const MODEL = 'gemini-2.0-flash';
-  const FALLBACK_MODEL = 'gemini-2.5-flash';
+  // أسماء النماذج (2026-12-23، بعد تحقق حي): gemini-2.0-flash أُغلق
+  // 2026-06-01، وgemini-2.5-flash مغلق أمام المستخدمين الجدد —
+  // رسالة 404 من Google نفسها تسمّي gemini-3.5-flash-lite بديلًا.
+  const MODEL = 'gemini-3.5-flash-lite';
+  const FALLBACK_MODEL = 'gemini-3.6-flash';
   const ENDPOINT_BASE = 'https://generativelanguage.googleapis.com/v1beta/models/';
   const TIMEOUT_MS = 30000;
 

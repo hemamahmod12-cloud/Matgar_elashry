@@ -2,10 +2,12 @@
    ظهر «نموذج Gemini غير متاح حاليًا» بعد 404 على النموذجين،
    بلا أي تسمية للسبب — فظن أن اسم النموذج هو المشكلة. الإصلاح:
    الرسالة تسمّي ما فشل بالضبط: عند 404 تذكر النموذجين المجرَّبين
-   (gemini-2.0-flash ثم gemini-2.5-flash)؛ عند 400/401/403 تقول
+   (gemini-3.5-flash-lite ثم gemini-3.6-flash)؛ عند 400/401/403 تقول
    إن المفتاح غير صحيح وتطلب نسخ مفتاح جديد من AI Studio؛ عند
    429 تقول إن حصة الخطة المجانية انتهت. المفتاح لا يظهر أبدًا
-   في أي رسالة. أسماء النماذج نفسها لا تتغير. */
+   في أي رسالة. (2026-12-23 لاحقًا: النموذجان نفسيهما تغيّرا —
+   2.0 أُغلق و2.5 مغلق أمام الجدد — فصارا 3.5-flash-lite
+   ثم 3.6-flash؛ انظر ai-assistant.js.) */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -39,8 +41,8 @@ test('404 على النموذجين: الرسالة تسمّي النموذجي�
   const both404 = async () => ({ ok: false, status: 404, json: async () => ({}) });
   const result = await ai.askGemini({ key: 'k', question: 'س', fetchImpl: both404 });
   assert.equal(result.ok, false);
-  assert.match(result.message, /gemini-2\.0-flash/);
-  assert.match(result.message, /gemini-2\.5-flash/);
+  assert.match(result.message, /gemini-3\.5-flash-lite/);
+  assert.match(result.message, /gemini-3\.6-flash/);
   assert.doesNotMatch(result.message, /حاول مرة أخرى بعد قليل\.$/);
 });
 
@@ -79,10 +81,10 @@ test('429: الرسالة تقول إن حصة الخطة المجانية ان�
   assert.match(result.message, /انتهت|وصلت لحد/);
 });
 
-test('أسماء النماذج لم تتغير، والمفتاح لا يُسجَّل ولا يظهر في أي رسالة', async () => {
+test('أسماء النماذج حالية (3.5-flash-lite ثم 3.6-flash)، والمفتاح لا يُسجَّل ولا يظهر في أي رسالة', async () => {
   const { ai } = loadAssistant();
-  assert.equal(ai.MODEL, 'gemini-2.0-flash');
-  assert.equal(ai.FALLBACK_MODEL, 'gemini-2.5-flash');
+  assert.equal(ai.MODEL, 'gemini-3.5-flash-lite');
+  assert.equal(ai.FALLBACK_MODEL, 'gemini-3.6-flash');
   const src = read('src/ai-assistant.js');
   assert.doesNotMatch(src, /console\.log\(.*key|console\.log\(.*المفتاح/);
   const failing = async () => ({ ok: false, status: 500, json: async () => ({}) });
