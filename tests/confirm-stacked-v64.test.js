@@ -52,7 +52,7 @@ test('مواضع خطرة رحّلت: مسح كامل بكلمة تأكيد، ا
 });
 
 test('الكاش v64', () => {
-  assert.match(read('sw.js'), /matgar-elashry-shell-v69/);
+  assert.match(read('sw.js'), /matgar-elashry-shell-v70/);
 });
 
 test('أساس: لا دفعة كتابة Firestore بلا مهلة (تعليق صامت)', () => {

@@ -337,7 +337,7 @@ test('تحميل الملفين عند الطلب وكاش SW v69 ما زال ي
   assert.ok(app.includes("loadScriptOnce('src/demo-store.js')"), 'التجريبي يُحمَّل عند الدخول');
   assert.ok(app.includes("loadScriptOnce('src/ai-assistant.js')"), 'المساعد يُحمَّل عند الفتح');
   assert.ok(cashier.includes("loadScriptOnce('src/thermal-print.js')"), 'الطباعة تُحمَّل عند أول طباعة');
-  assert.ok(sw.includes('matgar-elashry-shell-v69'));
+  assert.ok(sw.includes('matgar-elashry-shell-v70'));
   assert.ok(sw.includes('src/thermal-print.js'));
   assert.ok(sw.includes('src/demo-store.js'));
 });
