@@ -64,11 +64,44 @@
     });
   }
 
+  // ت-8: تطبيع سجل فاسد النوع عند القراءة — حالة مجهولة كانت
+  // تُحسب «منتظرة» ولا تدخل pending() أبدًا فتعلق بصمت؛ الآن
+  // تظهر فاشلة للمراجعة اليدوية. attempts/nextAttemptAt نصيان
+  // رقميان يُقرآن بقيمتهما، والفاسد يُصفَّر فتستحق الفاتورة
+  // المزامنة بدل الانتظار الأبدي. بلا حالة = معلّق قديم يبقى.
+  const KNOWN_STATUSES = ['pending', 'syncing', 'failed', 'done', 'synced', 'completed'];
+  function cleanCount(value) {
+    const number = Number(value);
+    return Number.isFinite(number) && number > 0 ? Math.floor(number) : 0;
+  }
+  function cleanTime(value) {
+    const number = Number(value);
+    return Number.isFinite(number) && number > 0 ? number : 0;
+  }
+  function normalizeStatus(status) {
+    if (status === null || status === undefined || status === '') return status;
+    const text = String(status).trim().toLowerCase();
+    return KNOWN_STATUSES.includes(text) ? text : 'failed';
+  }
+  function normalizeRecord(record) {
+    if (!record || typeof record !== 'object') return record;
+    const status = normalizeStatus(record.status);
+    const corrupt = status === 'failed' && record.status !== 'failed'
+      && !(typeof record.status === 'string' && record.status.trim().toLowerCase() === 'failed');
+    return Object.assign({}, record, {
+      status,
+      attempts: cleanCount(record.attempts),
+      nextAttemptAt: cleanTime(record.nextAttemptAt),
+      createdAt: cleanTime(record.createdAt),
+      lastError: record.lastError || (corrupt ? 'corrupt-queue-record' : record.lastError || null)
+    });
+  }
+
   function allRecords() {
     return withDb(db => new Promise((resolve, reject) => {
       const tx = db.transaction(OUTBOX, 'readonly');
       const request = tx.objectStore(OUTBOX).getAll();
-      request.onsuccess = () => resolve(request.result || []);
+      request.onsuccess = () => resolve((request.result || []).map(normalizeRecord));
       request.onerror = () => reject(request.error || new Error('indexeddb-list-failed'));
     }));
   }
@@ -77,7 +110,7 @@
     return withDb(db => new Promise((resolve, reject) => {
       const tx = db.transaction(OUTBOX, 'readonly');
       const request = tx.objectStore(OUTBOX).get(clientOperationId);
-      request.onsuccess = () => resolve(request.result || null);
+      request.onsuccess = () => resolve(request.result ? normalizeRecord(request.result) : null);
       request.onerror = () => reject(request.error || new Error('indexeddb-get-failed'));
     }));
   }
@@ -106,10 +139,12 @@
 
   // حالة «منتظرة» تعني لم تُزامَن بعد: معلّقة أو قيد الإرسال أو
   // بلا حالة أصلًا (سجل قديم من قبل إضافة حقل الحالة) — الفاشلة
-  // وحدها نهائية وتحتاج تدخلًا يدويًا، فلا تُحسب معلّقة.
+  // نهائية وتحتاج تدخلًا يدويًا، والمجهولة فاشلة بعد التطبيع
+  // (ت-8)، فلا تُحسب أيٌّ منهما معلّقة.
   function isWaitingStatus(status) {
     if (!status) return true;
-    return status !== 'failed' && status !== 'done' && status !== 'synced' && status !== 'completed';
+    const text = String(status).trim().toLowerCase();
+    return text === 'pending' || text === 'syncing';
   }
 
   const api = {

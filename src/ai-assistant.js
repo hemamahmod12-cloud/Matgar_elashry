@@ -166,7 +166,8 @@
   // الإرسال أو بلا حالة (سجل قديم) — الفاشلة نهائية لا تُحسب.
   function isWaitingOfflineStatus(status) {
     if (!status) return true;
-    return status !== 'failed' && status !== 'done' && status !== 'synced' && status !== 'completed';
+    const text = String(status).trim().toLowerCase();
+    return text === 'pending' || text === 'syncing';
   }
   function pendingOfflineCount(data, extra) {
     if (extra && Number.isFinite(Number(extra.pendingOffline))) {

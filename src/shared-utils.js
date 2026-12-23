@@ -3432,8 +3432,11 @@
       totals.set(String(id), roundQty((totals.get(String(id)) || 0) + qty));
     };
     (Array.isArray(records) ? records : []).forEach(record => {
+      // ت-8: الحجز للمنتظر فقط (معلّق/قيد إرسال/بلا حالة)؛ حالة
+      // مجهولة فاشلة بعد تطبيع الطابور فلا تحجز مخزونًا للأبد.
       const status = record && record.status;
-      if (status === 'failed' || status === 'done' || status === 'synced' || status === 'completed') return;
+      const text = status ? String(status).trim().toLowerCase() : '';
+      if (text && text !== 'pending' && text !== 'syncing') return;
       const items = record && record.payload && Array.isArray(record.payload.items)
         ? record.payload.items : [];
       items.forEach(line => {
