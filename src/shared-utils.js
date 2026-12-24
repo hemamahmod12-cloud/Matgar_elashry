@@ -599,6 +599,8 @@
     { key: 'food', label: '🍽️ منيو الأكل' },
     { key: 'drinks', label: '🥤 منيو المشروبات' },
     { key: 'desserts', label: '🍰 الحلويات' },
+    // د-تحسين: الإضافات قسم مستقل — كانت تُعرض تحت «أخرى».
+    { key: 'addons', label: '➕ إضافات' },
     { key: 'other', label: '📦 أخرى' }
   ];
   // فئات المنيو الاحترافية المعتمدة (من منيوهات مطاعم منشورة)
@@ -650,6 +652,8 @@
     const type = String((product && product.type) || '').trim().toLowerCase();
     if (type === 'drink') return 'drinks';
     if (type === 'dessert') return 'desserts';
+    // د-تحسين: نوع «إضافة» الصريح قسمه «إضافات» لا «أخرى».
+    if (type === 'addon') return 'addons';
     const fromCategory = menuCategorySection(product && product.category);
     if (fromCategory === 'drinks' || fromCategory === 'desserts') return fromCategory;
     if (type === 'food') return 'food';
@@ -1145,27 +1149,21 @@
       if (!product || typeof product !== 'object') return;
       const name = String(line.baseName || line.name || product.name
         || line.productId || 'صنف');
-      if (product.needsPrice === true) {
-        bad.push({ productId: String(line.productId ?? ''), name, reason: 'needsPrice' });
+      // د-4: الحكم سعر لحظة التأكيد من المنيو الحالية لا علم
+      // needsPrice القديم ولا السعر المخزّن في السطر: علم بقي
+      // true بعد تحديد السعر كان يرفض بيعًا مدفوعًا ومعلّقة سليمة.
+      const current = currentSaleLinePrice(line, product);
+      if (current !== null) {
+        if (current <= 0) {
+          bad.push({ productId: String(line.productId ?? ''), name, reason: 'zeroPrice' });
+        }
         return;
       }
-      let unit = Number(line.price ?? line.unitPrice);
-      if (!Number.isFinite(unit)) {
-        const sizes = Array.isArray(product.sizes) ? product.sizes : [];
-        const sizeName = String(line.size || '').trim();
-        const size = sizeName
-          ? sizes.find(s => String(s && s.name || '').trim() === sizeName) : undefined;
-        unit = Number(size ? size.price : product.sellPrice);
-        if (Number.isFinite(unit)) {
-          const modifiers = Array.isArray(product.modifiers) ? product.modifiers : [];
-          (Array.isArray(line.modifiers) ? line.modifiers : []).forEach(mod => {
-            const match = modifiers.find(m =>
-              String(m && m.name || '').trim() === String(mod && mod.name || '').trim());
-            if (match) unit += Number(match.price) || 0;
-          });
-        }
-      }
-      if (!Number.isFinite(unit) || unit <= 0) {
+      // بلا تسعير حي (حجم/إضافة حُذفت من المنيو): السعر المخزّن
+      // في السطر هو الحكم — موجب يمرّ (فاتورة أوفلاين مدفوعة
+      // بسعرها التاريخي لا تُقتل)، صفر/غائب يُرفض.
+      const stored = Number(line.price ?? line.unitPrice);
+      if (!Number.isFinite(stored) || stored <= 0) {
         bad.push({ productId: String(line.productId ?? ''), name, reason: 'zeroPrice' });
       }
     });
@@ -1190,7 +1188,11 @@
   // بدل بيعه بسعر قديم أو رفض الفاتورة كلها.
   function currentSaleLinePrice(line, product) {
     if (!product || typeof product !== 'object') return null;
-    if (isDeletedFlag(product.deleted) || product.needsPrice === true) return null;
+    // د-4: علم needsPrice القديم لا يُسمَّم السعر — قد يبقى true بعد
+    // أن حدد المدير السعر (مسار قديم لم يمسحه)، فيُرفض بيع مدفوع
+    // ومعلّقة سليمة. السعر يُشتق من الأرقام الحالية وحدها: غائب/
+    // غير رقمي يعطي null كما كان، وموجود يُسعَّر مهما قال العلم.
+    if (isDeletedFlag(product.deleted)) return null;
     const sizeName = String(line && line.size || '').trim();
     let base;
     if (sizeName) {
@@ -1359,11 +1361,26 @@
     if (!dateStr) return null;
     try {
       const expiry = new Date(dateStr).setHours(0, 0, 0, 0);
+      // د-تحسين: تاريخ فاسد (نص لا يُحوَّل) كان يعطي NaN لا null،
+      // فيمرّ بصمت بلا أي تنبيه صلاحية. NaN هنا = فاسد لا «بلا تاريخ».
+      if (!Number.isFinite(expiry)) return null;
       const today = new Date(now).setHours(0, 0, 0, 0);
       return Math.round((expiry - today) / 86400000);
     } catch (_) {
       return null;
     }
+  }
+
+  // د-تحسين: تنبيه صلاحية صريح لصنف بتاريخ فاسد — يعرض في شاشة
+  // المخزون وبطاقة الصنف بدل الصمت. null = بلا تاريخ صلاحية أصلًا.
+  function expiryWarning(product, now = new Date()) {
+    if (!product || typeof product !== 'object') return null;
+    if (!product.expiryDate) return null;
+    const days = daysToExpiry(product.expiryDate, now);
+    if (days === null) return 'تاريخ صلاحية غير صالح — راجع التاريخ';
+    if (days < 0) return 'انتهت الصلاحية';
+    if (days <= 7) return `تنتهي الصلاحية خلال ${days} يوم`;
+    return null;
   }
 
   function todayArabic(now = new Date()) {
@@ -1376,12 +1393,19 @@
     }
   }
 
+  // د-2: تاريخ مفقود/غير صالح/صفر يُعرض «بلا تاريخ» لا 01/01 —
+  // new Date(null/0) = 1970-01-01 كان يظهر كتاريخ حقيقي مضلل
+  // في الحركات والفواتير والورديات، بينما الشيت يعلّم السجل بلا
+  // تاريخ. رقم نصي صالح يُقبل؛ أي شيء آخر بلا تاريخ.
   function formatDateShort(timestamp) {
     try {
-      const date = new Date(timestamp);
-      // تاريخ فاسد كان يسرّب نص «Invalid Date» الإنجليزي للواجهة —
-      // يُعرض «بلا تاريخ» بدلًا منه. والصفر (بلا تاريخ أصلًا) ليس
-      // 1970 — لا يُعرض كتاريخ حقيقي.
+      // طابع Firestore يُحوَّل لمللي ثانية؛ نص رقمي يُقبل؛ نص تاريخ
+      // (ISO) يمرّ لـ Date كما كان. المفقود/الصفر/غير الصالح = بلا تاريخ
+      // (لا «Invalid Date» ولا 01/01 مضلل).
+      let value = timestamp;
+      if (value && typeof value === 'object' && typeof value.toMillis === 'function') value = value.toMillis();
+      else if (typeof value === 'string' && /^-?\d+(\.\d+)?$/.test(value.trim())) value = Number(value);
+      const date = new Date(value);
       if (!Number.isFinite(date.getTime()) || date.getTime() <= 0) return 'بلا تاريخ';
       return date.toLocaleDateString('ar-EG', { month: '2-digit', day: '2-digit' }) + ' ' +
         date.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
@@ -4663,20 +4687,31 @@
   // المتاح للبيع فعليًا: صنف بوصفة يتحدد بأضيق مكوناته، وغيره بكمية
   // مخزونه — والسالب يُرجَع كما هو لا صفرًا: صفر كان يخفي عجزًا
   // حقيقيًا عن شاشة المخزون، والسالب يمنع البيع أصلًا (<= 0).
-  function availableServings(product, products) {
+  // د-5: الحصص المتاحة من مكونات الوصفة. مكون بوصفة هو نفسه
+  // (وصفة متداخلة) لا يُخزَّن مباشرة فكميته صفر دائمًا — كان
+  // يعطي صفر حصص للصنف كله. الآن: حصص المكون المتداخل تُحسب
+  // من مكوناته هو، والحارس seen يمنع حلقة وصفة تستدعي نفسها.
+  function availableServings(product, products, seen) {
     if (!product) return 0;
     if (!hasRecipe(product)) return Number(product.qty) || 0;
     const byId = Array.isArray(products)
       ? new Map(products.map(item => [String(item && item.id), item]))
       : products;
+    const visited = seen || new Set();
+    const selfKey = String(product.id || '');
+    if (selfKey && visited.has(selfKey)) return 0;
+    if (selfKey) visited.add(selfKey);
     let servings = Infinity;
     normalizeRecipe(product.recipe, product.id).forEach(ingredient => {
       const stock = byId && typeof byId.get === 'function'
         ? byId.get(ingredient.productId)
         : (byId || {})[ingredient.productId];
-      const qty = stock && !isDeletedFlag(stock.deleted)
-        ? Math.max(0, Number(stock.qty) || 0) : 0;
-      servings = Math.min(servings, Math.floor(qty / ingredient.qty));
+      if (!stock || isDeletedFlag(stock.deleted)) { servings = 0; return; }
+      // مكون متداخل: حصصه من وصفته، لا كميته المخزنة (صفر).
+      const available = hasRecipe(stock)
+        ? availableServings(stock, products, new Set(visited))
+        : Math.max(0, Number(stock.qty) || 0);
+      servings = Math.min(servings, Math.floor(available / ingredient.qty));
     });
     return Number.isFinite(servings) ? Math.max(0, servings) : 0;
   }
@@ -5108,6 +5143,200 @@
     ]);
   }
 
+  /* ================= دفعة د (2026-12-24) ================= */
+  // د-1: تحرير صنف بلا فئة لا يختمه «شوربة» — القيمة الفارغة في
+  // النموذج تعني «بلا فئة» وتُحفظ كما هي (تعرض «عام»).
+  function categoryForEditForm(product) {
+    return String((product && product.category) || '').trim();
+  }
+  function categoryForSave(selectedValue, existingCategory) {
+    const selected = String(selectedValue ?? '').trim();
+    if (selected) return selected;
+    return String(existingCategory || '').trim();
+  }
+  // د-4: حجم بسعر صفر/غائب كان يُحفظ بصمت ثم يُرفض عند البيع.
+  function validateMenuSizes(sizes) {
+    return (Array.isArray(sizes) ? sizes : [])
+      .filter(s => s && String(s.name || '').trim() && !(Number(s.price) > 0))
+      .map(s => String(s.name));
+  }
+  // د-6: تغيّرات الكمية من الاستيراد — تُسجَّل حركة مخزون لكل
+  // صنف موجود تغيّرت كميته، لا تغيير صامت بلا أثر.
+  function importQtyChanges(oldProducts, newProducts) {
+    const before = new Map((Array.isArray(oldProducts) ? oldProducts : [])
+      .filter(p => p && p.id).map(p => [String(p.id), Number(p.qty) || 0]));
+    const out = [];
+    (Array.isArray(newProducts) ? newProducts : []).forEach(p => {
+      if (!p || !p.id || !before.has(String(p.id))) return;
+      const delta = Math.round(((Number(p.qty) || 0) - before.get(String(p.id))) * 1000000) / 1000000;
+      if (delta !== 0) {
+        out.push({
+          productId: String(p.id), productName: String(p.name || ''),
+          delta, previousQty: before.get(String(p.id)), newQty: Number(p.qty) || 0
+        });
+      }
+    });
+    return out;
+  }
+  // د-5: صنف الوصفة لا يُخزَّن مباشرة — شراؤه كان يزيد كمية لا
+  // تُستخدم أبدًا. أرجع أسماء المرفوضة؛ [] = الكل صالح للشراء.
+  function validatePurchaseItems(items, products) {
+    const byId = new Map((Array.isArray(products) ? products : [])
+      .filter(p => p && p.id).map(p => [String(p.id), p]));
+    return (Array.isArray(items) ? items : [])
+      .filter(item => item && hasRecipe(byId.get(String(item.productId))))
+      .map(item => String((byId.get(String(item.productId)) || {}).name || item.productId || ''));
+  }
+  // د-7: deleted/active موحّدة — نص 'false' ليست محذوفة، ونص
+  // 'true' محذوفة، والغائب نشط. نفس قاعدة القواعد flagOn.
+  function isDeletedDoc(doc) { return isDeletedFlag(doc && doc.deleted); }
+  function isActiveDoc(doc) { return !!doc && isActiveFlag(doc.active) && !isDeletedFlag(doc.deleted); }
+  // د-8: عدّادات الأقسام من القائمة الكاملة لا المعروض فقط.
+  function menuSectionTotals(products) {
+    const totals = { all: 0 };
+    MENU_SECTIONS.forEach(sec => { totals[sec.key] = 0; });
+    (Array.isArray(products) ? products : []).forEach(p => {
+      if (!p) return;
+      totals.all += 1;
+      const sec = menuSectionOf(p);
+      if (sec in totals) totals[sec] += 1;
+    });
+    return totals;
+  }
+  // د-8: البحث داخل تبويب القسم الحالي فقط — كان يعبر التبويبات.
+  function filterMenuSectionSearch(products, section, term) {
+    const pool = (Array.isArray(products) ? products : [])
+      .filter(p => p && (section === 'all' || menuSectionOf(p) === section));
+    const q = String(term || '').trim().toLowerCase();
+    if (!q) return pool;
+    const qBarcode = barcodeKey(q);
+    return pool.filter(p =>
+      String(p.name || '').toLowerCase().includes(q)
+      || normalizeBarcode(p.barcode).toLowerCase().includes(normalizeBarcode(q).toLowerCase())
+      || (qBarcode && barcodeKey(p.barcode) === qBarcode));
+  }
+  // د-9: زر رجوع العملاء يعود لنقطة الدخول لا للتقارير دائمًا.
+  function customersBackTarget(entryView) {
+    const valid = ['overview', 'cashier', 'stock', 'products', 'kitchen', 'tables', 'reports'];
+    return valid.includes(entryView) ? entryView : 'reports';
+  }
+  // د-10: «المزيد» يظهر فقط حين يوجد المزيد فعلًا.
+  function shouldShowMore(total, shown) { return Number(total) > Number(shown); }
+  // د-11: اسم واحد لكل شاشة من مصدر واحد — لا «شاشة المطبخ KDS»
+  // هنا و«المطبخ» هناك. العنوان من الخريطة والوصف من خريطة الوصف.
+  const SCREEN_NAMES = Object.freeze({
+    overview: 'نظرة عامة', cashier: 'الكاشير', stock: 'المخزون', products: 'المنيو',
+    kitchen: 'المطبخ', tables: 'الطاولات', reports: 'التقارير', customers: 'العملاء'
+  });
+  const SCREEN_SUBTITLES = Object.freeze({
+    overview: 'حال المحل الآن في نظرة سريعة',
+    cashier: 'استقبال طلبات الصالة والسفري والتوصيل والاستلام',
+    stock: 'متابعة الكميات والإضافات والنواقص',
+    products: 'إضافة وتعديل واستيراد أصناف المطعم والكافيه',
+    kitchen: 'طلبات الصالة والتوصيل المفتوحة — كل طلب بطاقة بمرحلته، والأقدم أولًا',
+    tables: 'متابعة إشغال طاولات الصالة',
+    reports: 'قراءة أداء المطعم والمبيعات',
+    customers: 'بحث بالتليفون وسجل طلبات كل عميل'
+  });
+  function screenTitle(view) { return SCREEN_NAMES[view] || SCREEN_NAMES.cashier; }
+  function screenSubtitle(view) { return SCREEN_SUBTITLES[view] || SCREEN_SUBTITLES.cashier; }
+  // د-13: شرح شاشة المطبخ (KDS) بالعربي — ماذا تعرض والشارات ماذا تعني.
+  function kdsExplanation() {
+    return 'شاشة عرض المطبخ: تعرض طلبات الصالة والتوصيل المفتوحة فقط، كل طلب بطاقة بمرحلته (جديد ثم قيد التحضير ثم جاهز ثم تم التسليم). الأقدم أولًا؛ والطلب الذي يتجاوز حد التأخير يظهر بشارة «متأخر». الشارات أعلى الشاشة إحصاءات للحالة الحالية، لا أزرار تصفية.';
+  }
+  // د-13: نص سقف لوحة التوصيل — الأحدث أولًا (كما ترتب فعلًا)،
+  // لا «أقدم» عكس الترتيب.
+  function deliveryBoardLimitLabel(shown, total) {
+    if (!(total > shown)) return '';
+    return `يُعرض أحدث ${shown} طلب توصيل من ${total} مفتوحًا.`;
+  }
+  function kitchenBoardLimitLabel(shown, total) {
+    if (!(total > shown)) return '';
+    return `يُعرض أقدم ${shown} طلب من ${total} مفتوحًا.`;
+  }
+  // د-14: شريط الحالة يعرض الحالة الحقيقية — لا صمت عند الفشل
+  // ولا طمأنة كاذبة «مزامنة محدثة» بلا مزامنة فعلية.
+  function statusBarState(input) {
+    const s = input || {};
+    if (s.lastError) return { tone: 'bad', text: `تعذرت المزامنة: ${String(s.lastError)} — البيانات المعروضة قد تكون قديمة.` };
+    if (!s.online) return { tone: 'warn', text: 'بلا اتصال — التغييرات تُحفظ محليًا وتُزامَن عند عودة الاتصال.' };
+    if (Number(s.pendingSync) > 0) return { tone: 'warn', text: `مبيعات بانتظار المزامنة: ${Number(s.pendingSync)} — لم تُرسل بعد.` };
+    if (s.lastSyncMs) return { tone: 'ok', text: `مزامنة محدثة — آخر مزامنة ${formatDateShort(s.lastSyncMs)}.` };
+    return { tone: 'muted', text: 'لم تتم المزامنة بعد — الحالة غير مؤكدة.' };
+  }
+  // د-17: أكواد auth/... والرسائل التقنية تُعرض عربية مفهومة.
+  function friendlyAuthError(error) {
+    const code = String((error && (error.code || error.message)) || '');
+    const map = {
+      'auth/wrong-password': 'كلمة المرور غير صحيحة',
+      'auth/invalid-credential': 'بيانات الدخول غير صحيحة',
+      'auth/user-not-found': 'لا يوجد حساب بهذا الاسم',
+      'auth/user-disabled': 'هذا الحساب موقوف — راجع المدير',
+      'auth/too-many-requests': 'محاولات كثيرة — انتظر دقائق ثم حاول مرة أخرى',
+      'auth/network-request-failed': 'انقطع الاتصال — تحقق من الإنترنت وحاول مرة أخرى',
+      'auth/email-already-in-use': 'اسم المستخدم مستخدم بالفعل',
+      'auth/weak-password': 'كلمة المرور ضعيفة — 6 أحرف على الأقل',
+      'auth/requires-recent-login': 'سجّل الخروج ثم ادخل مرة أخرى قبل هذا التغيير',
+      'permission-denied': 'ليست لديك صلاحية لهذا الإجراء — راجع المدير',
+      'unavailable': 'الخدمة غير متاحة الآن — حاول مرة أخرى بعد قليل'
+    };
+    if (map[code]) return map[code];
+    if (code.startsWith('auth/')) return 'تعذر الدخول — تحقق من البيانات وحاول مرة أخرى';
+    return '';
+  }
+  // د-16: رسائل استرجاع عربية واضحة بدل التحذير التقني.
+  function returnResultMessage(result) {
+    const r = result || {};
+    if (r.ok) return `تم الاسترجاع بنجاح — أُعيدت ${Number(r.restoredQty || 0)} قطعة للمخزون${r.total ? ` بقيمة ${formatMoney(r.total)}` : ''}.`;
+    if (r.reason === 'already-returned') return 'هذه الفاتورة مرتجعة بالفعل — لا يمكن استرجاعها مرة أخرى.';
+    if (r.reason === 'offline') return 'الاسترجاع يحتاج اتصالًا — سيُرسل تلقائيًا عند عودة الاتصال.';
+    return 'تعذر الاسترجاع — تحقق من الاتصال وحاول مرة أخرى.';
+  }
+  // د-تحسين (ح-1): نسخ التبويب ينسخ sessionStorage فيتشارك
+  // التبويبان معرّف العملية المعلقة فينهار بيعان في فاتورة واحدة.
+  // علامة حياة في localStorage: إن كانت حديثة (أقل من 5 ثوانٍ)
+  // فالمعرّف المخزّن مملوك لتبويب حي آخر → معرّف جديد ولا تبنّي
+  // للعملية المعلقة. إعادة تحميل التبويب نفسه (علامة قديمة/غائبة)
+  // تحتفظ بمعرّفه فتستعيد عمليته كما كان.
+  function resolveTabId(input) {
+    const now = Number((input && input.nowMs) || Date.now());
+    const stored = String((input && input.storedTabId) || '').trim();
+    const markerMs = Number((input && input.liveMarkerMs) || 0);
+    const fresh = Number.isFinite(markerMs) && markerMs > 0 && (now - markerMs) < 5000;
+    if (stored && !fresh) return { tabId: stored, duplicated: false };
+    const makeId = (input && input.makeId)
+      || (() => `tab-${now}-${Math.floor(Math.random() * 1e9)}`);
+    return { tabId: makeId(), duplicated: Boolean(stored) };
+  }
+  // د-تحسين: بحث العملاء كان تعدادًا بلا سقف — الآن 20 نتيجة
+  // كحد أقصى وبلا نتائج قبل كتابة بحث.
+  function customerSearchResults(customers, query, limit) {
+    const max = Math.max(1, Math.min(Number(limit) || 20, 20));
+    const q = String(query || '').trim().toLowerCase();
+    const list = Array.isArray(customers) ? customers : [];
+    if (!q) return [];
+    return list.filter(c => c && (
+      String(c.phone || '').toLowerCase().includes(q) ||
+      String(c.name || '').toLowerCase().includes(q)
+    )).slice(0, max);
+  }
+  // د-تحسين: اختصارات لوحة المفاتيح بلا فائدة على الهاتف وتتداخل
+  // مع لوحته — تُكشف اللمسية هنا وتُعطَّل هناك.
+  function isTouchDevice() {
+    try {
+      if (typeof window !== 'undefined' && window.matchMedia
+        && window.matchMedia('(pointer: coarse)').matches) return true;
+    } catch (_) {}
+    try {
+      return typeof navigator !== 'undefined' && Number(navigator.maxTouchPoints || 0) > 0;
+    } catch (_) { return false; }
+  }
+  // د-تحسين: نوع «إضافة» كان يُعرض «أخرى» في مواضع — التسمية
+  // هنا واحدة: إضافة = إضافة، أخرى = أخرى.
+  function addonTypeLabel(type) {
+    return type === 'addon' ? 'إضافة' : (type === 'other' ? 'أخرى' : '');
+  }
+
   global.MatgarUtils = Object.freeze({
     escapeHtml, isAdminRole, normalizeRole, internalEmailForUsername, usernameEmailProblem, isAdminUser, sameId, findById, mergeSettingsForm, validateSettingsForm, auditTimeMs, expensesInRange, isTrueFlag, isFalseFlag, isReturned, isDeletedFlag, isActiveFlag, isActiveSale, normalizeReturnedFlag, parseArabicNumber, expenseAmount, expenseCategory, normalizeExpenseRecord, normalizeBarcode, barcodeKey, roundMoney, sumMoneyField, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
     csvCells, mapCsvHeader, parseCSV, parseCSVWithMeta, prepareMenuImport, importNumber,
@@ -5136,6 +5365,11 @@
     sanitizeHealthMessage, addHealthError, healthErrorSummary, healthErrorFreshness, healthAgeLabel,
     systemHealthChecks, HEALTH_ERROR_LOG_MAX,
     loginRecordDecision, attemptLoginCandidates,
-    PENDING_ONLINE_SALE_KEY, readPendingOnlineSaleOperation, writePendingOnlineSaleOperation, clearPendingOnlineSaleOperation
+    PENDING_ONLINE_SALE_KEY, readPendingOnlineSaleOperation, writePendingOnlineSaleOperation, clearPendingOnlineSaleOperation,
+    expiryWarning, categoryForEditForm, categoryForSave, validateMenuSizes, importQtyChanges, validatePurchaseItems,
+    isDeletedDoc, isActiveDoc, menuSectionTotals, filterMenuSectionSearch, customersBackTarget, shouldShowMore,
+    SCREEN_NAMES, SCREEN_SUBTITLES, screenTitle, screenSubtitle, kdsExplanation,
+    deliveryBoardLimitLabel, kitchenBoardLimitLabel, statusBarState, friendlyAuthError, returnResultMessage,
+    resolveTabId, customerSearchResults, addonTypeLabel, isTouchDevice
   });
 }(window));

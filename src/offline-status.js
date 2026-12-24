@@ -73,8 +73,11 @@
   // حالة الشريط: متزامن (أخضر)، أوفلاين (رمادي)، عمليات معلّقة
   // (برتقالي مع العدد)، وفاشلة (أحمر بعددها — م-8) تتقدم على
   // الأخضر والبرتقالي وتظهر حتى أوفلاين، فلا اطمئنان كاذب.
+  // د-14: «متصل — متزامن» لا تُقال بلا مزامنة ناجحة فعلية:
+  // lastSyncMs معروف (حتى صفر = لم تتم مزامنة بعد) يفرض الصدق؛
+  // غياب المعامل (مستدعٍ قديم/اختبار) يبقي السلوك القديم.
   // دالة نقية قابلة للاختبار لوحدها.
-  function syncBarState({ online, queued, failed }) {
+  function syncBarState({ online, queued, failed, lastSyncMs, nowMs }) {
     const waiting = Math.max(0, Math.floor(Number(queued) || 0));
     const broken = Math.max(0, Math.floor(Number(failed) || 0));
     if (broken > 0) {
@@ -88,7 +91,34 @@
     }
     if (!online) return { cls: 'is-offline', text: 'وضع العمل بدون إنترنت' };
     if (waiting > 0) return { cls: 'is-pending', text: `متصل — ${waiting} عمليات بانتظار المزامنة` };
+    if (lastSyncMs !== undefined) {
+      const last = Number(lastSyncMs) || 0;
+      if (!last) return { cls: 'is-pending', text: 'متصل — لم تتم مزامنة ناجحة بعد في هذه الجلسة' };
+      const now = Number(nowMs) || Date.now();
+      if (now - last > 10 * 60 * 1000) {
+        return { cls: 'is-pending', text: `متصل — آخر مزامنة ناجحة ${formatSyncTime(last)} — قد تكون البيانات قديمة` };
+      }
+    }
     return { cls: 'is-online', text: 'متصل — متزامن' };
+  }
+
+  function formatSyncTime(ms) {
+    try {
+      if (global.MatgarUtils && typeof global.MatgarUtils.formatDateShort === 'function') {
+        return global.MatgarUtils.formatDateShort(ms);
+      }
+    } catch (_) {}
+    try {
+      return new Date(ms).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+    } catch (_) { return ''; }
+  }
+
+  function readLastSyncMs() {
+    try {
+      const store = global.localStorage;
+      if (!store || typeof store.getItem !== 'function') return 0;
+      return Number(store.getItem('matgar-last-cloud-sync-v1') || 0) || 0;
+    } catch (_) { return 0; }
   }
 
   async function refresh() {
@@ -107,7 +137,9 @@
       && typeof global.MatgarOfflineQueue.failedCount === 'function')
       ? await global.MatgarOfflineQueue.failedCount().catch(() => 0)
       : 0;
-    const state = syncBarState({ online, queued, failed });
+    // د-14: آخر مزامنة ناجحة فعلية من ختم التطبيق، لا «آخر فحص».
+    const lastSyncMs = readLastSyncMs();
+    const state = syncBarState({ online, queued, failed, lastSyncMs });
     bar.classList.toggle('is-online', state.cls === 'is-online');
     bar.classList.toggle('is-offline', state.cls === 'is-offline');
     bar.classList.toggle('is-pending', state.cls === 'is-pending');
@@ -123,9 +155,11 @@
         : `مبيعات تحتاج مزامنة: ${queued}`;
     }
     if (sync) {
-      sync.textContent = `آخر فحص: ${new Date().toLocaleTimeString('ar-EG', {
-        hour: '2-digit', minute: '2-digit'
-      })}`;
+      // د-14: «آخر فحص» كان يوحي بمزامنة لم تحدث — النص الآن
+      // آخر مزامنة ناجحة فعلًا أو الإقرار بعدم حدوثها.
+      sync.textContent = lastSyncMs
+        ? `آخر مزامنة ناجحة: ${formatSyncTime(lastSyncMs)}`
+        : 'لم تتم مزامنة ناجحة بعد';
     }
   }
 
