@@ -53,7 +53,7 @@ test('الإعدادات الافتراضية: القيم الكاملة كما 
     welcomeLanguage: 'ar', deliveryFee: 0, kitchenLateMinutes: 15,
     kitchenSimpleMode: false,
     defaultMinQty: 5, printPaperWidth: 80, printAutoReceipt: false,
-    printAutoKitchen: false
+    printAutoKitchen: false, assistantIncludeCosts: false
   });
   assert.ok(Object.isFrozen(d), 'الثابت غير مجمّد — موضع قد يعدّل نسخة الآخر');
 });
