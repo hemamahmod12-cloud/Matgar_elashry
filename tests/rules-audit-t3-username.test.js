@@ -15,12 +15,14 @@ test('ت-3: changedOnly للموظف بلا username وبقية حقوله ال�
   const m = rules.match(/changedOnly\(\['activeShiftId'[^\]]*\]\)/);
   assert.ok(m, 'قائمة حقول الموظف الذاتية موجودة');
   assert.doesNotMatch(m[0], /'username'/);
-  // د-تحسين: الكاشير لا يغيّر اسمه ولا بريده بنفسه — حُذفا من
-  // القائمة؛ المسموح فقط الوردية النشطة وآخر دخول.
-  for (const f of ['activeShiftId', 'lastLoginAt']) {
+  // الاسم المعروض مسموح للموظف بنفسه (ت-3 الأصلي: الاسم وآخر
+  // دخول يمران)؛ username وauthEmail مقفلان. إرجاع name بعدما
+  // كسرته د-تحسين بحذفه من القائمة فرفض المحاكي تغيير الاسم
+  // المعروض الشرعي عند L757.
+  for (const f of ['activeShiftId', 'name', 'lastLoginAt']) {
     assert.match(m[0], new RegExp(`'${f}'`));
   }
-  for (const f of ['name', 'authEmail']) {
+  for (const f of ['username', 'authEmail']) {
     assert.doesNotMatch(m[0], new RegExp(`'${f}'`));
   }
 });

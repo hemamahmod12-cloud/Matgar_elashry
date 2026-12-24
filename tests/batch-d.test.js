@@ -568,15 +568,17 @@ test('تحسين/حجز-اسم) reserveUsername يمنع التكرار؛ وrele
 });
 
 /* ---------- تحسين: قواعد Firestore ---------- */
-test('تحسين/قواعد) الكاشير لا يغيّر اسمه/بريده؛ وimport مصدر حركة مسموح للمدير؛ وحجز الاسم في القواعد', () => {
-  // المستخدم يغيّر نفسه: المسموح فقط activeShiftId وlastLoginAt.
+test('تحسين/قواعد) الكاشير لا يغيّر اسم المستخدم/بريده؛ الاسم المعروض مسموح؛ وimport مصدر حركة مسموح للمدير؛ وحجز الاسم في القواعد', () => {
+  // المستخدم يغيّر نفسه: المسموح activeShiftId والاسم المعروض
+  // وlastLoginAt. username وauthEmail مقفلان. (إرجاع name بعدما
+  // كسر حذفُه مسار تعديل الاسم المعروض الشرعي وفحص المحاكي ت-3.)
   const selfUpdate = rulesSrc.slice(rulesSrc.indexOf("match /users/{userId}"));
-  assert.doesNotMatch(selfUpdate.slice(0, 2500), /changedOnly\(\['activeShiftId', 'name'/,
-    'لا name في تغييرات الكاشير لنفسه');
+  assert.match(selfUpdate.slice(0, 2500), /changedOnly\(\['activeShiftId', 'name', 'lastLoginAt'\]\)/,
+    'الاسم المعروض في تغييرات الكاشير لنفسه');
+  assert.doesNotMatch(selfUpdate.slice(0, 2500), /'username'/,
+    'لا username في تغييرات الكاشير لنفسه');
   assert.doesNotMatch(selfUpdate.slice(0, 2500), /'authEmail'/,
     'لا authEmail في تغييرات الكاشير لنفسه');
-  assert.match(selfUpdate, /changedOnly\(\['activeShiftId', 'lastLoginAt'\]\)/,
-    'المسموح فقط الوردية وآخر دخول');
   assert.match(rulesSrc, /'import'/, 'مصدر import في قائمة مصادر الحركات');
   const importAdmin = rulesSrc.slice(rulesSrc.indexOf("validStockMoveCreate"));
   assert.match(importAdmin, /'manual', 'purchase', 'stocktake', 'import'/,

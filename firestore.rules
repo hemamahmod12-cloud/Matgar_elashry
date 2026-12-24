@@ -752,7 +752,7 @@ service cloud.firestore {
           && validUser(request.resource.data, userId)
           && noPasswordFields(request.resource.data)
           && (isAdmin(storeId) || request.resource.data.role == 'admin');
-        // المدير يدير السجلات؛ الموظف يحدّث مؤشر ورديته فقط، ولا يغيّر دوره/تفعيله/اسمه بنفسه. حذف/إيقاف المدير لنفسه ممنوع حمايةً من قفل المتجر،
+        // المدير يدير السجلات؛ الموظف يحدّث مؤشر ورديته واسمه المعروض فقط، ولا يغيّر اسم مستخدمه/دوره/تفعيله/بريده بنفسه. حذف/إيقاف المدير لنفسه ممنوع حمايةً من قفل المتجر،
         // وحذف آخر مدير يبقى حدًا موثقًا على Spark.
         allow update: if validUserUpdate(request.resource.data)
           && (!('password' in request.resource.data)
@@ -767,7 +767,7 @@ service cloud.firestore {
                     in ['admin', 'administrator', 'manager', 'مدير'])
                 || !flagOn(request.resource.data.get('active', true)))))
             || (isStaff(storeId) && userId == request.auth.uid
-              && changedOnly(['activeShiftId', 'lastLoginAt'])) // د-تحسين: الكاشير لا يغيّر اسمه ولا بريده بنفسه — كان مسموحًا name/authEmail هنا
+              && changedOnly(['activeShiftId', 'name', 'lastLoginAt'])) // الاسم المعروض مسموح للموظف بنفسه (مسار تعديل الحساب الشخصي بلا تغيير اسم المستخدم/البريد)؛ username وauthEmail مقفلان — إرجاع name بعدما كسرته د-تحسين بحذفه، فرفض فحص المحاكي «cashier still changes own display name» عند L757
           );
         allow delete: if isAdmin(storeId) && userId != request.auth.uid;
       }
