@@ -1657,7 +1657,7 @@ async function confirmSaleViaCollections(payment, shiftId, payload){
     received: payment.received,
     walletBalance: payment.walletBalance,
     ...(walletBalanceSource ? { walletBalanceSource } : {}),
-    restaurantOrder: restaurantOrder,
+    restaurantOrder: { ...restaurantOrder }, // دفعة D: نسخة لا مرجع — تعديل لاحق لا يغيّر طلبًا مرسلًا
     customer: {
       name: restaurantOrder.customerName || '',
       phone: restaurantOrder.customerPhone || '',
@@ -2638,12 +2638,17 @@ function openPrintDocument(html, blockedMessage){
 // في طابور الطباعة المعلّقة ويظهر زرها في شاشة الكاشير، مع
 // رسالة تقول أين يطبعها الكاشير.
 function queueBlockedPrint(sale, kind){
-  let queued = false;
+  let queuedIntent = null;
   try{
-    queued = !!(window.MatgarPrint
-      && MatgarPrint.queuePrintIntent(null, sale, kind));
-  }catch(_e){ queued = false; }
-  if(queued){
+    queuedIntent = window.MatgarPrint
+      ? MatgarPrint.queuePrintIntent(null, sale, kind) : null;
+  }catch(_e){ queuedIntent = null; }
+  if(queuedIntent){
+    if(queuedIntent.droppedInvoiceNo !== undefined){
+      toast('طابور الطباعة المعلّقة ممتلئ — سقط أقدم إيصال #' + queuedIntent.droppedInvoiceNo + '؛ اطبع المعلّقة أسفل شاشة الكاشير');
+      renderPendingPrintSection();
+      return true;
+    }
     renderPendingPrintSection();
     toast(kind === 'kitchen'
       ? 'حُجبت نافذة طباعة تذكرة المطبخ — التذكرة محفوظة في «طباعة معلّقة» أسفل شاشة الكاشير'

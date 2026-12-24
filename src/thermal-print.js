@@ -129,8 +129,14 @@
       sale: snapshot,
       at: Date.now()
     };
-    const list = [intent].concat(listPrintIntents(storage));
+    const existing = listPrintIntents(storage);
+    const list = [intent].concat(existing);
     if (!savePrintIntents(storage, list)) return null;
+    // دفعة D: سقوط الأقدم عند السقف معلَن لا صامت — المستدعي
+    // يخبر الكاشير برقم الإيصال الساقط.
+    if (existing.length >= PRINT_INTENT_MAX) {
+      intent.droppedInvoiceNo = existing[existing.length - 1].sale.invoiceNo ?? null;
+    }
     return intent;
   }
   function clearPrintIntent(storage, id) {

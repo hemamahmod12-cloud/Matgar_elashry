@@ -854,10 +854,16 @@
   }
   // تاريخ المحادثة داخل السياق حتى يرد المساعد بذاكرة.
   function chatHistoryText(messages) {
-    const list = (Array.isArray(messages) ? messages : []).slice(-10);
+    // دفعة D: أسئلة المستخدم فقط — إجابات المساعد القديمة قد
+    // تحمل تكاليف/أرباحًا من وقت كان إدراجها مفعّلًا أو دور
+    // مدير سابق، وإعادة إرسالها تتجاوز إيقاف التكاليف الحالي.
+    // السياق الطازج يبني الأرقام من جديد كل مرة.
+    const list = (Array.isArray(messages) ? messages : [])
+      .filter(m => m && m.role === 'user' && String(m.text || '').trim())
+      .slice(-10);
     if (!list.length) return '';
-    return '\n\nمحادثتنا السابقة (للذاكرة فقط):\n'
-      + list.map(m => (m.role === 'user' ? 'المستخدم: ' : 'المساعد: ') + m.text).join('\n');
+    return '\n\nأسئلتي السابقة (للذاكرة فقط):\n'
+      + list.map(m => 'المستخدم: ' + m.text).join('\n');
   }
 
   /* ---------- تقرير أسبوعي/شهري من بيانات المنصة ----------
