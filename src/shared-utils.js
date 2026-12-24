@@ -316,14 +316,16 @@
   // م-21: مجموع حقل مالي من سجلات قديمة — نص رقمي بقيمته،
   // وغير الرقمي/الغائب صفر، فلا يسمّم NaN مجموع التقرير كله.
   function sumMoneyField(rows, field) {
+    // دفعة C م-5: مبلغ عربي نصي قديم يُجمع بقيمته لا صفرًا.
     return roundMoney((Array.isArray(rows) ? rows : [])
-      .reduce((sum, row) => sum + (Number(row && row[field]) || 0), 0));
+      .reduce((sum, row) => sum + (parseArabicNumber(row && row[field]) || 0), 0));
   }
 
   // ت-6: تقريب عشري آمن — 1.005*100 بالفاصلة العائمة 100.4999
   // فينزل لقرش أقل؛ الإزاحة النصية e2 تقرأ العشري كما كُتب.
   function roundMoney(value) {
-    const num = Number(value) || 0;
+    // دفعة C م-5: «٥٠٫٥» مبلغ شرعي لا صفر.
+    const num = parseArabicNumber(value) || 0;
     if (!Number.isFinite(num)) return 0;
     const sign = num < 0 ? -1 : 1;
     const abs = Math.abs(num);
@@ -835,7 +837,7 @@
     const dineIn = (Array.isArray(sales) ? sales : [])
       .filter(sale => sale && !normalizeReturnedFlag(sale) && sale.restaurantOrder
         && sale.restaurantOrder.orderType === 'dine_in' && sale.restaurantOrder.reference)
-      .sort((a, b) => Number(b.date || 0) - Number(a.date || 0));
+      .sort((a, b) => overviewTimestamp(b.date) - overviewTimestamp(a.date));
     const byTable = new Map();
     dineIn.forEach(sale => {
       const key = String(sale.restaurantOrder.reference).trim();
@@ -847,7 +849,7 @@
     (Array.isArray(parked) ? parked : [])
       .filter(o => o && typeof o === 'object' && o.deleted !== true && o.restaurantOrder
         && o.restaurantOrder.orderType === 'dine_in' && o.restaurantOrder.reference)
-      .sort((a, b) => Number(b.date || 0) - Number(a.date || 0))
+      .sort((a, b) => overviewTimestamp(b.date) - overviewTimestamp(a.date))
       .forEach(o => {
         const key = String(o.restaurantOrder.reference).trim();
         if (!key) return;
@@ -1042,7 +1044,7 @@
   function stuckTableSales(sales) {
     return (Array.isArray(sales) ? sales : [])
       .filter(isStuckKitchenSale)
-      .sort((a, b) => Number(a.date || 0) - Number(b.date || 0));
+      .sort((a, b) => overviewTimestamp(a.date) - overviewTimestamp(b.date));
   }
   // خطة تحرير العالق: الانتقالات المتتابعة التي تسمح بها القواعد
   // لفاتورة بلا حالة/مجهولة — تحضير ثم جاهز ثم تم التسليم، بلا
@@ -1198,11 +1200,15 @@
     if (sizeName) {
       const sizes = Array.isArray(product.sizes) ? product.sizes : [];
       const size = sizes.find(s => String(s && s.name || '').trim() === sizeName);
-      if (!size || typeof size.price !== 'number' || !Number.isFinite(size.price)) return null;
-      base = size.price;
+      // دفعة C م-1: سعر حجم نصي/عربي قديم يُسعَّر بقيمته؛
+      // الغائب/غير المقروء وحده null.
+      const sizePrice = size ? parseArabicNumber(size.price) : null;
+      if (sizePrice === null) return null;
+      base = sizePrice;
     } else {
-      if (typeof product.sellPrice !== 'number' || !Number.isFinite(product.sellPrice)) return null;
-      base = product.sellPrice;
+      const sellPrice = parseArabicNumber(product.sellPrice);
+      if (sellPrice === null) return null;
+      base = sellPrice;
     }
     let extra = 0;
     const productModifiers = Array.isArray(product.modifiers) ? product.modifiers : [];
@@ -1210,8 +1216,9 @@
       const name = String(mod && mod.name || '').trim();
       if (!name) continue;
       const match = productModifiers.find(m => String(m && m.name || '').trim() === name);
-      if (!match || typeof match.price !== 'number' || !Number.isFinite(match.price)) return null;
-      extra += match.price;
+      const modPrice = match ? parseArabicNumber(match.price) : null;
+      if (modPrice === null) return null;
+      extra += modPrice;
     }
     const price = base + extra;
     return Number.isFinite(price) && price >= 0 ? price : null;
@@ -1226,7 +1233,7 @@
       if (!line || typeof line !== 'object') return;
       const product = typeof findProduct === 'function'
         ? findProduct(line.productId) : null;
-      const stored = Math.max(0, Number(line.price ?? line.unitPrice) || 0);
+      const stored = Math.max(0, parseArabicNumber(line.price ?? line.unitPrice) || 0);
       const current = currentSaleLinePrice(line, product);
       if (current === null || Math.abs(current - stored) > 0.005) {
         out.push({
@@ -1321,7 +1328,7 @@
               && String(item.openedById || '') !== '')
             || item.status !== 'open'));
     const merged = [...(Array.isArray(fresh) ? fresh : []), ...kept];
-    return merged.sort((a, b) => Number(b.openedAt || 0) - Number(a.openedAt || 0));
+    return merged.sort((a, b) => shiftOpenedMs(b) - shiftOpenedMs(a));
   }
   // دمج قائمتي فواتير بلا تكرار لشاشات التشغيل (مطبخ/طاولات/
   // توصيل): الأولى تفوز عند التكرار — تُمرَّر التشغيلية أولًا
@@ -1864,14 +1871,14 @@
   const PAYMENT_METHODS = ['نقدي', 'بطاقة', 'محفظة'];
   const CORRUPT_PAYMENT_LABEL = 'دفع فاسد — راجع الفاتورة';
   function validPaymentParts(sale) {
-    const total = Number(sale && sale.total) || 0;
+    const total = parseArabicNumber(sale && sale.total) || 0;
     const raw = sale && Array.isArray(sale.paymentParts) ? sale.paymentParts : null;
     if (!raw || raw.length < 1 || raw.length > 3) return null;
     const seen = new Set();
     const parts = [];
     for (const part of raw) {
       const method = part && String(part.method || '');
-      const amount = Number(part && part.amount);
+      const amount = parseArabicNumber(part && part.amount);
       if (!PAYMENT_METHODS.includes(method) || seen.has(method)
           || !Number.isFinite(amount) || amount < 0
           || (raw.length > 1 && amount <= 0)) return null;
@@ -1895,7 +1902,7 @@
     const valid = validPaymentParts(sale);
     if (valid) return valid;
     if (paymentPartsCorrupt(sale)) return [];
-    const total = Number(sale && sale.total) || 0;
+    const total = parseArabicNumber(sale && sale.total) || 0;
     const legacyMethod = PAYMENT_METHODS.includes(sale && sale.paymentMethod)
       ? sale.paymentMethod
       : 'نقدي';
@@ -1961,7 +1968,7 @@
   // − مصروفات الوردية (تاريخها داخل زمن الوردية). النقد المتوقع القديم
   // كان يتجاهل المصروفات فيضخّم الدرج.
   function shiftCashSummary(shift, sales, expenses, nowMs, allShifts) {
-    const openedAt = overviewTimestamp(shift.openedAt);
+    const openedAt = shiftOpenedMs(shift);
     const closedAt = shift.closedAt ? overviewTimestamp(shift.closedAt) : (Number(nowMs) || Date.now());
     // النقد الفعلي في الدرج: جزء النقدي فقط من كل فاتورة (المقسّمة
     // لا تدخل بكامل إجماليها)، والقديمة الأحادية كما كانت.
@@ -1991,9 +1998,9 @@
       // السالب يظهر كما هو: قصّه لصفر كان يخفي عجز الدرج.
       expectedCash: roundMoney((parseArabicNumber(shift.openingCash) ?? 0) + cashSales - shiftExpenses),
       unassignedCount: unassigned.length,
-      unassignedTotal: roundMoney(unassigned.reduce((sum, sale) => sum + (Number(sale.total) || 0), 0)),
+      unassignedTotal: roundMoney(unassigned.reduce((sum, sale) => sum + (parseArabicNumber(sale.total) || 0), 0)),
       unassignedCash: roundMoney(unassigned.reduce((sum, sale) => sum + paymentCashAmount(sale), 0)),
-      deliveryFees: roundMoney(ownSales.reduce((sum, sale) => sum + (Number(sale.deliveryFee) || 0), 0)),
+      deliveryFees: roundMoney(ownSales.reduce((sum, sale) => sum + (parseArabicNumber(sale.deliveryFee) || 0), 0)),
       deliveryCount: ownSales.filter(sale => sale.restaurantOrder?.orderType === 'delivery' || sale.deliveryStatus).length
     };
   }
@@ -2009,8 +2016,8 @@
       .filter(s => s && isActiveSale(s) && s.shiftId != null && String(s.shiftId) === String(shift.id ?? ''));
     const cardSales = ownSales.reduce((sum, s) => sum + paymentAmountOf(s, 'بطاقة'), 0);
     const walletSales = ownSales.reduce((sum, s) => sum + paymentAmountOf(s, 'محفظة'), 0);
-    const salesTotal = ownSales.reduce((sum, s) => sum + (Number(s.total) || 0), 0);
-    const actualCash = Math.max(0, Number(closingCash) || 0);
+    const salesTotal = ownSales.reduce((sum, s) => sum + (parseArabicNumber(s.total) || 0), 0);
+    const actualCash = Math.max(0, parseArabicNumber(closingCash) || 0);
     const cashDifference = roundMoney(actualCash - cash.expectedCash);
     return {
       invoiceCount: ownSales.length,
@@ -2109,14 +2116,21 @@
   // الرقمي (رقم أو نص رقمي) كما كان أولًا، ثم Date.parse للنص.
   function overviewTimestamp(value) {
     if (value && typeof value.toMillis === 'function') return Number(value.toMillis()) || 0;
-    if (value && Number.isFinite(Number(value.seconds))) return Number(value.seconds) * 1000;
-    const numeric = Number(value);
-    if (Number.isFinite(numeric)) return numeric || 0;
+    if (value && parseArabicNumber(value.seconds) !== null) return parseArabicNumber(value.seconds) * 1000;
+    const numeric = parseArabicNumber(value);
+    if (numeric !== null) return numeric || 0;
     if (typeof value === 'string') {
       const parsed = Date.parse(value.trim());
       if (Number.isFinite(parsed)) return parsed;
     }
     return 0;
+  }
+  // دفعة C م-6: وقت فتح الوردية بصيغه القديمة كلها — openedAt
+  // أو date أو createdAt، رقمًا أو نصًا رقميًا أو ISO أو Timestamp.
+  function shiftOpenedMs(shift) {
+    if (!shift || typeof shift !== 'object') return 0;
+    return overviewTimestamp(shift.openedAt) || overviewTimestamp(shift.date)
+      || overviewTimestamp(shift.createdAt) || 0;
   }
   function storeOverviewSummary(input) {
     const data = input || {};
@@ -2195,7 +2209,12 @@
     const undatedExpenses = (Array.isArray(data.expenses) ? data.expenses : [])
       .filter(expense => expense && !isDeletedFlag(expense.deleted)
         && overviewTimestamp(expense.date) <= 0);
+    // دفعة C م-6: وردية بلا تاريخ تُعدّ هنا أيضًا، فلا تكذب
+    // شارة «بيانات جزئية» بأن الملخص كامل وهي مستبعدة منه.
+    const undatedShifts = (Array.isArray(data.shifts) ? data.shifts : [])
+      .filter(shift => shift && !isDeletedFlag(shift.deleted) && shiftOpenedMs(shift) <= 0);
     const undated = {
+      shiftsCount: undatedShifts.length,
       salesCount: undatedSales.length,
       salesTotal: roundMoney(undatedSales.filter(sale => !normalizeReturnedFlag(sale))
         .reduce((sum, sale) => sum + (Number(sale.total) || 0), 0)),
@@ -2205,7 +2224,7 @@
         const amount = expenseAmount(expense.amount);
         return sum + (amount !== null ? amount : 0);
       }, 0)),
-      totalCount: undatedSales.length + undatedExpenses.length
+      totalCount: undatedSales.length + undatedExpenses.length + undatedShifts.length
     };
 
     return {
@@ -2446,7 +2465,7 @@
       .filter(adj => adj && overviewTimestamp(adj.createdAt || adj.date) <= 0);
     const undatedShiftsRaw = (Array.isArray(data.shifts) ? data.shifts : [])
       .filter(shift => shift && !isDeletedFlag(shift.deleted)
-        && overviewTimestamp(shift.openedAt) <= 0);
+        && shiftOpenedMs(shift) <= 0);
     const undated = {
       sales: {
         count: undatedSales.length,
@@ -5293,16 +5312,55 @@
     ]);
   }
 
+  /* ================= دفعة C (المهم، 2026-12-24) ================= */
+  // م-3: بيانات طلب المعلقة بصيغتيها — الحديثة داخل
+  // restaurantOrder والقديمة على المستوى الأعلى (customerName/
+  // customerPhone/orderType/...). الحديثة تكسب عند وجودها،
+  // والقديمة تملأ الغائب فقط فلا يفقد الاسترجاع عميله.
+  function parkedOrderMeta(order) {
+    const src = (order && typeof order === 'object') ? order : {};
+    const nested = (src.restaurantOrder && typeof src.restaurantOrder === 'object')
+      ? src.restaurantOrder : {};
+    const pick = key => {
+      const value = nested[key];
+      return (value !== undefined && value !== null && String(value).trim() !== '')
+        ? value : src[key];
+    };
+    const fee = parseArabicNumber(pick('deliveryFee'));
+    return {
+      orderType: String(pick('orderType') || ''),
+      reference: String(pick('reference') || ''),
+      note: String(pick('note') || ''),
+      customerName: String(pick('customerName') || ''),
+      customerPhone: String(pick('customerPhone') || ''),
+      customerAddress: String(pick('customerAddress') || ''),
+      deliveryZone: String(pick('deliveryZone') || ''),
+      deliveryFee: fee === null ? null : Math.max(0, fee)
+    };
+  }
+  // م-17: بحث التوصيل واحد للقسمين الحالي والقديم — رقم فاتورة
+  // أو اسم عميل أو تليفون أو عنوان، بصيغتي العميل الحديثة والقديمة.
+  function deliverySearchMatches(sale, query) {
+    const q = String(query || '').trim().toLowerCase();
+    if (!q) return true;
+    if (!sale || typeof sale !== 'object') return false;
+    const meta = parkedOrderMeta(sale);
+    const haystack = [sale.invoiceNo, meta.customerName, meta.customerPhone,
+      meta.customerAddress, sale.customerName, sale.customerPhone]
+      .map(value => String(value ?? '').toLowerCase()).join(' ');
+    return haystack.includes(q);
+  }
+
   /* ================= دفعة د (2026-12-24) ================= */
   // د-1: تحرير صنف بلا فئة لا يختمه «شوربة» — القيمة الفارغة في
   // النموذج تعني «بلا فئة» وتُحفظ كما هي (تعرض «عام»).
   function categoryForEditForm(product) {
     return String((product && product.category) || '').trim();
   }
-  function categoryForSave(selectedValue, existingCategory) {
-    const selected = String(selectedValue ?? '').trim();
-    if (selected) return selected;
-    return String(existingCategory || '').trim();
+  function categoryForSave(selectedValue) {
+    // دفعة C م-19: اختيار «عام (بلا فئة)» مسح صريح — إعادة
+    // الفئة القديمة كانت تجعل المسح مستحيلًا.
+    return String(selectedValue ?? '').trim();
   }
   // د-4: حجم بسعر صفر/غائب كان يُحفظ بصمت ثم يُرفض عند البيع.
   function validateMenuSizes(sizes) {
@@ -5503,7 +5561,7 @@
     recipeUnitCost, productUnitCost, saleItemUnitCost, saleItemLabel,
     checkLocalSaleStock, queuedReservedQuantities, productsWithQueuedReservations,
     isPermanentSyncError, isNetworkSyncError, nextOfflineRetryDelayMs, availableServings,
-    currentSaleLinePrice, parkedPriceDrift, mergeShiftSales,
+    currentSaleLinePrice, parkedPriceDrift, mergeShiftSales, parkedOrderMeta, deliverySearchMatches, shiftOpenedMs,
     PURCHASE_STATUS_LABELS, purchaseOrderTotals,
     applyPurchaseReceipt, mergePurchaseLines, validatePurchaseLines, stockCountLines, stockCountSkippedRecipes, stockCountTotals, prepareStockCountSettlement, stockCountXlsxSheets,
     nextCalendarDayMs, storePeriodReport, storePeriodReportCached, periodReportFingerprint,

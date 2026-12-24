@@ -92,7 +92,7 @@ test('الفواتير المعلّقة كاملة كما يطلب التقري�
   assert.match(cashier, /if\(holdBtn\.disabled\) return;/);
   // استرجاع بلمسة: يرجّع السلة وبيانات الطلب، ويفحص المخزون قبل الدفع.
   assert.match(cashier, /data-resume=/);
-  assert.match(cashier, /restoreRestaurantOrder\(order\.restaurantOrder\)/);
+  assert.match(cashier, /restoreRestaurantOrder\(MatgarUtils\.parkedOrderMeta\(order\)\)/);
   assert.match(cashier, /availableServingsFor\(p\) < group\.qty/);
   // حذف بتأكيد صريح، والعدّاد ظاهر في عنوان القسم.
   assert.match(cashier, /confirmInApp\('حذف فاتورة معلّقة'/);

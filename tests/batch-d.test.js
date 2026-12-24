@@ -242,9 +242,10 @@ test('1) صنف قديم بلا فئة: نموذج التعديل يعرض «ع�
   const U = loadUtils();
   const legacyNoCategory = { id: 'tea', name: 'شاي', sellPrice: 10 };
   assert.equal(U.categoryForEditForm(legacyNoCategory), '', 'بلا فئة في النموذج');
-  assert.equal(U.categoryForSave('', legacyNoCategory.category), '', 'الحفظ بلا اختيار يبقي بلا فئة');
-  assert.equal(U.categoryForSave('', 'شوربة'), 'شوربة', 'فئة موجودة تُحفظ كما هي');
-  assert.equal(U.categoryForSave('عصائر', ''), 'عصائر', 'اختيار جديد يُحفظ');
+  assert.equal(U.categoryForSave(''), '', 'الحفظ بلا اختيار يبقي بلا فئة');
+  // دفعة C م-19: اختيار «عام (بلا فئة)» مسح صريح للفئة الموجودة.
+  assert.equal(U.categoryForSave(''), '', 'اختيار بلا فئة يمسح الفئة الموجودة');
+  assert.equal(U.categoryForSave('عصائر'), 'عصائر', 'اختيار جديد يُحفظ');
   assert.match(appSrc, /عام \(بلا فئة\)/, 'قائمة الفئات فيها خيار «عام (بلا فئة)»');
   assert.match(fnBody(appSrc, 'openProductForm'), /categoryForEditForm/, 'نموذج التعديل يستخدم categoryForEditForm');
   assert.match(appSrc, /categoryForSave\(/, 'الحفظ يمر عبر categoryForSave');

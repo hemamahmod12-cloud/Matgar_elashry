@@ -27,13 +27,14 @@ test('إيصال الوردية: الدالة نفسها تحسب المبيعا
   const start = appSrc.indexOf('function printShift(shift){');
   assert.ok(start >= 0, 'تعريف printShift غير موجود');
   const body = appSrc.slice(start, appSrc.indexOf('\n}\n', start));
-  assert.match(body, /const sales = shiftSales\(shift\);/);
+  // دفعة C م-8: الطباعة من shiftCloseSummary لحظة الطباعة.
+  assert.match(body, /const summary = MatgarUtils\.shiftCloseSummary\(shift, state\.sales/);
   assert.doesNotMatch(body, /function printShift\(shift, sales\)/);
 });
 
 test('إيصال الوردية: الحساب اللحظي يقتصر على مبيعات الوردية غير المرتجعة', () => {
   // لو حُسب من state.sales مباشرة بلا ترشيح، الإيصال يخلط ورديات.
-  assert.match(appSrc, /function shiftSales\(shift\)\{ return \(state\.sales\|\|\[\]\)\.filter\(s => s\.shiftId === shift\.id && !MatgarUtils\.isReturned\(s\.returned\)\); \}/);
+  assert.match(appSrc, /function shiftSales\(shift\)\{ return \(state\.sales\|\|\[\]\)\.filter\(s => s && s\.shiftId != null && String\(s\.shiftId\) === String\(shift\.id\) && MatgarUtils\.isActiveSale\(s\)\); \}/);
   // الملخص المؤكد ما زال يُحسب لحظة الإغلاق من أحدث حالة (لم يتغير).
   assert.match(appSrc, /const summary = MatgarUtils\.shiftCloseSummary\(shift, state\.sales, state\.expenses, closingCash, Date\.now\(\), state\.shifts\);/);
 });
@@ -43,6 +44,6 @@ test('إيصال الوردية: بيانات قديمة — فاتورة بلا
   // returned:true لا تطابق shift.id فلا تُحسب في الإيصال.
   const fn = appSrc.match(/function shiftSales\(shift\)\{[\s\S]*?\}/);
   assert.ok(fn, 'shiftSales غير موجود');
-  assert.match(fn[0], /s\.shiftId === shift\.id/);
-  assert.match(fn[0], /!MatgarUtils\.isReturned\(s\.returned\)/);
+  assert.match(fn[0], /String\(s\.shiftId\) === String\(shift\.id\)/);
+  assert.match(fn[0], /MatgarUtils\.isActiveSale\(s\)/);
 });

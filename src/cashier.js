@@ -41,7 +41,7 @@ function readRestaurantOrder(){
     customerName,
     customerPhone: customer.phone,
     customerAddress: customer.address,
-    deliveryFee: orderType === 'delivery' ? Math.max(0, parseFloat(feeRaw) || 0) : 0,
+    deliveryFee: orderType === 'delivery' ? Math.max(0, MatgarUtils.parseArabicNumber(feeRaw) || 0) : 0,
     deliveryZone: orderType === 'delivery'
       ? (document.getElementById('payDeliveryZone')?.value || document.getElementById('deliveryZone')?.value || '')
       : ''
@@ -60,7 +60,7 @@ function restoreRestaurantOrder(meta){
     reference: String(clean.reference || ''), note: String(clean.note || ''),
     customerName: String(clean.customerName || ''), customerPhone: String(clean.customerPhone || ''),
     customerAddress: String(clean.customerAddress || ''),
-    deliveryFee: Math.max(0, Number(clean.deliveryFee) || 0),
+    deliveryFee: Math.max(0, MatgarUtils.parseArabicNumber(clean.deliveryFee) || 0),
     deliveryZone: String(clean.deliveryZone || '')
   };
   const type = document.getElementById('orderType');
@@ -533,9 +533,13 @@ function setLineDiscount(lineKey, value){
   if(guardCartEdit()) return;
   const line = cart.find(c => cartLineKey(c) === String(lineKey));
   if(!line) return;
-  if(currentUser?.role !== 'admin' && Number(value) > 0){ toast('الخصم يحتاج صلاحية المدير'); line.discount = 0; return; }
-  const maxD = Math.max(0, (Number(line.price) || 0) * (Number(line.qty) || 0));
-  line.discount = Math.max(0, Math.min(MatgarUtils.importNumber(value), maxD));
+  // دفعة C م-2: الخصم يُقرأ مرة واحدة بالعربية واللاتينية —
+  // Number('٥٠') كان NaN فيتجاوز الكاشير حارس الصلاحية ثم
+  // importNumber يثبّت الخصم فعلًا.
+  const parsedDiscount = MatgarUtils.parseArabicNumber(value) || 0;
+  if(currentUser?.role !== 'admin' && parsedDiscount > 0){ toast('الخصم يحتاج صلاحية المدير'); line.discount = 0; return; }
+  const maxD = Math.max(0, (MatgarUtils.parseArabicNumber(line.price) || 0) * (MatgarUtils.parseArabicNumber(line.qty) || 0));
+  line.discount = Math.max(0, Math.min(parsedDiscount, maxD));
 }
 function removeCartLine(lineKey){
   if(guardCartEdit()) return;
@@ -917,15 +921,20 @@ async function resumeParkedInvoice(id){
   orderItems.forEach(i => {
     const key = String(i.productId);
     const group = neededByProduct.get(key) || { name: i.baseName || i.name, qty: 0 };
-    group.qty += (Number(i.qty) || 0) * (Number(i.factor) > 0 ? Number(i.factor) : 1);
+    group.qty += (MatgarUtils.parseArabicNumber(i.qty) || 0) * (MatgarUtils.parseArabicNumber(i.factor) > 0 ? MatgarUtils.parseArabicNumber(i.factor) : 1);
     neededByProduct.set(key, group);
   });
   const shortages = [...neededByProduct.entries()]
     .map(([productId, group]) => ({ group, p: findProduct(productId) }))
     .filter(({group, p}) => !p || availableServingsFor(p) < group.qty)
     .map(({group, p}) => `${group.name} (متاح دلوقتي: ${p ? availableServingsFor(p) : 0}، كان محجوز: ${group.qty})`);
+  // دفعة C م-4: النقص تأكيد صريح بالأصناف لا تحذير عابر —
+  // الكاشير يقرر الاسترجاع وتعديل الكمية في السلة أو الإلغاء،
+  // وفحص الخادم عند البيع يبقى الحسم.
   if(shortages.length){
-    toast('تنبيه: الكمية المتاحة قلّت لبعض الأصناف من ساعة ما اتعلّقت الفاتورة — راجع السلة قبل الدفع');
+    if(!await confirmInApp('مخزون ناقص عن المعلّقة',
+      `الكمية المتاحة قلّت من ساعة ما اتعلّقت الفاتورة:\n${shortages.slice(0, 5).join('\n')}${shortages.length > 5 ? `\nو${shortages.length - 5} صنف آخر` : ''}\n\nاسترجعها للسلة وعدّل الكميات قبل الدفع؟`,
+      'استرجاع وتعديل الكمية')) return false;
   }
   const previousCart = cart;
   const previousOrder = { ...restaurantOrder };
@@ -938,13 +947,13 @@ async function resumeParkedInvoice(id){
     delete line.buyPrice;
     // تطبيع سطور قديمة: كمية/سعر/خصم نصية أرقامًا، ومفتاح فريد لكل سطر
     // حتى لا تتشارك أحجام مختلفة مفتاحًا واحدًا في الحذف والإنقاص.
-    line.qty = Math.max(0, Number(i.qty) || 0);
+    line.qty = Math.max(0, MatgarUtils.parseArabicNumber(i.qty) || 0);
     // 5: سعر محدَّث للمنيو الحالية إن تغيّر، وإلا المخزّن كما هو.
     line.price = driftByLine.has(i)
       ? driftByLine.get(i)
-      : Math.max(0, Number(i.price ?? i.unitPrice) || 0);
-    line.discount = Math.max(0, Number(i.discount ?? i.lineDiscount) || 0);
-    line.factor = Number(i.factor) > 0 ? Number(i.factor) : 1;
+      : Math.max(0, MatgarUtils.parseArabicNumber(i.price ?? i.unitPrice) || 0);
+    line.discount = Math.max(0, MatgarUtils.parseArabicNumber(i.discount ?? i.lineDiscount) || 0);
+    line.factor = MatgarUtils.parseArabicNumber(i.factor) > 0 ? MatgarUtils.parseArabicNumber(i.factor) : 1;
     line.modifiers = cleanMenuOptions(i.modifiers);
     let key = String(i.lineKey || `${i.productId}::${i.size || ''}::${line.modifiers.map(m => m.name).join('|')}`);
     if(seenKeys.has(key)) key = `${key}::${index}`;
@@ -958,7 +967,7 @@ async function resumeParkedInvoice(id){
     toast('كل أصناف الفاتورة المعلّقة غير متاحة بأسعار المنيو الحالية — بقيت المعلّقة كما هي');
     return false;
   }
-  restoreRestaurantOrder(order.restaurantOrder);
+  restoreRestaurantOrder(MatgarUtils.parkedOrderMeta(order));
   // 5: لا حذف قبل البيع — المعلّقة تبقى في القائمة (معلَمة
   // «مفتوحة في السلة») حتى ينجح بيعها فيحذفها تأكيد البيع؛
   // إغلاق الصفحة قبل الدفع يبقيها معلّقة لا تضيع.
@@ -1859,8 +1868,8 @@ async function confirmSale(options = {}){
   }
   if(!fromOfflineQueue && orderMeta.orderType === 'delivery'){
     const feeRawEl = document.getElementById('payDeliveryFee') || document.getElementById('deliveryFee');
-    const feeRaw = feeRawEl ? parseFloat(feeRawEl.value) : NaN;
-    if(Number.isFinite(feeRaw) && feeRaw < 0){
+    const feeRaw = feeRawEl ? MatgarUtils.parseArabicNumber(feeRawEl.value) : null;
+    if(feeRaw !== null && feeRaw < 0){
       toast('رسوم التوصيل لا يمكن أن تكون سالبة — راجع الرسوم قبل التأكيد');
       return null;
     }

@@ -59,9 +59,10 @@ test('عيب 23: فشل logAudit لا يُبتلع بصمت — يُسجَّل �
 /* ---------- العيب 24: جلسة أوفلاين بالهاش القديم ---------- */
 
 test('عيب 24: صلاحية جلسة الهاش القديم 24 ساعة لا 7 أيام', () => {
-  assert.match(appSrc, /OFFLINE_LEGACY_HASH_TTL_MS = 24 \* 60 \* 60 \* 1000/);
+  // دفعة C م-11: صلاحية واحدة 24 ساعة لكل الجلسات، بلا ثابت مكرر.
+  assert.match(appSrc, /OFFLINE_SESSION_TTL_MS = 24 \* 60 \* 60 \* 1000/);
   assert.ok(appSrc.includes('Math.min(') && appSrc.includes('legacyCap'),
-    'readOfflineSession يجب أن يقصّر expiresAt للجلسات بلا verifier');
+    'readOfflineSession يقصّر expiresAt المخزّن الأطول لليوم الواحد');
   assert.match(appSrc, /simpleHash تجزئة 32-bit غير مشفّرة/,
     'خطر simpleHash موثّق في موضعه');
 });
@@ -150,7 +151,9 @@ test("عيب 30: lowStockProducts يستبعد active='false' النصية", () 
 
 test('عيب 31: الواجهة ترفض العدّ غير الرقمي برسالة بدل تصفيره', () => {
   assert.match(appSrc, /العدّ غير صحيح لـ:/);
-  assert.ok(appSrc.includes('if(!Number.isFinite(value) || value < 0)'),
+  // دفعة C م-5: الفحص بـ parseArabicNumber (عربي/لاتيني) وnull
+  // لغير المقروء — نفس رفض العيب 31 بلا تصفير.
+  assert.ok(appSrc.includes('if(value === null || value < 0)'),
     'قيمة العدّ تُفحص رقميًا قبل الحفظ');
   assert.ok(!/counted\[input\.getAttribute\('data-product'\)\] = parseFloat\(input\.value\) \|\| 0/.test(appSrc),
     'لم يعد parseFloat || 0 يصفّر العدّ بصمت');

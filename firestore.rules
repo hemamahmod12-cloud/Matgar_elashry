@@ -676,7 +676,7 @@ service cloud.firestore {
             'cashierId', 'returnedBy', 'status', 'createdAt'])
         && d.saleId is string && d.saleId.size() > 0
         && adjustmentId == d.saleId + '_return'
-        && d.invoiceNo is int && d.invoiceNo >= 1
+        && d.invoiceNo is int && d.invoiceNo >= 0
         && d.originalShiftId is string
         && (d.shiftNo is int || d.shiftNo == null)
         && money(d.total) && money(d.cash) && money(d.card)
@@ -815,11 +815,18 @@ service cloud.firestore {
       match /usernames/{username} {
         allow get: if isStaff(storeId);
         allow list: if isAdmin(storeId);
-        allow create: if isAdmin(storeId)
+        allow create: if (isAdmin(storeId)
           && username.size() > 0 && username.size() <= 100
           && request.resource.data.uid is string
           && request.resource.data.uid.size() > 0
-          && request.resource.data.keys().hasAll(['uid']);
+          && request.resource.data.keys().hasAll(['uid']))
+          // دفعة C م-12: إعداد أول ضيق — حجز اسم المدير الأول
+          // لنفسه داخل دفعة الإعداد، والاسم يطابق سجله بعدها.
+          || (bootstrapReady(storeId)
+            && request.resource.data.uid == request.auth.uid
+            && existsAfter(docRef(storeId, 'users', request.auth.uid))
+            && getAfter(docRef(storeId, 'users', request.auth.uid)).data.username is string
+            && getAfter(docRef(storeId, 'users', request.auth.uid)).data.username.lower() == username);
         allow update: if false;
         allow delete: if isAdmin(storeId);
       }
@@ -939,7 +946,7 @@ service cloud.firestore {
             && request.resource.data.saleRequestId == saleId)
           || (isAdmin(storeId)
             && request.resource.data.invoiceNo is int
-            && request.resource.data.invoiceNo >= 1
+            && request.resource.data.invoiceNo >= 0
             && request.resource.data.items is list
             && money(request.resource.data.total)
             && request.resource.data.cashierId is string);

@@ -66,7 +66,9 @@ test('م-25: الواجهة والمستودع يستخدمان الدمج وا�
   const app = read('src/app.js');
   const repo = read('src/collections-repository.js');
   assert.match(app, /mergePurchaseLines\(/);
-  assert.match(app, /صنف بوصفة — اجرد مكوناته/);
+  // دفعة C م-14: أصناف الوصفات مستبعدة من نموذج الجرد أصلًا.
+  assert.doesNotMatch(app, /صنف بوصفة — اجرد مكوناته/);
+  assert.match(app, /filter\(product => !MatgarUtils\.hasRecipe\(product\)\)/);
   assert.match(repo, /recipe/);
   // إنشاء/تأكيد الجرد في المستودع يتخطى صنف الوصفة صراحة.
   assert.match(repo, /hasRecipe|recipe\.length/);

@@ -81,7 +81,8 @@ test('تعديل الاسم الذاتي يفحص الحفظ ويستعيده ع
     settingsFn.indexOf("if(!usernameChanged && !newPassword){"),
     settingsFn.indexOf("if(!currentPw){")
   );
-  assert.match(handler, /const savedName = await save\('users'\);/);
+  // دفعة C م-10: الحفظ تحديث جزئي للاسم وحده.
+  assert.match(handler, /updateOwnUserFields\(\{ name \}, u\)/);
   assert.match(handler, /if\(!savedName\)\{\s* u\.name = previousName;/);
   assert.match(handler, /تعذر حفظ تعديل الاسم/);
   assert.match(handler, /toast\('تم حفظ التعديلات'\)/);
