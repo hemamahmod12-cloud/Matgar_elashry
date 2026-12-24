@@ -59,6 +59,9 @@ test('م-24: تاريخ نصي رقمي يُقرأ، وفاسد بلا حالة 
 
 test('م-24: الواجهة تستخدم الدالة وتعرض الأحدث', () => {
   const app = read('src/app.js');
-  assert.match(app, /openDeliveryOrders\(operationalSalesList\(\), Date\.now\(\), 60\)/);
+  // د-تحسين: السقف 60 يُطبَّق بعد البحث لا قبله — سقف داخل الدالة
+  // كان يخفي الطلب المطلوب عن البحث نفسه.
+  assert.match(app, /openDeliveryOrders\(operationalSalesList\(\), Date\.now\(\)\)/);
+  assert.match(app, /slice\(0, 60\)/);
   assert.match(app, /يُعرض أحدث/);
 });

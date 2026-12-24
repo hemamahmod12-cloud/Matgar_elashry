@@ -43,6 +43,13 @@ function statusContext({ online = true, queued = 0, failed = 0 } = {}) {
       count: async () => queued,
       failedCount: async () => failed
     },
+    // د-14: ختم آخر مزامنة ناجحة — بلا مفتاح = لم تتم مزامنة بعد.
+    localStorage: {
+      _store: new Map(),
+      getItem(k) { return this._store.has(k) ? this._store.get(k) : null; },
+      setItem(k, v) { this._store.set(k, String(v)); },
+      removeItem(k) { this._store.delete(k); }
+    },
     addEventListener: () => {},
     dispatchEvent: () => true
   };
@@ -96,7 +103,15 @@ test('م-8: تحديث الشريط يقرأ الفاشل من الطابور و
   win.MatgarOfflineQueue.failedCount = async () => 0;
   await win.refreshOfflineStatus();
   assert.equal(elements.offlineStatusBar.classList.contains('is-failed'), false);
+  // د-14: بلا مزامنة ناجحة مسجلة، الشريط صادق (معلّق) لا «متزامن».
+  assert.equal(elements.offlineStatusBar.classList.contains('is-pending'), true);
+  assert.equal(elements.connectionText.textContent,
+    'متصل — لم تتم مزامنة ناجحة بعد في هذه الجلسة');
+  // بعد مزامنة ناجحة مسجلة، يعود «متصل — متزامن».
+  win.localStorage.setItem('matgar-last-cloud-sync-v1', String(Date.now()));
+  await win.refreshOfflineStatus();
   assert.equal(elements.offlineStatusBar.classList.contains('is-online'), true);
+  assert.equal(elements.offlineStatusBar.classList.contains('is-pending'), false);
 });
 
 test('م-8: عدّاد الفاشل في الطابور يشمل المجهول المطبَّع فاشلًا', async () => {
