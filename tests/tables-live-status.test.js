@@ -108,7 +108,10 @@ test('الواجهة: شاشة الطاولات تمرر المبيعات وال
   assert.match(app, /TABLE_STATUS\[table\.status\]/);
   assert.match(app, /data-table-name=/);
   assert.match(app, /data-table-status=/);
-  assert.match(app, /data-table-sale=/);
+  // دفعة ب (10): data-table-sale حُذفت — كانت فاتورة واحدة
+  // (الأقدم) فتخفي الأحدث؛ كل طلب في نافذة الاختيار له زر
+  // بسمته الخاصة بدلًا منها.
+  assert.match(app, /data-table-choose-sale=/);
   assert.match(app, /data-table-parked=/);
   assert.match(app, /pill-warn/);
   assert.match(app, /pill-bad/);

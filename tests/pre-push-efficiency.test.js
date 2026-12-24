@@ -376,6 +376,9 @@ test('كفاءة: حساب بيع واحد (24 صنفًا، تقسيم دفع، 
   const card = Math.round(probe.total * 0.35 * 100) / 100;
   const input = {
     ...base, paymentMethod: 'تقسيم', cashReceived: cash + 100,
+    // دفعة ب (3): جزء المحفظة يحتاج تأكيد الرصيد الصريح
+    // حتى يُقبل في التحقق.
+    walletBalanceVerified: true,
     paymentParts: [
       { method: 'نقدي', amount: cash },
       { method: 'بطاقة', amount: card },

@@ -28,6 +28,14 @@ function sliceTopFunction(name) {
    والكمية تستدعيه، فتضمّنه المحاكاة دائمًا من المصدر الحقيقي. */
 const CART_GUARD_SRC = [sliceTopFunction('cartEditLocked'), sliceTopFunction('guardCartEdit')]
   .filter(Boolean).join('\n');
+/* دفعة ب (5): قرار وردية المزامنة يستدعي freshShiftStatus —
+   تُضمَّن دائمًا حتى لا يرمي الاستخراج ReferenceError في مسار
+   المدير اليدوي فيُفشل مزامنة سليمة. */
+const FRESH_SHIFT_SRC = sliceTopFunction('freshShiftStatus');
+/* دفعة ب (7): confirmSale يطبّع كميات السلة بـ normalizeCartQtys —
+   تُضمَّن دائمًا حتى لا يرمي الاستخراج ReferenceError في أول
+   تأكيد بيع حي/أوفلاين. */
+const NORMALIZE_QTY_SRC = sliceTopFunction('normalizeCartQtys');
 
 function stubElement(id) {
   return {
@@ -88,6 +96,8 @@ function createCashier(options = {}) {
     __collections: options.collections || {},
     __collectionsEnabled: options.collectionsEnabled !== false,
     __calculateModalPayment: options.calculateModalPayment || null,
+    __paymentErrorMessage: options.paymentErrorMessage || null,
+    __readRestaurantOrder: options.readRestaurantOrder || null,
     __validateCustomer: options.validateCustomer || null,
     __frozenRecipeFor: options.frozenRecipeFor || (() => []),
     __createClientOperationId: options.createClientOperationId || (() => 'op-generated'),
@@ -157,7 +167,9 @@ function createCashier(options = {}) {
     function printKitchenTicket() {}
     async function ensurePrintModule() { return false; }
     async function refreshOwnShifts() {}
-    function paymentErrorMessage() { return ''; }
+    function paymentErrorMessage(e) {
+      return globalThis.__paymentErrorMessage ? globalThis.__paymentErrorMessage(e) : '';
+    }
     function createClientOperationId() { return globalThis.__createClientOperationId(); }
     function requireCloudForSensitiveWrite() { return globalThis.__requireCloud; }
     function frozenRecipeFor(line) { return globalThis.__frozenRecipeFor(line); }
@@ -174,7 +186,10 @@ function createCashier(options = {}) {
       if (globalThis.__validateCustomer) return globalThis.__validateCustomer(meta);
       return { name: meta.customerName || '', phone: meta.customerPhone || '', address: meta.customerAddress || '' };
     }
-    function readRestaurantOrder() { return { orderType: 'dine_in', reference: '', note: '' }; }
+    function readRestaurantOrder() {
+      if (globalThis.__readRestaurantOrder) return globalThis.__readRestaurantOrder();
+      return { orderType: 'dine_in', reference: '', note: '' };
+    }
     function saleItemsFromCart(lines) { return lines.map(l => ({ ...l })); }
     function saleCustomerFields() { return {}; }
     function stockDeductionsForCart() { return new Map(); }
@@ -194,6 +209,8 @@ function createCashier(options = {}) {
     globalThis.__api = {
       get cart() { return cart; },
       set cart(v) { cart = v; },
+      get restaurantOrder() { return restaurantOrder; },
+      set restaurantOrder(v) { restaurantOrder = v; },
       get pendingOnlineSaleOperation() { return pendingOnlineSaleOperation; },
       get activeOfflineOperationId() { return activeOfflineOperationId; },
       get offlineSyncInProgress() { return offlineSyncInProgress; },
@@ -203,7 +220,7 @@ function createCashier(options = {}) {
       ${(options.extract || []).map(name => `${name}`).join(', ')}
     };
   `;
-  vm.runInContext(preamble + extracted + '\n' + extraSrc + '\n' + CART_GUARD_SRC + epilogue, context);
+  vm.runInContext(preamble + extracted + '\n' + extraSrc + '\n' + CART_GUARD_SRC + '\n' + FRESH_SHIFT_SRC + '\n' + NORMALIZE_QTY_SRC + epilogue, context);
   return { api: context.__api, calls, context, elements };
 }
 

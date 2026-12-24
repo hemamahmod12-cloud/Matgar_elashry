@@ -274,6 +274,9 @@ test('11 فاتورة محاكاة كاملة على بيانات قديمة ن�
       paymentMethod: spec.paymentMethod || 'نقدي',
       received: spec.received || 0,
       walletBalance: spec.walletBalance || 0,
+      // دفعة ب (3): مبيعات المحاكاة مبيعات موثَّقة الرصيد
+      // (تأكيد الكاشير) — رصيد مكتوب بلا تأكيد يُرفض.
+      walletBalanceVerified: true,
       paymentParts: spec.paymentParts || null,
       cashReceived: spec.cashReceived ?? null,
       deliveryFee: spec.deliveryFee || 0

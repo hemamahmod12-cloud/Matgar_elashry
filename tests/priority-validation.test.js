@@ -36,6 +36,9 @@ assert.deepEqual(JSON.parse(JSON.stringify(sale)), {
   tax: 3.94,
   total: 32.09,
   deliveryFee: 0,
+  // دفعة ب (3): calculateSale يمرّر تأكيد رصيد المحفظة
+  // (false افتراضيًا) حتى يراه validatePayment.
+  walletBalanceVerified: false,
   paymentMethod: 'نقدي',
   paymentParts: [{ method: 'نقدي', amount: 32.09 }],
   paymentPartsInvalid: false,

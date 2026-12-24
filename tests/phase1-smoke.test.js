@@ -30,7 +30,10 @@ assert.equal(sale.total, 22.8);
 assert.equal(sale.change, 2.2);
 assert.throws(() => MatgarSales.validatePayment({ total: 22.8, paymentMethod: 'نقدي', received: 20 }), /insufficient-payment/);
 assert.doesNotThrow(() => MatgarSales.validatePayment({ total: 22.8, paymentMethod: 'بطاقة', received: 0 }));
-assert.doesNotThrow(() => MatgarSales.validatePayment({ total: 22.8, paymentMethod: 'محفظة', walletBalance: 25 }));
+// دفعة ب (3): رصيد محفظة مكتوب بلا تأكيد يُرفض — الرقم وحده
+// لا يكفي؛ بالتأكيد الصريح يمر.
+assert.throws(() => MatgarSales.validatePayment({ total: 22.8, paymentMethod: 'محفظة', walletBalance: 25 }), /unverified-wallet-balance/);
+assert.doesNotThrow(() => MatgarSales.validatePayment({ total: 22.8, paymentMethod: 'محفظة', walletBalance: 25, walletBalanceVerified: true }));
 assert.throws(() => MatgarSales.validatePayment({ total: 22.8, paymentMethod: 'محفظة', walletBalance: 20 }), /insufficient-wallet-balance/);
 
 const appHtml = ['index.html', 'src/app.js', 'src/cashier.js']

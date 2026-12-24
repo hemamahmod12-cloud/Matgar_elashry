@@ -77,10 +77,12 @@ test('نقدي مسلَّم أقل من جزء النقدي، ورصيد محف�
     paymentParts: [{ method: 'بطاقة', amount: 70 }, { method: 'محفظة', amount: 30 }],
     cashReceived: 0, walletBalance: 20
   }), /insufficient-wallet-balance/);
+  // دفعة ب (3): رصيد كافٍ بلا تأكيد يُرفض — البيع الصحيح
+  // هنا بيع موثَّق الرصيد (تأكيد الكاشير)، لا رقم مكتوب فقط.
   assert.equal(MatgarSales.validatePayment({
     total: 100, paymentMethod: 'تقسيم',
     paymentParts: [{ method: 'بطاقة', amount: 70 }, { method: 'محفظة', amount: 30 }],
-    cashReceived: 0, walletBalance: 30
+    cashReceived: 0, walletBalance: 30, walletBalanceVerified: true
   }), true);
 });
 

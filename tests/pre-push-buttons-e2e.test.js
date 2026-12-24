@@ -510,7 +510,8 @@ test('جرد الأزرار: 202 قالب زر + 3 عناصر role=button، وك
     // +2 زرّا بطاقة إجراء المساعد المقترح 2026-12-23 (تأكيد التنفيذ + إلغاء)
     // +1 زر إلغاء فاتورة أوفلاين فاشلة للمدير 2026-12-24 (بند 4)
     // +2 زرّا ح-5 2026-12-24 (تنبيه الطاولات العالقة في المطبخ «عرض الطاولات» + تحرير العالق في تفاصيل الطاولة)
-    'index.html': 68, 'src/app.js': 108, 'src/cashier.js': 28,
+    // +2 زرّا نافذة اختيار طلب الطاولة 2026-12-24 (دفعة ب بند 10: زر لكل طلب مفتوح + إغلاق)
+    'index.html': 68, 'src/app.js': 110, 'src/cashier.js': 28,
     'src/thermal-print.js': 0
   }, 'تغيّر جرد الأزرار — حدّث الجرد والاختبار معًا');
   const roleButtons = (read('src/app.js').match(/role="button"/g) || []).length;
@@ -591,7 +592,9 @@ test('حساب البيع خلف زر تأكيد البيع: تقسيم/توصي
   const ok = S.calculateSale({
     lines: [{ price: 100, qty: 1 }], paymentMethod: 'تقسيم',
     paymentParts: [{ method: 'نقدي', amount: 40 }, { method: 'محفظة', amount: 60 }],
-    cashReceived: 50, walletBalance: 100
+    // دفعة ب (3): جزء المحفظة يحتاج تأكيد الرصيد الصريح —
+    // رصيد مكتوب بلا تأكيد يُرفض ولو كان كافيًا.
+    cashReceived: 50, walletBalance: 100, walletBalanceVerified: true
   });
   assert.equal(S.validatePayment(ok), true);
   assert.equal(ok.change, 10, 'الباقي من النقدي فقط');

@@ -95,6 +95,7 @@ test('المطبخ وسجل المبيعات وآخر الفواتير: سطر �
   assert.match(app, /const isDelivery = MatgarUtils\.isDeliverySale\(s\);/);
   // آخر الفواتير في النظرة العامة: اسم عميل التوصيل.
   assert.match(app, /🚴 \$\{esc\(MatgarUtils\.deliveryCustomerSummary\(sale\)\.name\)\}/);
-  // الدالتان مصدّرتان من الوحدة.
-  assert.match(read('src/shared-utils.js'), /isDeliverySale, openDeliveryOrders, deliveryCustomerSummary/);
+  // الدوال مصدّرة من الوحدة (دفعة ب أضافت بينها: فحص الرسوم
+  // والطلبات القديمة وبطاقة المطبخ ورسالة الوردية الأوفلاين).
+  assert.match(read('src/shared-utils.js'), /isDeliverySale, openDeliveryOrders, staleDeliveryOrders, deliveryOrderAgeGroup, isKitchenBoardSale, deliveryCustomerSummary/);
 });

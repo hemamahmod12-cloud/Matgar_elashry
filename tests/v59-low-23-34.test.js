@@ -34,6 +34,7 @@ const { MatgarUtils, MatgarSchema } = context.window;
 
 const rulesSrc = read('firestore.rules');
 const appSrc = read('src/app.js');
+const utilsSrc = read('src/shared-utils.js');
 const swSrc = read('sw.js');
 const schemaSrc = read('src/data-schema.js');
 const cashierSrc = read('src/cashier.js');
@@ -202,8 +203,14 @@ test('عيب 33: عدّادات المطبخ تستبعد فاتورة بلا ki
 });
 
 test('عيب 33: renderKitchen وبديل readKitchenPending يستبعدان الغائبة صراحة', () => {
-  assert.ok(appSrc.includes("['new','preparing','ready'].includes(s.kitchenStatus) && Array.isArray(s.items)"),
-    'renderKitchen يصفّي بحالات مطبخ صريحة لا بـ !== served');
+  // دفعة ب (1): الشرط الصريح انتقل من renderKitchen إلى
+  // isKitchenBoardSale (نفس القائمة الصريحة + استبعاد التوصيل)
+  // حتى لا يتكرر في موضعين؛ النية كما هي: حالات صريحة لا !== served.
+  assert.ok(appSrc.includes('MatgarUtils.isKitchenBoardSale(s)'),
+    'renderKitchen يصفّي ببطاقة المطبخ وحدها');
+  assert.ok(utilsSrc.includes("['new', 'preparing', 'ready'].includes(s.kitchenStatus)")
+    && utilsSrc.includes('function isKitchenBoardSale'),
+    'isKitchenBoardSale يصفّي بحالات مطبخ صريحة لا بـ !== served');
   assert.match(repoSrc, /where\('kitchenStatus', 'in', \['new', 'preparing', 'ready'\]\)/);
   assert.match(schemaSrc, /الغائبة\n      \/\/ تُستبعد من المطبخ صراحة/);
 });
