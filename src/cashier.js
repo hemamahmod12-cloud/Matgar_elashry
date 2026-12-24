@@ -1,4 +1,4 @@
-import { state, save, currentUser, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, syncDirtyLocalData, dispatchOfflineQueueChanged, markCloudSyncSuccess, recordHealthError, updateShiftBadge, currentOpenShift, refreshOwnShifts, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, availableServingsFor, confirmInApp, promptInApp, setSaleInProgress, setOfflineSyncInProgress, setActiveOfflineOperationId } from './app.js';
+import { state, save, currentUser, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, dispatchOfflineQueueChanged, markCloudSyncSuccess, recordHealthError, updateShiftBadge, currentOpenShift, refreshOwnShifts, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, availableServingsFor, confirmInApp, promptInApp, setSaleInProgress, setOfflineSyncInProgress, setActiveOfflineOperationId } from './app.js';
 /* ---------------- cart state (in-memory only) ---------------- */
 let cart = []; // {productId, name, price, qty, discount, size, factor, modifiers} — بلا أي تكلفة: سرية للمدير
 // ح-2 (بند 9): قفل تعديل السلة أثناء بيع حي أو مزامنة أوفلاين —
@@ -2395,21 +2395,40 @@ async function syncOfflineSales(manual = false){
       : 'لم تتم مزامنة أي فاتورة؛ راجع مركز المزامنة');
 }
 
-async function retryOfflineQueue(){
-  if(!window.MatgarOfflineQueue){ toast('طابور المزامنة غير متاح في هذا المتصفح'); return; }
-  if(!navigator.onLine){ toast('لا يوجد اتصال بالإنترنت حاليًا'); return; }
+// نقطة دخول واحدة لكل مزامنة أوفلاين (بند 6، إصلاح C):
+// الترتيب: (1) يدويًا فقط: إحياء الفاشلة بتصفير محاولاتها
+// (م-9: الكاشير يحيي فاشله هو فقط، والمدير يحيي فاشل غيره
+// أيضًا)؛ (2) مزامنة طابور البيع — الطابور الدائم الوحيد —
+// عبر syncOfflineSales: كل فاتورة في معاملة خادم بمعرّف
+// عمليتها فلا تكرار؛ (3) كتابات الحالة الناتجة عن إعادة
+// التشغيل تمر بسلسلة الكتابة لكل مفتاح (saveChains) فلا تدهس
+// الأحدث، وح-2 يمنع بيعًا حيًا أثناء المزامنة. القائمة dirty
+// القديمة على storeData أُزيلت (docs/OFFLINE-SYNC.md) —
+// كانت ميتة: لا شيء يملؤها في البناء المشحون.
+async function syncAllOfflineQueues(manual = false){
+  if(manual) await reviveFailedOfflineSales();
+  await syncOfflineSales(manual);
+}
+
+// ح-7: إعادة المحاولة اليدوية تصفّر attempts وإلا استبعدتها
+// pending() (attempts>=5) فتبقى عالقة للأبد رغم الزر.
+// م-9: الكاشير يحيي فاشله هو فقط؛ المدير يحيي فاشل غيره أيضًا
+// لأن مزامنته اليدوية الصريحة هي مسار إكمالها.
+async function reviveFailedOfflineSales(){
+  if(!window.MatgarOfflineQueue){ toast('طابور المزامنة غير متاح في هذا المتصفح'); return false; }
+  if(!navigator.onLine){ toast('لا يوجد اتصال بالإنترنت حاليًا'); return false; }
   let failed;
   try{ failed = (await window.MatgarOfflineQueue.list()).filter(item => item.status === 'failed'); }
-  catch(error){ console.error('offline queue list failed', error); recordHealthError('قراءة طابور المزامنة', error); toast('تعذر قراءة الفواتير المعلقة'); return; }
-  // ح-7: إعادة المحاولة اليدوية تصفّر attempts وإلا استبعدتها
-  // pending() (attempts>=5) فتبقى عالقة للأبد رغم الزر.
-  // م-9: الكاشير يحيي فاشله هو فقط؛ المدير يحيي فاشل غيره أيضًا
-  // لأن مزامنته اليدوية الصريحة هي مسار إكمالها.
+  catch(error){ console.error('offline queue list failed', error); recordHealthError('قراءة طابور المزامنة', error); toast('تعذر قراءة الفواتير المعلقة'); return false; }
   const revive = failed.filter(item =>
     MatgarUtils.isAdminRole(currentUser?.role)
     || String(item.payload?.cashierId || '') === String(currentUser?.id || ''));
   await Promise.all(revive.map(item => window.MatgarOfflineQueue.update(item.clientOperationId, { status:'pending', attempts:0, lastError:null, nextAttemptAt:0 })));
-  await syncOfflineSales(true);
+  return true;
+}
+
+async function retryOfflineQueue(){
+  await syncAllOfflineQueues(true);
 }
 
 // 4: إلغاء فاتورة أوفلاين فاشلة نهائيًا — كانت تمنع إغلاق
@@ -2532,13 +2551,12 @@ window.addEventListener('matgar:manual-sync-request', async () => {
   finally { window.dispatchEvent(new CustomEvent('matgar:manual-sync-done')); }
 });
 window.addEventListener('online', async () => {
-  await syncDirtyLocalData();
-  await syncOfflineSales(false);
+  await syncAllOfflineQueues(false);
   if(storageMode === 'firebase') toast('تمت مزامنة البيانات المحلية مع السحابة ✅');
 });
 if(navigator.serviceWorker){
   navigator.serviceWorker.addEventListener('message', event => {
-    if(event.data?.type === 'matgar-offline-sync') syncOfflineSales(false);
+    if(event.data?.type === 'matgar-offline-sync') syncAllOfflineQueues(false);
   });
 }
 

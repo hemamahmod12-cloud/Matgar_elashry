@@ -38,7 +38,9 @@ assert.throws(() => MatgarSales.validatePayment({ total: 22.8, paymentMethod: '�
 
 const appHtml = ['index.html', 'src/app.js', 'src/cashier.js']
   .map((file) => fs.readFileSync(file, 'utf8')).join('\n'); // التطبيق صار وحدات ES: الكود في app.js والكاشير
-assert.match(appHtml, /async function syncDirtyLocalData\(\)\{[\s\S]*?if\(!navigator\.onLine \|\| !db \|\| !currentUser\) return;/);
-assert.doesNotMatch(appHtml, /syncDirtyLocalData\(\)\{[\s\S]*?storageMode !== 'firebase'/);
+// بند 6 (إصلاح C): قائمة dirty الميتة أُزيلت، وكل مشغّلات
+// المزامنة تمر من syncAllOfflineQueues.
+assert.doesNotMatch(appHtml, /syncDirtyLocalData|matgar-offline-dirty-v1|markOfflineDirty/);
+assert.match(appHtml, /async function syncAllOfflineQueues\(manual = false\)/);
 
 console.log('phase1 smoke tests: OK');

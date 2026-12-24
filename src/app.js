@@ -56,7 +56,6 @@ function lastOnlineUseMs(){
 // صالحًا أسبوعًا، ويُرقّى تلقائيًا لـ PBKDF2 عند أول دخول أونلاين
 // (needsUpgrade في readOfflineSession).
 const OFFLINE_LEGACY_HASH_TTL_MS = 24 * 60 * 60 * 1000;
-const OFFLINE_DIRTY_KEY = 'matgar-offline-dirty-v1';
 let authAliases = {};
 const storageReadCache = new Map();
 const pendingSaves = new Map();
@@ -378,33 +377,6 @@ async function readOfflineSession(username, password){
     return { user:{ ...session.user, active:true }, reason:'', savedAt, needsUpgrade:!session.verifier };
   }catch(_e){ return null; }
 }
-// ت-10: علامة dirty تحمل وقت التعديل المحلي حتى لا تدهس مزامنتها
-// نسخة سحابية أحدث. صيغة قديمة (مصفوفة مفاتيح نصية) تُقرأ بوقت
-// مجهول null وتعامل بحذر عند الرفع.
-function readOfflineDirtyEntries(){
-  try{
-    const raw = JSON.parse(localStorage.getItem(OFFLINE_DIRTY_KEY) || '[]');
-    if(!Array.isArray(raw)) return [];
-    return raw.map(item => typeof item === 'string'
-      ? { key: item, at: null }
-      : (item && typeof item.key === 'string'
-        ? { key: item.key, at: Number(item.at) > 0 ? Number(item.at) : null }
-        : null)).filter(Boolean);
-  }catch(_e){ return []; }
-}
-function markOfflineDirty(key){
-  try{
-    const entries = readOfflineDirtyEntries().filter(item => item.key !== key);
-    entries.push({ key, at: Date.now() });
-    localStorage.setItem(OFFLINE_DIRTY_KEY, JSON.stringify(entries));
-  }catch(_e){}
-}
-function readOfflineDirty(){
-  return readOfflineDirtyEntries().map(item => item.key);
-}
-function clearOfflineDirty(key){
-  try{ localStorage.setItem(OFFLINE_DIRTY_KEY, JSON.stringify(readOfflineDirtyEntries().filter(item => item.key !== key))); }catch(_e){}
-}
 function loginEmailCandidates(username, knownUser){
   const normalized = normalizeUsername(username);
   const suppliedEmail = String(username || '').includes('@') ? String(username).trim().toLowerCase() : '';
@@ -548,9 +520,11 @@ async function storageGet(key){
 async function storageSet(key, value){
   // أثناء انقطاع الإنترنت نكتب فورًا إلى IndexedDB بدل تعطيل العمل؛
   // Firestore سيحتفظ بما لديه من cache، وتبقى البيانات الجديدة على الجهاز.
+  // بند 6 (إصلاح C): لا قائمة dirty بعد الآن — المسار القديم
+  // (storeData) لا يملؤها في البناء المشحون، والكتابة هنا
+  // ذاكرة محلية فقط حتى إعادة التحميل.
   if(!navigator.onLine){
     storageMode = 'browser-offline';
-    markOfflineDirty(key);
     const result = await idbSet(key, value);
     storageReadCache.set(key, { value, at: Date.now() });
     return result;
@@ -584,42 +558,6 @@ async function storageSet(key, value){
   const result = await idbSet(key, value);
   storageReadCache.set(key, { value, at: Date.now() });
   return result;
-}
-
-async function syncDirtyLocalData(){
-  // بعد العمل دون إنترنت تظل storageMode = browser-offline حتى تعود الشبكة؛
-  // لا تجعل هذه الحالة المزامنة تخرج مبكرًا، ما دام Firestore والمستخدم متاحين.
-  if(!navigator.onLine || !db || !currentUser) return;
-  const dirtyEntries = readOfflineDirtyEntries();
-  // لا شيء محلي بانتظار الرفع: لا إعادة تحميل كاملة ولا إعادة اشتراك —
-  // كانت كل عودة للشبكة تكلّف قراءة المتجر كله من جديد بلا سبب.
-  if(!dirtyEntries.length) return;
-  let uploaded = 0;
-  for(const { key, at } of dirtyEntries){
-    try{
-      const value = await idbGet(key);
-      if(value == null){ clearOfflineDirty(key); continue; }
-      // ت-10: لا رفع فوق سحابة أحدث من التعديل المحلي؛ علامة قديمة
-      // بلا وقت مع مستند سحابي موجود = لا دليل أن المحلي أحدث،
-      // فتُترك السحابة وتُسجَّل ملاحظة بدل دهس صامت.
-      const meta = typeof firestoreRepository.getMeta === 'function'
-        ? await firestoreRepository.getMeta(key) : null;
-      if(meta && meta.exists && (at === null || (meta.updatedAt !== null && meta.updatedAt > at))){
-        recordHealthError(`رفع تعديل محلي (${key})`, 'النسخة السحابية أحدث من التعديل المحلي — لم تُدهس');
-        clearOfflineDirty(key);
-        continue;
-      }
-      const result = await fsSet(key, value, meta ? (meta.exists ? meta.updatedAt : null) : undefined);
-      if(result === false){
-        recordHealthError(`رفع تعديل محلي (${key})`, 'تعارض نسخة أثناء الرفع — لم تُدهس النسخة الأحدث');
-        clearOfflineDirty(key);
-        continue;
-      }
-      clearOfflineDirty(key); uploaded += 1;
-    }catch(error){ console.warn('تعذر رفع التعديل المحلي:', key, error); recordHealthError(`رفع تعديل محلي (${key})`, error); }
-  }
-  if(uploaded) await loadAll();
-  startRealtimeSync();
 }
 
 function requireCloudForSensitiveWrite(){
@@ -8375,4 +8313,4 @@ export function setSaleInProgress(value){ saleInProgress = value; }
 export function setOfflineSyncInProgress(value){ offlineSyncInProgress = value; }
 export function setActiveOfflineOperationId(value){ activeOfflineOperationId = value; }
 
-export { state, save, currentUser, db, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemName, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, syncDirtyLocalData, dispatchOfflineQueueChanged, markCloudSyncSuccess, recordHealthError, updateShiftBadge, currentOpenShift, refreshOwnShifts, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, availableServingsFor, confirmInApp, promptInApp };
+export { state, save, currentUser, db, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemName, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, dispatchOfflineQueueChanged, markCloudSyncSuccess, recordHealthError, updateShiftBadge, currentOpenShift, refreshOwnShifts, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, availableServingsFor, confirmInApp, promptInApp };
