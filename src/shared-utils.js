@@ -171,6 +171,14 @@
   // مرتجعة/محذوفة صارمة: نص 'false' ليست مرتجعة ولا محذوفة،
   // ونص 'true' مرتجعة/محذوفة.
   function isReturned(value) { return isTrueFlag(value); }
+  // كود موحّد لخطأ «الفاتورة مرتجعة بالفعل»: المستودع يرميه بالكود
+  // والواجهة تميّزه بالكود أو بالرسالة القديمة (توافق) — قبل التوحيد
+  // كانت الواجهة تفحص رسالة 'already-returned' لا يرميها أحد فمات
+  // الفرع، وكانت إعادة استرجاع مكتمل تضاعف المخزون محليًا.
+  function isAlreadyReturnedError(error) {
+    if (!error) return false;
+    return error.code === 'already-returned' || error.message === 'already-returned';
+  }
   function isDeletedFlag(value) { return isTrueFlag(value); }
   // نشط: الغائب نشط (سجل قديم)، والإيقاف صريح فقط.
   function isActiveFlag(value) { return !isFalseFlag(value); }
@@ -1844,7 +1852,8 @@
   // فقط فلا تُرى الكميات). صف لكل صنف غير محذوف بكل صيغ deleted
   // القديمة. المكون: مُشار إليه في وصفة صنف حي، أو type ingredient،
   // أو فئة خامات. صنف بوصفة يعرض حصصه المتاحة لا كميته (غالبًا صفر).
-  // كمية/حد نصيان أو غائبان يُقرآن رقميًا أو صفرًا بلا كسر.
+  // كمية/حد نصيان أو غائبان يُقرآن رقميًا أو صفرًا بلا كسر، والسالب
+  // يظهر كما هو (negative) لا صفرًا — صفر كان يخفي عجزًا.
   function currentStockRows(products) {
     const list = (Array.isArray(products) ? products : [])
       .filter(product => product && !isDeletedFlag(product.deleted));
@@ -1859,7 +1868,7 @@
       const recipe = hasRecipe(product);
       const qty = recipe
         ? availableServings(product, list)
-        : Math.max(0, Number(product.qty) || 0);
+        : roundQty(Number(product.qty) || 0);
       const minQty = Math.max(0, Number(product.minQty) || 0);
       const category = String(product.category || '').replace(/[-_]+/g, ' ');
       const usedByCount = usedBy.get(String(product.id)) || 0;
@@ -1867,6 +1876,7 @@
         id: product.id,
         name: String(product.name || ''),
         qty,
+        negative: qty < 0,
         unit: recipe ? 'حصة' : String(product.unit || ''),
         minQty,
         status: qty <= 0 ? 'out' : (qty <= minQty ? 'low' : 'ok'),
@@ -4335,10 +4345,11 @@
     return nearest === null ? null : nearest - now;
   }
   // المتاح للبيع فعليًا: صنف بوصفة يتحدد بأضيق مكوناته، وغيره بكمية
-  // مخزونه. productsById خريطة أو مصفوفة أصناف.
+  // مخزونه — والسالب يُرجَع كما هو لا صفرًا: صفر كان يخفي عجزًا
+  // حقيقيًا عن شاشة المخزون، والسالب يمنع البيع أصلًا (<= 0).
   function availableServings(product, products) {
     if (!product) return 0;
-    if (!hasRecipe(product)) return Math.max(0, Number(product.qty) || 0);
+    if (!hasRecipe(product)) return Number(product.qty) || 0;
     const byId = Array.isArray(products)
       ? new Map(products.map(item => [String(item && item.id), item]))
       : products;
@@ -4381,6 +4392,27 @@
         roundQty(existing.receivedQty + receivedQty));
     });
     return [...byId.values()];
+  }
+  // تحقق سطور أمر شراء الخام قبل الدمج: الدمج كان يُسقط بصمت سطرًا
+  // بلا صنف أو بلا كمية، فيُحفظ الأمر ناقصًا بلا أي تنبيه. هنا تُسمّى
+  // المشكلة قبل الحفظ (اسم الصنف من nameOf أو من السطر نفسه).
+  function validatePurchaseLines(lines, nameOf) {
+    const problems = [];
+    (Array.isArray(lines) ? lines : []).forEach((line, index) => {
+      const productId = String((line && line.productId) || '').trim();
+      const qty = Number(line && line.qty);
+      const name = typeof nameOf === 'function'
+        ? (nameOf(productId) || '') : String((line && line.name) || '');
+      if (!productId) {
+        problems.push('سطر بلا صنف — اختر صنفًا أو احذف السطر'
+          + (Number.isFinite(qty) && qty > 0 ? ` (كمية ${qty})` : ''));
+        return;
+      }
+      if (!Number.isFinite(qty) || !(qty > 0)) {
+        problems.push(`سطر «${name || ('السطر ' + (index + 1))}» بلا كمية صحيحة — اكتب كمية أو احذف السطر`);
+      }
+    });
+    return problems;
   }
   // إجماليات أمر شراء من سطوره: المطلوب والمستلم والمتبقي وقيمتها.
   function purchaseOrderTotals(order) {
@@ -4442,7 +4474,8 @@
   }
   // سطور جرد من العدّ الفعلي: الفرق = فعلي − نظام، وقيمته بتكلفة
   // المدير السرية. counted = { productId: كمية فعلية }؛ صنف بلا عدّ
-  // لا يدخل الجلسة أصلًا (جرد جزئي مقصود).
+  // لا يدخل الجلسة أصلًا (جرد جزئي مقصود). عدّ سالب أو غير رقمي
+  // يُرفض مسمّيًا الصنف — قصّه لصفر كان يصفّر مخزونه عند التسوية.
   function stockCountLines(products, counted, productCosts) {
     const counts = counted || {};
     return (Array.isArray(products) ? products : [])
@@ -4454,6 +4487,11 @@
         && counts[String(product.id)] !== null
         && String(counts[String(product.id)]).trim() !== '')
       .map(product => {
+        const rawCounted = Number(counts[String(product.id)]);
+        if (!Number.isFinite(rawCounted) || rawCounted < 0) {
+          throw new Error('العدّ الفعلي يجب أن يكون رقمًا (0 أو أكثر) للصنف: '
+            + String(product.name || product.id || ''));
+        }
         const systemQty = roundQty(product.qty);
         const countedQty = Math.max(0, roundQty(counts[String(product.id)]));
         const diff = roundQty(countedQty - systemQty);
@@ -4465,18 +4503,46 @@
         };
       });
   }
+  // أصناف الوصفات التي أُدخل لها عدّ فعلي: تُسقَط من سطور الجرد
+  // (مكوناتها هي المخزون) لكنها تُسجَّل هنا لتظهر في الجلسة بدل
+  // أن تُمحى بصمت — انظر createStockCount والمسودة المحلية.
+  function stockCountSkippedRecipes(products, counted) {
+    const counts = counted || {};
+    return (Array.isArray(products) ? products : [])
+      .filter(product => product && !isDeletedFlag(product.deleted)
+        && hasRecipe(product)
+        && counts[String(product.id)] !== undefined
+        && counts[String(product.id)] !== null
+        && String(counts[String(product.id)]).trim() !== '')
+      .map(product => ({
+        productId: String(product.id), name: String(product.name || ''),
+        countedQty: roundQty(counts[String(product.id)])
+      }));
+  }
   function stockCountTotals(lines) {
     const list = (Array.isArray(lines) ? lines : [])
       .filter(line => line && typeof line === 'object');
     const diffOf = line => Number(line.diff) || 0;
     const valueOf = line => Number(line.diffValue) || 0;
+    const systemOf = line => Number(line.systemQty) || 0;
+    // تصحيح رصيد سالب ليس فائضًا: الجزء الذي يرفع رصيدًا سالبًا
+    // إلى الصفر يُحسب وحده (قيمةً وعددًا) ولا يدخل قيمة الزيادة.
+    const healedQtyOf = line => {
+      const diff = diffOf(line);
+      if (!(diff > 0)) return 0;
+      return Math.min(diff, Math.max(0, -systemOf(line)));
+    };
+    const healedNegativeItems = list.filter(line => healedQtyOf(line) > 0).length;
     return {
       countedItems: list.length,
       diffItems: list.filter(line => diffOf(line) !== 0).length,
       shortageValue: roundMoney(list.filter(line => diffOf(line) < 0)
         .reduce((sum, line) => sum + Math.abs(valueOf(line)), 0)),
       surplusValue: roundMoney(list.filter(line => diffOf(line) > 0)
-        .reduce((sum, line) => sum + valueOf(line), 0)),
+        .reduce((sum, line) => sum + valueOf(line) * (diffOf(line) - healedQtyOf(line)) / diffOf(line), 0)),
+      healedNegativeValue: roundMoney(list.filter(line => diffOf(line) > 0)
+        .reduce((sum, line) => sum + valueOf(line) * healedQtyOf(line) / diffOf(line), 0)),
+      healedNegativeItems,
       netDiffValue: roundMoney(list.reduce((sum, line) => sum + valueOf(line), 0))
     };
   }
@@ -4505,6 +4571,9 @@
       [],
       [{ v: 'قيمة العجز', style: 'label' }, { v: totals.shortageValue, style: 'money' }],
       [{ v: 'قيمة الزيادة', style: 'label' }, { v: totals.surplusValue, style: 'money' }],
+      ...(totals.healedNegativeValue > 0
+        ? [[{ v: `تصحيح أرصدة سالبة (${totals.healedNegativeItems} صنف)`, style: 'label' }, { v: totals.healedNegativeValue, style: 'money' }]]
+        : []),
       [{ v: 'صافي قيمة الفروق', style: 'labelBold' }, { v: totals.netDiffValue, style: 'moneyTotal' }]
     ];
     return [{
@@ -4726,7 +4795,7 @@
   global.MatgarUtils = Object.freeze({
     escapeHtml, isAdminRole, normalizeRole, internalEmailForUsername, usernameEmailProblem, isAdminUser, sameId, findById, mergeSettingsForm, auditTimeMs, expensesInRange, isTrueFlag, isFalseFlag, isReturned, isDeletedFlag, isActiveFlag, normalizeBarcode, barcodeKey, roundMoney, sumMoneyField, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
     csvCells, mapCsvHeader, parseCSV, parseCSVWithMeta, prepareMenuImport, importNumber,
-    csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary, shiftCloseSummary, expenseBelongsToShift, expenseShiftIdFor, storeOverviewSummary, lowStockProducts, currentStockRows,
+    csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary, shiftCloseSummary, expenseBelongsToShift, expenseShiftIdFor, storeOverviewSummary, lowStockProducts, currentStockRows, isAlreadyReturnedError,
     PAYMENT_METHODS, paymentPartsOf, paymentPartsCorrupt, paymentAmountOf, paymentCashAmount, paymentLabel,
     normalizeWhatsappNumber, dailyWhatsappSummary, whatsappDailyLink, whatsappExcelSharePlan,
     normalizeCustomerPhone, createSearchRateLimiter, deliverySettings, deliveryFeeForZone, isDeliverySale, openDeliveryOrders, deliveryCustomerSummary, ORDER_TYPES, orderTypeMeta,
@@ -4741,7 +4810,7 @@
     isPermanentSyncError, isNetworkSyncError, nextOfflineRetryDelayMs, availableServings,
     currentSaleLinePrice, parkedPriceDrift, mergeShiftSales,
     PURCHASE_STATUS_LABELS, purchaseOrderTotals,
-    applyPurchaseReceipt, mergePurchaseLines, stockCountLines, stockCountTotals, stockCountXlsxSheets,
+    applyPurchaseReceipt, mergePurchaseLines, validatePurchaseLines, stockCountLines, stockCountSkippedRecipes, stockCountTotals, stockCountXlsxSheets,
     nextCalendarDayMs, storePeriodReport, storePeriodReportCached, periodReportFingerprint,
     periodReportCsvRows, periodReportXlsxSheets, backupXlsxSheets, buildStyledXlsx, monthSummaryRange,
     createPasswordVerifier, verifyPasswordVerifier,

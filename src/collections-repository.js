@@ -197,6 +197,10 @@
 
   // تحويل عنصر من حالة التطبيق إلى مستند Firestore (نفس التحويل القديم).
   function entryFor(name, item, index) {
+    // تصفير مخزون سالب قديم يُوثَّق (لا صامتًا): القيمة الخام
+    // السالبة تُسجَّل هنا، والكتابة نفسها تبقى صفرًا كما تشترط
+    // القواعد؛ recordNegativeQtyCorrections يوثّقها بعد نجاحها.
+    let negativeQtyCorrectedFrom;
     const id = name === 'categories'
       ? normalizeCategoryId(item, index)
       : documentId(item && item.id, `${name}-${index + 1}`);
@@ -224,7 +228,11 @@
       // القديمة (=== true / !== false) كانت تقلب deleted:'true'
       // إلى false وactive:'false' إلى true فيُبعث المحذوف/المخفي.
       if (data.name !== undefined) data.name = String(data.name || '').slice(0, 200);
-      if (data.qty !== undefined) data.qty = Math.min(1000000, Math.max(0, numberOrZero(data.qty)));
+      if (data.qty !== undefined) {
+        const rawQty = numberOrZero(data.qty);
+        if (rawQty < 0) negativeQtyCorrectedFrom = rawQty;
+        data.qty = Math.min(1000000, Math.max(0, rawQty));
+      }
       if (data.sellPrice !== undefined) data.sellPrice = roundCents(Math.min(100000000, Math.max(0, numberOrZero(data.sellPrice))));
       if (data.deleted !== undefined) data.deleted = isTrueFlag(data.deleted);
       if (data.active !== undefined) data.active = isActiveFlag(data.active);
@@ -266,7 +274,41 @@
         }
       });
     }
-    return { id, data };
+    return negativeQtyCorrectedFrom === undefined
+      ? { id, data }
+      : { id, data, negativeQtyCorrectedFrom };
+  }
+
+  // توثيق تصفير مخزون سالب قديم عند الحفظ: كل تصحيح حركة دخول
+  // موثقة (مصدر يدوي — للمدير) بمقدار العجز وسببه، فلا يختفي
+  // العجز بصمت. أفضل جهد: فشل التوثيق (مثلًا كاشير بلا صلاحية
+  // حركة يدوية) لا يُفشل حفظ المنتج نفسه الذي تم أصلًا.
+  async function recordNegativeQtyCorrections(entries) {
+    const uid = currentUid();
+    if (!uid) return;
+    // شكلان: إدخال entryFor ({id, data}) أو عملية كتابة ({ref, data}).
+    const corrections = (Array.isArray(entries) ? entries : [])
+      .map(entry => ({
+        id: entry && (entry.id || (entry.ref && entry.ref.id)),
+        data: entry && entry.data,
+        from: entry && entry.negativeQtyCorrectedFrom
+      }))
+      .filter(item => item.id && typeof item.from === 'number'
+        && item.from < 0 && item.data && typeof item.data.name === 'string');
+    if (!corrections.length) return;
+    const now = serverTimestamp();
+    for (const item of corrections) {
+      try {
+        await collection('stockMoves').doc(createId()).set({
+          productId: String(item.id),
+          productName: String(item.data.name || ''),
+          type: 'in',
+          qty: Math.abs(item.from),
+          reason: 'تصحيح مخزون سالب إلى صفر عند الحفظ — عجز قديم بلا مصدر، راجع أسباب العجز',
+          saleId: '', source: 'manual', byUserId: uid, createdAt: now
+        });
+      } catch (_e) { /* أفضل جهد — الحفظ نفسه تم */ }
+    }
   }
 
   function seedSnapshot(name, items) {
@@ -1093,7 +1135,7 @@
       const print = fingerprint(entry.data);
       next.set(entry.id, print);
       if (previous.get(entry.id) !== print) {
-        ops.push({ ref: collection(collectionNameFor(name)).doc(entry.id), data: entry.data });
+        ops.push({ ref: collection(collectionNameFor(name)).doc(entry.id), data: entry.data, negativeQtyCorrectedFrom: entry.negativeQtyCorrectedFrom });
       }
     });
     if (SOFT_DELETE_ON_REMOVE.has(name)) {
@@ -1116,6 +1158,9 @@
       if (dead.size) liveOps = ops.filter(op => !dead.has(op));
     }
     await commitSets(liveOps);
+    // تصفير مخزون سالب قديم يُوثَّق بحركة تصحيح بعد نجاح الكتابة
+    // لا بصمت أثناءها — فشل التوثيق لا يفشل الحفظ.
+    await recordNegativeQtyCorrections(liveOps);
     // اللقطة تُحدَّث بعد نجاح الكتابة فقط — لو فشلت، تبقى القديمة فيُعاد
     // إرسال نفس التغييرات في الحفظ التالي بدل ضياعها.
     lastWritten.set(name, next);
@@ -1500,6 +1545,9 @@
     const record = await db().runTransaction(async tx => {
       const actor = await requireAdminInTx(tx, uid);
       const lines = [];
+      // سطور الوصفات المُسقطة تُسجَّل لا تُمحى بصمت: المدير يرى
+      // في الجلسة ما أُسقط ولماذا (مكوناتها هي المخزون).
+      const skippedRecipeLines = [];
       for (const productId of productIds) {
         const productSnap = await tx.get(collection('products').doc(String(productId)));
         if (!productSnap.exists || isDeletedFlag(productSnap.data().deleted)) {
@@ -1507,7 +1555,13 @@
         }
         const product = productSnap.data();
         // م-25: صنف بوصفة لا يُعدّ كمخزون — مكوناته هي المخزون.
-        if (Array.isArray(product.recipe) && product.recipe.length) continue;
+        if (Array.isArray(product.recipe) && product.recipe.length) {
+          skippedRecipeLines.push({
+            productId: String(productId), name: String(product.name || ''),
+            countedQty: roundQty(counted[productId])
+          });
+          continue;
+        }
         const costSnap = await tx.get(collection('productCosts').doc(String(productId)));
         const systemQty = roundQty(product.qty);
         const countedQty = Math.max(0, roundQty(counted[productId]));
@@ -1536,12 +1590,20 @@
           unitCost, diffValue: roundCents(diff * unitCost)
         });
       }
+      if (skippedRecipeLines.length && !lines.length) {
+        // كلها وصفات: فشل صريح يسمّيها ويوجّه للمكونات — لا رسالة
+        // «لا أصناف مخزون» المضللة ولا جلسة فارغة مؤكدة.
+        throw new Error('كل الأصناف المختارة وصفات ('
+          + skippedRecipeLines.map(item => item.name).join('، ')
+          + ') — أصناف الوصفات تُجرد مكوناتها');
+      }
       if (!lines.length) {
         throw new Error('لا أصناف مخزون للجرد — أصناف الوصفات تُجرد مكوناتها');
       }
       const now = serverTimestamp();
       const saved = {
         status: 'draft', lines,
+        skippedRecipeLines,
         note: String((input && input.note) || '').slice(0, 300),
         deleted: false,
         createdAt: now, createdBy: uid,
@@ -1597,12 +1659,23 @@
         if (Array.isArray(snap.data().recipe) && snap.data().recipe.length) continue;
         productSnaps.set(String(line.productId), snap);
         const systemQty = roundQty(snap.data().qty);
-        const countedQty = Math.max(0, roundQty(line.countedQty));
+        // عدّ سالب قديم في سطر مسودة لا يُصفَّر بصمت: يُرفض مسمّيًا
+        // السطر كما في إنشاء الجلسة — تصفيره كان يقلب العجز فائضًا.
+        const countedRaw = Number(line.countedQty);
+        if (!Number.isFinite(countedRaw) || countedRaw < 0) {
+          throw new Error('عدّ سالب أو غير رقمي في سطر الجرد: '
+            + String(line.name || line.productId));
+        }
+        const countedQty = roundQty(line.countedQty);
         const diff = roundQty(countedQty - systemQty);
+        // تصحيح رصيد سالب ليس فائضًا: الجزء الذي يرفع الرصيد إلى
+        // الصفر يُعلَّم وحده ليظهر كتصحيح لا كزيادة.
+        const healedNegativeQty = diff > 0
+          ? Math.min(diff, Math.max(0, -systemQty)) : 0;
         lines.push({
           ...line, name: String(line.name || snap.data().name || ''),
           unit: String(line.unit || snap.data().unit || ''),
-          systemQty, countedQty, diff,
+          systemQty, countedQty, diff, healedNegativeQty,
           diffValue: roundCents(diff * Math.max(0, numberOrZero(line.unitCost)))
         });
       }
@@ -1619,7 +1692,9 @@
         });
         tx.set(collection('stockMoves').doc(moveId), {
           productId: line.productId, productName: line.name,
-          type, qty, reason: 'جرد' + (count.note ? ` — ${count.note}` : ''),
+          type, qty, reason: 'جرد'
+            + (line.healedNegativeQty > 0 ? ' — تصحيح رصيد سالب' : '')
+            + (count.note ? ` — ${count.note}` : ''),
           saleId: '', source: 'stocktake', stockCountId: id,
           systemQty: line.systemQty, countedQty: line.countedQty,
           unitCost: Math.max(0, numberOrZero(line.unitCost)),
@@ -1627,7 +1702,9 @@
         });
         moves.push({
           id: moveId, date: Date.now(), productId: line.productId,
-          productName: line.name, type, qty, reason: 'جرد', newQty: line.countedQty
+          productName: line.name, type, qty,
+          reason: line.healedNegativeQty > 0 ? 'جرد — تصحيح رصيد سالب' : 'جرد',
+          newQty: line.countedQty
         });
       });
       tx.update(countRef, {
@@ -1664,6 +1741,7 @@
       ref: collection(collectionNameFor(name)).doc(entry.id),
       data: entry.data
     })));
+    await recordNegativeQtyCorrections(entries);
     // تحديث لقطة الحفظ التفاضلي حتى لا يعيد save() التالي كتابة المستورد.
     const snapshot = lastWritten.get(name) || new Map();
     entries.forEach(entry => snapshot.set(entry.id, fingerprint(entry.data)));
@@ -1687,6 +1765,7 @@
       ref: collection(collectionNameFor(group.name)).doc(entry.id),
       data: entry.data
     }))));
+    await recordNegativeQtyCorrections(perGroup.flatMap(group => group.entries));
     // لقطة الحفظ التفاضلي لكل مجموعة، كما يفعل bulkSave.
     for (const group of perGroup) {
       const snapshot = lastWritten.get(group.name) || new Map();
@@ -3966,14 +4045,22 @@
         if (!requestSnap.exists) throw new Error('طلب الاسترجاع غير موجود');
         const returnRequest = requestSnap.data();
         if (returnRequest.cashierId !== uid) throw new Error('طلب الاسترجاع لا يخص المستخدم الحالي');
-        if (returnRequest.status === 'completed') return { status: 'completed', saleId: returnRequest.saleId };
+        if (returnRequest.status === 'completed') {
+          // إعادة استرجاع مكتمل: نجاح بلا تغيير — الواجهة تميّزه
+          // بالعلامة فلا تضيف المخزون ولا الحركات مرة ثانية.
+          return { status: 'completed', saleId: returnRequest.saleId, alreadyCompleted: true };
+        }
         if (returnRequest.status !== 'pending') throw new Error('حالة طلب الاسترجاع غير صالحة');
 
         const saleRef = collection('sales').doc(String(returnRequest.saleId || ''));
         const saleSnap = await tx.get(saleRef);
         if (!saleSnap.exists) throw new Error('الفاتورة الأصلية غير موجودة');
         const sale = saleSnap.data();
-        if (isTrueFlag(sale.returned)) throw new Error('الفاتورة مرتجعة بالفعل');
+        // كود موحّد مع الواجهة: 'already-returned' — قبل التوحيد
+        // كانت الرسالة العربية وحدها فمات فرع الواجهة الذي يفحص
+        // الكود، ووصل الاسترجاع لرسالة فشل عامة.
+        if (isTrueFlag(sale.returned)) throw Object.assign(
+          new Error('الفاتورة مرتجعة بالفعل'), { code: 'already-returned' });
         const userSnap = await tx.get(collection('users').doc(uid));
         if (!userSnap.exists || !accountActive(userSnap.data())) throw accountInactiveError(userSnap.exists ? userSnap.data() : null);
         const actor = userSnap.data();

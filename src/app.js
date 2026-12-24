@@ -2471,7 +2471,7 @@ function renderStockView(){
     const statusMeta = { out:['نافد','pill-bad'], low:['منخفض','pill-warn'], ok:['متوفر','pill-ok'] };
     stockWrap.innerHTML = rows.length ? rows.map(row => `
       <div class="period-list-row">
-        <span>${esc(row.name)}${row.isIngredient ? ' <span class="pill">مكون</span>' : ''}${row.hidden ? ' <span class="pill pill-warn">مخفي</span>' : ''}${row.usedByCount ? `<br><small class="muted">يُستخدم في ${row.usedByCount} صنف</small>` : ''}</span>
+        <span>${esc(row.name)}${row.negative ? ' <span class="pill pill-bad">سالب</span>' : ''}${row.isIngredient ? ' <span class="pill">مكون</span>' : ''}${row.hidden ? ' <span class="pill pill-warn">مخفي</span>' : ''}${row.usedByCount ? `<br><small class="muted">يُستخدم في ${row.usedByCount} صنف</small>` : ''}</span>
         <span class="muted" style="font-size:12px;">حد التنبيه ${row.minQty}</span>
         <strong class="num">${row.qty} ${esc(row.unit)} <span class="pill ${statusMeta[row.status][1]}">${statusMeta[row.status][0]}</span></strong>
       </div>`).join('')
@@ -2749,7 +2749,7 @@ function renderStockCounts(){
           : '<span class="pill pill-warn">مسودة</span>'}</span>
         <span class="num">${money(totals.netDiffValue)}</span>
       </div>
-      <div class="muted">${totals.countedItems} صنف معدود · ${totals.diffItems} بفرق · عجز ${money(totals.shortageValue)} · زيادة ${money(totals.surplusValue)}${count.note ? ' · ' + esc(count.note) : ''}</div>
+      <div class="muted">${totals.countedItems} صنف معدود · ${totals.diffItems} بفرق · عجز ${money(totals.shortageValue)} · زيادة ${money(totals.surplusValue)}${totals.healedNegativeValue > 0 ? ` · تصحيح سالب ${money(totals.healedNegativeValue)}` : ''}${(count.skippedRecipeLines || []).length ? ` · ${count.skippedRecipeLines.length} وصفة أُسقطت` : ''}${count.note ? ' · ' + esc(count.note) : ''}</div>
       <div class="row" style="gap:8px;margin-top:8px;">
         <button class="btn btn-outline btn-sm" data-open-count="${esc(count.id)}">عرض الفروق</button>
         <button class="btn btn-ghost btn-sm" data-download-count="${esc(count.id)}">⬇ شيت الفروق</button>
@@ -2769,9 +2769,12 @@ function openPurchaseOrderForm(order){
     const options = state.products
       .slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ar'))
       .map(item => `<option value="${esc(item.id)}" ${String(item.id) === String(selectedId) ? 'selected' : ''}>${esc(item.name)} (${esc(item.unit || 'قطعة')} · متاح ${esc(item.qty)})</option>`).join('');
-    return selectedId && !state.products.some(item => String(item.id) === String(selectedId))
-      ? `<option value="${esc(selectedId)}" selected>صنف محذوف/غير متاح — اختر بديلًا أو احذف السطر</option>` + options
-      : options;
+    if(selectedId && !state.products.some(item => String(item.id) === String(selectedId)))
+      return `<option value="${esc(selectedId)}" selected>صنف محذوف/غير متاح — اختر بديلًا أو احذف السطر</option>` + options;
+    // سطر قديم بلا productId (أو سطر جديد): بلا خيار افتراضي يظهر
+    // أول صنف أبجديًا مختارًا فيُنسَب إليه السطر بصمت عند الحفظ.
+    if(!selectedId) return `<option value="" selected>— اختر الصنف —</option>` + options;
+    return options;
   };
   const rowHtml = line => `
     <div class="row purchase-row" style="gap:8px;align-items:end;">
@@ -2810,12 +2813,14 @@ function openPurchaseOrderForm(order){
   `);
   const rowsWrap = document.getElementById('purchaseRows');
   // م-25: سطور مكررة لنفس الصنف تُدمج قبل الحفظ/المجموع.
-  const readRows = () => MatgarUtils.mergePurchaseLines(
-    [...rowsWrap.querySelectorAll('.purchase-row')].map(row => ({
-      productId: row.querySelector('.purchase-product')?.value || '',
-      qty: parseFloat(row.querySelector('.purchase-qty')?.value) || 0,
-      unitCost: parseFloat(row.querySelector('.purchase-cost')?.value) || 0
-    })));
+  // السطور الخام تُقرأ أولًا للتحقق: الدمج كان يُسقط بصمت سطرًا
+  // بلا صنف أو بلا كمية فيُحفظ الأمر ناقصًا.
+  const readRawRows = () => [...rowsWrap.querySelectorAll('.purchase-row')].map(row => ({
+    productId: row.querySelector('.purchase-product')?.value || '',
+    qty: parseFloat(row.querySelector('.purchase-qty')?.value),
+    unitCost: parseFloat(row.querySelector('.purchase-cost')?.value) || 0
+  }));
+  const readRows = () => MatgarUtils.mergePurchaseLines(readRawRows());
   const refreshTotal = () => {
     document.getElementById('purchaseTotalLabel').textContent =
       money(readRows().reduce((sum, line) => sum + line.qty * line.unitCost, 0));
@@ -2836,6 +2841,12 @@ function openPurchaseOrderForm(order){
     const showError = message => { errEl.textContent = message; errEl.style.display = 'block'; };
     const supplierName = document.getElementById('po_supplier').value.trim();
     if(!supplierName){ showError('اكتب اسم المورد'); return; }
+    const rawLines = readRawRows();
+    const rowProblems = MatgarUtils.validatePurchaseLines(rawLines, id => findProduct(id)?.name || '');
+    if(rowProblems.length){
+      showError(rowProblems[0] + (rowProblems.length > 1 ? ` (+${rowProblems.length - 1} سطر آخر)` : ''));
+      return;
+    }
     const lines = readRows();
     if(!lines.length){ showError('أضف صنفًا واحدًا على الأقل بكمية صحيحة'); return; }
     const btn = document.getElementById('savePurchaseOrderBtn');
@@ -2966,14 +2977,18 @@ function openStockCountDetail(count){
     <div class="stack" style="max-height:46vh;overflow:auto;">
       ${(count.lines || []).map(line => `
         <div class="rline" style="font-size:13px;">
-          <span>${esc(line.name)} <span class="muted">نظام ${esc(line.systemQty)} · فعلي ${esc(line.countedQty)}</span></span>
+          <span>${esc(line.name)} <span class="muted">نظام ${esc(line.systemQty)} · فعلي ${esc(line.countedQty)}${line.diff > 0 && Number(line.systemQty) < 0 ? ' · تصحيح رصيد سالب' : ''}</span></span>
           <span class="num" style="color:${line.diff < 0 ? 'var(--danger)' : line.diff > 0 ? 'var(--primary-dark)' : 'inherit'};">${line.diff > 0 ? '+' : ''}${esc(line.diff)} · ${money(line.diffValue)}</span>
         </div>`).join('')}
     </div>
+    ${(count.skippedRecipeLines || []).length ? `<div class="card" style="margin:12px 0;background:var(--warn-soft);border-color:var(--warn);">
+      <div style="font-size:13px;"><b>أصناف وصفات أُسقطت من الجلسة:</b> ${esc((count.skippedRecipeLines || []).map(item => item.name).join('، '))} — الوصفة لا تُعدّ كمخزون؛ اجرد مكوناتها.</div>
+    </div>` : ''}
     <div class="card" style="margin:12px 0;">
       <div class="rline"><span>أصناف بفروق</span><b>${totals.diffItems} من ${totals.countedItems}</b></div>
       <div class="rline"><span>قيمة العجز</span><b class="num">${money(totals.shortageValue)}</b></div>
       <div class="rline"><span>قيمة الزيادة</span><b class="num">${money(totals.surplusValue)}</b></div>
+      ${totals.healedNegativeValue > 0 ? `<div class="rline"><span>تصحيح أرصدة سالبة (${totals.healedNegativeItems} صنف)</span><b class="num">${money(totals.healedNegativeValue)}</b></div>` : ''}
       <div class="rline"><span>صافي قيمة الفروق</span><b class="num">${money(totals.netDiffValue)}</b></div>
     </div>
     <div class="row" style="gap:8px;">
@@ -2996,8 +3011,16 @@ function openStockCountDetail(count){
           .map(line => {
           const product = findProduct(line.productId);
           const systemQty = Number(product?.qty) || 0;
-          const diff = Math.round((line.countedQty - systemQty) * 1000000) / 1000000;
-          return { ...line, systemQty, diff, diffValue: MatgarUtils.roundMoney(diff * line.unitCost) };
+          // عدّ سالب قديم في سطر مسودة لا يُصفَّر بصمت (كان يعود
+          // سالبًا محليًا بينما الخادم يصفّره) — يُرفض مسمّيًا السطر.
+          const countedRaw = Number(line.countedQty);
+          if(!Number.isFinite(countedRaw) || countedRaw < 0){
+            throw new Error('عدّ سالب أو غير رقمي في سطر الجرد: ' + String(line.name || line.productId));
+          }
+          const countedQty = Math.round(countedRaw * 1000000) / 1000000;
+          const diff = Math.round((countedQty - systemQty) * 1000000) / 1000000;
+          const healedNegativeQty = diff > 0 ? Math.min(diff, Math.max(0, -systemQty)) : 0;
+          return { ...line, systemQty, countedQty, diff, healedNegativeQty, diffValue: MatgarUtils.roundMoney(diff * line.unitCost) };
         });
         result = { count: { ...count, status: 'confirmed', lines }, moves: [] };
         lines.forEach(line => {
@@ -3006,7 +3029,9 @@ function openStockCountDetail(count){
           if(product) product.qty = line.countedQty;
           const move = { id: uid(), date: Date.now(), productId: line.productId,
             productName: line.name, type: line.diff > 0 ? 'in' : 'out',
-            qty: Math.abs(line.diff), reason: 'جرد', newQty: line.countedQty };
+            qty: Math.abs(line.diff),
+            reason: line.healedNegativeQty > 0 ? 'جرد — تصحيح رصيد سالب' : 'جرد',
+            newQty: line.countedQty };
           state.moves.unshift(move);
           result.moves.push(move);
         });
@@ -3097,12 +3122,18 @@ function openStockCountForm(){
       } else {
         saved = { id: uid(), date: Date.now(), status: 'draft',
           lines: MatgarUtils.stockCountLines(state.products, counted, state.productCosts),
+          skippedRecipeLines: MatgarUtils.stockCountSkippedRecipes(state.products, counted),
           note: document.getElementById('count_note').value.trim(), deleted: false };
         upsertById(state.stockCounts, saved);
         if(!await save('stockCounts')) throw new Error('تعذر حفظ مسودة الجرد محليًا');
       }
       upsertById(state.stockCounts, saved);
       renderStockView();
+      // سطور وصفات أُسقطت من الجلسة: تُقال صراحة بأسمائها لا بصمت.
+      const skippedCount = (saved.skippedRecipeLines || []).length;
+      if(skippedCount){
+        toast(`أُسقط ${skippedCount} صنف وصفة من الجرد — اجرد مكوناتها: ${(saved.skippedRecipeLines || []).map(item => item.name).join('، ')}`);
+      }
       openStockCountDetail(saved);
     }catch(e){
       errEl.textContent = e.message || 'تعذر حفظ جلسة الجرد';
@@ -3893,6 +3924,14 @@ function openSaleDetail(saleId){
     document.getElementById('returnSaleBtn').addEventListener('click', async () => {
       if(returnInProgress) return;
       if(!requireCloudForSensitiveWrite()) return;
+      // ح-10: فاتورة عادت مرتجعة بعد فتح النافذة (جهاز آخر) — لا
+      // استرجاع ثانٍ يضاعف المخزون؛ المسار المحلي بلا فحص خادم.
+      if(MatgarUtils.isReturned(s.returned)){
+        toast('الفاتورة دي اتسترجعت بالفعل');
+        closeModal();
+        renderReports();
+        return;
+      }
       // ح-3: تحذير لحظة الاسترجاع إن كانت وردية الفاتورة مغلقة —
       // المال لا يعود لمجاميعها المغلقة بل يُسجَّل قيد مردود خارجها.
       const saleShift = (state.shifts || []).find(sh => String(sh && sh.id || '') === String(s.shiftId || ''));
@@ -3917,7 +3956,15 @@ function openSaleDetail(saleId){
           MatgarUtils.OPERATION_TIMEOUT_MS, 'انتهت مهلة إنشاء طلب الاسترجاع — تحقق من الاتصال وحاول مرة أخرى');
           const returnResult = await MatgarUtils.withTimeout(MatgarCollections.processReturnRequest(requestId),
             MatgarUtils.OPERATION_TIMEOUT_MS, 'انتهت مهلة تنفيذ الاسترجاع — تحقق من الاتصال وحاول مرة أخرى، لن يتكرر الإرجاع');
+          // ح-10: إعادة استرجاع مكتمل (أعيد الطلب بعد إتمامه) — الخادم
+          // أعاده بلا تغيير؛ لا مخزون ولا حركات ولا قيد مردود ثانية.
+          const replayedReturn = !!(returnResult && returnResult.alreadyCompleted);
           customersLoadedAt = 0; // مجاميع العميل تغيرت، لا تعرض نسخة قديمة
+          if(replayedReturn){
+            s.returned = true;
+            s.returnedAt = s.returnedAt || Date.now();
+            toast('الفاتورة دي اتسترجعت بالفعل — لم تتغير الكميات');
+          } else {
           // تحديث محلي فوري بدل إعادة تحميل المتجر كله بعد كل استرجاع:
           // الفاتورة مرتجعة، الكميات رجعت، وحركات الدخول ظاهرة في
           // المخزون. اشتراك المنتجات/المبيعات يؤكد نفس الحالة من الخادم.
@@ -3947,6 +3994,7 @@ function openSaleDetail(saleId){
             toast('تم الاسترجاع — سُجّل المردود كقيد خارج الوردية المغلقة ويظهر في التقارير');
           }
           invalidateProductIndex();
+          }
         } else {
           returnGroupsOf(s.items).forEach((group, productId) => {
             const p = findProduct(productId);
@@ -3964,7 +4012,11 @@ function openSaleDetail(saleId){
         closeModal();
         renderStockView(); renderPosList(); renderProdMgmt(); renderReports();
       }catch(e){
-        if(e.message === 'already-returned'){
+        // ح-10: كود موحّد مع المستودع (code أو رسالة) — قبل التوحيد
+        // كان الفرع ميتًا لأن المستودع يرمي الرسالة العربية وحدها.
+        if(MatgarUtils.isAlreadyReturnedError(e)){
+          // الخادم يقول مرتجعة: زامِن الحالة المحلية فلا يبقى الزر.
+          s.returned = true;
           toast('الفاتورة دي اتسترجعت بالفعل من جهاز تاني');
           closeModal();
           renderReports();

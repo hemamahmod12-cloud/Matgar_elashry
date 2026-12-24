@@ -1,6 +1,18 @@
 import { state, save, currentUser, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, syncDirtyLocalData, dispatchOfflineQueueChanged, markCloudSyncSuccess, recordHealthError, updateShiftBadge, currentOpenShift, refreshOwnShifts, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, availableServingsFor, confirmInApp, promptInApp, setSaleInProgress, setOfflineSyncInProgress, setActiveOfflineOperationId } from './app.js';
 /* ---------------- cart state (in-memory only) ---------------- */
 let cart = []; // {productId, name, price, qty, discount, size, factor, modifiers} — بلا أي تكلفة: سرية للمدير
+// ح-2 (بند 9): قفل تعديل السلة أثناء بيع حي أو مزامنة أوفلاين —
+// الإضافة والكمية كانتا حيّتين أثناء استبدال السلة بحمولة
+// المزامنة: النقرة كانت تُفسد سلة المزامنة أو تضيع بصمت عند
+// استعادتها، ونقرة أثناء بيع حي كانت تخلط فاتورته.
+function cartEditLocked(){
+  return saleInProgress || offlineSyncInProgress || !!activeOfflineOperationId;
+}
+function guardCartEdit(){
+  if(!cartEditLocked()) return false;
+  toast('السلة مقفلة مؤقتًا — بيع أو مزامنة جارية، انتظر لحظات ثم أعد المحاولة');
+  return true;
+}
 // 5: معلّقة مفتوحة في السلة حاليًا — تُحذف فقط بعد نجاح بيعها
 // (حي أو بعد مزامنة طابورها)، لا لحظة استرجاعها: حذفها قبل
 // البيع كان يضيّعها بإغلاق الصفحة قبل الدفع.
@@ -432,6 +444,7 @@ function cleanMenuOptions(value){
     .map(item => ({ ...item, name: String(item.name), price: Math.max(0, Number(item.price) || 0) }));
 }
 function addConfiguredLine(p, options){
+  if(guardCartEdit()) return;
   if(!p || p.deleted === true || p.deleted === 'true' || p.active === false || p.active === 'false' || p.active === 0){
     toast('هذا الصنف مخفي عن البيع أو محذوف'); return;
   }
@@ -476,11 +489,13 @@ function openMenuOptions(p){
   });
 }
 function addToCart(p){
+  if(guardCartEdit()) return;
   if(availableServingsFor(p) <= 0){ toast('«' + (p.name || 'الصنف') + '» خلص من المخزون'); return; }
   if(cleanMenuOptions(p.sizes).length || cleanMenuOptions(p.modifiers).length) return openMenuOptions(p);
   addConfiguredLine(p, {});
 }
 function changeCartQty(lineKey, delta){
+  if(guardCartEdit()) return;
   let line = cart.find(c => cartLineKey(c) === String(lineKey));
   if(!line && cart.some(c => c.productId === String(lineKey))) line = cart.find(c => c.productId === String(lineKey));
   if(!line) return;
@@ -499,6 +514,7 @@ function changeCartQty(lineKey, delta){
   scheduleCartRender();
 }
 function setLineDiscount(lineKey, value){
+  if(guardCartEdit()) return;
   const line = cart.find(c => cartLineKey(c) === String(lineKey));
   if(!line) return;
   if(currentUser?.role !== 'admin' && Number(value) > 0){ toast('الخصم يحتاج صلاحية المدير'); line.discount = 0; return; }
@@ -506,6 +522,7 @@ function setLineDiscount(lineKey, value){
   line.discount = Math.max(0, Math.min(MatgarUtils.importNumber(value), maxD));
 }
 function removeCartLine(lineKey){
+  if(guardCartEdit()) return;
   cart = cart.filter(c => cartLineKey(c) !== String(lineKey));
   scheduleCartRender();
 }
@@ -2043,6 +2060,9 @@ async function syncOfflineSales(manual = false){
     if(deferredTimer && typeof deferredTimer.unref === 'function') deferredTimer.unref();
     return;
   }
+  // ح-2 (بند 9): القفل من لحظة بدء المزامنة لا من لحظة استبدال
+  // السلة — نقرة بين قراءة الطابور والاستبدال كانت تضيع بصمت.
+  setOfflineSyncInProgress(true);
   let pending;
   try{
     // إذا أُغلقت الصفحة أثناء الإرسال فلا نترك الفاتورة عالقة إلى الأبد.
@@ -2052,15 +2072,16 @@ async function syncOfflineSales(manual = false){
     console.error('offline queue read failed', error);
     recordHealthError('قراءة طابور المزامنة', error);
     if(manual) toast('تعذر فتح الفواتير المعلقة؛ أعد فتح المنصة وحاول مرة أخرى');
+    setOfflineSyncInProgress(false);
     return;
   }
   if(!pending.length){
     if(manual) toast('لا توجد مبيعات معلقة للمزامنة');
     dispatchOfflineQueueChanged();
     scheduleOfflineRetry();
+    setOfflineSyncInProgress(false);
     return;
   }
-  setOfflineSyncInProgress(true);
   let synced = 0;
   let skippedOtherUser = 0;
   // م-9: مزامنة المدير اليدوية الصريحة وحدها تُزامن فاتورة
