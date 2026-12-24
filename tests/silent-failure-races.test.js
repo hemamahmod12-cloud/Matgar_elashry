@@ -100,13 +100,19 @@ test('onlineSaleOperationId يستعيد المعرّف المحفوظ ويكت�
   assert.doesNotMatch(cashier, /pendingOnlineSaleOperation = \{ fingerprint, id: createClientOperationId\(\) \};/);
 });
 
-test('اكتمال البيع يمسح المعرّف المعلق من التخزين', () => {
+test('اكتمال البيع يمسح المعرّف المعلق من تخزين التبويب', () => {
   const cashier = read('src/cashier.js');
-  assert.match(cashier, /clearPendingOnlineSaleOperation\(\s*typeof localStorage !== 'undefined' \? localStorage : null,\s*pendingOnlineSaleOperation\?\.fingerprint\)/); // ح-8: بصمة هذه العملية فقط
-  // المسح داخل فرع النجاح فقط (بعد processSaleRequest)، لا في مسار الأوفلاين.
-  const clearAt = cashier.indexOf('clearPendingOnlineSaleOperation');
-  const processAt = cashier.indexOf('MatgarCollections.processSaleRequest(requestId)');
+  // ح-1: المسح من تخزين التبويب (sessionStorage) لا المشترك، حتى
+  // لا يمسح معلّق تبويب آخر ببيع مماثل. ح-8: بصمة هذه العملية فقط.
+  assert.match(cashier, /clearPendingOnlineSaleOperation\(\s*pendingOnlineSaleStorage\(\),\s*pendingOnlineSaleOperation\?\.fingerprint\)/);
+  // المسح داخل فرع نجاح البيع الحي فقط (بعد processSaleRequest)،
+  // لا في مسار المزامنة (payload موجود).
+  const fnAt = cashier.indexOf('async function confirmSaleViaCollections');
+  const fnBody = cashier.slice(fnAt, cashier.indexOf('function validateCustomer', fnAt));
+  const processAt = fnBody.indexOf('MatgarCollections.processSaleRequest(requestId)');
+  const clearAt = fnBody.indexOf('clearPendingOnlineSaleOperation', processAt);
   assert.ok(processAt !== -1 && clearAt > processAt, 'المسح يأتي بعد نجاح processSaleRequest');
+  assert.match(fnBody.slice(0, clearAt + 200), /if\(!payload\)\{/);
 });
 
 /* ---------- إضافة فئة جديدة ---------- */

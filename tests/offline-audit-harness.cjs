@@ -51,6 +51,9 @@ function createCashier(options = {}) {
       setItem(k, v) { this._map.set(k, String(v)); },
       removeItem(k) { this._map.delete(k); }
     },
+    // ح-1: sessionStorage لكل تبويب على حدة (لا يُشارك بين
+    // التبويبات كـ localStorage)؛ غيابه يعني ذاكرة فقط.
+    sessionStorage: options.sessionStorage || undefined,
     CustomEvent: class CustomEvent { constructor(type) { this.type = type; } },
     setTimeout(fn, ms) {
       const id = ++timerSeq;
@@ -114,6 +117,12 @@ function createCashier(options = {}) {
     function setSaleInProgress(v) { saleInProgress = v; }
     function setOfflineSyncInProgress(v) { offlineSyncInProgress = v; }
     function setActiveOfflineOperationId(v) { activeOfflineOperationId = v; }
+    // ح-1: مرآة pendingOnlineSaleStorage() في src/cashier.js —
+    // تخزين المعرّف المعلق لكل تبويب (sessionStorage) لا المشترك.
+    function pendingOnlineSaleStorage() {
+      try { return typeof sessionStorage !== 'undefined' ? sessionStorage : null; }
+      catch (_e) { return null; }
+    }
     function currentOpenShift() { return globalThis.__openShift; }
     function scheduleRender() { globalThis.__calls.renders += 1; }
     function dispatchOfflineQueueChanged() { globalThis.__calls.dispatched.push('offline-queue-changed'); }

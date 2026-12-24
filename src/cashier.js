@@ -1330,6 +1330,16 @@ function reopenPayModalIfCartNotEmpty(){
 }
 
 let pendingOnlineSaleOperation = null;
+// ح-1: تخزين المعرّف المعلق في sessionStorage (لكل تبويب على
+// حدة) لا localStorage (مشترك بين التبويبات): بصمة بيع متطابقان
+// في تبويبين كانت تعيد المعرّف نفسه فينهار البيعان في فاتورة
+// واحدة. إعادة تحميل التبويب نفسه ما زالت تستعيد معرّفه (ح-8)،
+// وتبويب آخر لا يراها أبدًا. بلا sessionStorage يبقى المعرّف في
+// الذاكرة فقط — آمن (لا مشاركة) لكن إعادة التحميل تبني جديدًا.
+function pendingOnlineSaleStorage(){
+  try{ return typeof sessionStorage !== 'undefined' ? sessionStorage : null; }
+  catch(_e){ return null; }
+}
 function onlineSaleOperationId(payment, shiftId){
   // ح-8: بصمة جوهر البيع فقط (مستخدم/وردية/أصناف/إجمالي) —
   // تغيير المستلم أو الملاحظة أو اسم العميل عند إعادة المحاولة
@@ -1347,19 +1357,34 @@ function onlineSaleOperationId(payment, shiftId){
     loyaltyPointsRedeemed: Number(payment.loyaltyPointsRedeemed || 0)
   });
   if(!pendingOnlineSaleOperation || pendingOnlineSaleOperation.fingerprint !== fingerprint){
-    // المعرّف المعلق محفوظ محليًا: إعادة المحاولة بعد إعادة تحميل
-    // الصفحة (معاملة نجحت على الخادم دون وصول ردها) تعيد استخدام
-    // المعرّف نفسه فيرجع الخادم الفاتورة الموجودة بدل بيع مكرر.
-    const storage = typeof localStorage !== 'undefined' ? localStorage : null;
-    const storedId = MatgarUtils.readPendingOnlineSaleOperation(storage, fingerprint);
+    // المعرّف المعلق محفوظ في تخزين التبويب: إعادة المحاولة بعد
+    // إعادة تحميل الصفحة (معاملة نجحت على الخادم دون وصول ردها)
+    // تعيد استخدام المعرّف نفسه فيرجع الخادم الفاتورة الموجودة
+    // بدل بيع مكرر — وتبويب آخر ببيع مماثل لا يراها.
+    const storage = pendingOnlineSaleStorage();
+    let storedId = MatgarUtils.readPendingOnlineSaleOperation(storage, fingerprint);
+    if(!storedId){
+      // توافق: عملية بدأت قبل هذا التحديث وحُفظت في المفتاح
+      // المشترك — يتبناها هذا التبويب وحده ويُمسح من المشترك
+      // فورًا حتى لا يتبناها تبويب آخر ببيع مماثل.
+      try{
+        const legacyStorage = typeof localStorage !== 'undefined' ? localStorage : null;
+        storedId = MatgarUtils.readPendingOnlineSaleOperation(legacyStorage, fingerprint);
+        if(storedId) MatgarUtils.clearPendingOnlineSaleOperation(legacyStorage, fingerprint);
+      }catch(_e){}
+    }
     const id = storedId || createClientOperationId();
     pendingOnlineSaleOperation = { fingerprint, id };
-    if(!storedId) MatgarUtils.writePendingOnlineSaleOperation(storage, fingerprint, id);
+    MatgarUtils.writePendingOnlineSaleOperation(storage, fingerprint, id);
   }
   return pendingOnlineSaleOperation.id;
 }
 async function confirmSaleViaCollections(payment, shiftId, payload){
-  const operationId = activeOfflineOperationId || onlineSaleOperationId(payment, shiftId);
+  // ح-2: بيع حي (payload فارغ) لا يستخدم معرّف عملية أوفلاين
+  // أبدًا — معرّف الأوفلاين لمسار المزامنة وحده (payload موجود).
+  const operationId = payload
+    ? (activeOfflineOperationId || onlineSaleOperationId(payment, shiftId))
+    : onlineSaleOperationId(payment, shiftId);
   const offlineSnapshot = payload ? {
     soldAtMs: Number(payload.soldAtMs || payload.createdAt || Date.now()),
     taxRate: Number(payload.taxRate ?? state.settings.taxRate ?? 0),
@@ -1446,12 +1471,19 @@ async function confirmSaleViaCollections(payment, shiftId, payload){
     }
     throw e;
   }
-  if(!activeOfflineOperationId){
-    // اكتمل البيع: معرّف هذه العملية وحده يُمسح (ح-8: معلّقات
-    // تبويب آخر تبقى) حتى لا تعيد فاتورة مماثلة استخدام منتهٍ.
+  if(!payload){
+    // اكتمل البيع الحي: معرّف هذه العملية وحده يُمسح من تخزين
+    // التبويب (ح-8: معلّقات تبويب آخر تبقى) حتى لا تعيد فاتورة
+    // مماثلة استخدام منتهٍ؛ وأي أثر قديم له في المفتاح المشترك
+    // يُمسح أيضًا. مسار المزامنة لا يمسح شيئًا هنا.
     MatgarUtils.clearPendingOnlineSaleOperation(
-      typeof localStorage !== 'undefined' ? localStorage : null,
+      pendingOnlineSaleStorage(),
       pendingOnlineSaleOperation?.fingerprint);
+    try{
+      MatgarUtils.clearPendingOnlineSaleOperation(
+        typeof localStorage !== 'undefined' ? localStorage : null,
+        pendingOnlineSaleOperation?.fingerprint);
+    }catch(_e){}
     pendingOnlineSaleOperation = null;
   }
   return result;
@@ -1537,6 +1569,15 @@ async function enqueueOfflineSaleSnapshot({ cartLines, payment, orderMeta, custo
 async function confirmSale(options = {}){
   const fromOfflineQueue = options.fromOfflineQueue === true;
   const silent = options.silent === true;
+  // ح-2: بيع حي أثناء مزامنة أوفلاين جارية يُرفض قبل لمس السلة —
+  // المزامنة تكون قد استبدلت السلة بسلتها وتنتظر قبل confirmSale،
+  // فبلا هذا الحارس كان البيع الحي ينشر بمعرّف عمليتها وبسلتها.
+  // مسار المزامنة نفسه (fromOfflineQueue) لا يمر من هنا. السلة
+  // والزر يبقيان كما هما ليعيد الكاشير المحاولة بعد لحظات.
+  if(!fromOfflineQueue && (offlineSyncInProgress || activeOfflineOperationId)){
+    toast('تتم مزامنة فواتير معلقة الآن — انتظر لحظات ثم أعد تأكيد البيع');
+    return null;
+  }
   const saleShiftId = fromOfflineQueue ? (options.payload?.shiftId || null) : (currentOpenShift()?.id || null);
   const orderMeta = fromOfflineQueue ? Object.assign({orderType:'dine_in', reference:'', note:''}, options.payload?.restaurantOrder || {}) : readRestaurantOrder();
   restaurantOrder = orderMeta;
@@ -1708,7 +1749,8 @@ async function confirmSale(options = {}){
       }
     } else {
       // من غير Firebase (تخزين محلي بس على نفس الجهاز) — مفيش خطر تعارض بين أجهزة
-      const existingLocal = activeOfflineOperationId && state.sales.find(item => item.clientOperationId === activeOfflineOperationId);
+      // ح-2: معرّف الأوفلاين لمسار المزامنة وحده؛ بيع حي لا يلتصق به.
+      const existingLocal = fromOfflineQueue && activeOfflineOperationId && state.sales.find(item => item.clientOperationId === activeOfflineOperationId);
       if(existingLocal){
         sale = existingLocal;
         saleAlreadyPresent = true;
@@ -1725,7 +1767,7 @@ async function confirmSale(options = {}){
         const invoiceNo = state.settings.invoiceCounter || 1000;
         state.settings.invoiceCounter = invoiceNo + 1;
         sale = {
-          id: uid(), invoiceNo, date: Date.now(), clientOperationId: activeOfflineOperationId || null,
+          id: uid(), invoiceNo, date: Date.now(), clientOperationId: fromOfflineQueue ? (activeOfflineOperationId || null) : null,
           items: saleItemsFromCart(cartLines),
           subtotal, discount, tax, total, paymentMethod, paymentParts: payment.paymentParts, cashReceived: payment.cashReceived, received, walletBalance: payment.walletBalance, change, shiftId:saleShiftId,
           cashierName: currentUser ? currentUser.name : '', restaurantOrder: orderMeta, returned:false,
@@ -1772,7 +1814,7 @@ async function confirmSale(options = {}){
     }
     // معاملة البيع في النموذج الجديد تسجّل قيد المراجعة بنفسها؛ هذا
     // التسجيل للمسار المحلي فقط حتى لا يتكرر القيد.
-    if(!COLLECTIONS_BACKEND_ENABLED) logAudit('بيع فاتورة', 'sales', { invoiceNo: sale.invoiceNo, total: sale.total, shiftId: sale.shiftId || null, clientOperationId: activeOfflineOperationId || null });
+    if(!COLLECTIONS_BACKEND_ENABLED) logAudit('بيع فاتورة', 'sales', { invoiceNo: sale.invoiceNo, total: sale.total, shiftId: sale.shiftId || null, clientOperationId: fromOfflineQueue ? (activeOfflineOperationId || null) : null });
     if(!silent){ showReceipt(sale); autoPrintAfterSale(sale); }
     if(!fromOfflineQueue){
       cart = [];
@@ -1805,9 +1847,16 @@ async function confirmSale(options = {}){
               shiftId: saleShiftId, clientOperationId,
               nextAttemptAt: Date.now() + 30000
             });
+            // ح-1: حرر معلّق هذا التبويب (وأثره القديم في المشترك)
+            // بعد أن صار الطابور صاحب المعرّف.
             MatgarUtils.clearPendingOnlineSaleOperation(
-              typeof localStorage !== 'undefined' ? localStorage : null,
+              pendingOnlineSaleStorage(),
               pendingOnlineSaleOperation?.fingerprint);
+            try{
+              MatgarUtils.clearPendingOnlineSaleOperation(
+                typeof localStorage !== 'undefined' ? localStorage : null,
+                pendingOnlineSaleOperation?.fingerprint);
+            }catch(_e){}
             pendingOnlineSaleOperation = null;
             cart = [];
             clearCustomerAfterSale();
@@ -1879,6 +1928,16 @@ async function scheduleOfflineRetry(){
 
 async function syncOfflineSales(manual = false){
   if(!window.MatgarOfflineQueue || !navigator.onLine || offlineSyncInProgress || !currentUser) return;
+  if(saleInProgress){
+    // ح-2: بيع حي جارٍ — استبدال السلة الآن كان يسرق سلة الكاشير
+    // ويخلط فاتورته بفاتورة المزامنة. لا نبدأ، ونعيد الجدولة بعد
+    // انتهائه بدل انتظار حدث قادم قد يتأخر (المؤقّت الدوري يوقظ
+    // المستحقة مستقبلًا فقط، وهذه مستحقة الآن).
+    if(manual) toast('بيع جارٍ الآن — ستتم المزامنة تلقائيًا بعد انتهائه');
+    const deferredTimer = setTimeout(() => { syncOfflineSales(false); }, 2000);
+    if(deferredTimer && typeof deferredTimer.unref === 'function') deferredTimer.unref();
+    return;
+  }
   let pending;
   try{
     // إذا أُغلقت الصفحة أثناء الإرسال فلا نترك الفاتورة عالقة إلى الأبد.
@@ -1906,6 +1965,13 @@ async function syncOfflineSales(manual = false){
   try{
     for(const operation of pending){
       if(!navigator.onLine) break;
+      if(saleInProgress){
+        // ح-2: بيع حي بدأ أثناء قراءة الطابور (قبل أن يُرفع علم
+        // المزامنة) — لا تستبدل سلته؛ أعد الجدولة بعد انتهائه.
+        const deferredTimer = setTimeout(() => { syncOfflineSales(false); }, 2000);
+        if(deferredTimer && typeof deferredTimer.unref === 'function') deferredTimer.unref();
+        break;
+      }
       const payload = operation.payload || {};
       const isOtherUser = String(payload.cashierId || '') !== String(currentUser.id);
       if(isOtherUser && !adminManualSync){
