@@ -106,3 +106,87 @@ test('ح-6: الفرع المحلي في app.js يستخدم الدالة الم
   const appSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'app.js'), 'utf8');
   assert.match(appSrc, /prepareStockCountSettlement\(\s*count, \[\.\.\.state\.products/);
 });
+
+/* ح-3: الاستعادة المحلية تدمج بلا حذف كالسحابة — فئات/مورّدون/
+   تكاليف/عملاء/قيود مردود قديمة لا تختفي من نسخة جزئية. */
+const currentStore = () => ({
+  products: [{ id: 'p-old', name: 'صنف قديم' }, { id: 'p1', name: 'قهوة', qty: 1 }],
+  sales: [{ id: 's-old', invoiceNo: 900 }],
+  moves: [{ id: 'm-old', productId: 'p1', qty: 1 }],
+  categories: ['مشروبات', 'حلويات قديمة'],
+  suppliers: [{ id: 'sup-old', name: 'مورّد قديم' }, { id: 'sup1', name: 'مورّد' }],
+  parked: [{ id: 'park-old', name: 'طاولة قديمة' }],
+  expenses: [{ id: 'exp-old', amount: 50 }],
+  shifts: [{ id: 'shift-old', shiftNo: 1 }],
+  customers: [{ id: '01000000001', phone: '01000000001', name: 'عميل قديم' }],
+  productCosts: [{ id: 'p-old', buyPrice: 7 }, { id: 'p1', buyPrice: 10 }],
+  purchaseOrders: [{ id: 'po-old', supplierName: 'مورّد قديم' }],
+  stockCounts: [{ id: 'sc-old', status: 'confirmed', lines: [] }],
+  returnAdjustments: [{ id: 's-old_return', saleId: 's-old', invoiceNo: 900, total: 20 }]
+});
+
+test('ح-3: نسخة جزئية تدمج بلا حذف في كل المجموعات ومنها العملاء والقيود', () => {
+  const result = U.mergeLocalBackupRestore(currentStore(), {
+    partial: true,
+    products: [{ id: 'p1', name: 'قهوة محدثة', qty: 5 }],
+    sales: [{ id: 's1', invoiceNo: 1001 }],
+    categories: ['مشروبات', 'فئة جديدة'],
+    suppliers: ['مورّد نصي قديم', { id: 'sup1', name: 'مورّد محدث' }],
+    productCosts: [{ id: 'p1', buyPrice: 12 }],
+    customers: [{ id: 'legacy-id', phone: '01000000002', name: 'عميل جديد' }],
+    returnAdjustments: [
+      { id: 'غريب', saleId: 's1', invoiceNo: 1001, total: 30 },
+      { id: 'مكرر', saleId: 's1', invoiceNo: 1001, total: 99 }
+    ],
+    purchaseOrders: [{ id: 'po1', supplierName: 'مورّد' }],
+    stockCounts: [{ id: 'sc1', status: 'draft', lines: [] }]
+  });
+  assert.deepEqual(result.categories, ['مشروبات', 'حلويات قديمة', 'فئة جديدة']);
+  assert.ok(result.suppliers.some(s => s.id === 'sup-old'));
+  assert.equal(result.suppliers.find(s => s.id === 'sup1').name, 'مورّد محدث');
+  assert.ok(result.suppliers.some(s => s.name === 'مورّد نصي قديم'));
+  assert.equal(result.productCosts.find(c => c.id === 'p-old').buyPrice, 7);
+  assert.equal(result.productCosts.find(c => c.id === 'p1').buyPrice, 12);
+  assert.equal(result.customers.length, 2);
+  assert.equal(result.customers.find(c => c.phone === '01000000002').id, '01000000002');
+  assert.equal(result.returnAdjustments.length, 2);
+  assert.equal(result.returnAdjustments.find(a => a.saleId === 's1').id, 's1_return');
+  assert.equal(result.returnAdjustments.find(a => a.saleId === 's1').total, 30);
+  assert.ok(result.products.some(p => p.id === 'p-old'));
+  assert.ok(result.purchaseOrders.some(o => o.id === 'po-old'));
+  assert.ok(result.stockCounts.some(c => c.id === 'sc-old'));
+});
+
+test('ح-3: كاملة معلنة تستبدل المعلن فقط — معلقة/ورديات/قيود بلا علم اكتمالها تدمج', () => {
+  const result = U.mergeLocalBackupRestore(currentStore(), {
+    complete: true,
+    products: [{ id: 'p1', name: 'قهوة' }],
+    sales: [{ id: 's1', invoiceNo: 1001 }],
+    categories: ['مشروبات'],
+    suppliers: [{ id: 'sup1', name: 'مورّد' }],
+    productCosts: [{ id: 'p1', buyPrice: 12 }],
+    parked: [{ id: 'park1', name: 'طاولة 1' }],
+    shifts: [{ id: 'shift1', shiftNo: 2 }],
+    returnAdjustments: [{ saleId: 's1', invoiceNo: 1001, total: 30 }]
+    // لا customers ولا expenses: الغياب لا يمسح الحالي كالسحابة
+  });
+  assert.deepEqual(result.categories, ['مشروبات']);
+  assert.equal(result.suppliers.length, 1);
+  assert.equal(result.productCosts.length, 1);
+  assert.ok(result.parked.some(p => p.id === 'park-old'));
+  assert.ok(result.shifts.some(s => s.id === 'shift-old'));
+  assert.ok(result.returnAdjustments.some(a => a.saleId === 's-old'));
+  assert.equal(result.customers.length, 1);
+  assert.equal(result.expenses.length, 1);
+  assert.equal(result.moves.length, 1);
+});
+
+test('ح-3: تكلفة مستخرجة من buyPrice قديمة تدمج ولا تستبدل، وتُحذف من المنتج', () => {
+  const result = U.mergeLocalBackupRestore(currentStore(), {
+    products: [{ id: 'p1', name: 'قهوة', buyPrice: 11 }],
+    sales: []
+  });
+  assert.equal(result.productCosts.find(c => c.id === 'p-old').buyPrice, 7);
+  assert.equal(result.productCosts.find(c => c.id === 'p1').buyPrice, 11);
+  assert.equal(result.products.find(p => p.id === 'p1').buyPrice, undefined);
+});

@@ -557,8 +557,9 @@ test('ح-7: تأكيد الاستعادة يصرّح بالدمج للجزئية
   const fn = appSrc.slice(appSrc.indexOf('function importBackup'));
   assert.match(fn, /summary\.completenessText/);
   assert.match(fn, /ستُدمج|دمجًا بلا حذف/);
-  assert.match(fn, /mergeBackupArray\(state\.sales, data\.sales\)/);
-  assert.match(fn, /mergeBackupArray\(state\.products, data\.products\)/);
+  // ح-3: الدمج المحلي كله في دالة نقية مختبَرة سلوكيًا
+  // (plan-b-data-critical) لا أسطر استبدال متفرقة.
+  assert.match(fn, /mergeLocalBackupRestore\(state, data\)/);
   assert.match(fn, /mergeOnly/);
 });
 
