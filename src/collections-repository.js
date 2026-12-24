@@ -3286,7 +3286,8 @@
       // دفعة C م-21: جانب فارغ في نسخة كاملة (منتجات بلا
       // مبيعات أو العكس) لا يمسح بيانات مجموعته الحالية —
       // الفراغ نقص محتمل لا قصد مسح. تُدمج تلك المجموعة فقط.
-      if (prepared[name] && prepared[name].length === 0
+      if ((name === 'products' || name === 'sales')
+          && prepared[name] && prepared[name].length === 0
           && existingIds[name] && existingIds[name].size > 0) return false;
       if (name === 'shifts') return data.shiftsComplete === true;
       if (name === 'parkedOrders') return data.parkedComplete === true;

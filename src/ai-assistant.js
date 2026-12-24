@@ -182,8 +182,11 @@
     const opts = options || {};
     const local = getKey(opts.storage);
     if (local) {
-      refreshKeyFromCloud(opts).catch(() => {});
-      return local;
+      // مهلة قصيرة للتدوير/الإلغاء إن ردّت الشبكة فورًا،
+      // وإلا المحلي يعمل بلا تعليق على شبكة بطيئة.
+      const refreshed = refreshKeyFromCloud(opts).catch(() => local);
+      const grace = new Promise(resolve => setTimeout(() => resolve(local), 150));
+      return Promise.race([refreshed, grace]);
     }
     return refreshKeyFromCloud(opts);
   }

@@ -41,7 +41,7 @@ const OFFLINE_SESSION_KEY = 'matgar-offline-session-v2';
 const OFFLINE_SESSION_TTL_MS = 24 * 60 * 60 * 1000; // دفعة C م-11: يوم واحد من آخر دخول ناجح بالإنترنت — حساب أُوقف لا يدخل أوفلاين أسبوعًا من جهاز آخر
 // آخر استخدام ناجح أونلاين (يُختم عند كل دخول ناجح للتطبيق):
 // lastSignInTime في Auth يتحدّث عند إدخال كلمة المرور فقط لا عند
-// تجديد التوكن الصامت، فمستخدم يومي كان يُطرد بعد 7 أيام من آخر
+// تجديد التوكن الصامت، فمستخدم يومي كان يُطرد بعد انتهاء الصلاحية من آخر
 // إدخال كلمة مرور رغم استخدامه اليومي. الختم هنا هو الحكم.
 const LAST_ONLINE_USE_KEY = 'matgar-last-online-use';
 function stampLastOnlineUse(){
@@ -50,12 +50,9 @@ function stampLastOnlineUse(){
 function lastOnlineUseMs(){
   try{ const v = Number(localStorage.getItem(LAST_ONLINE_USE_KEY) || 0); return Number.isFinite(v) ? v : 0; }catch(_e){ return 0; }
 }
-// عيب 24: جلسة أوفلاين بمحقّق PBKDF2 تعيش الأسبوع كاملًا؛ أما بديل
-// simpleHash (32-bit غير مشفّر، عند غياب WebCrypto فقط) فتُقصَّر
-// صلاحيته لـ 24 ساعة — هاش ضعيف مسروق من localStorage لا يبقى
-// صالحًا أسبوعًا، ويُرقّى تلقائيًا لـ PBKDF2 عند أول دخول أونلاين
-// (needsUpgrade في readOfflineSession).
-const OFFLINE_LEGACY_HASH_TTL_MS = 24 * 60 * 60 * 1000;
+// جلسة أوفلاين بمحقّق PBKDF2 أو بديل simpleHash (عند غياب
+// WebCrypto فقط) صلاحيتها واحدة: 24 ساعة (OFFLINE_SESSION_TTL_MS)
+// وتُرقّى لـ PBKDF2 عند أول دخول أونلاين.
 let authAliases = {};
 const storageReadCache = new Map();
 const pendingSaves = new Map();
@@ -375,9 +372,9 @@ async function readOfflineSession(username, password){
       : session.passwordHash === simpleHash(password);
     if(!verified) return null;
     const savedAt = Number(session.savedAt || 0);
-    // عيب 24: جلسة الهاش القديم تنتهي بعد 24 ساعة مهما قال expiresAt
-    // المخزّن (7 أيام) — الخطر موثّق في simpleHash أدناه.
-    const legacyCap = session.verifier ? Infinity : savedAt + OFFLINE_LEGACY_HASH_TTL_MS;
+    // جلسة قديمة بـ expiresAt أطول (قبل تقصير الصلاحية) تُقصّ
+    // لليوم الواحد مهما قال المخزّن.
+    const legacyCap = savedAt + OFFLINE_SESSION_TTL_MS;
     const expiresAt = Math.min(
       Number(session.expiresAt || (savedAt ? savedAt + OFFLINE_SESSION_TTL_MS : 0)),
       legacyCap);
@@ -922,7 +919,7 @@ async function ensureSalesHistoryForRange(startMs, label){
 // (قابلة للعكس بالقوة الغاشمة في ثوانٍ) تُستخدم فقط احتياطيًا عند
 // غياب WebCrypto (سياق غير آمن)، ولا تُغيَّر خوارزميتها حتى لا تكسر
 // الهاشات المخزّنة ومقارنة ترحيل الحسابات القديمة؛ التخفيف هو قصر
-// صلاحية جلساتها على 24 ساعة (OFFLINE_LEGACY_HASH_TTL_MS) وترقيتها
+// صلاحية جلساتها على 24 ساعة وترقيتها
 // لـ PBKDF2 عند أول دخول أونلاين. لا تُستخدم أبدًا لحساب جديد.
 function simpleHash(str){
   let h = 0;
@@ -2267,7 +2264,7 @@ function openProductForm(p, overrides){
     const snapshot = {
       name: document.getElementById('f_name').value,
       barcode: MatgarUtils.normalizeBarcode(document.getElementById('f_barcode').value),
-      category: MatgarUtils.categoryForSave(document.getElementById('f_category').value, editing ? p.category : ''),
+      category: MatgarUtils.categoryForSave(document.getElementById('f_category').value),
       buyPrice: document.getElementById('f_buy').value,
       sellPrice: document.getElementById('f_sell').value,
       qty: document.getElementById('f_qty').value,
@@ -2334,9 +2331,13 @@ function openProductForm(p, overrides){
     // تحقق من صحة الأرقام: مفيش أسعار أو كميات سالبة، ومفيش قيم غير رقمية تتسرب
     // دفعة C م-5/م-20: أرقام عربية تُقرأ بقيمتها، والسالب أو
     // غير المقروء يُرفض برسالة لا يُقصّ لصفر بصمت.
-    const buyPrice = MatgarUtils.parseArabicNumber(document.getElementById('f_buy').value);
-    const sellPrice = MatgarUtils.parseArabicNumber(document.getElementById('f_sell').value);
-    const minQty = MatgarUtils.parseArabicNumber(document.getElementById('f_min').value);
+    const formNumber = id => {
+      const raw = document.getElementById(id).value;
+      return String(raw ?? '').trim() === '' ? 0 : MatgarUtils.parseArabicNumber(raw);
+    };
+    const buyPrice = formNumber('f_buy');
+    const sellPrice = formNumber('f_sell');
+    const minQty = formNumber('f_min');
     if(buyPrice === null || buyPrice < 0){ failSave('تكلفة الصنف غير صحيحة — اكتب رقمًا (0 أو أكثر)'); return; }
     if(sellPrice === null || sellPrice < 0){ failSave('سعر البيع غير صحيح — اكتب رقمًا (0 أو أكثر)'); return; }
     if(minQty === null || minQty < 0){ failSave('حد التنبيه غير صحيح — اكتب رقمًا (0 أو أكثر)'); return; }
@@ -2355,7 +2356,7 @@ function openProductForm(p, overrides){
       name,
       deleted: false, // القواعد تشترط deleted is bool عند إنشاء المنتج
       barcode: MatgarUtils.normalizeBarcode(document.getElementById('f_barcode').value),
-      category: MatgarUtils.categoryForSave(document.getElementById('f_category').value, editing ? p.category : ''),
+      category: MatgarUtils.categoryForSave(document.getElementById('f_category').value),
       // لا buyPrice على مستند المنتج: التكلفة في productCosts سرية.
       sellPrice, minQty, recipe,
       // النموذج يحدد سعرًا صريحًا (ولو صفرًا بقرار المدير) فيزيل

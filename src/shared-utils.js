@@ -5207,11 +5207,9 @@
   function categoryForEditForm(product) {
     return String((product && product.category) || '').trim();
   }
-  function categoryForSave(selectedValue, existingCategory) {
+  function categoryForSave(selectedValue) {
     // دفعة C م-19: اختيار «عام (بلا فئة)» مسح صريح — إعادة
-    // الفئة القديمة كانت تجعل المسح مستحيلًا. existingCategory
-    // تبقى في التوقيع لتوافق النداءات ولا تُستخدم.
-    void existingCategory;
+    // الفئة القديمة كانت تجعل المسح مستحيلًا.
     return String(selectedValue ?? '').trim();
   }
   // د-4: حجم بسعر صفر/غائب كان يُحفظ بصمت ثم يُرفض عند البيع.

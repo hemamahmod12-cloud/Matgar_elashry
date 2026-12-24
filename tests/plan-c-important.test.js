@@ -472,8 +472,8 @@ test('م-18: فشل فهرس الاشتراك التشغيلي يتحول لتح
 /* ================= م-19 وحدة وفئة ================= */
 test('م-19: فئة فارغة تمسح فعلًا ووحدة غائبة لا تُختم قطعة', () => {
   const U = loadUtils();
-  assert.equal(U.categoryForSave('', 'مشروبات'), '', 'اختيار «بلا فئة» يمسح');
-  assert.equal(U.categoryForSave(' حلويات ', 'مشروبات'), 'حلويات');
+  assert.equal(U.categoryForSave(''), '', 'اختيار «بلا فئة» يمسح');
+  assert.equal(U.categoryForSave(' حلويات '), 'حلويات');
   assert.match(appSrc, /<option value=""[^>]*>بلا وحدة<\/option>/,
     'نموذج المنتج فيه خيار بلا وحدة للقديم الغائبة وحدته');
 });
