@@ -8,8 +8,9 @@
    أبدًا ولا يُرسل إلا إلى Google في ترويسة الطلب.
    حدود صريحة: الخطة المجانية محدودة الطلبات يوميًا، وGoogle قد
    تستخدم محتوى الخطة المجانية لتحسين منتجاتها — لذلك السياق
-   المرسل ملخص أرقام وأسماء أصناف وأسعار بيعها وتكاليفها في
-   سياق المدير فقط، بلا بيانات عملاء؛ وسياق الكاشير بلا
+   المرسل ملخص أرقام وأسماء أصناف وأسعار بيعها — وتكاليفها في
+   سياق المدير فقط إن فعّل المدير إرسالها صراحة (الافتراضي لا
+   تُرسل)، بلا بيانات عملاء؛ وسياق الكاشير بلا
    تكاليف ولا إجماليات مالية.
    حد استخدام محلي (بند 1، إصلاح C): 20 سؤالًا لكل مستخدم في
    اليوم (حد الخطة المجانية التقريبي) — عند بلوغه رسالة عربية
@@ -23,7 +24,11 @@
    إلا بضغطة تأكيد من المدير داخل المنصة.
    المفتاح: المدير يدخله مرة واحدة ويُحفظ في مستند
    adminSecrets/aiKey، وكل موظف مسجل يقرأه ليعمل المساعد للكل
-   (قرار المالك 2026-12-24)، مع نسخة محلية دون اتصال. */
+   (قرار المالك 2026-12-24)، مع نسخة محلية دون اتصال.
+   تكاليف الشراء (بند 3، إصلاح C): الافتراضي استبعادها من سياق
+   المدير تمامًا — لا تُرسل إلى Google إلا إن فعّل المدير ذلك
+   صراحة من الإعدادات (settings.assistantIncludeCosts === true)؛
+   إعدادات قديمة بلا الحقل تُعامل كمستبعَدة. */
 (function (global) {
   'use strict';
 
@@ -372,36 +377,39 @@
       ? '- ورديات مفتوحة الآن: ' + openShifts.map(sh => '#' + (sh.shiftNo ?? '؟') + ' (' + String(sh.openedByName || '') + '، مبيعات ' + money(sh.totalSales) + ' ' + currency + ')').join('، ') + '.'
       : '- لا وردية مفتوحة الآن.');
     if (weekSales.length) lines.push('- متوسط الفاتورة آخر 7 أيام: ' + money(sum(weekSales) / weekSales.length) + ' ' + currency + '.');
-    lines.push(...buildMenuSection(data, currency, liveProducts));
+    lines.push(...buildMenuSection(data, currency, liveProducts, settings.assistantIncludeCosts === true));
     lines.push(...buildErrorsSection(data, now, utils, currency, liveProducts, extra));
     return lines.join('\n');
   }
 
   // منيو المدير كاملة (حتى 60 صنفًا): الاسم والفئة وسعر البيع
-  // والتكلفة والكمية — حتى يقترح المساعد أصنافًا وأسعارًا على
-  // أساس حقيقي بدل الرفض. التكلفة من productCosts السرية (سياق
-  // مدير فقط)، وbuyPrice القديم على المنتج احتياط للسجلات
-  // القديمة. أرقام نصية وحقول ناقصة تُحتمل بلا كسر.
-  function buildMenuSection(data, currency, liveProducts) {
-    const costs = new Map((Array.isArray(data.productCosts) ? data.productCosts : [])
-      .filter(c => c && c.id !== undefined && c.id !== null)
-      .map(c => [String(c.id), c]));
+  // والكمية — والتكلفة فقط إن فعّل المدير إرسالها صراحة
+  // (assistantIncludeCosts === true). الافتراضي استبعاد تام:
+  // لا تُقرأ productCosts ولا buyPrice أصلًا، فلا يصل أي رقم
+  // تكلفة إلى Google. أرقام نصية وحقول ناقصة تُحتمل بلا كسر.
+  function buildMenuSection(data, currency, liveProducts, includeCosts) {
+    const costs = includeCosts
+      ? new Map((Array.isArray(data.productCosts) ? data.productCosts : [])
+        .filter(c => c && c.id !== undefined && c.id !== null)
+        .map(c => [String(c.id), c]))
+      : new Map();
     const shown = (liveProducts || []).slice(0, 60);
     if (!shown.length) return ['- المنيو الحالية: لا أصناف بعد.'];
-    const lines = ['- المنيو الحالية (الاسم — الفئة — سعر البيع — التكلفة — الكمية):'];
+    const lines = ['- المنيو الحالية (الاسم — الفئة — سعر البيع'
+      + (includeCosts ? ' — التكلفة' : '') + ' — الكمية):'];
     shown.forEach(p => {
       const name = String(p.name || '').trim() || 'صنف بلا اسم';
       const category = String(p.category || p.type || 'عام').trim() || 'عام';
       const sell = num(p.sellPrice ?? p.price);
-      const costRec = p.id !== undefined && p.id !== null ? costs.get(String(p.id)) : null;
-      const cost = costRec
+      const costRec = includeCosts && p.id !== undefined && p.id !== null ? costs.get(String(p.id)) : null;
+      const cost = includeCosts ? (costRec
         ? num(costRec.recipeCost) || num(costRec.buyPrice)
-        : num(p.buyPrice);
+        : num(p.buyPrice)) : 0;
       const qty = num(p.qty);
       const unit = String(p.unit || '').trim();
       const inactive = isHiddenFlag(p.active);
       lines.push('  • ' + name + ' — ' + category + ' — بيع ' + money(sell) + ' ' + currency
-        + ' — تكلفة ' + (cost > 0 ? money(cost) + ' ' + currency : 'غير مسجلة')
+        + (includeCosts ? ' — تكلفة ' + (cost > 0 ? money(cost) + ' ' + currency : 'غير مسجلة') : '')
         + ' — كمية ' + qty + (unit ? ' ' + unit : '')
         + (inactive ? ' — موقوف' : '') + '.');
     });

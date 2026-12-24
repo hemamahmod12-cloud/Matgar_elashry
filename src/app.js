@@ -15,7 +15,7 @@ const KEYS = { products:'products', sales:'sales', moves:'moves', categories:'ca
 // تُضاف هنا فقط، والمواضع تنسخ منها (لا تشاركها مباشرة حتى لا يعدّل
 // موضع نسخة الآخر — الكائن مجمّد والنسخ بنشر {...} أو Object.assign
 // على هدف جديد فارغ).
-const DEFAULT_SETTINGS = Object.freeze({ storeName: 'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, kitchenLateMinutes:15, kitchenSimpleMode:false, defaultMinQty:5, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false });
+const DEFAULT_SETTINGS = Object.freeze({ storeName: 'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, kitchenLateMinutes:15, kitchenSimpleMode:false, defaultMinQty:5, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false, assistantIncludeCosts:false });
 let state = { products: [], deletedProducts: [], sales: [], operationalSales: [], moves: [], categories: [], settings: { ...DEFAULT_SETTINGS }, users: [], suppliers: [], parked: [], expenses: [], shifts: [], productCosts: [], purchaseOrders: [], stockCounts: [], purchaseOrdersTruncated: false, stockCountsTruncated: false, parkedOrdersTruncated: false };
 window.MatgarAppState = state;
 // مفاتيح نقاط الولاء في إعدادات تاريخية لا تدخل حالة التطبيق ولا
@@ -6978,8 +6978,9 @@ function openSettings(){
     ` : ''}
     <hr class="line">
     <div class="h2" style="margin:12px 0 8px;">المساعد الذكاء الاصطناعي</div>
-    <div class="muted" style="margin-bottom:8px;line-height:1.7;">اسأله عن المبيعات والمخزون ويرد من بيانات محلك نفسها. بيشتغل بمفتاح Gemini المجاني: اعمله بنفسك من aistudio.google.com والصقه هنا — محفوظ في المنصة ويشتغل للمدير والكاشير على كل الأجهزة، عمره ما يتحط في الكود ولا يطلع لحد غير Google. الخطة المجانية محدودة الطلبات يوميًا، وGoogle قد تستخدم محتواها لتحسين منتجاتها، فاللي بيتبعت ملخص أرقام وأسماء أصناف وأسعار بيعها وتكاليفها في سياق المدير فقط، بلا بيانات عملاء؛ وسياق الكاشير بلا تكاليف ولا إجماليات مالية.</div>
+    <div class="muted" style="margin-bottom:8px;line-height:1.7;">اسأله عن المبيعات والمخزون ويرد من بيانات محلك نفسها. بيشتغل بمفتاح Gemini المجاني: اعمله بنفسك من aistudio.google.com والصقه هنا — محفوظ في المنصة ويشتغل للمدير والكاشير على كل الأجهزة، عمره ما يتحط في الكود ولا يطلع لحد غير Google. الخطة المجانية محدودة الطلبات يوميًا (20 سؤالًا لكل مستخدم)، وGoogle قد تستخدم محتواها لتحسين منتجاتها، فاللي بيتبعت ملخص أرقام وأسماء أصناف وأسعار بيعها في سياق المدير، بلا بيانات عملاء؛ وسياق الكاشير بلا تكاليف ولا إجماليات مالية. تكاليف الشراء لا تُرسل إلى Google افتراضيًا أبدًا — فعّل الخيار أدناه فقط إن أردت أن يقترح المساعد أسعارًا على أساس التكلفة الحقيقية.</div>
     <div class="field"><label for="aiKeyInput">مفتاح Gemini (يُدخل مرة واحدة ويشتغل للمدير والكاشير)</label><input id="aiKeyInput" type="password" autocomplete="off" placeholder="${esc(window.MatgarAI && window.MatgarAI.getKey() ? 'محفوظ في المنصة — الصق مفتاحًا جديدًا للتغيير' : 'الصق المفتاح هنا')}"></div>
+    <div class="field"><label for="s_assistantIncludeCosts">إرسال تكاليف الشراء للمساعد (Google)</label><select id="s_assistantIncludeCosts"><option value="0" ${state.settings.assistantIncludeCosts === true ? '' : 'selected'}>إيقاف (الافتراضي — لا تُرسل تكاليف)</option><option value="1" ${state.settings.assistantIncludeCosts === true ? 'selected' : ''}>تشغيل — أرسل التكاليف ليقترح أسعارًا أدق</option></select><div class="muted" style="font-size:12px;margin-top:4px;">التشغيل يرسل تكاليف أصنافك إلى Google مع كل سؤال للمساعد؛ الإيقاف يخفيها تمامًا من سياقه.</div></div>
     <div class="row" style="gap:8px;margin-bottom:8px;">
       <button class="btn btn-outline" id="aiSaveKeyBtn" type="button" style="flex:1;">حفظ المفتاح</button>
       <button class="btn btn-ghost" id="aiClearKeyBtn" type="button" style="flex:0 0 auto;">مسح المفتاح</button>
@@ -7080,6 +7081,11 @@ function openSettings(){
         printAutoReceipt: document.getElementById('s_printAutoReceipt')?.value === '1',
         printAutoKitchen: document.getElementById('s_printAutoKitchen')?.value === '1'
       }));
+      // بند 3 (إصلاح C): إرسال التكاليف للمساعد خيار مدير صريح،
+      // افتراضيًا مستبعَد. الحقل غير معروض في عرض بلا قسم
+      // المساعد فلا يُمس الإعداد المحفوظ.
+      const assistantCostsEl = document.getElementById('s_assistantIncludeCosts');
+      if (assistantCostsEl) settings.assistantIncludeCosts = assistantCostsEl.value === '1';
       return { error: '', settings };
     }
     const logoInput = document.getElementById('logoUpload');
