@@ -2514,6 +2514,9 @@ async function openOfflineSalesViewer(){
 }
 
 window.addEventListener('matgar:sync-offline-queue', () => { syncOfflineSales(false); });
+// بند 5 (إصلاح C): شريط الحالة الأحمر يفتح مركز المزامنة حيث
+// إلغاء الفاشلة للمدير — بلا وحدة كاشير محمّلة لا شيء.
+window.addEventListener('matgar:open-offline-sync-center', () => { openOfflineSalesViewer(); });
 // فتح المنصة وفاتورة تنتظر استحقاقها: المؤقّت يُجدول من الآن
 // لا من أول مزامنة (م-7).
 scheduleOfflineRetry();

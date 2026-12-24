@@ -144,6 +144,18 @@
       if (cashierNav && !cashierNav.classList.contains('active')) cashierNav.click();
       document.getElementById('parkedSection')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     });
+    // بند 5 (إصلاح C): شارة «مبيعات فاشلة» في الشريط كانت نصًا
+    // بلا زر — الضغط عليها يفتح مركز المزامنة حيث الإلغاء
+    // النهائي للمدير بسبب وتدقيق؛ بلا وحدة كاشير محمّلة لا شيء.
+    const salesCountEl = document.getElementById('offlineSalesCount');
+    if (salesCountEl) {
+      salesCountEl.style.cursor = 'pointer';
+      salesCountEl.setAttribute('role', 'button');
+      salesCountEl.setAttribute('title', 'فتح مركز المزامنة — مراجعة الفواتير الفاشلة أو المعلقة');
+      salesCountEl.addEventListener('click', () => {
+        global.dispatchEvent(new CustomEvent('matgar:open-offline-sync-center'));
+      });
+    }
     // زر المزامنة اليدوية: يطلب المزامنة من وحدة الكاشير (صاحبة
     // مسار الإرسال) ولا يبيع ولا يوقف البيع أثناءها؛ النتيجة تظهر
     // برسالة واضحة من هناك. الزر يُعطَّل أثناء المزامنة فقط.
