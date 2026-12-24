@@ -166,9 +166,9 @@ test('ح-12: كتابات نفس المفتاح متسلسلة بسلسلة ان
 /* ح-13: فشل loadAll لا يترك بيانات جلسة سابقة */
 test('ح-13: catch يصفّر كل المجموعات ونتيجة متأخرة تُلغى بمعرّف جلسة', () => {
   const at = appSrc.indexOf('async function loadAll()');
-  // نافذة 7000 لا 6000: فرع السحابة نما (أعلام قصّ المردود) فدفع
-  // فرع catch خلف الحد — النافذة تغطي الدالة لا سطرًا بعينه.
-  const body = appSrc.slice(at, at + 7000);
+  // نافذة 9000: فرع السحابة نما (أعلام قصّ المردود وحجز طابور D)
+  // فدفع فرع catch خلف حد أضيق — النافذة تغطي الدالة لا سطرًا بعينه.
+  const body = appSrc.slice(at, at + 9000);
   for (const field of ['sales', 'users', 'expenses', 'shifts', 'productCosts', 'parked']) {
     assert.match(body, new RegExp(`state\\.${field} = \\[\\];`));
   }
