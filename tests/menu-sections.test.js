@@ -75,8 +75,8 @@ test('التجميع لا يدمج المكرر ولا يغيّر أي قيمة 
 });
 
 test('تسميات الأقسام ثابتة ومعروفة', () => {
-  assert.equal(MatgarUtils.menuSectionLabel('food'), '🍽️ الأكل');
-  assert.equal(MatgarUtils.menuSectionLabel('drinks'), '🥤 المشروبات');
+  assert.equal(MatgarUtils.menuSectionLabel('food'), '🍽️ منيو الأكل');
+  assert.equal(MatgarUtils.menuSectionLabel('drinks'), '🥤 منيو المشروبات');
   assert.equal(MatgarUtils.menuSectionLabel('desserts'), '🍰 الحلويات');
   assert.equal(MatgarUtils.MENU_SECTIONS.length, 4);
 });

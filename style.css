@@ -718,3 +718,13 @@ input::placeholder,textarea::placeholder{color:var(--faint);opacity:1}
 .sale-history-row:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .modal:focus{outline:none}
 [aria-busy="true"]{opacity:.75;transition:opacity .16s ease}
+
+/* أقسام قابلة للطي بسهم + قائمة 6 عناصر وزر المزيد (2026-12-24) */
+.fold-card{margin-bottom:12px}
+.fold-card>summary{cursor:pointer;font-weight:800;padding:10px 4px;list-style:none;display:flex;justify-content:space-between;align-items:center}
+.fold-card>summary::-webkit-details-marker{display:none}
+.fold-card>summary::after{content:'▾';font-size:18px;transition:transform .15s}
+.fold-card:not([open])>summary::after{transform:rotate(-90deg)}
+.limit-6:not(.expanded)>*:nth-child(n+7){display:none!important}
+.more-btn{width:100%;margin-top:6px}
+.back-arrow{flex:0 0 auto}

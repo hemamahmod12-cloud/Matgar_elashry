@@ -199,11 +199,11 @@ test('عيب 8: مرجع طاولة فارغ أو طويل جدًا أو برم�
   }
 });
 
-test('عيب 8: tablePickerOptions كما هو — 12 افتراضية بلا مبيعات، ومشغول من آخر فاتورة صالة', () => {
+test('طاولات افتراضية 3 بلا مبيعات، ومشغول من آخر فاتورة صالة', () => {
   const defaults = U.tablePickerOptions([]);
-  assert.equal(defaults.length, 12);
+  assert.equal(defaults.length, 3);
   assert.equal(defaults[0].name, 'طاولة 1');
-  assert.equal(defaults[11].name, 'طاولة 12');
+  assert.equal(defaults[2].name, 'طاولة 3');
   assert.ok(defaults.every(o => o.busy === false));
   const sales = [
     { returned: false, date: 100, invoiceNo: 5, kitchenStatus: 'served', restaurantOrder: { orderType: 'dine_in', reference: 'طاولة VIP' } },
@@ -219,11 +219,9 @@ test('عيب 8: tablePickerOptions كما هو — 12 افتراضية بلا م
   assert.equal(options.find(o => o.name === 'طاولة VIP').busy, false);
 });
 
-test('عيب 8: المنتقي في الكاشير فيه خانة طاولة جديدة وزر إضافة يستخدم التحقق، والقائمة القديمة باقية', () => {
-  assert.match(cashierSrc, /id="tablePickerNewName"/);
-  assert.match(cashierSrc, /id="tablePickAddBtn"/);
-  assert.match(cashierSrc, /MatgarUtils\.normalizeTableReference\(input \? input\.value : ''\)/);
-  assert.match(cashierSrc, /applyTableChoice\(prefix, checked\.name\)/);
+test('منتقي الطاولات بلا إضافة طاولة — الإضافة في إدارة الطاولات فقط', () => {
+  assert.doesNotMatch(cashierSrc, /id="tablePickerNewName"/);
+  assert.doesNotMatch(cashierSrc, /id="tablePickAddBtn"/);
   assert.match(cashierSrc, /data-table-pick/);
   assert.match(cashierSrc, /id="tablePickNoneBtn"/);
   assert.match(cashierSrc, /id="tablePickCancelBtn"/);

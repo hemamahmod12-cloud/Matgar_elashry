@@ -306,29 +306,30 @@
     <section class="view" id="view-stock">
       <div class="page-head"><div><h1 data-i18n>مخزون المكونات والحركات</h1><p data-i18n>تابع مخزون المكونات وسجل التوريد والهالك والتسويات</p></div><div class="page-mark">📦</div></div>
       <div id="lowStockBanner"></div>
-      <div class="card" style="margin-bottom:12px;">
-        <div class="h2">الكميات الحالية</div>
-        <div id="currentStockList" style="max-height:340px;overflow-y:auto;"></div>
-      </div>
-      <div class="row between" style="margin-bottom:10px;">
-        <div class="h2" style="margin:0;" data-i18n>حركة المكونات</div>
-        <button class="btn btn-primary btn-sm" id="openMoveBtn" data-i18n>+ تسجيل حركة</button>
-      </div>
-      <div class="card">
-        <div class="h2" data-i18n>آخر حركات المخزون</div>
-        <div id="movesList"></div>
-      </div>
+      <details class="card fold-card" open>
+        <summary>الكميات الحالية</summary>
+        <div id="currentStockList" class="limit-6"></div>
+        <button class="btn btn-ghost btn-sm more-btn" type="button" data-more-for="currentStockList">المزيد ▾</button>
+      </details>
+      <details class="card fold-card" open>
+        <summary>حركة المكونات</summary>
+        <button class="btn btn-primary btn-sm" id="openMoveBtn" data-i18n style="margin-bottom:8px;">+ تسجيل حركة</button>
+        <div id="movesList" class="limit-6"></div>
+        <button class="btn btn-ghost btn-sm more-btn" type="button" data-more-for="movesList">المزيد ▾</button>
+      </details>
       <!-- أوامر الشراء والجرد: للمدير فقط، وفيها تكلفة لا تصل للكاشير -->
-      <div class="row between" style="margin:16px 0 10px;">
-        <div class="h2" style="margin:0;">أوامر الشراء</div>
-        <button class="btn btn-primary btn-sm" id="openPurchaseOrderBtn">+ أمر شراء</button>
-      </div>
-      <div class="card"><div id="purchaseOrdersList"></div></div>
-      <div class="row between" style="margin:16px 0 10px;">
-        <div class="h2" style="margin:0;">الجرد الدوري</div>
-        <button class="btn btn-primary btn-sm" id="openStockCountBtn">+ جلسة جرد</button>
-      </div>
-      <div class="card"><div id="stockCountsList"></div></div>
+      <details class="card fold-card">
+        <summary>أوامر الشراء</summary>
+        <button class="btn btn-primary btn-sm" id="openPurchaseOrderBtn" style="margin-bottom:8px;">+ أمر شراء</button>
+        <div id="purchaseOrdersList" class="limit-6"></div>
+        <button class="btn btn-ghost btn-sm more-btn" type="button" data-more-for="purchaseOrdersList">المزيد ▾</button>
+      </details>
+      <details class="card fold-card">
+        <summary>الجرد الدوري</summary>
+        <button class="btn btn-primary btn-sm" id="openStockCountBtn" style="margin-bottom:8px;">+ جلسة جرد</button>
+        <div id="stockCountsList" class="limit-6"></div>
+        <button class="btn btn-ghost btn-sm more-btn" type="button" data-more-for="stockCountsList">المزيد ▾</button>
+      </details>
     </section>
 
     <!-- ===== PRODUCTS VIEW ===== -->
@@ -352,6 +353,7 @@
       </div>
       <button class="btn btn-primary btn-block" id="exportProductsBtn" style="margin-bottom:10px;" data-i18n>تصدير قائمة المنيو</button>
       <div class="muted" style="margin:-4px 0 10px;line-height:1.6;">الملف المُنزّل Excel منسق جاهز للفتح والتعديل ثم إعادة الاستيراد. <b>الباركود هوية الصنف الثابتة</b>: لا تغيّره، وعندها يحدّث الاستيراد الصنف نفسه حتى لو عدّلت اسمه.</div>
+      <div class="chips" id="prodSectionTabs" role="tablist" aria-label="أقسام المنيو"></div>
       <div class="row between" style="margin-bottom:8px;">
         <div class="h2" style="margin:0;" id="prodMgmtTitle">أصناف المنيو</div>
         <button class="btn btn-ghost btn-sm" id="toggleTrashBtn" data-i18n>🗑️ المحذوفات</button>
@@ -370,7 +372,7 @@
 
     <!-- ===== CUSTOMERS VIEW (admin) ===== -->
     <section class="view" id="view-customers">
-      <div class="page-head"><div><h1>العملاء</h1><p>ابحث بالتليفون أو الاسم، وراجع طلبات كل عميل</p></div><div class="page-mark">👥</div></div>
+      <div class="page-head"><button class="btn btn-outline back-arrow" id="customersBackBtn" type="button" aria-label="رجوع للتحليلات">➜ رجوع</button><div><h1>العملاء</h1><p>ابحث بالتليفون أو الاسم، وراجع طلبات كل عميل</p></div><div class="page-mark">👥</div></div>
       <div class="search-wrap" style="display:flex;gap:8px;align-items:center;">
         <div style="position:relative;flex:1;">
           <input id="customersSearch" placeholder="ابحث بالتليفون أو الاسم">
@@ -385,7 +387,14 @@
 
     <section class="view" id="view-tables">
       <div class="page-head"><div><h1>إدارة الطاولات</h1><p>تابع إشغال الطاولات وطلبات الصالة بسرعة</p></div><div class="page-mark">🪑</div></div>
-      <div class="muted" style="margin-bottom:10px;">يتم التعرف على الطاولة من حقل «رقم الطاولة / العميل» داخل الطلب. يمكنك استخدام أسماء مثل: طاولة 1 أو طاولة VIP.</div>
+      <div class="muted" style="margin-bottom:10px;">اضغط طاولة متاحة لبدء طلب عليها. المدير يقدر يضيف طاولة أو يغيّر اسمها أو يحذفها من هنا.</div>
+      <div class="card" id="tableAdminCard" style="margin-bottom:12px;display:none;">
+        <div class="h2">إضافة طاولة</div>
+        <div class="row" style="gap:8px;">
+          <input id="newTableName" placeholder="مثال: طاولة 4 أو طاولة VIP" maxlength="40" style="flex:1;">
+          <button class="btn btn-primary" id="addTableBtn" type="button">+ إضافة طاولة</button>
+        </div>
+      </div>
       <div id="tablesBoard" class="product-grid"></div>
     </section>
 
@@ -445,25 +454,27 @@
       <div class="stat-grid" id="statGrid"></div>
       <div class="card" id="shiftSummary" style="margin-bottom:12px;"></div>
       <div class="dashboard-grid" id="dashboardInsights"></div>
-      <div class="card" style="margin-bottom:10px;">
-        <div class="h2" data-i18n>الأكثر طلبًا</div>
-        <div id="topProducts"></div>
-      </div>
-      <div class="card" style="margin-bottom:10px;">
-        <div class="h2" data-i18n>سجل الفواتير</div>
-        <div id="salesHistory"></div>
-      </div>
-      <div class="card" style="margin-bottom:10px;">
-        <div class="row between" style="align-items:center;">
-          <div class="h2" style="margin:0;" data-i18n>المصروفات</div>
-          <button class="btn btn-outline btn-sm" id="addExpenseBtn" data-i18n>+ إضافة مصروف</button>
-        </div>
-        <div id="expensesList"></div>
-      </div>
-      <div class="card" style="margin-bottom:10px;">
-        <div class="h2" data-i18n>المكونات التي تحتاج توريدًا</div>
-        <div id="lowStockList"></div>
-      </div>
+      <details class="card fold-card" open>
+        <summary>الأكثر طلبًا</summary>
+        <div id="topProducts" class="limit-6"></div>
+        <button class="btn btn-ghost btn-sm more-btn" type="button" data-more-for="topProducts">المزيد ▾</button>
+      </details>
+      <details class="card fold-card">
+        <summary>سجل الفواتير</summary>
+        <div id="salesHistory" class="limit-6"></div>
+        <button class="btn btn-ghost btn-sm more-btn" type="button" data-more-for="salesHistory">المزيد ▾</button>
+      </details>
+      <details class="card fold-card">
+        <summary>المصروفات</summary>
+        <button class="btn btn-outline btn-sm" id="addExpenseBtn" data-i18n style="margin-bottom:8px;">+ إضافة مصروف</button>
+        <div id="expensesList" class="limit-6"></div>
+        <button class="btn btn-ghost btn-sm more-btn" type="button" data-more-for="expensesList">المزيد ▾</button>
+      </details>
+      <details class="card fold-card" open>
+        <summary>المكونات التي تحتاج توريدًا</summary>
+        <div id="lowStockList" class="limit-6"></div>
+        <button class="btn btn-ghost btn-sm more-btn" type="button" data-more-for="lowStockList">المزيد ▾</button>
+      </details>
     </section>
 
   </main>

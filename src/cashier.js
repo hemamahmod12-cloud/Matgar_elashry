@@ -235,10 +235,10 @@ function capturePayDraft(){
 }
 function openTablePicker(prefix){
   if(prefix === 'pay'){ capturePayDraft(); savePayFieldsToMain(); }
-  const options = MatgarUtils.tablePickerOptions(state.sales, state.parked);
+  const options = MatgarUtils.tablePickerOptions(state.sales, state.parked, state.settings && state.settings.tables);
   openModal(`
     <div class="modal-title">اختيار طاولة</div>
-    <div class="muted" style="margin-bottom:10px;">اختر طاولة الطلب — المشغولة عليها طلب لم يُسلَّم بعد، والتي بتنتظر الحساب عليها فاتورة معلّقة لم تُدفع، ويمكن إضافة طلب جديد على أي منهما. أو اختر «بدون طاولة» لطلب صالة بلا طاولة محددة. وإن لم تكن طاولتك في القائمة، اكتبها بالأسفل.</div>
+    <div class="muted" style="margin-bottom:10px;">اختر طاولة الطلب — المشغولة عليها طلب لم يُسلَّم بعد، والتي بتنتظر الحساب عليها فاتورة معلّقة لم تُدفع، ويمكن إضافة طلب جديد على أي منهما. أو اختر «بدون طاولة» لطلب صالة بلا طاولة محددة. إضافة طاولة جديدة من صفحة الطاولات (المدير).</div>
     <div class="stack" id="tablePickerList" style="max-height:46vh;overflow:auto;">
       ${options.map(o => {
         const label = o.status === 'awaiting_payment' ? ' · بتنتظر الحساب (فاتورة معلّقة)'
@@ -246,8 +246,6 @@ function openTablePicker(prefix){
         return `<button class="btn ${o.status === 'free' ? 'btn-primary' : 'btn-outline'} btn-block" type="button" data-table-pick="${esc(o.name)}" style="margin-bottom:6px;">🪑 ${esc(o.name)}${label}</button>`;
       }).join('')}
     </div>
-    <div class="field" style="margin-top:10px;"><label for="tablePickerNewName">طاولة جديدة غير موجودة في القائمة</label><input id="tablePickerNewName" placeholder="مثال: طاولة VIP أو طاولة 13" maxlength="40"></div>
-    <button class="btn btn-outline btn-block" type="button" id="tablePickAddBtn" style="margin-bottom:6px;">إضافة الطاولة واختيارها</button>
     <button class="btn btn-ghost btn-block" type="button" id="tablePickNoneBtn" style="margin-top:6px;">بدون طاولة</button>
     <button class="btn btn-ghost btn-block" type="button" id="tablePickCancelBtn" data-i18n>إلغاء</button>
   `);
@@ -261,17 +259,6 @@ function openTablePicker(prefix){
     const name = btn.getAttribute('data-table-pick');
     applyTableChoice(prefix, name);
     toast(`تم اختيار ${name} للطلب`);
-    finish();
-  });
-  // طاولة جديدة تُكتب من المنتقي (عيب 8): تحقق بسيط ثم اختيارها
-  // كأي طاولة من القائمة — بلا إدارة طاولات منفصلة، وتظهر في
-  // القائمة وشاشة الطاولات مع أول فاتورة عليها.
-  document.getElementById('tablePickAddBtn').addEventListener('click', () => {
-    const input = document.getElementById('tablePickerNewName');
-    const checked = MatgarUtils.normalizeTableReference(input ? input.value : '');
-    if(!checked.ok){ toast(checked.error); if(input) input.focus(); return; }
-    applyTableChoice(prefix, checked.name);
-    toast(`تم اختيار ${checked.name} للطلب`);
     finish();
   });
   document.getElementById('tablePickNoneBtn').addEventListener('click', () => {

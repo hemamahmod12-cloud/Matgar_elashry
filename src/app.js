@@ -1808,6 +1808,7 @@ async function importProductsCsv(e){
 
 /* ================= RENDER: PRODUCTS MANAGEMENT ================= */
 let prodSearchTerm = '';
+let prodMenuSection = 'all';
 let prodRenderLimit = 60;
 document.getElementById('prodSearch').addEventListener('input', debounce(e => { prodSearchTerm = e.target.value; prodRenderLimit = 60; renderProdMgmt(); }, 150));
 
@@ -1830,7 +1831,18 @@ function renderProdMgmt(){
   // تعديله أو إظهاره. الكاشير وحده لا يرى المخفي ولا يبيعه.
   const pool = showingTrash ? trashProducts()
     : state.products.filter(product => product && !(product.deleted === true || product.deleted === 'true' || product.deleted === 1));
-  const list = !term ? pool : showingTrash
+  const sectionPool = showingTrash || prodMenuSection === 'all' ? pool
+    : pool.filter(product => MatgarUtils.menuSectionOf(product) === prodMenuSection);
+  const tabsWrap = document.getElementById('prodSectionTabs');
+  if(tabsWrap){
+    const counts = new Map();
+    pool.forEach(product => { const sec = MatgarUtils.menuSectionOf(product); counts.set(sec, (counts.get(sec) || 0) + 1); });
+    tabsWrap.innerHTML = [{ key: 'all', label: 'الكل', count: pool.length },
+      ...MatgarUtils.MENU_SECTIONS.filter(sec => counts.has(sec.key))
+        .map(sec => ({ key: sec.key, label: sec.label, count: counts.get(sec.key) }))]
+      .map(t => `<button type="button" class="chip ${t.key === prodMenuSection ? 'active' : ''}" data-prod-section="${esc(t.key)}" role="tab" aria-selected="${t.key === prodMenuSection}">${esc(t.label)} <span>${t.count}</span></button>`).join('');
+  }
+  const list = !term ? sectionPool : showingTrash
     ? pool.filter(product => String(product.name || '').toLowerCase().includes(term) || MatgarUtils.normalizeBarcode(product.barcode).toLowerCase().includes(MatgarUtils.normalizeBarcode(term).toLowerCase()) || (MatgarUtils.barcodeKey(term) && MatgarUtils.barcodeKey(product.barcode) === MatgarUtils.barcodeKey(term)))
     : searchProducts(term, 0, { includeHidden: true });
   const wrap = document.getElementById('prodMgmtList');
@@ -1893,6 +1905,13 @@ function renderProdMgmt(){
     moreWrap.innerHTML = '';
   }
 }
+document.getElementById('prodSectionTabs')?.addEventListener('click', e => {
+  const btn = e.target.closest('[data-prod-section]');
+  if(!btn) return;
+  prodMenuSection = btn.getAttribute('data-prod-section');
+  prodRenderLimit = 60;
+  renderProdMgmt();
+});
 document.getElementById('toggleTrashBtn').addEventListener('click', () => { showingTrash = !showingTrash; prodRenderLimit = 60; renderProdMgmt(); });
 document.getElementById('prodMgmtList').addEventListener('click', async e => {
   const card = e.target.closest('[data-edit]');
@@ -4018,12 +4037,25 @@ document.getElementById('kitchenBoard')?.addEventListener('click', e => {
   const btn = e.target.closest('[data-kitchen-next]');
   if(btn) advanceKitchenOrder(btn.getAttribute('data-kitchen-next'));
 });
+function configuredTables(){
+  const list = state.settings && Array.isArray(state.settings.tables)
+    ? state.settings.tables.map(n => String(n || '').trim()).filter(Boolean) : [];
+  return list.length ? [...new Set(list)] : ['طاولة 1', 'طاولة 2', 'طاولة 3'];
+}
+async function saveConfiguredTables(names){
+  state.settings.tables = names;
+  if(!await save('settings')){ toast('تعذر حفظ الطاولات — حاول مرة أخرى'); return false; }
+  renderTables();
+  return true;
+}
 function renderTables(){
   const wrap = document.getElementById('tablesBoard');
   if(!wrap) return;
+  const adminCard = document.getElementById('tableAdminCard');
+  if(adminCard) adminCard.style.display = currentUser && currentUser.role === 'admin' ? 'block' : 'none';
   // نفس مصدر منتقي الطاولات في الكاشير حتى تتطابق الشاشتان، ومع
   // الفواتير المعلّقة حتى تظهر «بتنتظر الحساب» من بيانات فعلية.
-  const options = MatgarUtils.tablePickerOptions(state.sales || [], state.parked || []);
+  const options = MatgarUtils.tablePickerOptions(state.sales || [], state.parked || [], state.settings && state.settings.tables);
   wrap.innerHTML = options.map(table => {
     const meta = MatgarUtils.TABLE_STATUS[table.status] || MatgarUtils.TABLE_STATUS.free;
     const statusClass = table.status === 'busy' ? 'is-busy' : table.status === 'awaiting_payment' ? 'is-awaiting' : '';
@@ -4036,6 +4068,10 @@ function renderTables(){
     return `<article class="admin-product-card table-card ${statusClass}" data-table-name="${esc(table.name)}" data-table-status="${esc(table.status)}" data-table-sale="${esc(table.saleId)}" data-table-parked="${esc(table.parkedId)}" tabindex="0" role="button" aria-label="${esc(table.name)} — ${esc(meta.label)}">
     <div class="admin-product-top"><span class="product-avatar">🪑</span><div class="admin-product-heading"><h3>${esc(table.name)}</h3><span>${sub}</span></div></div>
     <div class="admin-product-status"><span class="pill ${pillClass}">${esc(meta.label)}</span></div>
+    ${currentUser && currentUser.role === 'admin' ? `<div class="row" style="gap:6px;margin-top:8px;">
+      <button class="btn btn-ghost btn-sm" type="button" data-table-rename="${esc(table.name)}">تسمية</button>
+      <button class="btn btn-danger btn-sm" type="button" data-table-delete="${esc(table.name)}" ${table.status !== 'free' ? 'disabled title="عليها طلب مفتوح"' : ''}>حذف</button>
+    </div>` : ''}
   </article>`;
   }).join('');
 }
@@ -4087,7 +4123,48 @@ function openTableOrderDetail(sale){
   body?.querySelectorAll('[data-table-print]')?.forEach(btn => btn.addEventListener('click', () => printKitchenTicket(sale)));
   body?.querySelectorAll('[data-table-goto-kitchen]')?.forEach(btn => btn.addEventListener('click', () => { closeModal(); selectView('kitchen'); }));
 }
-document.getElementById('tablesBoard')?.addEventListener('click', e => {
+document.addEventListener('click', e => {
+  const moreBtn = e.target.closest('[data-more-for]');
+  if(moreBtn){
+    const list = document.getElementById(moreBtn.getAttribute('data-more-for'));
+    if(list){
+      const expanded = list.classList.toggle('expanded');
+      moreBtn.textContent = expanded ? 'أقل ▴' : 'المزيد ▾';
+    }
+    return;
+  }
+});
+document.getElementById('customersBackBtn')?.addEventListener('click', () => selectView('reports'));
+document.getElementById('addTableBtn')?.addEventListener('click', async () => {
+  if(!currentUser || currentUser.role !== 'admin'){ toast('إضافة الطاولات للمدير فقط'); return; }
+  const input = document.getElementById('newTableName');
+  const checked = MatgarUtils.normalizeTableReference(input ? input.value : '');
+  if(!checked.ok){ toast(checked.error); return; }
+  const names = configuredTables();
+  if(names.includes(checked.name)){ toast('الطاولة موجودة بالفعل'); return; }
+  if(await saveConfiguredTables([...names, checked.name])){ input.value = ''; toast('اتضافت ' + checked.name); }
+});
+document.getElementById('tablesBoard')?.addEventListener('click', async e => {
+  const renameBtn = e.target.closest('[data-table-rename]');
+  const deleteBtn = e.target.closest('[data-table-delete]');
+  if(renameBtn || deleteBtn){
+    if(!currentUser || currentUser.role !== 'admin'){ toast('إدارة الطاولات للمدير فقط'); return; }
+    const name = (renameBtn || deleteBtn).getAttribute(renameBtn ? 'data-table-rename' : 'data-table-delete');
+    const options = MatgarUtils.tablePickerOptions(state.sales || [], state.parked || [], configuredTables());
+    const table = options.find(t => t.name === name);
+    if(table && table.status !== 'free'){ toast('الطاولة عليها طلب مفتوح — لا تُحذف ولا تُسمّى الآن'); return; }
+    if(deleteBtn){
+      if(!await confirmInApp('حذف طاولة', 'حذف «' + name + '» من قائمة الطاولات؟', 'حذف')) return;
+      if(await saveConfiguredTables(configuredTables().filter(n => n !== name))) toast('اتحذفت ' + name);
+      return;
+    }
+    const next = await promptInApp('تسمية طاولة', 'الاسم الجديد للطاولة:', 'حفظ');
+    const checked = MatgarUtils.normalizeTableReference(next || '');
+    if(!checked.ok){ if(next) toast(checked.error); return; }
+    if(configuredTables().includes(checked.name)){ toast('الاسم موجود بالفعل'); return; }
+    if(await saveConfiguredTables(configuredTables().map(n => n === name ? checked.name : n))) toast('بقت ' + checked.name);
+    return;
+  }
   const card = e.target.closest('[data-table-name]');
   if(card) handleTableCard(card);
 });

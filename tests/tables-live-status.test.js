@@ -95,7 +95,7 @@ test('بيانات قديمة ناقصة/نصية: لا تعطيل، والفا�
   assert.equal(byName['طاولة 9'], undefined, 'المعلّقة المحذوفة مستبعدة');
   assert.equal(byName['طاولة 10'], undefined, 'معلّقة التوصيل ليست طاولة');
   const empty = U.tablePickerOptions(null, null);
-  assert.equal(empty.length, 12);
+  assert.equal(empty.length, 3);
   assert.ok(empty.every(t => t.status === 'free'), 'مدخلات فارغة = 12 طاولة متاحة');
   const parkedOnly = U.tablePickerOptions([], [parked('طاولة VIP', { id: 'pk13' })]);
   assert.equal(parkedOnly.length, 1);
@@ -104,7 +104,7 @@ test('بيانات قديمة ناقصة/نصية: لا تعطيل، والفا�
 });
 
 test('الواجهة: شاشة الطاولات تمرر المبيعات والمعلّقات، والبطاقة تحمل الحالة وبيانات الفتح', () => {
-  assert.match(app, /MatgarUtils\.tablePickerOptions\(state\.sales \|\| \[\], state\.parked \|\| \[\]\)/);
+  assert.match(app, /MatgarUtils\.tablePickerOptions\(state\.sales \|\| \[\], state\.parked \|\| \[\], state\.settings/);
   assert.match(app, /TABLE_STATUS\[table\.status\]/);
   assert.match(app, /data-table-name=/);
   assert.match(app, /data-table-status=/);

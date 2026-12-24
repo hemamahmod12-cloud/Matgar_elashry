@@ -420,8 +420,8 @@
         («مشروبات-باردة» = «مشروبات باردة»). قراءة فقط — لا ترحيل
         بيانات ولا تغيير أي قيمة مخزنة. */
   const MENU_SECTIONS = [
-    { key: 'food', label: '🍽️ الأكل' },
-    { key: 'drinks', label: '🥤 المشروبات' },
+    { key: 'food', label: '🍽️ منيو الأكل' },
+    { key: 'drinks', label: '🥤 منيو المشروبات' },
     { key: 'desserts', label: '🍰 الحلويات' },
     { key: 'other', label: '📦 أخرى' }
   ];
@@ -651,7 +651,7 @@
   // المعامل الثاني اختياري: الفواتير المعلّقة (parked) — طاولة بلا
   // فاتورة مطبخ مفتوحة لكن عليها مسودة معلّقة «بتنتظر الحساب»،
   // والمعروض منها عدد الأصناف وإجمالي المسودة.
-  function tablePickerOptions(sales, parked) {
+  function tablePickerOptions(sales, parked, configuredNames) {
     const dineIn = (Array.isArray(sales) ? sales : [])
       .filter(sale => sale && !isReturned(sale.returned) && sale.restaurantOrder
         && sale.restaurantOrder.orderType === 'dine_in' && sale.restaurantOrder.reference)
@@ -674,9 +674,11 @@
         if (!parkedByTable.has(key)) parkedByTable.set(key, []);
         parkedByTable.get(key).push(o);
       });
-    const names = [...new Set([...byTable.keys(), ...parkedByTable.keys()])]
+    const configured = (Array.isArray(configuredNames) ? configuredNames : [])
+      .map(n => String(n || '').trim()).filter(Boolean);
+    const names = [...new Set([...configured, ...byTable.keys(), ...parkedByTable.keys()])]
       .sort((a, b) => a.localeCompare(b, 'ar', { numeric: true }));
-    const tableNames = names.length ? names : Array.from({ length: 12 }, (_, i) => `طاولة ${i + 1}`);
+    const tableNames = names.length ? names : ['طاولة 1', 'طاولة 2', 'طاولة 3'];
     return tableNames.map(name => {
       const tableSales = byTable.get(name) || [];
       // الأقدم غير المسلَّم أولًا (الأحدث أولًا في القائمة، فالأقدم آخرها).

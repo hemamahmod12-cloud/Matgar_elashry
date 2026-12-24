@@ -53,7 +53,7 @@ assert.equal(utils.orderLabelForSale({}), 'سفري', 'فاتورة قديمة �
 
 // 3) منتقي الطاولات: افتراضي 12 متاحة، ومشغولة/متاحة من المبيعات.
 const defaults = utils.tablePickerOptions([]);
-assert.equal(defaults.length, 12);
+assert.equal(defaults.length, 3);
 assert.equal(defaults[0].name, 'طاولة 1');
 assert.equal(defaults.every((t) => !t.busy), true);
 
