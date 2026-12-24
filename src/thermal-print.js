@@ -58,6 +58,94 @@
     };
   }
 
+  /* ---------- نية طباعة معلّقة (بند 4، إصلاح C) ----------
+     window.open خارج إيماءة المستخدم (طباعة تلقائية بعد البيع،
+     أو تذكرة مطبخ أثناء مزامنة) يحجبه المتصفح غالبًا فيفشل
+     بصمت. النية المحجوبة تُحفظ هنا (localStorage، سقف 5،
+     الأحدث أولًا) وتظهر زر «طباعة معلّقة» في شاشة الكاشير —
+     الطباعة نفسها تتم لاحقًا بضغطة مستخدم فلا حجب. اللقطة
+     حقول الإيصال فقط (بلا بيانات زائدة)، ونية فاسدة/بلا بيع
+     تُحذف من العرض بصمت. */
+  const PRINT_INTENT_STORAGE = 'matgar-pending-print-v1';
+  const PRINT_INTENT_MAX = 5;
+  const PRINT_SALE_FIELDS = ['invoiceNo', 'clientOperationId', 'date', 'subtotal',
+    'discount', 'loyaltyDiscount', 'loyaltyPointsRedeemed', 'loyaltyPointsEarned',
+    'loyaltyBalanceAfter', 'tax', 'deliveryFee', 'total', 'paymentMethod',
+    'paymentParts', 'cashReceived', 'received', 'change', 'customerName',
+    'customerPhone', 'customerAddress', 'cashierName', 'restaurantOrder',
+    'returned', 'customerId'];
+  const PRINT_ITEM_FIELDS = ['name', 'nameSnapshot', 'qty', 'price', 'unitPrice',
+    'discount', 'lineDiscount', 'size', 'modifiers'];
+  let printIntentCounter = 0;
+  function printStorage(storage) {
+    if (storage) return storage;
+    try { return global.localStorage || null; } catch (_e) { return null; }
+  }
+  function printSaleSnapshot(sale) {
+    const source = sale && typeof sale === 'object' ? sale : {};
+    const snapshot = {};
+    PRINT_SALE_FIELDS.forEach(field => {
+      if (source[field] !== undefined && source[field] !== null) snapshot[field] = source[field];
+    });
+    snapshot.items = (Array.isArray(source.items) ? source.items : []).slice(0, 100)
+      .filter(item => item && typeof item === 'object')
+      .map(item => {
+        const line = {};
+        PRINT_ITEM_FIELDS.forEach(field => {
+          if (item[field] !== undefined && item[field] !== null) line[field] = item[field];
+        });
+        return line;
+      });
+    return snapshot;
+  }
+  function listPrintIntents(storage) {
+    const store = printStorage(storage);
+    if (!store) return [];
+    let parsed = null;
+    try { parsed = JSON.parse(store.getItem(PRINT_INTENT_STORAGE) || '[]'); }
+    catch (_e) { return []; }
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(intent => intent && typeof intent === 'object'
+        && typeof intent.id === 'string' && intent.id
+        && (intent.kind === 'receipt' || intent.kind === 'kitchen')
+        && intent.sale && typeof intent.sale === 'object')
+      .slice(0, PRINT_INTENT_MAX);
+  }
+  function savePrintIntents(storage, intents) {
+    const store = printStorage(storage);
+    if (!store) return false;
+    try {
+      store.setItem(PRINT_INTENT_STORAGE, JSON.stringify(intents.slice(0, PRINT_INTENT_MAX)));
+      return true;
+    } catch (_e) { return false; }
+  }
+  function queuePrintIntent(storage, sale, kind) {
+    const snapshot = printSaleSnapshot(sale);
+    if (!snapshot.items.length && !num(snapshot.total)) return null;
+    const intent = {
+      id: 'print-' + Date.now().toString(36) + '-' + (printIntentCounter += 1),
+      kind: kind === 'kitchen' ? 'kitchen' : 'receipt',
+      sale: snapshot,
+      at: Date.now()
+    };
+    const list = [intent].concat(listPrintIntents(storage));
+    if (!savePrintIntents(storage, list)) return null;
+    return intent;
+  }
+  function clearPrintIntent(storage, id) {
+    const list = listPrintIntents(storage);
+    const next = list.filter(intent => intent.id !== String(id));
+    if (next.length === list.length) return false;
+    return savePrintIntents(storage, next);
+  }
+  function takePrintIntent(storage, id) {
+    const found = listPrintIntents(storage).find(intent => intent.id === String(id)) || null;
+    if (!found) return null;
+    clearPrintIntent(storage, id);
+    return found;
+  }
+
   // عرض منطقة الطباعة الفعلية داخل الورق (الهامش الآمن للطابعة).
   function printableWidthMm(paperWidth) {
     return paperWidth === 58 ? 48 : 72;
@@ -332,6 +420,8 @@
 
   global.MatgarPrint = Object.freeze({
     normalizeSettings, printableWidthMm, orderTypeLabel,
-    receiptDocument, kitchenDocument
+    receiptDocument, kitchenDocument,
+    PRINT_INTENT_STORAGE, PRINT_INTENT_MAX, printSaleSnapshot,
+    queuePrintIntent, listPrintIntents, clearPrintIntent, takePrintIntent
   });
 }(window));

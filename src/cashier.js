@@ -1827,12 +1827,38 @@ async function confirmSale(options = {}){
       cartLines, payment, orderMeta, customer: offlineCustomer,
       shiftId: saleShiftId, clientOperationId, parkedId: resumedParkedId
     });
+    // بند 4 (إصلاح C): البيع الأوفلاين كان بلا إيصال — الآن نافذة
+    // نجاح بإيصال وزر طباعة (إيماءة مستخدم فلا حجب)، برقم مؤقت
+    // حتى تتزامن الفاتورة ويأخذ رقمها الرسمي. لا طباعة تلقائية
+    // هنا: window.open بلا إيماءة يُحجب بصمت.
+    const offlineSale = {
+      invoiceNo: 'مؤقت-' + String(clientOperationId).slice(0, 8),
+      clientOperationId,
+      date: Date.now(),
+      cashierName: currentUser?.name || '',
+      items: cartLines,
+      subtotal: payment.subtotal,
+      discount: payment.discount,
+      tax: payment.tax,
+      deliveryFee: Number(payment.deliveryFee || 0),
+      total: payment.total,
+      paymentMethod: payment.paymentMethod,
+      paymentParts: payment.paymentParts,
+      cashReceived: payment.cashReceived,
+      received: payment.received,
+      change: payment.change,
+      restaurantOrder: orderMeta,
+      customerName: offlineCustomer?.name || '',
+      customerPhone: offlineCustomer?.phone || '',
+      customerAddress: offlineCustomer?.address || ''
+    };
     cart = [];
     clearCustomerAfterSale();
     closeModal();
     renderCart();
     dispatchOfflineQueueChanged();
     toast('تم حفظ البيع محليًا وسيتم ترحيله تلقائيًا عند عودة الاتصال');
+    showReceipt(offlineSale);
     window.MatgarOfflineQueue.requestBackgroundSync();
     return { queued: true, clientOperationId };
     }catch(e){
@@ -2491,6 +2517,9 @@ window.addEventListener('matgar:sync-offline-queue', () => { syncOfflineSales(fa
 // فتح المنصة وفاتورة تنتظر استحقاقها: المؤقّت يُجدول من الآن
 // لا من أول مزامنة (م-7).
 scheduleOfflineRetry();
+// بند 4 (إصلاح C): نوايا طباعة معلّقة من جلسة سابقة تظهر عند
+// الفتح — بلا حاوية أو بلا وحدة طباعة لا شيء، وبلا رمي.
+try{ renderPendingPrintSection(); }catch(_e){}
 // المزامنة اليدوية من شريط الحالة: نفس مسار الإرسال لكن بنتيجة
 // معلنة (toast)؛ إشعار الانتهاء يعيد زر الشريط لحالته، والنتيجة
 // نفسها تظهر للمستخدم سواء نجحت أو فشلت.
@@ -2516,10 +2545,81 @@ if(navigator.serviceWorker){
    والمستخدم يختار الطابعة — لا طباعة صامتة مضمونة من الويب. */
 function openPrintDocument(html, blockedMessage){
   const popup = window.open('', '_blank', 'width=420,height=720');
-  if(!popup){ toast(blockedMessage); return false; }
+  if(!popup){ if(blockedMessage) toast(blockedMessage); return false; }
   popup.document.write(html);
   popup.document.close();
   return true;
+}
+// بند 4 (إصلاح C): نافذة محجوبة لا تفشل بصمت — النية تُحفظ
+// في طابور الطباعة المعلّقة ويظهر زرها في شاشة الكاشير، مع
+// رسالة تقول أين يطبعها الكاشير.
+function queueBlockedPrint(sale, kind){
+  let queued = false;
+  try{
+    queued = !!(window.MatgarPrint
+      && MatgarPrint.queuePrintIntent(null, sale, kind));
+  }catch(_e){ queued = false; }
+  if(queued){
+    renderPendingPrintSection();
+    toast(kind === 'kitchen'
+      ? 'حُجبت نافذة طباعة تذكرة المطبخ — التذكرة محفوظة في «طباعة معلّقة» أسفل شاشة الكاشير'
+      : 'حُجبت نافذة طباعة الإيصال — الإيصال محفوظ في «طباعة معلّقة» أسفل شاشة الكاشير');
+  }else{
+    toast('اسمح بالنوافذ المنبثقة لطباعة الفاتورة على الطابعة الحرارية');
+  }
+  return queued;
+}
+// قسم «طباعة معلّقة» في شاشة الكاشير: نوايا محجوبة بلا طباعة.
+// الزر ضغطة مستخدم مباشرة فلا حجب؛ نجاح الفتح يمسح النية،
+// وحجبها يبقيها ورسالة صريحة. بلا وحدة طباعة محمّلة يُحمَّل
+// صامتًا ثم يُرسم؛ وبلا حاوية (شاشة أخرى) لا شيء.
+async function renderPendingPrintSection(){
+  const wrap = document.getElementById('pendingPrintSection');
+  if(!wrap) return;
+  if(!window.MatgarPrint){
+    const ok = await ensurePrintModule(true).catch(() => false);
+    if(!ok || !window.MatgarPrint){ wrap.innerHTML = ''; return; }
+  }
+  let intents = [];
+  try{ intents = window.MatgarPrint.listPrintIntents(null); }catch(_e){ intents = []; }
+  if(!intents.length){ wrap.innerHTML = ''; return; }
+  wrap.innerHTML = `
+    <div class="card" style="margin:10px 0;padding:10px;border-color:var(--warn, #b7791f);">
+      <div class="h2">🖨️ طباعة معلّقة (${intents.length})</div>
+      <div class="muted" style="margin-bottom:8px;">حجب المتصفح طباعة ${intents.length === 1 ? 'هذا الإيصال' : 'هذه الإيصالات'} تلقائيًا — اضغط «اطبع» لطباعتها الآن.</div>
+      ${intents.map(intent => `
+        <div class="row between" style="gap:8px;margin-bottom:6px;">
+          <span>${esc(intent.kind === 'kitchen' ? 'تذكرة مطبخ' : 'إيصال')} #${esc(intent.sale?.invoiceNo ?? '—')} · ${esc(fmtDateShort(intent.at))}</span>
+          <span class="row" style="gap:6px;">
+            <button class="btn btn-primary btn-sm" type="button" data-print-intent="${esc(intent.id)}">اطبع</button>
+            <button class="btn btn-ghost btn-sm" type="button" data-dismiss-intent="${esc(intent.id)}" aria-label="تجاهل">✕</button>
+          </span>
+        </div>`).join('')}
+    </div>`;
+  wrap.querySelectorAll('[data-print-intent]').forEach(btn => {
+    btn.addEventListener('click', () => printPendingIntent(btn.getAttribute('data-print-intent')));
+  });
+  wrap.querySelectorAll('[data-dismiss-intent]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      try{ window.MatgarPrint.clearPrintIntent(null, btn.getAttribute('data-dismiss-intent')); }catch(_e){}
+      renderPendingPrintSection();
+    });
+  });
+}
+async function printPendingIntent(id){
+  if(!(await ensurePrintModule())) return;
+  let intent = null;
+  try{ intent = (window.MatgarPrint.listPrintIntents(null) || []).find(item => item.id === String(id)) || null; }
+  catch(_e){ intent = null; }
+  if(!intent){ renderPendingPrintSection(); return; }
+  const doc = intent.kind === 'kitchen'
+    ? window.MatgarPrint.kitchenDocument(intent.sale, printOptions())
+    : window.MatgarPrint.receiptDocument(intent.sale, printOptions());
+  const opened = openPrintDocument(doc, 'اسمح بالنوافذ المنبثقة لطباعة الفاتورة على الطابعة الحرارية');
+  if(opened){
+    try{ window.MatgarPrint.clearPrintIntent(null, id); }catch(_e){}
+    renderPendingPrintSection();
+  }
 }
 function printOptions(){
   return {
@@ -2544,10 +2644,11 @@ function ensurePrintModule(silent){
 }
 function doPrintSale(sale){
   if(!window.MatgarPrint){ ensurePrintModule().then(ok => { if(ok) doPrintSale(sale); }); return; }
-  openPrintDocument(
+  const opened = openPrintDocument(
     MatgarPrint.receiptDocument(sale, printOptions()),
-    'اسمح بالنوافذ المنبثقة لطباعة الفاتورة على الطابعة الحرارية'
+    ''
   );
+  if(!opened) queueBlockedPrint(sale, 'receipt');
 }
 // معاينة قبل طباعة أي فاتورة — يدوية كانت أو تلقائية بعد البيع:
 // الكاشير يرى الفاتورة كما ستُطبع (أصناف وكميات وأسعار وإجمالي
@@ -2569,10 +2670,11 @@ function printSale(sale){
 }
 function printKitchenTicket(sale){
   if(!window.MatgarPrint){ ensurePrintModule().then(ok => { if(ok) printKitchenTicket(sale); }); return; }
-  openPrintDocument(
+  const opened = openPrintDocument(
     MatgarPrint.kitchenDocument(sale, printOptions()),
-    'اسمح بالنوافذ المنبثقة لطباعة تذكرة المطبخ'
+    ''
   );
+  if(!opened) queueBlockedPrint(sale, 'kitchen');
 }
 // طباعة تلقائية حسب إعدادات المدير: إيصال بعد البيع، وتذكرة مطبخ
 // عند إرسال الطلب (لحظة البيع نفسها). الإيصال التلقائي يطبع
