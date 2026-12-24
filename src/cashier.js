@@ -1,4 +1,4 @@
-import { state, save, currentUser, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, dispatchOfflineQueueChanged, markCloudSyncSuccess, recordHealthError, updateShiftBadge, currentOpenShift, refreshOwnShifts, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, availableServingsFor, confirmInApp, promptInApp, setSaleInProgress, setOfflineSyncInProgress, setActiveOfflineOperationId } from './app.js';
+import { state, save, currentUser, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, isOfflineSessionUser, revalidateOfflineSessionRole, dispatchOfflineQueueChanged, markCloudSyncSuccess, recordHealthError, updateShiftBadge, currentOpenShift, refreshOwnShifts, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, availableServingsFor, confirmInApp, promptInApp, setSaleInProgress, setOfflineSyncInProgress, setActiveOfflineOperationId } from './app.js';
 /* ---------------- cart state (in-memory only) ---------------- */
 let cart = []; // {productId, name, price, qty, discount, size, factor, modifiers} — بلا أي تكلفة: سرية للمدير
 // ح-2 (بند 9): قفل تعديل السلة أثناء بيع حي أو مزامنة أوفلاين —
@@ -2407,6 +2407,17 @@ async function syncOfflineSales(manual = false){
 // كانت ميتة: لا شيء يملؤها في البناء المشحون.
 async function syncAllOfflineQueues(manual = false){
   if(manual) await reviveFailedOfflineSales();
+  // بند 8: دخول بجلسة أوفلاين — دور الخادم يُعاد التحقق منه
+  // قبل أي إرسال؛ حساب موقوف/محذوف يوقف المزامنة برسالة،
+  // ودور مختلف يُخفَّض في الذاكرة وتتم المزامنة. فشل القراءة
+  // (شبكة) لا يمنع المزامنة.
+  if(isOfflineSessionUser()){
+    const revalidated = await revalidateOfflineSessionRole();
+    if(!revalidated){
+      if(manual) toast('هذا الحساب موقوف أو محذوف على الخادم — المزامنة متوقفة؛ راجع المدير');
+      return;
+    }
+  }
   await syncOfflineSales(manual);
 }
 

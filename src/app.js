@@ -338,17 +338,31 @@ async function cacheOfflineSession(username, password, user, savedAt = Date.now(
     // (عيب 24) — والتحذير هنا حتى يظهر السقوط للبديل الضعيف في السجلات.
     const verifier = await MatgarUtils.createPasswordVerifier(password).catch(() => null);
     if(!verifier) console.warn('جلسة أوفلاين بهاش قديم ضعيف (WebCrypto غير متاح) — صلاحيتها 24 ساعة فقط');
+    const expiresAt = savedAt + OFFLINE_SESSION_TTL_MS;
+    // بند 8 (إصلاح C): حمولة الجلسة (اسم/معرّف/دور/انتهاء)
+    // موقّعة بمفتاح مشتق من كلمة المرور — تعديل الدور من
+    // devtools يفشل التحقق عند القراءة. بلا WebCrypto لا توقيع
+    // (جلسة 24 ساعة فقط كما أعلاه).
+    const userSnapshot = { id:user.id, name:user.name, username:user.username, role:user.role, authEmail:user.authEmail || '', active:true, deleted:false };
+    const sig = verifier
+      ? await MatgarUtils.createSessionSignature(password, {
+        username: normalizeUsername(username), userId: user.id, role: user.role, expiresAt
+      }).catch(() => null)
+      : null;
     localStorage.setItem(OFFLINE_SESSION_KEY, JSON.stringify({
       username: normalizeUsername(username),
       ...(verifier ? { verifier } : { passwordHash: simpleHash(password) }),
-      user: { id:user.id, name:user.name, username:user.username, role:user.role, authEmail:user.authEmail || '', active:true, deleted:false },
+      ...(sig ? { sig } : {}),
+      user: userSnapshot,
       savedAt,
-      expiresAt: savedAt + OFFLINE_SESSION_TTL_MS
+      expiresAt
     }));
   }catch(_e){}
 }
 // ترجع { user, reason }: reason فارغة عند النجاح، أو 'expired'/'inactive'
 // لرسالة واضحة، وnull عند غياب الجلسة أو خطأ كلمة المرور.
+// بند 8: reason 'tampered' عند فشل التحقق من التوقيع — الجلسة
+// تُمسح فورًا ولا يُقبل دور معدَّل من devtools.
 async function readOfflineSession(username, password){
   try{
     const raw = localStorage.getItem(OFFLINE_SESSION_KEY);
@@ -370,12 +384,66 @@ async function readOfflineSession(username, password){
       clearOfflineSession(username);
       return { user:null, reason:'expired' };
     }
+    // بند 8: توقيع موجود ولا يتحقق = حمولة معدَّلة (دور مرفوع
+    // أو انتهاء ممدَّد) — تُمسح الجلسة ولا تُقبل. بلا توقيع
+    // (جلسة قبل الإصلاح) تُقبل مرة وتُرقّى عند أول دخول أونلاين.
+    if(session.sig){
+      const sigOk = await MatgarUtils.verifySessionSignature(password, {
+        username: normalizeUsername(username), userId: session.user.id,
+        role: session.user.role, expiresAt
+      }, session.sig).catch(() => false);
+      if(!sigOk){
+        clearOfflineSession(username);
+        return { user:null, reason:'tampered' };
+      }
+    }
     if(!isActiveUser(session.user)){
       clearOfflineSession(username);
       return { user:null, reason:'inactive' };
     }
-    return { user:{ ...session.user, active:true }, reason:'', savedAt, needsUpgrade:!session.verifier };
+    return { user:{ ...session.user, active:true }, reason:'', savedAt, needsUpgrade:!session.verifier || !session.sig };
   }catch(_e){ return null; }
+}
+
+// بند 8: إعادة تحقق من دور/نشاط المستخدم عند المزامنة — دور
+// الخادم هو الحقيقة لا لقطة الجلسة المحلية.
+// - بلا جلسة أوفلاين (دخول أونلاين عادي): لا شيء يُتحقق.
+// - مطابقة: العلَم يُصفَّر (الجلسة الآن موثوقة) وتتم المزامنة.
+// - دور مختلف: يُخفَّض الدور في الذاكرة لدور الخادم الحقيقي
+//   (رفع مزوَّر يتبخر)، وتُمسح الجلسة المحلية، وتتم المزامنة
+//   — فواتير حقيقية لا تُحبس بسبب دور قديم.
+// - حساب موقوف/محذوف/بلا سجل على الخادم: المزامنة تتوقف
+//   (return false) والفواتير تبقى في الطابور للمدير.
+// - فشل القراءة (شبكة): تُسجَّل وتتم المزامنة — خطأ شبكة لا
+//   يُعامل كرفع دور. الخطر المتبقي: من يعرف كلمة المرور يستطيع
+//   توقيع جلسة معدَّلة، والتحقق هنا هو ما يكشف رفعه؛ والدور
+//   دون اتصال استشاري حتى أول مزامنة؛ وقواعد Firestore على
+//   الخادم هي الحكم النهائي على كل كتابة مهما قال المحلي.
+let currentUserFromOfflineSession = false;
+function isOfflineSessionUser(){ return currentUserFromOfflineSession; }
+async function revalidateOfflineSessionRole(){
+  if(!currentUserFromOfflineSession) return true;
+  if(!navigator.onLine || !db || !currentUser) return true;
+  let server = null;
+  try{
+    const snap = await MatgarUtils.withTimeout(
+      MatgarCollections.collection('users').doc(String(currentUser.id)).get(),
+      10000, 'انتهت مهلة التحقق من دور المستخدم');
+    if(!snap || !snap.exists) return false;
+    server = snap.data() || null;
+  }catch(error){
+    recordHealthError('التحقق من دور المستخدم قبل المزامنة', error);
+    return true;
+  }
+  if(!server || !isActiveUser(server)) return false;
+  const serverRole = MatgarUtils.normalizeRole(server.role);
+  if(serverRole && serverRole !== MatgarUtils.normalizeRole(currentUser.role)){
+    currentUser = withNormalizedRole({ ...currentUser, role: serverRole });
+    clearOfflineSession(currentUser.username);
+    toast('تغيّر دورك على الخادم — تم تحديث صلاحياتك لتطابق الخادم');
+  }
+  currentUserFromOfflineSession = false;
+  return true;
 }
 function loginEmailCandidates(username, knownUser){
   const normalized = normalizeUsername(username);
@@ -5167,6 +5235,7 @@ function logout(reason){
     : Promise.resolve();
   stopIdleTimer();
   stopRealtimeSync();
+  currentUserFromOfflineSession = false;
   // أي تسجيل خروج (صريح أو تلقائي لعدم النشاط) يلغي الدخول دون إنترنت
   // على هذا الجهاز حتى الدخول التالي بالإنترنت.
   clearOfflineSession();
@@ -5246,6 +5315,8 @@ async function handleLoginSubmit(event){
     if(!offlineSession || !offlineSession.user){
       errEl.textContent = offlineSession && offlineSession.reason === 'expired'
         ? 'انتهت صلاحية الدخول دون إنترنت على هذا الجهاز. سجّل الدخول مرة بالإنترنت لتجديدها.'
+        : offlineSession && offlineSession.reason === 'tampered'
+        ? 'بيانات الدخول المحفوظة على هذا الجهاز تبدو معدّلة — سجّل الدخول مرة بالإنترنت لتجديدها.'
         : offlineSession && offlineSession.reason === 'inactive'
         ? 'هذا الحساب موقوف حاليًا. تواصل مع المدير.'
         : 'لا يوجد اتصال. سجّل الدخول مرة واحدة بالإنترنت على هذا الجهاز أولًا';
@@ -5254,6 +5325,9 @@ async function handleLoginSubmit(event){
     }
     const offlineUser = offlineSession.user;
     currentUser = withNormalizedRole(offlineUser);
+    // بند 8: هذا الدخول من جلسة أوفلاين محلية — دوره يُعاد
+    // التحقق منه على الخادم عند أول مزامنة.
+    currentUserFromOfflineSession = true;
     await loadAll();
     const localUser = state.users.find(u => u.id === offlineUser.id || normalizeUsername(u.username) === username);
     if(localUser && !isActiveUser(localUser)){
@@ -5326,6 +5400,7 @@ async function handleLoginSubmit(event){
       }
       await cleanupLegacyPasswordHashes();
       await cacheOfflineSession(username, password, currentUser);
+      currentUserFromOfflineSession = false; // دخول أونلاين — لا إعادة تحقق
       showApp();
     }catch(e){
       errEl.textContent = e.code === 'auth/user-inactive'
@@ -5429,6 +5504,7 @@ async function handleLoginSubmit(event){
     await cleanupLegacyPasswordHashes();
     recordLastLogin(currentUser);
     await cacheOfflineSession(username, password, currentUser);
+    currentUserFromOfflineSession = false; // دخول أونلاين — لا إعادة تحقق
     showApp();
   }catch(e){
     // الإيقاف/الحذف/تغيير الاسم/غياب الدور ليست محاولات كلمة مرور فاشلة، فلا
@@ -8262,6 +8338,7 @@ async function tryRestoreAuthSession(){
       return false;
     }
     currentUser = withNormalizedRole(fresh || record);
+    currentUserFromOfflineSession = false; // استعادة جلسة أونلاين — لا إعادة تحقق
     showApp();
     return true;
   }catch(_e){ currentUser = null; return false; }
@@ -8313,4 +8390,4 @@ export function setSaleInProgress(value){ saleInProgress = value; }
 export function setOfflineSyncInProgress(value){ offlineSyncInProgress = value; }
 export function setActiveOfflineOperationId(value){ activeOfflineOperationId = value; }
 
-export { state, save, currentUser, db, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemName, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, dispatchOfflineQueueChanged, markCloudSyncSuccess, recordHealthError, updateShiftBadge, currentOpenShift, refreshOwnShifts, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, availableServingsFor, confirmInApp, promptInApp };
+export { state, save, currentUser, db, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemName, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, isOfflineSessionUser, revalidateOfflineSessionRole, dispatchOfflineQueueChanged, markCloudSyncSuccess, recordHealthError, updateShiftBadge, currentOpenShift, refreshOwnShifts, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, availableServingsFor, confirmInApp, promptInApp };

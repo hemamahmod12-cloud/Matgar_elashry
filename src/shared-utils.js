@@ -3708,6 +3708,51 @@
     } catch (_) { return false; }
   }
 
+  // توقيع حمولة جلسة الأوفلاين (بند 8، إصلاح C): HMAC-SHA256
+  // بمفتاح مشتق من كلمة المرور نفسها عبر PBKDF2 بملح وغرض
+  // مختلفين عن المحقّق — المفتاح لا يُحفظ أبدًا، والتوقيع
+  // يُعاد حسابه عند كل دخول أوفلاين من كلمة المرور المدخلة.
+  // أي تعديل للدور/المعرّف/الانتهاء في localStorage (devtools)
+  // يفشل التحقق. بلا WebCrypto يرجع null فيسقط المستدعي
+  // للمسار القديم المقيّد بـ24 ساعة. تحذير صريح: من يعرف كلمة
+  // المرور يستطيع التوقيع — كلمة المرور هي الاعتماد نفسه،
+  // والتوقيع يوقف العبث بالمخزّن لا من يملك الاعتماد؛ ودور
+  // الخادم عند المزامنة هو الحكم النهائي (revalidateOfflineSessionRole).
+  const SESSION_SIG_PURPOSE = 'matgar-offline-session-sig-v1';
+  function sessionSignaturePayload(payload) {
+    const p = payload && typeof payload === 'object' ? payload : {};
+    return JSON.stringify({
+      u: String(p.username || ''), id: String(p.userId || ''),
+      r: String(p.role || ''), e: Number(p.expiresAt) || 0
+    });
+  }
+  async function createSessionSignature(password, payload) {
+    if (!global.crypto || !global.crypto.subtle || typeof global.btoa !== 'function') return null;
+    try {
+      const iterations = 120000;
+      const salt = global.crypto.getRandomValues(new Uint8Array(16));
+      const bits = await derivePasswordBits(SESSION_SIG_PURPOSE + ':' + String(password), salt, iterations);
+      const key = await global.crypto.subtle.importKey(
+        'raw', bits, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+      const tag = await global.crypto.subtle.sign(
+        'HMAC', key, new TextEncoder().encode(sessionSignaturePayload(payload)));
+      return { algo: 'PBKDF2-HMAC-SHA256', iterations, salt: bytesToBase64(salt), tag: bytesToBase64(new Uint8Array(tag)) };
+    } catch (_) { return null; }
+  }
+  async function verifySessionSignature(password, payload, signature) {
+    if (!signature || signature.algo !== 'PBKDF2-HMAC-SHA256'
+      || !global.crypto || !global.crypto.subtle) return false;
+    try {
+      const bits = await derivePasswordBits(SESSION_SIG_PURPOSE + ':' + String(password),
+        base64ToBytes(signature.salt), Number(signature.iterations) || 120000);
+      const key = await global.crypto.subtle.importKey(
+        'raw', bits, { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
+      return await global.crypto.subtle.verify(
+        'HMAC', key, base64ToBytes(signature.tag),
+        new TextEncoder().encode(sessionSignaturePayload(payload)));
+    } catch (_) { return false; }
+  }
+
   // حدود حجم النسخة الاحتياطية السحابية: مستند Firestore حدّه 1MB، والنسخة
   // الكاملة في مستند واحد كانت تفشل بصمت عند تجاوزه. القرار هنا نقي قابل
   // للاختبار: فوق الحد الآمن لا تُكتب النسخة أصلًا ويُنصح بالتنزيل، وقرب
@@ -5085,6 +5130,7 @@
     nextCalendarDayMs, storePeriodReport, storePeriodReportCached, periodReportFingerprint,
     periodReportCsvRows, periodReportXlsxSheets, backupXlsxSheets, buildStyledXlsx, monthSummaryRange,
     createPasswordVerifier, verifyPasswordVerifier,
+    createSessionSignature, verifySessionSignature,
     estimateJsonBytes, cloudBackupDecision, CLOUD_BACKUP_WARN_BYTES, CLOUD_BACKUP_MAX_BYTES, backupRestoreSummary, backupCompleteness, overviewTimestamp,
     weeklyBackupDue, WEEKLY_BACKUP_INTERVAL_MS,
     sanitizeHealthMessage, addHealthError, healthErrorSummary, healthErrorFreshness, healthAgeLabel,
