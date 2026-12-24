@@ -38,7 +38,7 @@ let saleInProgress = false;   // يمنع الضغط المزدوج على زر 
 let activeOfflineOperationId = null;
 let offlineSyncInProgress = false;
 const OFFLINE_SESSION_KEY = 'matgar-offline-session-v2';
-const OFFLINE_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // أسبوع من آخر دخول ناجح بالإنترنت
+const OFFLINE_SESSION_TTL_MS = 24 * 60 * 60 * 1000; // دفعة C م-11: يوم واحد من آخر دخول ناجح بالإنترنت — حساب أُوقف لا يدخل أوفلاين أسبوعًا من جهاز آخر
 // آخر استخدام ناجح أونلاين (يُختم عند كل دخول ناجح للتطبيق):
 // lastSignInTime في Auth يتحدّث عند إدخال كلمة المرور فقط لا عند
 // تجديد التوكن الصامت، فمستخدم يومي كان يُطرد بعد 7 أيام من آخر
@@ -710,6 +710,12 @@ async function loadAll(){
       // ترحيل التكلفة القديمة عند دخول المدير، وحذفها من حالة
       // الكاشير المحلية فورًا (لا تظهر ولا تُحفظ من جهازه).
       await migrateLegacyProductCosts();
+      // دفعة C م-12: استكمال حجوزات أسماء القدامى مرة واحدة في
+      // الجلسة عند دخول المدير، أفضل جهد لا يعطّل الدخول.
+      if(currentUser?.role === 'admin' && !window.__usernameBackfillDone){
+        window.__usernameBackfillDone = true;
+        MatgarCollections.backfillUsernameReservations(state.users).catch(() => {});
+      }
       // ح-13: إعادة فحص الجلسة بعد انتظار الترحيل — نتيجة
       // متأخرة لا تختم مزامنة جلسة مستخدم آخر ولا حالتها.
       if(loadSessionStale()) return;
@@ -7696,7 +7702,11 @@ function openEditUserForm(u){
       // فيختفي الاسم بعد إعادة التحميل بلا أي رسالة خطأ.
       const previousName = u.name;
       u.name = name;
-      const savedName = await save('users');
+      // دفعة C م-10: تحديث جزئي للاسم وحده — الحفظ الكامل
+      // المطبّع يرفضه changedOnly للموظف القديم.
+      const savedName = COLLECTIONS_BACKEND_ENABLED
+        ? await MatgarCollections.updateOwnUserFields({ name }, u).then(() => true).catch(() => false)
+        : await save('users');
       if(!savedName){
         u.name = previousName;
         toast('تعذر حفظ تعديل الاسم — تحقق من الاتصال وحاول مرة أخرى');

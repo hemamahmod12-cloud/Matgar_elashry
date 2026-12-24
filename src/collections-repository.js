@@ -2454,6 +2454,28 @@
     return true;
   }
 
+  // دفعة C م-12: استكمال حجوزات أسماء القدامى (قبل ميزة الحجز)
+  // — غائب يُنشأ، وموجود لصاحبه يُترك، ومتعارض لغيره يُعدّ ولا
+  // يُسرق. idempotent: إعادة التشغيل لا تغيّر شيئًا.
+  async function backfillUsernameReservations(users) {
+    let created = 0;
+    let conflicts = 0;
+    for (const user of (Array.isArray(users) ? users : [])) {
+      const name = usernameDocId(user && user.username);
+      const uid = String((user && user.id) || '');
+      if (!name || !uid) continue;
+      const ref = collection('usernames').doc(name);
+      const snap = await ref.get();
+      if (snap.exists) {
+        if (String((snap.data() || {}).uid || '') !== uid) conflicts++;
+        continue;
+      }
+      await ref.set({ uid, createdAt: serverTimestamp() });
+      created++;
+    }
+    return { created, conflicts };
+  }
+
   // إعداد أول مدير: سجل المستخدم وعلامة الإعداد في دفعة واحدة تتحقق
   // منها القواعد بـ getAfter. بلا العلامة كان إنشاء أول سجل مستحيلًا
   // لأن القواعد تشترط مديرًا قائمًا، وبها لا يمكن تكرار الإعداد.
@@ -2482,6 +2504,13 @@
       lastCashierId: uid,
       updatedAt: serverTimestamp()
     }, { merge: false });
+    // دفعة C م-12: حجز اسم المدير الأول داخل دفعة الإعداد نفسها.
+    const usernameKey = usernameDocId(clean.username);
+    if (usernameKey) {
+      batch.set(collection('usernames').doc(usernameKey), {
+        uid, createdAt: serverTimestamp()
+      }, { merge: false });
+    }
     batch.set(collection('invoiceCounters').doc('shift'), {
       nextShiftNo: 1,
       lastShiftId: '',
@@ -2572,6 +2601,13 @@
     const patch = {};
     if (fields && fields.lastLoginAt !== undefined) patch.lastLoginAt = fields.lastLoginAt;
     if (fields && fields.activeShiftId !== undefined) patch.activeShiftId = fields.activeShiftId;
+    // دفعة C م-10: الاسم المعروض ذاتي أيضًا (القواعد تسمح به
+    // في changedOnly) — حفظه كاملًا مطبّعًا كان يرفضه للقديم.
+    if (fields && fields.name !== undefined) {
+      const name = String(fields.name || '').trim().slice(0, 100);
+      if (!name) throw new Error('الاسم غير صالح');
+      patch.name = name;
+    }
     if (!Object.keys(patch).length) return false;
     await withTimeout(collection('users').doc(uid).update(patch), 30000,
       'انتهت مهلة تحديث سجل المستخدم — تحقق من الاتصال وحاول مرة أخرى');
@@ -4766,6 +4802,7 @@
     subscribeUser,
     relinkUserRecord,
     reserveUsername,
+    backfillUsernameReservations,
     releaseUsername,
     bootstrapFirstAdmin,
     readOwnShifts,
