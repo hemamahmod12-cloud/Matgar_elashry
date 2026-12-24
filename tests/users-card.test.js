@@ -34,7 +34,7 @@ test('الحالة: نشط افتراضيًا للقديم بلا حقل، مو�
   assert.equal(U.userStatusLabel({ active: undefined }), 'نشط');
   assert.equal(U.userStatusLabel({ active: false }), 'موقوف');
   assert.equal(U.userStatusLabel({ active: false, deleted: false }), 'موقوف');
-  assert.equal(U.userStatusLabel({ active: true, deleted: true }), 'موقوف');
+  assert.equal(U.userStatusLabel({ active: true, deleted: true }), 'محذوف');
   assert.equal(U.userStatusLabel(null), 'موقوف');
 });
 

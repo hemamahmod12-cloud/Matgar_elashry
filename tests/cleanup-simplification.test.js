@@ -75,7 +75,9 @@ test('تطبيع كل المجموعات: ناقص وخاطئ النوع وكس�
   const product = healed.products[0];
   assert.equal(product.qty, 3);
   assert.equal(product.sellPrice, 10.5);
-  assert.equal(healed.users[0].role, 'cashier', 'دور غائب لا يُخمَّن مديرًا');
+  assert.equal(healed.users[0].role, undefined, 'دور غائب لا يُختم «كاشير» بصمت — يبقى غائبًا ويُبلَّغ');
+  assert.ok(first.report.collections.users.unfixable.some(u => u.id === 'u1' && /دور/.test(u.reason)),
+    'دور غائب يُبلَّغ في unfixable ليُحدَّد صراحةً');
   assert.equal('password' in healed.users[0], false);
   assert.equal(healed.sales[0].total, 10, 'المبلغ الحقيقي لا يتغير');
 });

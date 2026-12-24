@@ -31,5 +31,5 @@ test('الواجهتان تسألان قبل تغيير الاسم: الكاشي
   assert.match(cashier, /saveCustomer\(fields, \{ allowRename: true \}\)/);
   const app = read('src/app.js');
   assert.match(app, /CUSTOMER_NAME_CONFLICT/);
-  assert.match(app, /saveCustomer\(profile, \{ allowRename: true \}\)/);
+  assert.match(app, /saveCustomer\(profile, \{ allowRename: true, existingId: /);
 });

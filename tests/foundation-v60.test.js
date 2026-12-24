@@ -50,7 +50,9 @@ test('تطبيع المستخدمين: صيغ المدير القديمة تصب
     assert.equal(out.role, 'admin', `الدور ${role} مدير لا كاشير`);
   }
   const unknown = normalized('users', { id: 'u9', username: 'x', role: 'superuser' });
-  assert.equal(unknown.role, 'cashier', 'دور مجهول تمامًا يبقى كاشير');
+  assert.notEqual(unknown.role, 'cashier', 'دور مجهول لا يُختم «كاشير» بصمت');
+  const { unfixable } = Schema.normalizeRecord('users', 'u9', { username: 'x', role: 'superuser' }, { now: NOW, adminUid: 'admin1' });
+  assert.ok(unfixable.some(m => /دور/.test(m)), 'دور مجهول يُبلَّغ ليُحدَّد صراحةً من شاشة المستخدمين');
 });
 
 test('الكاشير: مجاميع الوردية محمية بعلم saleAlreadyPresent', () => {

@@ -111,7 +111,7 @@ assert.equal(byId('products', 'p3').deleted, true, 'المحذوف يبقى مح
 assert.equal(byId('users', 'admin1').active, true);
 assert.equal(byId('users', 'admin1').name, 'manager1');
 assert.ok(!('passwordHash' in byId('users', 'admin1')), 'هاش قديم يُحذف فعليًا');
-assert.equal(byId('users', 'u2').role, 'cashier', 'دور مجهول = أقل صلاحية');
+assert.equal(byId('users', 'u2').role, undefined, 'دور غائب لا يُختم «كاشير» بصمت — يبقى غائبًا ويُبلَّغ ليحدّده المدير صراحةً');
 assert.equal(byId('users', 'u3').active, false, 'الإيقاف الصريح يبقى');
 assert.equal(byId('customers', '01009998877').phone, '01009998877', 'الهاتف يساوي المعرّف');
 assert.equal(byId('customers', '01001234567').points, 12, 'نقاط تاريخية كسرية تُقرّب لأسفل');
@@ -160,7 +160,15 @@ const validUser = d => ['name', 'username', 'role', 'active'].every(k => k in d)
   && typeof d.name === 'string' && d.name.length > 0 && d.name.length <= 100
   && typeof d.username === 'string' && d.username.length > 0 && d.username.length <= 100
   && ['admin', 'cashier'].includes(d.role) && typeof d.active === 'boolean';
-normalized.users.forEach(d => assert.ok(validUser(d), `مستخدم ${d.id} يمر بـ validUser`));
+normalized.users.forEach(d => {
+  if (d.id === 'u2') {
+    // دور غائب لا يُختم بصمت: لا يمر بـ validUser عمدًا، ويُبلَّغ
+    // في unfixable ليحدّده المدير صراحةً بدل منحه صلاحية موهومة.
+    assert.ok(!validUser(d), 'مستخدم بلا دور لا يمر بـ validUser حتى يُحدَّد دوره');
+    return;
+  }
+  assert.ok(validUser(d), `مستخدم ${d.id} يمر بـ validUser`);
+});
 const validCustomer = (d, id) => ['name', 'phone', 'address', 'ordersCount',
   'totalSpent', 'lastSaleId', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'].every(k => k in d)
   && typeof d.name === 'string' && d.name.length <= 100 && d.phone === id
