@@ -73,7 +73,7 @@ assert.doesNotMatch(app, /weeklyBackup[\s\S]{0,80}collection\('backups'\)\.add/)
 // شيت الشهر المنتهي مع أول نسخة أسبوعية في الشهر، من البيانات المحمّلة فقط.
 assert.match(app, /maybeAutoMonthlySheet\(\)/);
 assert.match(app, /monthSheetDownloadedFor/);
-assert.match(app, /if\(!latest\.hasActivity \|\| latest\.partial\) return;/);
+assert.match(app, /if\(!latest\.hasActivity \|\| latest\.partial \|\| latest\.comparisonPartial\) return;/);
 
 // الكاش رُفع لأن ملفات مخزنة تغيّرت.
 assert.match(sw, /matgar-elashry-shell-v86/);
