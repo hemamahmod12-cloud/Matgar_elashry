@@ -185,6 +185,7 @@
       // مهلة قصيرة للتدوير/الإلغاء إن ردّت الشبكة فورًا،
       // وإلا المحلي يعمل بلا تعليق على شبكة بطيئة.
       const refreshed = refreshKeyFromCloud(opts).catch(() => local);
+      if (typeof setTimeout !== 'function') return local;
       const grace = new Promise(resolve => setTimeout(() => resolve(local), 150));
       return Promise.race([refreshed, grace]);
     }
