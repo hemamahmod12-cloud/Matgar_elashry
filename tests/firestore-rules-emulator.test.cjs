@@ -720,6 +720,10 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
         items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0,
         total: 10, paymentMethod: 'نقدي'
       })));
+    // الكمية مشتقة من الحالة الحالية لا رقم ثابت: فحوص بيع سابقة
+    // (نصي/طاولة) خصمت من p1، ورقم ثابت يساوي الحالي يجعل
+    // productQtyChangeHasMove يرفض (qty != oldQty) فيفشل البيع كله.
+    const p1QtyBeforeM2 = (await getDoc(doc(cashier, P))).data().qty;
     const m2Batch = writeBatch(cashier);
     m2Batch.set(doc(cashier, 'stores/main/saleRequests', 'sale-m2'),
       { status: 'completed', saleId: 'sale-m2', invoiceNo: 5001, completedAt: serverTimestamp() },
@@ -733,7 +737,7 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     m2Batch.set(doc(cashier, 'stores/main/invoiceCounters', 'main'),
       { nextInvoiceNo: 5002, lastSaleId: 'sale-m2', lastCashierId: CASHIER_UID }, { merge: true });
     m2Batch.set(doc(cashier, P),
-      { qty: 17, updatedAt: serverTimestamp(), updatedBy: CASHIER_UID,
+      { qty: p1QtyBeforeM2 - 1, updatedAt: serverTimestamp(), updatedBy: CASHIER_UID,
         lastStockMoveId: 'sale-m2_p1', lastSaleId: 'sale-m2' }, { merge: true });
     m2Batch.set(doc(cashier, 'stores/main/stockMoves', 'sale-m2_p1'), {
       productId: 'p1', productName: 'شاي', type: 'out', qty: 1, reason: 'بيع',
@@ -1050,7 +1054,10 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
         items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0,
         total: 10, paymentMethod: 'نقدي'
       })));
-    const loyaltyBatch = (points) => {
+    const loyaltyBatch = async (points) => {
+      // كمية مشتقة كفحص العدّاد الكسري أعلاه — رقم ثابت ينكسر
+      // كلما أُضيف بيع ناجح قبله في هذا الملف.
+      const p1QtyBefore = (await getDoc(doc(cashier, P))).data().qty;
       const b = writeBatch(cashier);
       b.set(doc(cashier, 'stores/main/saleRequests', 'sale-t4'),
         { status: 'completed', saleId: 'sale-t4', invoiceNo: 8000, completedAt: serverTimestamp() },
@@ -1065,7 +1072,7 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
         { nextInvoiceNo: 8001, lastSaleId: 'sale-t4', lastCashierId: CASHIER_UID },
         { merge: true });
       b.set(doc(cashier, P),
-        { qty: 16, updatedAt: serverTimestamp(), updatedBy: CASHIER_UID,
+        { qty: p1QtyBefore - 1, updatedAt: serverTimestamp(), updatedBy: CASHIER_UID,
           lastStockMoveId: 'sale-t4_p1', lastSaleId: 'sale-t4' }, { merge: true });
       b.set(doc(cashier, 'stores/main/stockMoves', 'sale-t4_p1'), {
         productId: 'p1', productName: 'شاي', type: 'out', qty: 1, reason: 'بيع',
