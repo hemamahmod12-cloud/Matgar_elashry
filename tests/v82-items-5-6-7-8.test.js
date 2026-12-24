@@ -221,7 +221,9 @@ test('5) currentSaleLinePrice: أساسي + حجم + إضافات من المن�
   // د-4: علامة needsPrice قديمة لا تسمّم السعر — سعر حي صالح
   // يُسعَّر، وبلا سعر حي يُرفض.
   assert.equal(U.currentSaleLinePrice({ productId: 'tea' }, { ...product, needsPrice: true }), 10, 'علامة قديمة مع سعر صالح لا تمنع البيع');
-  assert.equal(U.currentSaleLinePrice({ productId: 'tea' }, { ...product, sellPrice: 0, needsPrice: true }), null, 'علامة قديمة بلا سعر حي تُرفض');
+  // د-4: سعر صفر حي يُرجع 0 من الدالة (رقم صالح) — والرفض عند
+  // الكاشير (livePrice <= 0) لا في الدالة.
+  assert.equal(U.currentSaleLinePrice({ productId: 'tea' }, { ...product, sellPrice: 0, needsPrice: true }), 0, 'علامة قديمة مع سعر صفر حي تُرجع صفرًا');
   assert.equal(U.currentSaleLinePrice({ productId: 'tea' }, { ...product, sellPrice: '10' }), null, 'سعر نصي في المنتج لا يُسعَّر');
 });
 

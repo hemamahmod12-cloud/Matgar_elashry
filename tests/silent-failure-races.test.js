@@ -94,8 +94,10 @@ test('تخزين غير متاح أو يرمي لا يكسر القراءة/ال
 
 test('onlineSaleOperationId يستعيد المعرّف المحفوظ ويكتبه عند إنشائه', () => {
   const cashier = read('src/cashier.js');
-  assert.match(cashier, /readPendingOnlineSaleOperation\(storage, fingerprint\)/);
-  assert.match(cashier, /writePendingOnlineSaleOperation\(storage, fingerprint, id\)/);
+  // د-تحسين (ح-1): المفتاح يشمل معرّف التبويب — تبويب مكرَّر
+  // لا يرى عملية الأصل المعلقة ولا يتبناها.
+  assert.match(cashier, /readPendingOnlineSaleOperation\(storage, storageFingerprint\(fingerprint\)\)/);
+  assert.match(cashier, /writePendingOnlineSaleOperation\(storage, storageFingerprint\(fingerprint\), id\)/);
   // لا يبقى أي إنشاء معرّف بلا حفظ محلي.
   assert.doesNotMatch(cashier, /pendingOnlineSaleOperation = \{ fingerprint, id: createClientOperationId\(\) \};/);
 });
@@ -104,7 +106,8 @@ test('اكتمال البيع يمسح المعرّف المعلق من تخزي
   const cashier = read('src/cashier.js');
   // ح-1: المسح من تخزين التبويب (sessionStorage) لا المشترك، حتى
   // لا يمسح معلّق تبويب آخر ببيع مماثل. ح-8: بصمة هذه العملية فقط.
-  assert.match(cashier, /clearPendingOnlineSaleOperation\(\s*pendingOnlineSaleStorage\(\),\s*pendingOnlineSaleOperation\?\.fingerprint\)/);
+  // د-تحسين: المسح ببصمة التبويب نفسه (storageFingerprint).
+  assert.match(cashier, /clearPendingOnlineSaleOperation\(\s*pendingOnlineSaleStorage\(\),\s*pendingOnlineSaleOperation \? storageFingerprint\(pendingOnlineSaleOperation\.fingerprint\)/);
   // المسح داخل فرع نجاح البيع الحي فقط (بعد processSaleRequest)،
   // لا في مسار المزامنة (payload موجود).
   const fnAt = cashier.indexOf('async function confirmSaleViaCollections');
