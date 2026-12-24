@@ -961,6 +961,11 @@ test('أمر شراء: إضافة/حذف سطر، حفظ، تعديل، استل
   $('po_supplier').value = 'مورد اختبار';
   p.document.querySelector('.purchase-qty').value = '5';
   p.document.querySelector('.purchase-cost').value = '10';
+  // بند 19: سطر بلا صنف مختار لا يُنسب لأول صنف تلقائيًا — اختر صنفًا صراحةً.
+  const productSelect = p.document.querySelector('.purchase-product');
+  const firstProductOption = [...productSelect.querySelectorAll('option')]
+    .find(o => o.getAttribute('value'));
+  productSelect.value = firstProductOption.getAttribute('value');
   p.click('savePurchaseOrderBtn'); await p.tick(50);
   assert.equal(run('state.purchaseOrders.length'), ordersBefore + 1);
   assert.equal(p.modalOpen(), false);

@@ -17,6 +17,18 @@ function extractFunction(name) {
   return cashierSource.slice(start, next < 0 ? undefined : start + 10 + next);
 }
 
+function sliceTopFunction(name) {
+  const start = cashierSource.search(new RegExp(`(?:async )?function ${name}\\(`));
+  if (start < 0) return '';
+  const rest = cashierSource.slice(start);
+  const end = rest.indexOf('\n}\n');
+  return end < 0 ? rest : rest.slice(0, end + 3);
+}
+/* حارس السلة (بند 9) جزء من كل استخراج يمسّ السلة: دوال الإضافة
+   والكمية تستدعيه، فتضمّنه المحاكاة دائمًا من المصدر الحقيقي. */
+const CART_GUARD_SRC = [sliceTopFunction('cartEditLocked'), sliceTopFunction('guardCartEdit')]
+  .filter(Boolean).join('\n');
+
 function stubElement(id) {
   return {
     id, value: '', textContent: '', disabled: false, hidden: false,
@@ -97,6 +109,9 @@ function createCashier(options = {}) {
   };
 
   const extracted = (options.extract || []).map(extractFunction).join('\n');
+  // extra: مقاطع مصدر إضافية حرفية (دوال مساعدة لا يلتقطها
+  // extractFunction بأمان لأن ما بعدها ليس دالة عادية).
+  const extraSrc = (options.extra || []).join('\n');
   const preamble = `
     let cart = [];
     let restaurantOrder = { orderType: 'dine_in', reference: '', note: '' };
@@ -183,10 +198,12 @@ function createCashier(options = {}) {
       get activeOfflineOperationId() { return activeOfflineOperationId; },
       get offlineSyncInProgress() { return offlineSyncInProgress; },
       setActiveOfflineOperationId,
+      setSaleInProgress,
+      setOfflineSyncInProgress,
       ${(options.extract || []).map(name => `${name}`).join(', ')}
     };
   `;
-  vm.runInContext(preamble + extracted + epilogue, context);
+  vm.runInContext(preamble + extracted + '\n' + extraSrc + '\n' + CART_GUARD_SRC + epilogue, context);
   return { api: context.__api, calls, context, elements };
 }
 
