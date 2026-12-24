@@ -343,11 +343,12 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
         createdAt: serverTimestamp()
       })));
 
-    // الفواتير: صاحبها والمدير يقرآن، غيره لا؛ القائمة بفلتر فقط.
+    // الفواتير: صاحبها والمدير يقرآن؛ طلب مطبخ مفتوح يراه كل
+    // موظف تشغيليًا (بند 1)، والمنتهي/المرتجع تاريخ لصاحبه فقط.
     await ok('cashier reads own sale',
       assertSucceeds(getDoc(doc(cashier, 'stores/main/sales', 'sale-1'))));
-    await ok('other cashier cannot read sale',
-      assertFails(getDoc(doc(otherCashier, 'stores/main/sales', 'sale-1'))));
+    await ok('other cashier reads open kitchen sale (operational)',
+      assertSucceeds(getDoc(doc(otherCashier, 'stores/main/sales', 'sale-1'))));
     await ok('admin reads any sale',
       assertSucceeds(getDoc(doc(admin, 'stores/main/sales', 'sale-1'))));
     await ok('cashier lists own sales with filter',
@@ -1132,6 +1133,207 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
       assertFails(getDoc(doc(ctx(OTHER_CASHIER_UID), 'stores/main/expenses', 'exp-own'))));
     await ok('admin reads any expense',
       assertSucceeds(getDoc(doc(admin, 'stores/main/expenses', 'exp-unbound'))));
+
+    // ===== فحص v82: بنود 13/14/1/2 + لقطة البيع الحي 235/300 =====
+    // 13: نسبة فاتورة لزميل بيد كاشير مرفوضة؛ مزامنة مدير تمرّ.
+    await ok('13 cashier cannot forge originalCashierId in sale request',
+      assertFails(setDoc(doc(cashier, 'stores/main/saleRequests', 'req-forge-orig'), {
+        cashierId: CASHIER_UID, status: 'pending',
+        originalCashierId: OTHER_CASHIER_UID, originalCashierName: 'Cashier2',
+        items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0,
+        total: 10, paymentMethod: 'نقدي'
+      })));
+    await ok('13 admin manager-sync request with original cashier succeeds',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/saleRequests', 'req-admin-sync'), {
+        cashierId: ADMIN_UID, status: 'pending',
+        originalCashierId: CASHIER_UID, originalCashierName: 'Cashier',
+        items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0,
+        total: 10, paymentMethod: 'نقدي'
+      })));
+
+    // 14: قيد مردود منفرد بعد استرجاع سابق (sale-1 مرتجعة أعلاه)
+    // مرفوض حتى بمبالغ صحيحة — لا داخل معاملة الاسترجاع نفسها.
+    await ok('14 standalone return adjustment after prior return is denied',
+      assertFails(setDoc(doc(cashier, 'stores/main/returnAdjustments', 'sale-1_return'), {
+        saleId: 'sale-1', invoiceNo: 999, originalShiftId: '', shiftNo: null,
+        total: 10, cash: 10, card: 0, wallet: 0, deliveryFee: 0,
+        salesCountDelta: -1, cashierId: CASHIER_UID, returnedBy: CASHIER_UID,
+        status: 'recorded', createdAt: serverTimestamp()
+      })));
+
+    // 1: رؤية تشغيلية — قائمة مطبخ/توصيل زميل، معلّقة زميل،
+    // تقديم حالة زميل، ورفض المنتهي/المرتجع/التكلفة.
+    await seed('stores/main/sales/sale-op-kitchen', {
+      invoiceNo: 810, cashierId: OTHER_CASHIER_UID, items: [{ productId: 'p1', qty: 1 }],
+      subtotal: 10, discount: 0, tax: 0, total: 10, paymentMethod: 'نقدي',
+      received: 10, change: 0, returned: false, kitchenStatus: 'new',
+      deliveryStatus: null, createdAt: serverTimestamp(),
+      restaurantOrder: { orderType: 'dine_in', reference: 'طاولة 3', note: '' }
+    });
+    await seed('stores/main/sales/sale-op-delivery', {
+      invoiceNo: 811, cashierId: OTHER_CASHIER_UID, items: [{ productId: 'p1', qty: 1 }],
+      subtotal: 10, discount: 0, tax: 0, total: 10, paymentMethod: 'نقدي',
+      received: 10, change: 0, returned: false, kitchenStatus: 'ready',
+      deliveryStatus: 'new', createdAt: serverTimestamp(),
+      restaurantOrder: { orderType: 'delivery', reference: '', note: '' }
+    });
+    await seed('stores/main/sales/sale-op-served', {
+      invoiceNo: 812, cashierId: OTHER_CASHIER_UID, items: [{ productId: 'p1', qty: 1 }],
+      subtotal: 10, discount: 0, tax: 0, total: 10, paymentMethod: 'نقدي',
+      received: 10, change: 0, returned: false, kitchenStatus: 'served',
+      deliveryStatus: null, createdAt: serverTimestamp(),
+      restaurantOrder: { orderType: 'dine_in', reference: 'طاولة 2', note: '' }
+    });
+    await ok('1 cashier lists colleague open kitchen sales',
+      assertSucceeds(getDocs(query(collection(cashier, 'stores/main/sales'),
+        where('returned', '==', false),
+        where('kitchenStatus', 'in', ['new', 'preparing', 'ready'])))));
+    await ok('1 cashier lists colleague open delivery sales',
+      assertSucceeds(getDocs(query(collection(cashier, 'stores/main/sales'),
+        where('returned', '==', false),
+        where('deliveryStatus', 'in', ['new', 'on_way'])))));
+    await ok('1 colleague advances kitchen status',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/sales', 'sale-op-kitchen'),
+        { kitchenStatus: 'preparing' }, { merge: true })));
+    await ok('1 colleague advances delivery status',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/sales', 'sale-op-delivery'),
+        { deliveryStatus: 'on_way' }, { merge: true })));
+    await ok('1 colleague cannot change colleague sale total',
+      assertFails(setDoc(doc(cashier, 'stores/main/sales', 'sale-op-kitchen'),
+        { total: 999 }, { merge: true })));
+    await ok('1 served colleague sale is not readable',
+      assertFails(getDoc(doc(cashier, 'stores/main/sales', 'sale-op-served'))));
+    await seed('stores/main/parkedOrders/park-colleague', {
+      name: 'طاولة 3', deleted: false, createdById: OTHER_CASHIER_UID,
+      createdByName: 'Cashier2', items: [{ productId: 'p1', qty: 1 }]
+    });
+    await ok('1 cashier lists colleague parked orders',
+      assertSucceeds(getDocs(collection(cashier, 'stores/main/parkedOrders'))));
+    await ok('1 colleague cannot update colleague parked order',
+      assertFails(setDoc(doc(cashier, 'stores/main/parkedOrders', 'park-colleague'),
+        { name: 'مزوّرة' }, { merge: true })));
+    await ok('1 cashier still cannot read product costs',
+      assertFails(getDoc(doc(cashier, 'stores/main/productCosts', 'p1'))));
+
+    // 2: وردية يتيمة بلا مالك وبلا openedAt تُغلق مع الشفاء،
+    // وتاريخ صالح لا يُعاد كتابته.
+    await seed('stores/main/shifts/shift-orphan-close', {
+      shiftNo: 21, status: 'open', openingCash: 0, deleted: false,
+      totalSales: 0, cashSales: 0, cardSales: 0, walletSales: 0, salesCount: 0
+    });
+    const orphanClose = writeBatch(cashier);
+    orphanClose.set(doc(cashier, 'stores/main/shifts', 'shift-orphan-close'), {
+      status: 'closed', closedAt: 1700003600000, closingCash: 0, expectedCash: 0,
+      cashDifference: 0, openedById: CASHIER_UID, openedAt: 1700000000000,
+      deleted: false, updatedAt: serverTimestamp()
+    }, { merge: true });
+    orphanClose.set(doc(cashier, 'stores/main/users', CASHIER_UID),
+      { activeShiftId: null }, { merge: true });
+    await ok('2 cashier closes orphan undated shift with healing',
+      assertSucceeds(orphanClose.commit()));
+    await seed('stores/main/shifts/shift-dated', {
+      shiftNo: 22, status: 'open', openedAt: 1700000000000,
+      openedById: CASHIER_UID, openingCash: 0, deleted: false,
+      totalSales: 0, cashSales: 0, cardSales: 0, walletSales: 0, salesCount: 0
+    });
+    await ok('2 valid openedAt cannot be rewritten',
+      assertFails(setDoc(doc(cashier, 'stores/main/shifts', 'shift-dated'), {
+        totalSales: 0, cashSales: 0, cardSales: 0, walletSales: 0, salesCount: 0,
+        openedAt: 1700009999000, lastSaleId: 'nope', updatedAt: serverTimestamp()
+      }, { merge: true })));
+
+    // لقطة حية بالضبط: إجمالي 235، مستلم 300، طاولة 3، 12 صنفًا
+    // مخصومًا (أحدهما sellPrice نصي كمكون وصفة)، عميل totalSpent
+    // فوق السقف، وردية يتيمة بلا مالك وبلا openedAt — معاملة
+    // واحدة كاملة كما يكتبها العميل (طلب/فاتورة/عدّاد/عميل/وردية/
+    // خصومات/حركات/إكمال طلب/تدقيق). قبل الإصلاح: حد 20 وصول
+    // مستند في القواعد يقتلها من نحو 9 أصناف.
+    await seed('stores/main/invoiceCounters/main', { nextInvoiceNo: 5000 });
+    await seed('stores/main/shifts/shift-live-orphan', {
+      shiftNo: 23, status: 'open', openingCash: 0, deleted: false,
+      totalSales: 0, cashSales: 0, cardSales: 0, walletSales: 0,
+      deliveryFees: 0, salesCount: 0
+    });
+    const liveItems = [];
+    for (let i = 1; i <= 12; i++) {
+      await seed('stores/main/products/lp' + i, {
+        name: 'صنف ' + i, qty: 100, sellPrice: i === 12 ? '15' : 20,
+        deleted: false, active: true
+      });
+      liveItems.push({ productId: 'lp' + i, qty: 1 });
+    }
+    await seed('stores/main/customers/01012345678', {
+      name: 'عميل', phone: '01012345678', address: '', ordersCount: 2,
+      totalSpent: 200000000, lastSaleId: 'old', createdAt: serverTimestamp(),
+      createdBy: CASHIER_UID, updatedAt: serverTimestamp(), updatedBy: CASHIER_UID
+    });
+    await ok('live 235/300 request created (12 items, orphan shift)',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/saleRequests', 'sale-live-235'), {
+        cashierId: CASHIER_UID, status: 'pending', shiftId: 'shift-live-orphan',
+        items: liveItems, subtotal: 235, discount: 0, tax: 0, total: 235,
+        paymentMethod: 'نقدي', paymentParts: [{ method: 'نقدي', amount: 235 }],
+        cashReceived: 300, received: 300, change: 65, deliveryFee: 0,
+        customer: { name: 'عميل', phone: '01012345678', address: '' },
+        restaurantOrder: { orderType: 'dine_in', reference: 'طاولة 3', note: '' }
+      })));
+    const liveBatch = writeBatch(cashier);
+    liveBatch.set(doc(cashier, 'stores/main/sales', 'sale-live-235'), {
+      invoiceNo: 5000, cashierId: CASHIER_UID, cashierName: 'Cashier',
+      saleRequestId: 'sale-live-235', date: 1700000000000,
+      soldAt: serverTimestamp(), shiftId: 'shift-live-orphan',
+      items: liveItems.map((item, idx) => ({
+        ...item, nameSnapshot: 'صنف ' + (idx + 1),
+        unitPrice: idx === 11 ? 15 : 20, lineDiscount: 0, size: '',
+        modifiers: [], recipe: []
+      })),
+      subtotal: 235, discount: 0, deliveryFee: 0, deliveryStatus: null,
+      customerId: '01012345678', customerName: 'عميل',
+      customerPhone: '01012345678', customerAddress: '',
+      tax: 0, total: 235, paymentMethod: 'نقدي',
+      paymentParts: [{ method: 'نقدي', amount: 235 }],
+      cashReceived: 300, received: 300, change: 65,
+      restaurantOrder: { orderType: 'dine_in', reference: 'طاولة 3', note: '' },
+      kitchenStatus: 'new', kitchenCreatedAt: serverTimestamp(),
+      returned: false, createdAt: serverTimestamp()
+    });
+    liveBatch.set(doc(cashier, 'stores/main/invoiceCounters', 'main'),
+      { nextInvoiceNo: 5001, lastSaleId: 'sale-live-235', lastCashierId: CASHIER_UID, updatedAt: serverTimestamp() },
+      { merge: true });
+    liveBatch.set(doc(cashier, 'stores/main/customers', '01012345678'), {
+      name: 'عميل', phone: '01012345678', address: '', ordersCount: 3,
+      totalSpent: 200000235, lastOrderAt: serverTimestamp(),
+      lastSaleId: 'sale-live-235', updatedAt: serverTimestamp(), updatedBy: CASHIER_UID
+    }, { merge: true });
+    liveBatch.set(doc(cashier, 'stores/main/shifts', 'shift-live-orphan'), {
+      totalSales: 235, cashSales: 235, cardSales: 0, walletSales: 0,
+      deliveryFees: 0, salesCount: 1, openedById: CASHIER_UID,
+      openedAt: 1700000000000, deleted: false, lastSaleId: 'sale-live-235',
+      updatedAt: serverTimestamp()
+    }, { merge: true });
+    for (let i = 1; i <= 12; i++) {
+      liveBatch.set(doc(cashier, 'stores/main/products', 'lp' + i), {
+        qty: 99, deleted: false, updatedAt: serverTimestamp(),
+        updatedBy: CASHIER_UID, lastStockMoveId: 'sale-live-235_lp' + i,
+        lastSaleId: 'sale-live-235'
+      }, { merge: true });
+      liveBatch.set(doc(cashier, 'stores/main/stockMoves', 'sale-live-235_lp' + i), {
+        type: 'out', productId: 'lp' + i, productName: 'صنف ' + i, qty: 1,
+        saleId: 'sale-live-235', source: 'sale', reason: 'بيع فاتورة #5000',
+        byUserId: CASHIER_UID, createdAt: serverTimestamp()
+      });
+    }
+    liveBatch.set(doc(cashier, 'stores/main/saleRequests', 'sale-live-235'), {
+      status: 'completed', saleId: 'sale-live-235', invoiceNo: 5000,
+      completedAt: serverTimestamp(), customerId: '01012345678', deliveryFee: 0
+    }, { merge: true });
+    liveBatch.set(doc(cashier, 'stores/main/auditLog', 'sale-live-235_sale'), {
+      action: 'بيع فاتورة', targetType: 'sales', targetId: 'sale-live-235',
+      invoiceNo: 5000, total: 235, byUserId: CASHIER_UID, byUserName: 'Cashier',
+      details: { invoiceNo: 5000, total: 235, shiftId: 'shift-live-orphan', deliveryFee: 0, customerId: '01012345678' },
+      createdAt: serverTimestamp()
+    });
+    await ok('live 235/300 sale transaction (12 deductions, orphan shift, customer)',
+      assertSucceeds(liveBatch.commit()));
 
     assert.ok(passed >= 40, `expected at least 40 checks, got ${passed}`);
     console.log(`firestore rules emulator tests: OK (${passed} checks)`);

@@ -215,7 +215,7 @@ test('ح-5: واجهة التحرير — زر مدير في تفاصيل الط
     'تفاصيل الطاولة تفرّق العالق عن طلب المطبخ العادي');
   assert.match(app, /serveStuckTableSale/,
     'مسار تحرير العالق موجود في app.js');
-  assert.match(app, /stuckTableSales\(state\.sales/,
+  assert.match(app, /stuckTableSales\(operationalSalesList\(\)/,
     'شاشة المطبخ تنبّه المدير للعالق الذي لا يظهر في بطاقاتها');
   assert.match(app, /تسليم الطلب وتحرير الطاولة/,
     'زر التحرير بتسمية واضحة للمدير');

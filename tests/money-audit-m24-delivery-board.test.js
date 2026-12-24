@@ -59,6 +59,6 @@ test('م-24: تاريخ نصي رقمي يُقرأ، وفاسد بلا حالة 
 
 test('م-24: الواجهة تستخدم الدالة وتعرض الأحدث', () => {
   const app = read('src/app.js');
-  assert.match(app, /openDeliveryOrders\(state\.sales, Date\.now\(\), 60\)/);
+  assert.match(app, /openDeliveryOrders\(operationalSalesList\(\), Date\.now\(\), 60\)/);
   assert.match(app, /يُعرض أحدث/);
 });

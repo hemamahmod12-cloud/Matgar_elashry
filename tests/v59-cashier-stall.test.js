@@ -183,7 +183,7 @@ test('readOwnShifts: ورديات الكاشير وحده، الأحدث أول�
   const fake = makeFakeFirestore(shiftsSeed());
   const repo = loadRepository(fake);
   const shifts = await repo.readOwnShifts();
-  assert.deepEqual(shifts.map(s => s.id), ['shift5', 'shift4', 'shift1']);
+  assert.deepEqual([...shifts.map(s => s.id)], ['shift5', 'shift4', 'shift1']);
   assert.ok(shifts.every(s => s.openedById === 'cashier1'));
 });
 
@@ -201,7 +201,7 @@ test('readOwnShifts: غياب الفهرس المركب يرجع للقراءة 
   fake.setFailOrderedQuery(true);
   const repo = loadRepository(fake);
   const shifts = await repo.readOwnShifts();
-  assert.deepEqual(shifts.map(s => s.id).sort(), ['shift1', 'shift4', 'shift5']);
+  assert.deepEqual([...shifts.map(s => s.id)].sort(), ['shift1', 'shift4', 'shift5']);
   assert.ok(shifts.every(s => s.openedById === 'cashier1'));
 });
 

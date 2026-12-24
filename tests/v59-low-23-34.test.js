@@ -204,7 +204,7 @@ test('عيب 33: عدّادات المطبخ تستبعد فاتورة بلا ki
 test('عيب 33: renderKitchen وبديل readKitchenPending يستبعدان الغائبة صراحة', () => {
   assert.ok(appSrc.includes("['new','preparing','ready'].includes(s.kitchenStatus) && Array.isArray(s.items)"),
     'renderKitchen يصفّي بحالات مطبخ صريحة لا بـ !== served');
-  assert.match(repoSrc, /\['new', 'preparing', 'ready'\]\.includes\(sale\.kitchenStatus\)/);
+  assert.match(repoSrc, /where\('kitchenStatus', 'in', \['new', 'preparing', 'ready'\]\)/);
   assert.match(schemaSrc, /الغائبة\n      \/\/ تُستبعد من المطبخ صراحة/);
 });
 

@@ -731,11 +731,13 @@
   function otherOpenShifts(shifts, userId) {
     const open = (Array.isArray(shifts) ? shifts : [])
       .filter(shift => shift && shift.status === 'open' && !isDeletedFlag(shift.deleted));
-    const hasOwn = open.some(shift => String(shift.openedById || '') === String(userId || '')
-      && String(shift.openedById || '') !== '');
+    const ownerOf = shift => typeof shift.openedById === 'string'
+      ? shift.openedById.trim() : '';
+    const hasOwn = open.some(shift => ownerOf(shift) === String(userId || '')
+      && ownerOf(shift) !== '');
     return open
       .filter(shift => {
-        const owner = String(shift.openedById || '');
+        const owner = ownerOf(shift);
         if (owner === String(userId || '')) return false;
         if (owner === '') return hasOwn;
         return true;
@@ -1031,12 +1033,30 @@
     // الغائبة عن الطازج (أُغلقت في جهاز آخر — وهي التي كانت تُبقي
     // الكاشير عالقًا على وردية مغلقة يراها مفتوحة). نسخته المغلقة
     // القديمة الغائبة عن الطازج (قصّ السقف) تُحفظ: مغلقة فلا تضلّل.
+    // اليتيمة المفتوحة (بلا مالك) كورديته: الطازج مرجعها الآن
+    // (readOwnShifts يجلبها)، فغيابها منه يعني أُغلقت/شُفيت لغيره
+    // ولا تبقى «مفتوحة» محليًا للأبد. وردية زميل حقيقية تُحفظ.
     const kept = (Array.isArray(existing) ? existing : [])
       .filter(item => item && item.id !== undefined
         && !freshIds.has(String(item.id))
-        && (String(item.openedById || '') !== owner || item.status !== 'open'));
+        && ((String(item.openedById || '') !== owner
+              && String(item.openedById || '') !== '')
+            || item.status !== 'open'));
     const merged = [...(Array.isArray(fresh) ? fresh : []), ...kept];
     return merged.sort((a, b) => Number(b.openedAt || 0) - Number(a.openedAt || 0));
+  }
+  // دمج قائمتي فواتير بلا تكرار لشاشات التشغيل (مطبخ/طاولات/
+  // توصيل): الأولى تفوز عند التكرار — تُمرَّر التشغيلية أولًا
+  // فحالة مطبخها/توصيلها الأحدث، ثم مبيعات المستخدم. مبيعات
+  // التقارير لا تمر من هنا أبدًا: تبقى مبيعات صاحبها فقط.
+  function mergeSalesById(first, second) {
+    const byId = new Map();
+    [first, second].forEach(list => (Array.isArray(list) ? list : []).forEach(item => {
+      if (item && item.id !== undefined && !byId.has(String(item.id))) {
+        byId.set(String(item.id), item);
+      }
+    }));
+    return [...byId.values()];
   }
 
   function formatMoney(value, currency = 'ج.م') {
@@ -4600,7 +4620,7 @@
     PAYMENT_METHODS, paymentPartsOf, paymentPartsCorrupt, paymentAmountOf, paymentCashAmount, paymentLabel,
     normalizeWhatsappNumber, dailyWhatsappSummary, whatsappDailyLink, whatsappExcelSharePlan,
     normalizeCustomerPhone, createSearchRateLimiter, deliverySettings, deliveryFeeForZone, isDeliverySale, openDeliveryOrders, deliveryCustomerSummary, ORDER_TYPES, orderTypeMeta,
-    normalizeOrderType, orderLabelForSale, TABLE_STATUS, tablePickerOptions, normalizeTableReference, otherOpenShifts, kitchenOrderAge, staleKitchenOrders, isStuckKitchenSale, stuckTableSales, kitchenStuckReleasePlan, findZeroPriceSaleLines, zeroPriceSaleMessage, kitchenOrderGroups, KITCHEN_WARN_MS, KITCHEN_BULK_SERVE_MS, kitchenLateSettings, kitchenSimpleModeSettings, kitchenAdvancePlan, canChangeKitchenSimpleMode, applyKitchenSimpleModeSetting, kitchenOrderLate, kitchenStageStartMs, KITCHEN_LATE_DEFAULT_MINUTES, userRoleLabel, userLastLoginMs, userLastLoginText, userStatusLabel, defaultMinQtySettings, DEFAULT_MIN_QTY_DEFAULT, nextShiftNo, mergeOwnShifts, resolveOfflineShiftId, queuedInvoicesForShift,
+    normalizeOrderType, orderLabelForSale, TABLE_STATUS, tablePickerOptions, normalizeTableReference, otherOpenShifts, kitchenOrderAge, staleKitchenOrders, isStuckKitchenSale, stuckTableSales, kitchenStuckReleasePlan, findZeroPriceSaleLines, zeroPriceSaleMessage, kitchenOrderGroups, KITCHEN_WARN_MS, KITCHEN_BULK_SERVE_MS, kitchenLateSettings, kitchenSimpleModeSettings, kitchenAdvancePlan, canChangeKitchenSimpleMode, applyKitchenSimpleModeSetting, kitchenOrderLate, kitchenStageStartMs, KITCHEN_LATE_DEFAULT_MINUTES, userRoleLabel, userLastLoginMs, userLastLoginText, userStatusLabel, defaultMinQtySettings, DEFAULT_MIN_QTY_DEFAULT, nextShiftNo, mergeOwnShifts, mergeSalesById, resolveOfflineShiftId, queuedInvoicesForShift,
     MENU_SECTIONS, MENU_CATEGORIES, normalizeMenuCategory, menuCategoryOrder, sortProductsByMenuCategory, menuSectionOf, menuTypeOf, menuSectionLabel, groupMenuBySection, rankProductsBySales,
     receiptPreviewData, lastSuccessfulSale,
     describeFirestoreError,

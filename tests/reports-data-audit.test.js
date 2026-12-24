@@ -442,7 +442,7 @@ test('قواعد: حراس الحقل الغائب وحذف ناعم للمدي�
   assert.ok(rules.includes("o.get('ordersCount', 0)"), 'عميل قديم في معاملة بيع');
   assert.ok(rules.includes("!('phone' in resource.data)"), 'هاتف عميل غائب');
   assert.ok(rules.includes("cust.keys().hasAll(['name', 'phone', 'address'])"));
-  assert.ok(rules.includes("product.get('lastStockMoveId', '')"), 'حركة مخزون محروسة');
+  assert.ok(rules.includes("saleId + '_' + productId"), 'حركة مخزون محروسة بمعرّف حتمي مربوط بالفاتورة');
   assert.ok(rules.includes('المدير في الاستعادة يعيد حركات تاريخية'));
   const app = read('src/app.js');
   assert.ok(app.includes('state.products.find(x => String(x.id) === String(p.id))'),

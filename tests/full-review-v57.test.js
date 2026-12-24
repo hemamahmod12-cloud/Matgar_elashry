@@ -44,7 +44,7 @@ test('عدّاد الفواتير: مصدر واحد، لا بعث، لا حذف
 
 test('بيع بلا shiftId يُنسب لوردية البائع المفتوحة فقط', () => {
   assert.match(repo, /effectiveShiftId/);
-  assert.match(repo, /String\(ownSnap\.data\(\)\.openedById \|\| ''\) === uid/);
+  assert.match(repo, /shiftOwnerId\(ownSnap\.data\(\)\) === uid/);
   assert.match(repo, /shiftId: effectiveShiftId,/);
 });
 

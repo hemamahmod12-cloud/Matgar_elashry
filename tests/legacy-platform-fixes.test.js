@@ -190,10 +190,10 @@ test('قاعدة البيع تخصم خصم الولاء من حد الإجما�
 
 test('قاعدتا تحديث الوردية والمنتج تتسامحان مع حقل غائب من المستندين', () => {
   assert.match(rules, /function validShiftUpdate\(data\) \{[\s\S]*?!\('openingCash' in data\)/);
-  assert.match(rules, /data\.openedAt is number \|\| data\.openedAt is timestamp/);
+  assert.match(rules, /data\.openedAt is number && data\.openedAt > 0/);
   assert.match(rules, /function validProductUpdate\(data\) \{[\s\S]*?data\.get\('name', o\.get\('name', ''\)\)/);
   assert.match(rules, /!\('qty' in data\)/);
-  assert.match(rules, /!\('sellPrice' in data\)/);
+  assert.match(rules, /data\.get\('sellPrice', o\.get\('sellPrice', 0\)\)/);
 });
 
 test('عدّاد الفواتير يتحقق من فاتورة ما بعد المعاملة في الإنشاء والتحديث', () => {

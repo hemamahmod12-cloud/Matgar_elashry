@@ -16,7 +16,7 @@ const KEYS = { products:'products', sales:'sales', moves:'moves', categories:'ca
 // موضع نسخة الآخر — الكائن مجمّد والنسخ بنشر {...} أو Object.assign
 // على هدف جديد فارغ).
 const DEFAULT_SETTINGS = Object.freeze({ storeName: 'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, kitchenLateMinutes:15, kitchenSimpleMode:false, defaultMinQty:5, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false });
-let state = { products: [], deletedProducts: [], sales: [], moves: [], categories: [], settings: { ...DEFAULT_SETTINGS }, users: [], suppliers: [], parked: [], expenses: [], shifts: [], productCosts: [], purchaseOrders: [], stockCounts: [], purchaseOrdersTruncated: false, stockCountsTruncated: false, parkedOrdersTruncated: false };
+let state = { products: [], deletedProducts: [], sales: [], operationalSales: [], moves: [], categories: [], settings: { ...DEFAULT_SETTINGS }, users: [], suppliers: [], parked: [], expenses: [], shifts: [], productCosts: [], purchaseOrders: [], stockCounts: [], purchaseOrdersTruncated: false, stockCountsTruncated: false, parkedOrdersTruncated: false };
 window.MatgarAppState = state;
 // مفاتيح نقاط الولاء في إعدادات تاريخية لا تدخل حالة التطبيق ولا
 // تُعاد كتابتها؛ حفظ الإعدادات التالي يحذفها من المستند نفسه.
@@ -682,6 +682,7 @@ async function loadAll(){
       state.products = next.products || [];
       state.deletedProducts = next.deletedProducts || [];
       state.sales = next.sales || [];
+      state.operationalSales = next.operationalSales || [];
       state.moves = next.moves || [];
       state.categories = next.categories?.length ? next.categories : [...MatgarUtils.MENU_CATEGORIES];
       state.settings = Object.assign({}, DEFAULT_SETTINGS, stripLoyaltySettings(next.settings));
@@ -719,6 +720,7 @@ async function loadAll(){
     state.products   = legacyProducts.filter(item => !MatgarUtils.isDeletedFlag(item.deleted));
     state.deletedProducts = legacyProducts.filter(item => MatgarUtils.isDeletedFlag(item.deleted));
     state.sales       = s  ? JSON.parse(s)  : [];
+    state.operationalSales = [];
     state.moves       = m  ? JSON.parse(m)  : [];
     state.categories = c  ? JSON.parse(c)  : [...MatgarUtils.MENU_CATEGORIES];
     state.settings   = st ? Object.assign({}, DEFAULT_SETTINGS, stripLoyaltySettings(JSON.parse(st))) : { ...DEFAULT_SETTINGS };
@@ -761,6 +763,7 @@ async function loadAll(){
     state.products = [];
     state.deletedProducts = [];
     state.sales = [];
+    state.operationalSales = [];
     state.moves = [];
     state.users = [];
     state.suppliers = [];
@@ -1024,6 +1027,13 @@ function startRealtimeSync(){
       realtimeUnsubs.push(MatgarCollections.subscribeOwnSales(currentUser.id, items => {
         state.sales = mergeWindowedItems(state.sales, items); markCloudSyncSuccess(); rerender();
       }, onSubscriptionError('مبيعاتي'), historyWindowStartMs));
+      // مطبخ/توصيل الزملاء المفتوح لحظيًا في قائمة تشغيلية
+      // منفصلة — لا تدخل مبيعات التقارير/الوردية أبدًا.
+      if(MatgarCollections.subscribeOperationalSales){
+        realtimeUnsubs.push(MatgarCollections.subscribeOperationalSales(items => {
+          state.operationalSales = items; markCloudSyncSuccess(); rerender();
+        }, onSubscriptionError('طلبات التشغيل')));
+      }
     } else {
       realtimeUnsubs.push(MatgarCollections.subscribeWindowedCollection('sales', historyWindowStartMs, items => {
         state.sales = mergeWindowedItems(state.sales, items); markCloudSyncSuccess(); rerender();
@@ -3961,6 +3971,13 @@ function openSaleDetail(saleId){
 }
 
 /* ================= RESTAURANT OPERATIONS ================= */
+// فواتير شاشات التشغيل (مطبخ/طاولات/توصيل): طلبات كل الموظفين
+// المفتوحة (operationalSales) مدموجة مع مبيعاتي بلا تكرار،
+// التشغيلية أولًا لحالة أحدث. التقارير/الوردية/الفواتير تبقى
+// على state.sales وحدها — طلب زميل لا يدخل حسابي.
+function operationalSalesList(){
+  return MatgarUtils.mergeSalesById(state.operationalSales, state.sales || []);
+}
 const KITCHEN_STATUS = {
   new: {label:'جديد', next:'preparing', nextLabel:'بدء التحضير'},
   preparing: {label:'قيد التحضير', next:'ready', nextLabel:'تحديد كجاهز'},
@@ -3973,7 +3990,7 @@ function renderKitchen(){
   if(!wrap) return;
   // الأحدث أولًا قبل الحد: طلبات اليوم لا تختفي خلف تراكم قديم غير مسلّم
   // (كان أول 40 بترتيب القائمة يخفي طلبات اليوم تمامًا).
-  const pendingAll = (state.sales||[])
+  const pendingAll = operationalSalesList()
     .filter(s => !MatgarUtils.isReturned(s.returned) && ['new','preparing','ready'].includes(s.kitchenStatus) && Array.isArray(s.items))
     .sort((a,b) => Number(b.date || 0) - Number(a.date || 0));
   // تنبيه الطلب المتأخر: الوقت في المرحلة الحالية (من آخر تحديث
@@ -3999,7 +4016,7 @@ function renderKitchen(){
   // وتحرير الطاولة») لا من هنا، حتى لا يُسلَّم طلب لا يراه
   // الطباخ بضغطة جماعية عمياء.
   const stuckSales = currentUser && currentUser.role === 'admin'
-    ? MatgarUtils.stuckTableSales(state.sales || []) : [];
+    ? MatgarUtils.stuckTableSales(operationalSalesList()) : [];
   const stuckBar = stuckSales.length
     ? `<div class="card" style="margin-bottom:8px;background:var(--amber-soft);border-color:var(--line);">
         <div class="row between" style="gap:8px;flex-wrap:wrap;align-items:center;">
@@ -4046,7 +4063,7 @@ function renderKitchen(){
 const kitchenAdvancing = new Set();
 async function advanceKitchenOrder(saleId){
   if(kitchenAdvancing.has(String(saleId))) return;
-  const sale = (state.sales||[]).find(s => String(s.id) === String(saleId));
+  const sale = operationalSalesList().find(s => String(s.id) === String(saleId));
   if(!sale) return;
   // خطة الضغطة: المهني (الافتراضي) خطوة واحدة، والمبسط — إن فعّله
   // المدير — كل الخطوات حتى «تم التسليم». في الحالتين نفس الكتابات
@@ -4101,7 +4118,7 @@ let kitchenBulkServing = false;
 async function serveStaleKitchenOrders(){
   if(kitchenBulkServing) return;
   if(!currentUser || currentUser.role !== 'admin'){ toast('تسليم الطلبات القديمة للمدير فقط'); return; }
-  const stale = MatgarUtils.staleKitchenOrders(state.sales || [], Date.now());
+  const stale = MatgarUtils.staleKitchenOrders(operationalSalesList(), Date.now());
   if(!stale.length){ toast('لا توجد طلبات أقدم من 12 ساعة الآن'); renderKitchen(); return; }
   const invoiceNos = stale.map(sale => sale.invoiceNo ?? '—');
   // تأكيد داخل المنصة لا حوار متصفح أصلي: الأصلي لا يظهر لبعض
@@ -4162,7 +4179,7 @@ async function serveStuckTableSale(sale){
     `تسليم فاتورة #${sale.invoiceNo ?? '—'} (${sale.restaurantOrder?.reference || 'صالة'}) وتحرير طاولتها؟\nفاتورة قديمة بلا حالة مطبخ لا تظهر في شاشة المطبخ؛ ستتغير حالتها إلى «تم التسليم» فقط، بلا حذف أي بيانات.`,
     'تسليم وتحرير')) return;
   if(!currentUser || currentUser.role !== 'admin'){ toast('تحرير الطاولة العالقة للمدير فقط'); return; }
-  const target = (state.sales || []).find(s => String(s.id) === String(sale.id));
+  const target = operationalSalesList().find(s => String(s.id) === String(sale.id));
   if(!target){ toast('طلب الطاولة غير موجود — حدّث الشاشة'); return; }
   stuckTableServing = true;
   let lastWrittenStatus = target.kitchenStatus;
@@ -4203,7 +4220,7 @@ document.getElementById('kitchenBoard')?.addEventListener('click', e => {
   if(e.target.closest('[data-kitchen-goto-tables]')){ selectView('tables'); return; }
   const printBtn = e.target.closest('[data-kitchen-print]');
   if(printBtn){
-    const sale = (state.sales || []).find(s => String(s.id) === printBtn.getAttribute('data-kitchen-print'));
+    const sale = operationalSalesList().find(s => String(s.id) === printBtn.getAttribute('data-kitchen-print'));
     if(sale) printKitchenTicket(sale);
     return;
   }
@@ -4228,7 +4245,7 @@ function renderTables(){
   if(adminCard) adminCard.style.display = currentUser && currentUser.role === 'admin' ? 'block' : 'none';
   // نفس مصدر منتقي الطاولات في الكاشير حتى تتطابق الشاشتان، ومع
   // الفواتير المعلّقة حتى تظهر «بتنتظر الحساب» من بيانات فعلية.
-  const options = MatgarUtils.tablePickerOptions(state.sales || [], state.parked || [], state.settings && state.settings.tables);
+  const options = MatgarUtils.tablePickerOptions(operationalSalesList(), state.parked || [], state.settings && state.settings.tables);
   wrap.innerHTML = options.map(table => {
     const meta = MatgarUtils.TABLE_STATUS[table.status] || MatgarUtils.TABLE_STATUS.free;
     const statusClass = table.status === 'busy' ? 'is-busy' : table.status === 'awaiting_payment' ? 'is-awaiting' : '';
@@ -4266,7 +4283,7 @@ async function handleTableCard(card){
     return;
   }
   if(status === 'busy'){
-    const sale = (state.sales || []).find(s => String(s.id) === String(card.dataset.tableSale));
+    const sale = operationalSalesList().find(s => String(s.id) === String(card.dataset.tableSale));
     if(!sale){ toast('طلب الطاولة غير موجود — حدّث الشاشة'); return; }
     openTableOrderDetail(sale);
     return;
@@ -4331,7 +4348,7 @@ document.getElementById('tablesBoard')?.addEventListener('click', async e => {
   if(renameBtn || deleteBtn){
     if(!currentUser || currentUser.role !== 'admin'){ toast('إدارة الطاولات للمدير فقط'); return; }
     const name = (renameBtn || deleteBtn).getAttribute(renameBtn ? 'data-table-rename' : 'data-table-delete');
-    const options = MatgarUtils.tablePickerOptions(state.sales || [], state.parked || [], configuredTables());
+    const options = MatgarUtils.tablePickerOptions(operationalSalesList(), state.parked || [], configuredTables());
     const table = options.find(t => t.name === name);
     if(table && table.status !== 'free'){ toast('الطاولة عليها طلب مفتوح — لا تُحذف ولا تُسمّى الآن'); return; }
     if(deleteBtn){
@@ -4358,8 +4375,9 @@ document.getElementById('tablesBoard')?.addEventListener('keydown', e => {
 /* ================= العملاء والتوصيل =================
    شاشة العملاء للمدير فقط وتُحمَّل عند فتحها بسقف صريح (لا قراءة
    جماعية عند كل دخول). الكاشير يبحث بالتليفون من شاشة الكاشير
-   قراءةً لمستند واحد. لوحة التوصيل في شاشة المطبخ من الفواتير
-   المحمّلة: المدير يرى الكل، والكاشير طلباته هو (قواعد المبيعات). */
+   قراءةً لمستند واحد. لوحة التوصيل في شاشة المطبخ تشغيلية:
+   طلبات التوصيل المفتوحة من كل الموظفين، والمنتهي/المرتجع
+   خارجها (قواعد المبيعات + operationalSales). */
 const DELIVERY_STATUS = {
   new: { label:'جديد', next:'on_way', nextLabel:'خرج للتوصيل' },
   on_way: { label:'في الطريق', next:'delivered', nextLabel:'تم التسليم' },
@@ -4369,8 +4387,8 @@ function renderDeliveryBoard(){
   const wrap = document.getElementById('deliveryBoard');
   if(!wrap) return;
   // م-24: مفتوحة فقط (لا served/قديم بلا حالة) والأحدث أولًا.
-  const ordersAll = MatgarUtils.openDeliveryOrders(state.sales, Date.now());
-  const orders = MatgarUtils.openDeliveryOrders(state.sales, Date.now(), 60);
+  const ordersAll = MatgarUtils.openDeliveryOrders(operationalSalesList(), Date.now());
+  const orders = MatgarUtils.openDeliveryOrders(operationalSalesList(), Date.now(), 60);
   if(!orders.length){
     wrap.innerHTML = '<div class="empty">لا توجد طلبات توصيل مفتوحة الآن.</div>';
     return;
@@ -4402,7 +4420,7 @@ function renderDeliveryBoard(){
 const deliveryAdvancing = new Set();
 async function advanceDeliveryOrder(saleId){
   if(deliveryAdvancing.has(String(saleId))) return;
-  const sale = (state.sales || []).find(s => String(s.id) === String(saleId));
+  const sale = operationalSalesList().find(s => String(s.id) === String(saleId));
   if(!sale) return;
   const current = DELIVERY_STATUS[sale.deliveryStatus || 'new'] || DELIVERY_STATUS.new;
   if(!current.next) return;
@@ -4431,7 +4449,7 @@ document.getElementById('deliveryBoard')?.addEventListener('click', e => {
   const printBtn = e.target.closest('[data-delivery-print]');
   if(nextBtn) advanceDeliveryOrder(nextBtn.getAttribute('data-delivery-next'));
   if(printBtn){
-    const sale = (state.sales || []).find(s => String(s.id) === printBtn.getAttribute('data-delivery-print'));
+    const sale = operationalSalesList().find(s => String(s.id) === printBtn.getAttribute('data-delivery-print'));
     if(sale) printSale(sale);
   }
 });
@@ -5451,10 +5469,12 @@ function currentOpenShift(){
   const userId = String(currentUser?.id || '');
   const open = (state.shifts || []).filter(shift => shift && shift.status === 'open'
     && !MatgarUtils.isDeletedFlag(shift.deleted));
-  // ورديتي أولًا (مقارنة نصية لمعرّفات قديمة رقمية)، ثم وردية
-  // قديمة بلا openedById فهي وردية المشغّل الحالي.
-  return open.find(shift => userId && String(shift.openedById || '') === userId)
-    || open.find(shift => !String(shift.openedById || ''))
+  // ورديتي أولًا، ثم وردية يتيمة (مالك غائب/فارغ/غير نصي كما
+  // تقرأها القواعد) فهي وردية المشغّل الحالي وتُشفى باسمه.
+  const ownerOf = shift => typeof shift.openedById === 'string'
+    ? shift.openedById.trim() : '';
+  return open.find(shift => userId && ownerOf(shift) === userId)
+    || open.find(shift => !ownerOf(shift))
     || null;
 }
 // قسم «ورديات مفتوحة لكاشير آخر» داخل مدير الوردية نفسه (كان مدفونًا
@@ -7027,7 +7047,7 @@ function openSettings(){
       // النموذج الجديد: المسح الجماعي من المتصفح ممنوع بالقواعد (الفواتير والمخزون
       // بيد الخادم فقط) — مسح الحالة المحلية فقط كان سيعيد كل شيء عند إعادة التحميل.
       if(COLLECTIONS_BACKEND_ENABLED){ toast('المسح الكامل غير متاح في النموذج الجديد — احذف المنتجات من شاشة المنتجات، والفواتير محفوظة عند الخادم'); return; }
-      state.products = []; state.deletedProducts = []; state.sales = []; state.moves = []; setCart([]);
+      state.products = []; state.deletedProducts = []; state.sales = []; state.operationalSales = []; state.moves = []; setCart([]);
       await save('products'); await save('sales'); await save('moves');
       logAudit('مسح كل بيانات المتجر', 'system', {});
       closeModal();

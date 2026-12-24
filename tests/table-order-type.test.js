@@ -115,4 +115,4 @@ assert.match(cashier, /orderMeta\.orderType === 'pickup' && !customer\.name/);
 assert.match(cashier, /طلب الاستلام يحتاج اسم العميل المستلم/);
 assert.match(app, /MatgarUtils\.orderLabelForSale\(sale\)/);
 assert.equal(app.includes("'طلب سفري'"), false, 'لا تسمية سفري احتياطية خاطئة');
-assert.match(app, /MatgarUtils\.tablePickerOptions\(state\.sales/);
+assert.match(cashier, /MatgarUtils\.tablePickerOptions\(\s*MatgarUtils\.mergeSalesById\(state\.operationalSales, state\.sales\)/);

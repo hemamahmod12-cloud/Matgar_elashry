@@ -224,7 +224,9 @@ assert.match(rules, /function validProductUpdate\(data\)/);
 assert.match(rules, /function validShiftUpdate\(data\)/);
 assert.match(rules, /validProductUpdate\(request\.resource\.data\)/);
 assert.match(rules, /validShiftUpdate\(request\.resource\.data\)/);
-assert.match(rules, /math\.abs\(request\.resource\.data\.qty - \(oldQty - move\.qty\)\) <= 0\.000001/);
+// ربط الخصم بالفاتورة لا بمستند الحركة (حد 20 وصولًا للمعاملة — بيع 235/300 الحي).
+assert.match(rules, /request\.resource\.data\.qty < oldQty/);
+assert.match(rules, /saleId \+ '_' \+ productId/);
 assert.match(rules, /changedOnly\(\['qty', 'updatedAt', 'updatedBy', 'lastStockMoveId', 'lastSaleId', 'deleted'\]\)/);
 assert.equal((repo.match(/deleted: false, \/\/ شفاء/g) || []).length >= 6, true,
   'شفاء deleted:false في تحديثات المعاملات');

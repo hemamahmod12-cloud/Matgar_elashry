@@ -250,7 +250,11 @@ function capturePayDraft(){
 }
 function openTablePicker(prefix){
   if(prefix === 'pay'){ capturePayDraft(); savePayFieldsToMain(); }
-  const options = MatgarUtils.tablePickerOptions(state.sales, state.parked, state.settings && state.settings.tables);
+  // طاولة مشغولة بطلب زميل مفتوح تظهر مشغولة: التشغيلية مع
+  // مبيعاتي في المنتقي فقط (تقاريري تبقى مبيعاتي وحدها).
+  const options = MatgarUtils.tablePickerOptions(
+    MatgarUtils.mergeSalesById(state.operationalSales, state.sales),
+    state.parked, state.settings && state.settings.tables);
   openModal(`
     <div class="modal-title">اختيار طاولة</div>
     <div class="muted" style="margin-bottom:10px;">اختر طاولة الطلب — المشغولة عليها طلب لم يُسلَّم بعد، والتي بتنتظر الحساب عليها فاتورة معلّقة لم تُدفع، ويمكن إضافة طلب جديد على أي منهما. أو اختر «بدون طاولة» لطلب صالة بلا طاولة محددة. إضافة طاولة جديدة من صفحة الطاولات (المدير).</div>
@@ -779,15 +783,21 @@ function renderParkedSection(){
       ${state.parkedOrdersTruncated ? '<div class="muted" style="margin-bottom:6px;">يوجد فواتير معلّقة أقدم غير محمّلة (يُعرض أحدث 200 فقط).</div>' : ''}
       ${parkedList.map(o => {
         const items = (Array.isArray(o.items) ? o.items : []).filter(i => i && typeof i === 'object');
+        // معلّقة زميل تظهر تشغيليًا (طاولتها بتنتظر الحساب) لكن
+        // استرجاعها/حذفها لصاحبها أو المدير فقط — القواعد تفرضه
+        // والواجهة لا تعرض زرًا سيفشل.
+        const mine = !o.createdById || String(o.createdById) === String(currentUser?.id || '')
+          || currentUser?.role === 'admin';
         return `
         <div class="row between" style="padding:6px 0; border-bottom:1px solid var(--line-soft);">
           <div>
-            <div style="font-weight:700; font-size:13.5px;">${esc(o.name || 'طلب معلّق')}</div>
+            <div style="font-weight:700; font-size:13.5px;">${esc(o.name || 'طلب معلّق')}${mine ? '' : ` <span class="muted">· ${esc(o.createdByName || 'كاشير آخر')}</span>`}</div>
             <div class="muted">${items.length} صنف · ${money(items.reduce((sum,i)=>sum+(Number(i.price)||0)*(Number(i.qty)||0)-(Number(i.discount)||0),0))} · ${fmtDateShort(o.date)}</div>
           </div>
           <div class="row">
-            <button class="btn btn-primary btn-sm" data-resume="${esc(o.id)}">استرجاع</button>
-            <button class="btn btn-danger btn-sm" data-dropparked="${esc(o.id)}">حذف</button>
+            ${mine ? `<button class="btn btn-primary btn-sm" data-resume="${esc(o.id)}">استرجاع</button>
+            <button class="btn btn-danger btn-sm" data-dropparked="${esc(o.id)}">حذف</button>`
+              : '<span class="pill pill-warn">بتنتظر الحساب</span>'}
           </div>
         </div>`;
       }).join('')}
@@ -801,6 +811,11 @@ function renderParkedSection(){
 async function resumeParkedInvoice(id){
   const order = (state.parked || []).find(o => o && String(o.id) === String(id));
   if(!order){ toast('الفاتورة المعلّقة غير موجودة — حدّث الشاشة'); return false; }
+  if(order.createdById && String(order.createdById) !== String(currentUser?.id || '')
+    && currentUser?.role !== 'admin'){
+    toast(`الفاتورة المعلّقة دي بتاعة ${order.createdByName || 'كاشير آخر'} — هو أو المدير يسترجعها`);
+    return false;
+  }
   const orderItems = (Array.isArray(order.items) ? order.items : [])
     .filter(i => i && typeof i === 'object' && i.productId != null);
   if(!orderItems.length){ toast('الفاتورة المعلّقة بلا أصناف صالحة'); return false; }
@@ -2050,6 +2065,14 @@ async function syncOfflineSales(manual = false){
           originalCashierName: payload.cashierName || ''
         } : {})
       };
+      // 13: original مزروع في حمولة الطابور لا يمر بيد كاشير —
+      // النسبة لغير المزامِن تُكتب هنا فقط في مزامنة مدير يدوية
+      // لفاتورة غيره (isOtherUser لا يصل هنا إلا بها)، وما عداها
+      // يُجرَّد فلا تُنسب فاتورة لزميل من حمولة محلية معدّلة.
+      if(!isOtherUser){
+        delete syncPayload.originalCashierId;
+        delete syncPayload.originalCashierName;
+      }
       try{
         const sale = await confirmSale({ fromOfflineQueue:true, silent:true, payload: syncPayload });
         if(!sale) throw new Error('offline-sale-not-completed');

@@ -104,7 +104,7 @@ test('بيانات قديمة ناقصة/نصية: لا تعطيل، والفا�
 });
 
 test('الواجهة: شاشة الطاولات تمرر المبيعات والمعلّقات، والبطاقة تحمل الحالة وبيانات الفتح', () => {
-  assert.match(app, /MatgarUtils\.tablePickerOptions\(state\.sales \|\| \[\], state\.parked \|\| \[\], state\.settings/);
+  assert.match(app, /MatgarUtils\.tablePickerOptions\(operationalSalesList\(\), state\.parked \|\| \[\], state\.settings/);
   assert.match(app, /TABLE_STATUS\[table\.status\]/);
   assert.match(app, /data-table-name=/);
   assert.match(app, /data-table-status=/);

@@ -104,6 +104,36 @@
     return date ? { ...item, date } : item;
   }
 
+  // شفاء وردية قديمة يتيمة/بلا تاريخ عند أول لمسة شرعية (بيع/
+  // استرجاع/إغلاق): مالك غائب/فارغ/غير نصي يصبح المشغّل الحالي،
+  // وopenedAt غائب/خاطئ النوع يصبح قيمته المفهومة أو createdAt
+  // أو لحظة اللمسة — بلا اختراع تاريخ أقدم مما هو معروف. مالك
+  // حقيقي وتاريخ رقمي موجب لا يُمسّان أبدًا (القواعد تفرض ذلك).
+  // مالك وردية كما تقرأه القواعد: نصي مقصوص، وغير النصي/الفارغ
+  // يتيم — مالك رقمي قديم (42) كان العميل يقرأه «زميلًا» فيرفض
+  // البيع/الإغلاق رغم أن القواعد تعتبره يتيمًا قابلًا للشفاء.
+  function shiftOwnerId(shift) {
+    const owner = shift && shift.openedById;
+    return typeof owner === 'string' ? owner.trim() : '';
+  }
+  function shiftHealPatch(shift, uid, fallbackMs) {
+    const data = shift || {};
+    const patch = {};
+    const owner = shiftOwnerId(data);
+    if (!owner || (owner === uid && data.openedById !== uid)) {
+      patch.openedById = uid;
+    }
+    if (!(typeof data.openedAt === 'number' && data.openedAt > 0)) {
+      patch.openedAt = timestampMillis(data.openedAt)
+        || timestampMillis(data.createdAt)
+        || Number(fallbackMs) || Date.now();
+    }
+    return patch;
+  }
+  function isOrphanShift(shift) {
+    return !shiftOwnerId(shift);
+  }
+
   // آخر نسخة معروفة من كل مجموعة كما هي في Firestore (id ← بصمة البيانات).
   // الحفظ يكتب المستندات المتغيرة فقط بدل إعادة كتابة المجموعة كاملة عند
   // كل تعديل — حصص الخطة المجانية 20 ألف كتابة يوميًا، وتعديل سعر صنف
@@ -429,7 +459,8 @@
   async function readOpenShiftSales(currentUser, shifts) {
     const openShifts = (Array.isArray(shifts) ? shifts : [])
       .filter(shift => !isDeletedFlag(shift.deleted) && shift.status === 'open'
-        && (!currentUser || String(shift.openedById || '') === String(currentUser.id)));
+        && (!currentUser || String(shift.openedById || '') === String(currentUser.id)
+          || isOrphanShift(shift)));
     if (!openShifts.length) return [];
     const isCashier = !!(currentUser && currentUser.role === 'cashier');
     // ح-4: فواتير وردية مفتوحة زامَنها المدير عن صاحبها (cashierId
@@ -456,13 +487,17 @@
       openShifts.some(shift => String(item.shiftId || '') === String(shift.id))));
   }
 
-  // طلبات مطبخ غير مسلّمة مهما كان عمرها (للمدير): طلب قديم لم يُسلَّم لا
-  // يجب أن يختفي من الشاشة لمجرد خروجه من النافذة. الأحدث أولًا وبحد 200
-  // حتى لا يبتلع تراكم قديم ضخم الحصة؛ طلب اليوم داخل النافذة أصلًا فيظهر
-  // حتى لو لم يُبنَ الفهرس المركب (kitchenStatus + createdAt) بعد.
+  // طلبات مطبخ غير مسلّمة مهما كان عمرها (لكل موظف): طلب زميل
+  // لم يُسلَّم يجب أن يظهر في مطبخ الكاشير وطاولته مشغولة، لا
+  // يختفي لأنه ليس طلبه ولا لخروجه من النافذة. returned == false
+  // شرط القواعد للرؤية التشغيلية (المرتجع لا يعود للوحة)؛
+  // فاتورة قديمة بلا returned/kitchenStatus لا تصل بهذا الاستعلام
+  // (غياب الحقل لا يطابق where) وتبقى مسار المدير العالق (ح-5).
+  // الأحدث أولًا وبحد 200 حتى لا يبتلع تراكم قديم ضخم الحصة.
   async function readKitchenPending() {
     try {
       const snapshot = await collection('sales')
+        .where('returned', '==', false)
         .where('kitchenStatus', 'in', ['new', 'preparing', 'ready'])
         .orderBy('createdAt', 'desc')
         .limit(200)
@@ -470,17 +505,41 @@
       return docsFromSnapshot(snapshot);
     } catch (err) {
       if (isIndexError(err)) {
-        // الفهرس المركب غير مبني بعد: اجلب الأحدث ورشّح في الذاكرة
-        // بدل إفراغ شاشة المطبخ بصمت — عيب 33: فاتورة بلا kitchenStatus
-        // تُستبعد هنا أيضًا (ليست «جديد» ضمنيًا)، اتساقًا مع نية
-        // data-schema في عدم إغراق المطبخ بطلبات قديمة.
+        // الفهرس المركب (returned + kitchenStatus + createdAt) غير
+        // مبني بعد: نفس الفلاتر بلا ترتيب خادمي (مساواة/احتواء
+        // بفهارس مفردة) وترتيب محلي — بدل إفراغ شاشة المطبخ بصمت.
         const snapshot = await collection('sales')
-          .orderBy('createdAt', 'desc').limit(200).get();
-        return docsFromSnapshot(snapshot)
-          .filter(sale => !isTrueFlag(sale.returned) && ['new', 'preparing', 'ready'].includes(sale.kitchenStatus));
+          .where('returned', '==', false)
+          .where('kitchenStatus', 'in', ['new', 'preparing', 'ready'])
+          .limit(200)
+          .get();
+        return sortByDateDesc(docsFromSnapshot(snapshot));
       }
       throw err;
     }
+  }
+
+  // طلبات توصيل مفتوحة لكل موظف (جديد/في الطريق، غير مرتجعة):
+  // لوحة التوصيل تشغيلية لا تقرير — طلب زميل خرج للتوصيل يجب أن
+  // يراه من يستلم الهاتف. المنتهي/المرتجع لا يصل.
+  async function readDeliveryOpen() {
+    const snapshot = await collection('sales')
+      .where('returned', '==', false)
+      .where('deliveryStatus', 'in', ['new', 'on_way'])
+      .limit(200)
+      .get();
+    return sortByDateDesc(docsFromSnapshot(snapshot));
+  }
+
+  // الرؤية التشغيلية الكاملة للكاشير: مطبخ + توصيل مفتوحان من
+  // كل الموظفين، في قائمة منفصلة عن مبيعاته حتى لا تدخل طلبات
+  // الزملاء تقاريره/ورديته. بلا تكاليف (productCosts مقفلة
+  // بالقواعد) وبلا تاريخ منتهٍ (القواعد تقصرها على المفتوح).
+  async function readOperationalSales() {
+    const [kitchen, delivery] = await Promise.all([
+      readKitchenPending(), readDeliveryOpen()
+    ]);
+    return mergeById(kitchen, delivery);
   }
 
   // جلب فترة محددة عند الطلب فقط (تقرير أسبوع/شهر/الكل عند حجم كبير، أو
@@ -657,6 +716,46 @@
     };
   }
 
+  // ورديات الكاشير التي يجب أن تصله دائمًا: وردياته المؤرخة
+  // (أحدث limit)، وردياته المفتوحة ولو بلا openedAt (orderBy
+  // يستبعد غائب الحقل فتختفي وردية مفتوحة لا تُغلق)، واليتيمة
+  // المفتوحة بمالك فارغ/‏null صريح، ووردية مؤشره activeShiftId
+  // ولو بلا حقل مالك أصلًا (غياب الحقل لا يطابق أي where،
+  // فالمؤشر هو الطريق الوحيد إليها بلا كشف ورديات الزملاء).
+  // المفتوحة لا تُقصّ بالسقف أبدًا؛ القصّ للتاريخ المغلق فقط.
+  async function readCashierShifts(uid, limit, activeShiftId) {
+    const cap = Math.max(1, Math.floor(Number(limit) || 100));
+    const datedPromise = collection('shifts').where('openedById', '==', String(uid))
+      .orderBy('openedAt', 'desc').limit(cap + 1).get().then(docsFromSnapshot)
+      .catch(err => {
+        if (!isIndexError(err)) throw err;
+        return readFiltered('shifts', 'openedById', '==', String(uid));
+      });
+    const openQuery = owner => collection('shifts')
+      .where('openedById', '==', owner).where('status', '==', 'open')
+      .limit(20).get().then(docsFromSnapshot);
+    const pointerPromise = activeShiftId
+      ? collection('shifts').doc(String(activeShiftId)).get()
+        .then(snap => (snap.exists ? [{ id: snap.id, ...snap.data() }] : []))
+        .catch(() => [])
+      : Promise.resolve([]);
+    const [dated, ownOpen, orphanEmpty, orphanNull, pointer] = await Promise.all([
+      datedPromise, openQuery(String(uid)), openQuery(''), openQuery(null), pointerPromise
+    ]);
+    const merged = mergeById(ownOpen, orphanEmpty, orphanNull, pointer, dated)
+      .sort((a, b) => timestampMillis(b.openedAt) - timestampMillis(a.openedAt));
+    const open = merged.filter(shift => shift.status === 'open');
+    const closed = merged.filter(shift => shift.status !== 'open');
+    const items = [...open, ...closed.slice(0, Math.max(0, cap - open.length))]
+      .sort((a, b) => timestampMillis(b.openedAt) - timestampMillis(a.openedAt));
+    const datedKept = items.map(shift => timestampMillis(shift.openedAt)).filter(ms => ms > 0);
+    return {
+      items,
+      truncated: dated.length > cap,
+      loadedFromMs: datedKept.length ? Math.min(...datedKept) : 0
+    };
+  }
+
   // الكاشير يقرأ سجله هو فقط + مبيعاته هو فقط؛ المدير يقرأ كل شيء.
   // المبيعات والحركات بنافذة 90 يومًا، وباقي المجموعات محدودة الحجم
   // بطبيعتها (منيو، مستخدمون، ورديات — رقم الوردية يعتمد على عددها كله)
@@ -672,35 +771,48 @@
       : readCollection('users');
     const windowStart = historyWindowStart();
     // قراءات الدخول مسقوفة وبحسب الدور: الكاشير يقرأ مصروفات ورديته
-    // المفتوحة فقط ولا الموردين، ووردياته وطلباته المعلقة هو فقط؛ المدير يقرأ
-    // مصروفات النافذة وأحدث الورديات والطلبات المعلقة. التاريخ الأقدم
-    // يصل عند الطلب للتقارير/النسخة الكاملة، فلا تنمو قراءة الدخول
-    // بلا حد مع عمر المحل.
+    // المفتوحة فقط ولا الموردين، ووردياته هو واليتيمة؛ المدير يقرأ
+    // مصروفات النافذة وأحدث الورديات. المعلّقة تشغيلية لكل موظف
+    // (طاولة بتنتظر الحساب بطلب زميل لا تظهر متاحة) وتعديلها
+    // لصاحبها/المدير فقط بالقواعد. التاريخ الأقدم يصل عند الطلب
+    // للتقارير/النسخة الكاملة، فلا تنمو قراءة الدخول بلا حد.
     // الطلبات المعلقة بسقف 200 مع كشف القصّ: بلا العلم كان الكاشير
     // يرى أحدث 200 طلبًا فقط ويظنها كل المعلقة، فتختفي الأقدم بصمت.
-    const parkedPromise = (isCashier
-      ? collection('parkedOrders').where('createdById', '==', String(currentUser.id)).limit(201).get()
-      : collection('parkedOrders').limit(201).get())
+    const parkedPromise = collection('parkedOrders').limit(201).get()
       .then(docsFromSnapshot)
       .then(items => ({ items: items.slice(0, 200), truncated: items.length > 200 }));
     // حد +1 لكشف القصّ: مصروفات مقصوصة أو أقدم من النافذة يجب أن
     // تُعلِّم التقرير «جزئي» لا أن تظهر صفرًا صامتًا.
     const shiftsLimit = isCashier ? 100 : 300;
-    const shiftsPromise = (isCashier
-      ? collection('shifts').where('openedById', '==', String(currentUser.id))
-          .orderBy('openedAt', 'desc').limit(shiftsLimit + 1).get().then(docsFromSnapshot)
-          .catch(err => {
-            if (!isIndexError(err)) throw err;
-            return readFiltered('shifts', 'openedById', '==', String(currentUser.id));
-          })
-      : collection('shifts').orderBy('openedAt', 'desc').limit(shiftsLimit + 1).get().then(docsFromSnapshot))
-      .then(items => ({
-        items: items.slice(0, shiftsLimit),
-        truncated: items.length > shiftsLimit,
-        loadedFromMs: items.length
-          ? Math.min(...items.slice(0, shiftsLimit).map(shift => timestampMillis(shift.openedAt)))
-          : windowStart
-      }));
+    const shiftsPromise = isCashier
+      ? usersPromise.then(users => readCashierShifts(
+          currentUser.id, shiftsLimit, users[0] && users[0].activeShiftId))
+        .then(result => ({
+          ...result,
+          loadedFromMs: result.loadedFromMs || windowStart
+        }))
+      // المدير: أحدث المؤرخة + كل المفتوحة ولو بلا openedAt/مالك
+      // (orderBy وحده كان يخفي يتيمة مفتوحة عن المدير نفسه).
+      : Promise.all([
+          collection('shifts').orderBy('openedAt', 'desc')
+            .limit(shiftsLimit + 1).get().then(docsFromSnapshot),
+          collection('shifts').where('status', '==', 'open')
+            .limit(100).get().then(docsFromSnapshot)
+        ]).then(([dated, open]) => {
+          const merged = mergeById(open, dated)
+            .sort((a, b) => timestampMillis(b.openedAt) - timestampMillis(a.openedAt));
+          const openKept = merged.filter(shift => shift.status === 'open');
+          const closed = merged.filter(shift => shift.status !== 'open');
+          const items = [...openKept,
+            ...closed.slice(0, Math.max(0, shiftsLimit - openKept.length))];
+          const datedKept = items.map(shift => timestampMillis(shift.openedAt))
+            .filter(ms => ms > 0);
+          return {
+            items,
+            truncated: dated.length > shiftsLimit,
+            loadedFromMs: datedKept.length ? Math.min(...datedKept) : windowStart
+          };
+        });
     // م-18: الكاشير يقرأ مصروفات وردياته المفتوحة المربوطة بها فقط
     // (القواعد تتحقق من مالك الوردية) — بلا مصروفات كان يغلق بمتوقع
     // بلا خصم بينما المدير يحسبها. المدير كما كان بنافذة التاريخ.
@@ -709,7 +821,8 @@
           const openIds = shiftsResult.items
             .filter(shift => shift && shift.status === 'open'
               && !isDeletedFlag(shift.deleted)
-              && String(shift.openedById || '') === String(currentUser.id))
+              && (String(shift.openedById || '') === String(currentUser.id)
+                || isOrphanShift(shift)))
             .map(shift => String(shift.id)).slice(0, 10);
           if (!openIds.length) {
             return { items: [], completeFromMs: windowStart, truncated: false };
@@ -780,10 +893,12 @@
       items: [], limit: MOVES_HISTORY_LIMIT, truncated: false,
       loadedFromMs: windowStart, completeFromMs: windowStart
     };
-    const [salesHistory, movesHistory, kitchenPending] = await Promise.all([
+    const [salesHistory, movesHistory, operationalSales] = await Promise.all([
       readSalesWindow(currentUser, windowStart),
       isCashier ? Promise.resolve(emptyMoves) : readMovesWindowDetailed(windowStart),
-      isCashier ? Promise.resolve([]) : readKitchenPending()
+      // مطبخ/توصيل مفتوحان لكل موظف مهما كان عمرهما؛ للكاشير في
+      // قائمة تشغيلية منفصلة، وللمدير تُدمج في مبيعاته كالسابق.
+      readOperationalSales()
     ]);
     // مبيعات الوردية المفتوحة تُجلب وحدها فقط إن كان السقف قد قصّ جزءًا
     // منها؛ إن فتحت بعد تاريخ اكتمال المبيعات فهي محمّلة أصلًا ولا نعيد
@@ -795,14 +910,17 @@
     });
     const shiftsNeedingSales = shifts.filter(shift =>
       !isDeletedFlag(shift.deleted) && shift.status === 'open'
-      && (!currentUser || String(shift.openedById || '') === String(currentUser.id))
+      && (!currentUser || String(shift.openedById || '') === String(currentUser.id)
+        || isOrphanShift(shift))
       && (timestampMillis(shift.openedAt) < salesHistory.completeFromMs
         || (Number(shift.salesCount || 0) > 0
           && (loadedShiftCounts.get(String(shift.id)) || 0) < Number(shift.salesCount || 0))));
     const openShiftSales = shiftsNeedingSales.length
       ? await readOpenShiftSales(currentUser, shiftsNeedingSales)
       : [];
-    const sales = mergeById(salesHistory.items, kitchenPending, openShiftSales);
+    const sales = isCashier
+      ? mergeById(salesHistory.items, openShiftSales)
+      : mergeById(salesHistory.items, operationalSales, openShiftSales);
     const result = {
       historyWindowStart: windowStart,
       salesWindowStart: windowStart,
@@ -827,6 +945,9 @@
       deletedProducts: products.filter(item => isDeletedFlag(item.deleted))
         .sort((a, b) => Number(b.deletedAt || 0) - Number(a.deletedAt || 0)),
       sales: sortByDateDesc(sales),
+      // تشغيلية الكاشير فقط (مطبخ/طاولات/توصيل الزملاء المفتوحة)؛
+      // المدير مبيعاته شاملة أصلًا فلا قائمة ثانية تكررها.
+      operationalSales: isCashier ? sortByDateDesc(operationalSales) : [],
       moves: sortByDateDesc(movesHistory.items),
       categories: categories.filter(item => !isDeletedFlag(item.deleted)).map(item => String(item.name || '')).filter(Boolean),
       settings: settings.exists ? stripLoyaltySettings(settings.data()) : {},
@@ -1659,6 +1780,31 @@
     };
   }
 
+  // اشتراك تشغيلي لحظي للكاشير: مطبخ + توصيل مفتوحان من كل
+  // الموظفين (نفس فلاتر readOperationalSales وقواعدها)، بلا
+  // ترتيب خادمي حتى لا يحتاج فهرسًا مركبًا جديدًا للاشتراك.
+  // طلب يُسلَّم/يُرجع يخرج من اللقطة فتتحرر طاولته لحظيًا.
+  function subscribeOperationalSales(onChange, onError) {
+    let kitchen = null;
+    let delivery = null;
+    let stopped = false;
+    const emit = () => {
+      if (stopped || kitchen === null || delivery === null) return;
+      onChange(sortByDateDesc(mergeById(kitchen, delivery)).slice(0, 400));
+    };
+    const unsubKitchen = collection('sales')
+      .where('returned', '==', false)
+      .where('kitchenStatus', 'in', ['new', 'preparing', 'ready'])
+      .limit(200)
+      .onSnapshot(snapshot => { kitchen = docsFromSnapshot(snapshot); emit(); }, onError);
+    const unsubDelivery = collection('sales')
+      .where('returned', '==', false)
+      .where('deliveryStatus', 'in', ['new', 'on_way'])
+      .limit(200)
+      .onSnapshot(snapshot => { delivery = docsFromSnapshot(snapshot); emit(); }, onError);
+    return () => { stopped = true; unsubKitchen(); unsubDelivery(); };
+  }
+
   // تحديث حالة المطبخ فقط — القواعد تسمح للموظف بتغيير حقول المطبخ فقط على الفاتورة.
   async function updateSaleKitchenStatus(saleId, patch) {
     const allowed = {};
@@ -2073,14 +2219,15 @@
   async function readOwnShifts() {
     const uid = currentUid();
     if (!uid) return [];
+    // مؤشر الوردية من سجل المستخدم: الطريق الوحيد ليتيمة بلا
+    // حقل مالك. فشل قراءته لا يعطّل التجديد كله.
+    let activeShiftId = null;
     try {
-      const snapshot = await collection('shifts').where('openedById', '==', String(uid))
-        .orderBy('openedAt', 'desc').limit(101).get();
-      return docsFromSnapshot(snapshot);
-    } catch (err) {
-      if (!isIndexError(err)) throw err;
-      return readFiltered('shifts', 'openedById', '==', String(uid));
-    }
+      const userSnap = await collection('users').doc(String(uid)).get();
+      activeShiftId = userSnap.exists ? userSnap.data().activeShiftId : null;
+    } catch (_err) { activeShiftId = null; }
+    const result = await readCashierShifts(uid, 100, activeShiftId);
+    return result.items;
   }
 
   // م-18: مصروفات وردية بعينها (المربوطة بها بـ shiftId) — الكاشير
@@ -2218,18 +2365,28 @@
       if (!userSnap.exists || !accountActive(userSnap.data())) throw accountInactiveError(userSnap.exists ? userSnap.data() : null);
       if (!shiftSnap.exists) throw new Error('الوردية غير موجودة');
       const shift = shiftSnap.data();
-      const isAdmin = userSnap.data().role === 'admin';
-      if (!isAdmin && String(shift.openedById || '') !== uid) throw new Error('لا يمكنك إغلاق وردية مستخدم آخر');
+      const isAdmin = normalizeRole(userSnap.data().role) === 'admin';
+      // يتيمة بلا مالك: وردية المشغّل الحالي كما تعتبرها الواجهة،
+      // تُغلق وتُشفى باسمه أسفل؛ وردية زميل حقيقية ممنوعة.
+      if (!isAdmin && !isOrphanShift(shift)
+        && shiftOwnerId(shift) !== uid) throw new Error('لا يمكنك إغلاق وردية مستخدم آخر');
       if (shift.status !== 'open') throw new Error('الوردية مغلقة بالفعل');
       const closingCash = Math.max(0, numberOrZero(patch && patch.closingCash));
       const expectedCash = numberOrZero(patch && patch.expectedCash);
       // سبب الفارق (patch.cashDifferenceNote): يُكتب هنا منذ 2026-12-21
       // بعد أن سمحت القواعد بالحقل في قائمة حقول الإغلاق (نص ≤200 حرف،
       // وإجباري عند فرق غير صفر). يُقصّ دفاعيًا قبل الكتابة.
+      const closedAtMs = Number(patch && patch.closedAt) || Date.now();
+      // شفاء مالك/openedAt اليتيمة داخل إغلاقها نفسه (القواعد
+      // تسمح بهما في قائمة حقول الإغلاق بشروط الشفاء فقط).
+      // مدير يغلق يتيمة لا ينسبها لنفسه: يُشفى تاريخها فقط.
+      const healPatch = shiftHealPatch(shift, uid, closedAtMs);
+      if (isAdmin && isOrphanShift(shift)) delete healPatch.openedById;
       const updated = {
         status: 'closed',
         deleted: false, // شفاء وردية قديمة بلا deleted (القواعد تشترطه)
-        closedAt: Number(patch && patch.closedAt) || Date.now(),
+        ...healPatch,
+        closedAt: closedAtMs,
         closingCash,
         expectedCash,
         cashDifference: roundCents(closingCash - expectedCash),
@@ -2239,7 +2396,7 @@
       };
       // مدير يغلق وردية كاشير: مؤشر المالك يُخلى أيضًا وإلا بقي
       // الكاشير ممنوعًا من فتح وردية جديدة.
-      const ownerId = String(shift.openedById || '');
+      const ownerId = shiftOwnerId(shift);
       let ownerRef = null;
       let ownerSnap = null;
       if (ownerId && ownerId !== uid) {
@@ -3135,8 +3292,8 @@
           // وردية قديمة بلا openedById: الواجهة تعتبرها وردية
           // المشغّل الحالي، فتُشفى باسمه في تحديث المجاميع أسفل
           // بدل رفض بيع الكاشير كله. وردية باسم غيره تبقى مرفوضة.
-          const shiftOwner = String(shiftSnap.data().openedById || '');
-          if (shiftOwner && shiftOwner !== uid && actor.role !== 'admin') {
+          const shiftOwner = shiftOwnerId(shiftSnap.data());
+          if (shiftOwner && shiftOwner !== uid && normalizeRole(actor.role) !== 'admin') {
             throw new Error('لا يمكن البيع على وردية مستخدم آخر');
           }
         } else if (actor.activeShiftId) {
@@ -3148,13 +3305,14 @@
           const ownRef = collection('shifts').doc(String(actor.activeShiftId));
           const ownSnap = await tx.get(ownRef);
           if (ownSnap.exists && ownSnap.data().status === 'open'
-              && String(ownSnap.data().openedById || '') === uid) {
+              && (shiftOwnerId(ownSnap.data()) === uid
+                || isOrphanShift(ownSnap.data()))) {
             shiftRef = ownRef;
             shiftSnap = ownSnap;
-          } else if (actor.role !== 'admin') {
+          } else if (normalizeRole(actor.role) !== 'admin') {
             throw new Error('افتح وردية أولًا قبل البيع');
           }
-        } else if (actor.role !== 'admin') {
+        } else if (normalizeRole(actor.role) !== 'admin') {
           throw new Error('افتح وردية أولًا قبل البيع');
         }
         const effectiveShiftId = shiftRef ? shiftRef.id : null;
@@ -3336,7 +3494,7 @@
 
         const lineDiscountTotal = roundCents(items.reduce((sum, item) => sum + item.lineDiscount, 0));
         const discount = roundCents(Math.max(0, Math.min(numberOrZero(saleRequest.discount), subtotal)));
-        if (actor.role !== 'admin' && lineDiscountTotal + discount > 0) {
+        if (normalizeRole(actor.role) !== 'admin' && lineDiscountTotal + discount > 0) {
           throw new Error('الخصم يحتاج صلاحية المدير');
         }
         const taxRate = offlineSnapshot
@@ -3362,7 +3520,7 @@
             offlineSnapshot && offlineSnapshot.loyaltySettings
               ? offlineSnapshot.loyaltySettings : settings);
           if (!legacy.loyaltyEnabled) throw new Error('طلب تاريخي بخصم نقاط غير مفعّل في إعداداته');
-          if (legacy.loyaltyRedeemRole === 'admin' && actor.role !== 'admin') {
+          if (legacy.loyaltyRedeemRole === 'admin' && normalizeRole(actor.role) !== 'admin') {
             throw new Error('إكمال طلب تاريخي بخصم نقاط للمدير فقط');
           }
           if (legacyRedeemPoints > customerBalance) {
@@ -3410,7 +3568,16 @@
         // م-9: مدير زامَن فاتورة غيره يدويًا — cashierId للمزامِن
         // بقيد القواعد (cashierId == auth.uid)، والنسبة الأصلية
         // والاسم الظاهر لصاحب البيع.
-        const hasOriginalCashier = 'originalCashierId' in saleRequest;
+        // 13: نسبة لغير المزامِن لا تُحفظ إلا بيد مدير (مزامنة
+        // موثّقة)؛ كاشير زرع originalCashierId لزميل في طلب/حمولة
+        // تُجرَّد نسبته وتبقى فاتورته باسمه هو — لا تموت فاتورة
+        // مدفوعة ولا تُنسب لغير صاحبها. القواعد ترفض الزرع أصلًا
+        // عند إنشاء الطلب/الفاتورة، وهذا خط الدفاع للطلبات القائمة.
+        const rawOriginalId = saleRequest.originalCashierId
+          ? String(saleRequest.originalCashierId) : null;
+        const hasOriginalCashier = 'originalCashierId' in saleRequest
+          && (!rawOriginalId || rawOriginalId === uid
+            || normalizeRole(actor.role) === 'admin');
         const sale = {
           invoiceNo,
           cashierId: uid,
@@ -3531,9 +3698,9 @@
             walletSales: roundCents(moneyBase(shift.walletSales) + payment.walletAmount),
             deliveryFees: roundCents(moneyBase(shift.deliveryFees) + deliveryFee),
             salesCount: countBase(shift.salesCount) + 1,
-            // شفاء مالك وردية قديمة غائب/غير نصي باسم البائع الحالي.
-            openedById: typeof shift.openedById === 'string' && shift.openedById
-              ? shift.openedById : uid,
+            // شفاء مالك/openedAt وردية قديمة يتيمة/بلا تاريخ باسم
+            // البائع الحالي ولحظة بيعه (قائمة حقول المجاميع تسمح).
+            ...shiftHealPatch(shift, uid, soldAtMs),
             deleted: false, // شفاء وردية قديمة بلا deleted (القواعد تشترطه)
             lastSaleId: saleRef.id,
             updatedAt: now
@@ -3642,7 +3809,7 @@
         const userSnap = await tx.get(collection('users').doc(uid));
         if (!userSnap.exists || !accountActive(userSnap.data())) throw accountInactiveError(userSnap.exists ? userSnap.data() : null);
         const actor = userSnap.data();
-        if (actor.role !== 'admin' && String(sale.cashierId || '') !== uid
+        if (normalizeRole(actor.role) !== 'admin' && String(sale.cashierId || '') !== uid
           && String(sale.originalCashierId || '') !== uid) {
           throw new Error('لا يمكن استرجاع فاتورة مستخدم آخر');
         }
@@ -3799,6 +3966,8 @@
             walletSales: roundCents(moneyBase(shift.walletSales) - returnedAmounts.wallet),
             deliveryFees: roundCents(moneyBase(shift.deliveryFees) - oldNumValue(sale.deliveryFee)),
             salesCount: Math.max(0, countBase(shift.salesCount) - 1),
+            // شفاء يتيمة/بلا تاريخ عند لمسة الاسترجاع أيضًا.
+            ...shiftHealPatch(shift, uid, Date.now()),
             deleted: false, // شفاء وردية قديمة بلا deleted (القواعد تشترطه)
             lastSaleId: saleRef.id,
             lastReturnSaleId: saleRef.id,
@@ -3811,7 +3980,9 @@
             invoiceNo: sale.invoiceNo,
             originalShiftId: sale.shiftId === undefined || sale.shiftId === null
               ? '' : String(sale.shiftId),
-            shiftNo: (shiftData && shiftData.shiftNo !== undefined && shiftData.shiftNo !== null)
+            // رقم وردية قديم غير صحيح (نصي/كسري) لا يُكتب كما هو
+            // فيرفضه قيد القواعد ويقتل الاسترجاع كله.
+            shiftNo: (shiftData && Number.isInteger(shiftData.shiftNo))
               ? shiftData.shiftNo : null,
             total: roundCents(oldNumValue(sale.total)),
             cash: roundCents(returnedAmounts.cash),
@@ -4096,6 +4267,7 @@
     cleanupLegacyPasswordHashes,
     adminDeleteUserAccount,
     subscribeOwnSales,
+    subscribeOperationalSales,
     updateSaleKitchenStatus,
     getCustomerByPhone,
     saveCustomer,
