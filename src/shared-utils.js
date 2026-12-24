@@ -1546,7 +1546,10 @@
       });
     }
 
-    function parseMenuOptions(value, label) {
+    // ح-7: الحجم سعره هو سعر البيع، فصفره بيع مجاني — يُرفض هنا
+    // كما يرفضه النموذج اليدوي (parseMenuJson)؛ الإضافة بصفر
+    // مشروعة (سكر زيادة) فلا تُرفض.
+    function parseMenuOptions(value, label, requirePositivePrice) {
       if (isBlank(value)) return [];
       let parsed;
       try { parsed = JSON.parse(String(value).trim()); } catch (_) {
@@ -1558,6 +1561,9 @@
         const price = importNumber(item?.price, NaN);
         if (!name || !Number.isFinite(price) || price < 0) {
           throw new Error(`${label} تحتوي عنصرًا بلا اسم أو بسعر غير صحيح`);
+        }
+        if (requirePositivePrice && !(price > 0)) {
+          throw new Error('سعر الحجم «' + name + '» يجب أن يكون أكبر من صفر');
         }
         // معامل وصفة الحجم يبقى في رحلة التصدير والاستيراد؛ إسقاطه كان
         // يغيّر خصم المكونات بصمت بعد إعادة استيراد المنيو المصدَّر.
@@ -1637,7 +1643,7 @@
         patch.description = description;
       }
       try {
-        if (present.has('sizes') && !isBlank(values.sizes)) patch.sizes = parseMenuOptions(values.sizes, 'الأحجام');
+        if (present.has('sizes') && !isBlank(values.sizes)) patch.sizes = parseMenuOptions(values.sizes, 'الأحجام', true);
         if (present.has('modifiers') && !isBlank(values.modifiers)) patch.modifiers = parseMenuOptions(values.modifiers, 'الإضافات');
       } catch (error) {
         reject(entry, error.message);
