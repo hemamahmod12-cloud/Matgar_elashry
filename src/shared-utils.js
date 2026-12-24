@@ -437,10 +437,42 @@
     { key: 'desserts', label: '🍰 الحلويات' },
     { key: 'other', label: '📦 أخرى' }
   ];
+  // فئات المنيو الاحترافية المعتمدة (من منيوهات مطاعم منشورة)
+  // بترتيب العرض نفسه؛ العصائر داخل «مشروبات باردة» لا فئة منفصلة.
+  const MENU_CATEGORIES = ['شوربة', 'سلطات', 'مقبلات', 'ساندويتشات', 'أطباق رئيسية', 'مشويات', 'بيتزا وباستا', 'حلويات', 'مشروبات ساخنة', 'مشروبات باردة'];
+  // أسماء فئات قديمة في البيانات الحية تُعرض/تُصدَّر بالاسم الجديد
+  // قراءةً فقط — القيمة المخزنة لا تُمس ولا ترحيل بيانات.
+  const LEGACY_MENU_CATEGORY_ALIASES = {
+    'أكل': 'أطباق رئيسية', 'وجبات': 'أطباق رئيسية', 'طعام': 'أطباق رئيسية',
+    'عصائر': 'مشروبات باردة', 'عصائر فريش': 'مشروبات باردة', 'عصير': 'مشروبات باردة'
+  };
+  function normalizeMenuCategory(category) {
+    const text = String(category || '').trim().replace(/[-_]+/g, ' ').replace(/\s+/g, ' ');
+    if (!text) return 'عام';
+    return LEGACY_MENU_CATEGORY_ALIASES[text] || text;
+  }
+  function menuCategoryOrder(category) {
+    const index = MENU_CATEGORIES.indexOf(normalizeMenuCategory(category));
+    return index === -1 ? MENU_CATEGORIES.length : index;
+  }
+  // ترتيب أصناف المنيو للتصدير/النموذج: بترتيب الفئات المعتمد ثم
+  // الاسم؛ فئة غير معروفة (قديمة/مخصصة) بعد المعروفة مرتبة باسمها.
+  // لا يغيّر المدخلات ولا أي قيمة مخزنة.
+  function sortProductsByMenuCategory(products) {
+    return (Array.isArray(products) ? products : [])
+      .map((product, index) => ({ product, index }))
+      .sort((a, b) =>
+        (menuCategoryOrder(a.product && a.product.category) - menuCategoryOrder(b.product && b.product.category)) ||
+        normalizeMenuCategory(a.product && a.product.category)
+          .localeCompare(normalizeMenuCategory(b.product && b.product.category), 'ar') ||
+        String((a.product && a.product.name) || '').localeCompare(String((b.product && b.product.name) || ''), 'ar') ||
+        (a.index - b.index))
+      .map(entry => entry.product);
+  }
   const MENU_SECTION_CATEGORY_WORDS = [
     [/مشروب|عصير|قهوة|شاي|كافيه|لاتيه|كابتشينو|نسكافيه|موكا|سموذي|ميلك\s*شيك|مثلج|فرابيه/, 'drinks'],
     [/حلو|حلويات|كيك|تشيز|آيس|ايس|كنافة|بسبوسة|دونات|كوكيز|بودينج|تيراميسو|مهلبية|أم\s*علي/, 'desserts'],
-    [/وجبات|أكل|طعام|برجر|شاورما|بيتزا|بطاطس|ساندوتش|ساندويتش|مشويات|فراخ|لحوم|سلطة|شوربة|مكرونة|أرز|فول|طعمية|كشري|كبدة|سجق|فطير|حواوشي/, 'food'],
+    [/وجبات|أكل|طعام|أطباق|مقبلات|سلطات|برجر|شاورما|بيتزا|باستا|بطاطس|ساندوتش|ساندويتش|مشويات|فراخ|لحوم|سلطة|شوربة|مكرونة|أرز|فول|طعمية|كشري|كبدة|سجق|فطير|حواوشي/, 'food'],
     [/إضافة|إضافات/, 'other']
   ];
   function menuCategorySection(category) {
@@ -4284,7 +4316,7 @@
     normalizeWhatsappNumber, dailyWhatsappSummary, whatsappDailyLink, whatsappExcelSharePlan,
     normalizeCustomerPhone, createSearchRateLimiter, deliverySettings, deliveryFeeForZone, isDeliverySale, openDeliveryOrders, deliveryCustomerSummary, ORDER_TYPES, orderTypeMeta,
     normalizeOrderType, orderLabelForSale, TABLE_STATUS, tablePickerOptions, normalizeTableReference, otherOpenShifts, kitchenOrderAge, staleKitchenOrders, kitchenOrderGroups, KITCHEN_WARN_MS, KITCHEN_BULK_SERVE_MS, kitchenLateSettings, kitchenSimpleModeSettings, kitchenAdvancePlan, canChangeKitchenSimpleMode, applyKitchenSimpleModeSetting, kitchenOrderLate, kitchenStageStartMs, KITCHEN_LATE_DEFAULT_MINUTES, userRoleLabel, userLastLoginMs, userLastLoginText, userStatusLabel, defaultMinQtySettings, DEFAULT_MIN_QTY_DEFAULT, nextShiftNo, mergeOwnShifts, resolveOfflineShiftId, queuedInvoicesForShift,
-    MENU_SECTIONS, menuSectionOf, menuTypeOf, menuSectionLabel, groupMenuBySection, rankProductsBySales,
+    MENU_SECTIONS, MENU_CATEGORIES, normalizeMenuCategory, menuCategoryOrder, sortProductsByMenuCategory, menuSectionOf, menuTypeOf, menuSectionLabel, groupMenuBySection, rankProductsBySales,
     receiptPreviewData, lastSuccessfulSale,
     describeFirestoreError,
     withTimeout, OPERATION_TIMEOUT_MS, loadScriptOnce, createKeyedHistoryLoader,

@@ -696,7 +696,7 @@ async function loadAll(){
       state.deletedProducts = next.deletedProducts || [];
       state.sales = next.sales || [];
       state.moves = next.moves || [];
-      state.categories = next.categories?.length ? next.categories : ['وجبات','مشروبات ساخنة','مشروبات باردة','حلويات','إضافات'];
+      state.categories = next.categories?.length ? next.categories : [...MatgarUtils.MENU_CATEGORIES];
       state.settings = Object.assign({}, DEFAULT_SETTINGS, stripLoyaltySettings(next.settings));
       state.users = next.users || [];
       state.suppliers = next.suppliers || [];
@@ -732,7 +732,7 @@ async function loadAll(){
     state.deletedProducts = legacyProducts.filter(item => MatgarUtils.isDeletedFlag(item.deleted));
     state.sales       = s  ? JSON.parse(s)  : [];
     state.moves       = m  ? JSON.parse(m)  : [];
-    state.categories = c  ? JSON.parse(c)  : ['وجبات','مشروبات ساخنة','مشروبات باردة','حلويات','إضافات'];
+    state.categories = c  ? JSON.parse(c)  : [...MatgarUtils.MENU_CATEGORIES];
     state.settings   = st ? Object.assign({}, DEFAULT_SETTINGS, stripLoyaltySettings(JSON.parse(st))) : { ...DEFAULT_SETTINGS };
     state.users       = u  ? JSON.parse(u)  : [];
     state.suppliers   = sup ? JSON.parse(sup) : [];
@@ -782,7 +782,7 @@ async function loadAll(){
     state.purchaseOrders = [];
     state.stockCounts = [];
     state.settings = { ...DEFAULT_SETTINGS };
-    state.categories = ['وجبات','مشروبات ساخنة','مشروبات باردة','حلويات','إضافات'];
+    state.categories = [...MatgarUtils.MENU_CATEGORIES];
     state.purchaseOrdersTruncated = false;
     state.stockCountsTruncated = false;
     state.parkedOrdersTruncated = false;
@@ -1535,7 +1535,7 @@ function downloadCsvTemplate(){
   // المثال وحده فقط عند فراغ المنيو.
   const currentProducts = (state.products || []).filter(p => !MatgarUtils.isDeletedFlag(p.deleted));
   const dataRows = currentProducts.length
-    ? currentProducts.map(p => [p.name,MatgarUtils.normalizeBarcode(p.barcode),p.category||'عام',MatgarUtils.costValueOf(state.productCosts, p.id),p.sellPrice??0,p.qty??0,p.minQty??0,p.unit||'قطعة',MatgarUtils.menuTypeOf(p),p.description||'',JSON.stringify(p.sizes||[]),JSON.stringify(p.modifiers||[]),p.preparationTime||0,p.kitchenStation||'main',p.active === false ? 'لا' : 'نعم'])
+    ? MatgarUtils.sortProductsByMenuCategory(currentProducts).map(p => [p.name,MatgarUtils.normalizeBarcode(p.barcode),MatgarUtils.normalizeMenuCategory(p.category),MatgarUtils.costValueOf(state.productCosts, p.id),p.sellPrice??0,p.qty??0,p.minQty??0,p.unit||'قطعة',MatgarUtils.menuTypeOf(p),p.description||'',JSON.stringify(p.sizes||[]),JSON.stringify(p.modifiers||[]),p.preparationTime||0,p.kitchenStation||'main',p.active === false ? 'لا' : 'نعم'])
     : [sampleProduct];
   const note = 'الباركود هو هوية الصنف الثابتة: املأه لكل صنف ولا تغيّره، وعندها يحدّث الاستيراد الصنف نفسه حتى لو عدّلت اسمه.';
   const bytes = MatgarUtils.buildStyledXlsx([{
@@ -1613,7 +1613,7 @@ async function exportProductsCsv(){
   const headers = ['اسم الصنف','الباركود','الفئة','تكلفة الصنف','سعر البيع','الكمية','حد التنبيه','الوحدة','نوع الصنف في المنيو','الوصف','الأحجام','الإضافات','مدة التحضير','محطة التحضير','ظاهر للبيع'];
   // التكلفة من المجموعة السرية (شاشة مدير فقط)؛ لا تكلفة على مستند
   // المنتج ولا في أي تصدير يصل للكاشير.
-  const rows = products.map(p => [p.name,MatgarUtils.normalizeBarcode(p.barcode),p.category||'عام',MatgarUtils.costValueOf(state.productCosts, p.id),p.sellPrice??0,p.qty??0,p.minQty??0,p.unit||'قطعة',MatgarUtils.menuTypeOf(p),p.description||'',JSON.stringify(p.sizes||[]),JSON.stringify(p.modifiers||[]),p.preparationTime||0,p.kitchenStation||'main',p.active === false ? 'لا' : 'نعم']);
+  const rows = MatgarUtils.sortProductsByMenuCategory(products).map(p => [p.name,MatgarUtils.normalizeBarcode(p.barcode),MatgarUtils.normalizeMenuCategory(p.category),MatgarUtils.costValueOf(state.productCosts, p.id),p.sellPrice??0,p.qty??0,p.minQty??0,p.unit||'قطعة',MatgarUtils.menuTypeOf(p),p.description||'',JSON.stringify(p.sizes||[]),JSON.stringify(p.modifiers||[]),p.preparationTime||0,p.kitchenStation||'main',p.active === false ? 'لا' : 'نعم']);
   // ملف Excel احترافي منسق بهوية المنصة؛ الباركود نص دائمًا حتى لا تضيع
   // الأصفار البادئة عند الفتح وإعادة الاستيراد، والأرقام أرقام بتنسيق مالي.
   const bytes = MatgarUtils.buildStyledXlsx([{
@@ -1886,7 +1886,7 @@ function renderProdMgmt(){
         <span class="product-avatar">${initial}</span>
         <div class="admin-product-heading">
           <h3>${esc(p.name)}</h3>
-          <span>${esc(p.category || 'عام')}${p.supplier ? ` · ${esc(p.supplier)}` : ''}</span>
+          <span>${esc(MatgarUtils.normalizeMenuCategory(p.category))}${p.supplier ? ` · ${esc(p.supplier)}` : ''}</span>
         </div>
         <div class="admin-product-qty"><b>${MatgarUtils.hasRecipe(p) ? availableServingsFor(p) : p.qty}</b><small>${MatgarUtils.hasRecipe(p) ? 'حصة متاحة' : esc(p.unit || '')}</small></div>
       </div>

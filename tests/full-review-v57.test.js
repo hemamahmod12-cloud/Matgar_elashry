@@ -77,7 +77,7 @@ test('مسح التجربة محذوف: لا دالة مسح في المتصفح
 });
 
 test('كاشير: فئة فارغة/مسافات، إعادة مزامنة، سعر NaN', () => {
-  assert.match(cashier, /String\(p\.category \|\| 'عام'\)\.trim\(\) \|\| 'عام'\) === posFilterCat/);
+  assert.match(cashier, /MatgarUtils\.normalizeMenuCategory\(p\.category\) === posFilterCat/);
   assert.match(cashier, /saleAlreadyPresent = true;/);
   assert.match(cashier, /if\(!Number\.isFinite\(rawPrice\)\)/);
 });

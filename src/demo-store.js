@@ -29,12 +29,12 @@
     /* ---------- المنيو: أصناف بيع + خامات بوصفات ---------- */
     // الخامات active:false (لا تظهر للبيع) وتُخصم بوصفات الأصناف.
     const products = [
-      // وجبات
-      { id: 'demo-p-burger', name: 'برجر لحم كلاسيك', barcode: '6221001001', category: 'وجبات', sellPrice: 145, qty: 40, minQty: 5, unit: 'قطعة', type: 'food', kitchenStation: 'grill', preparationTime: 12, active: true, deleted: false, sizes: [{ name: 'عادي', price: 145, factor: 1 }, { name: 'دبل', price: 195, factor: 2 }], modifiers: [{ name: 'جبنة إضافية', price: 20 }, { name: 'بطاطس', price: 35 }], recipe: [{ productId: 'demo-ing-beef', qty: 0.15 }, { productId: 'demo-ing-bun', qty: 1 }] },
-      { id: 'demo-p-chicken', name: 'ساندويتش فراخ مقرمشة', barcode: '6221001002', category: 'وجبات', sellPrice: 120, qty: 35, minQty: 5, unit: 'قطعة', type: 'food', kitchenStation: 'grill', preparationTime: 10, active: true, deleted: false, recipe: [{ productId: 'demo-ing-chicken', qty: 0.18 }, { productId: 'demo-ing-bun', qty: 1 }] },
-      { id: 'demo-p-pasta', name: 'باستا ألفريدو', barcode: '6221001003', category: 'وجبات', sellPrice: 160, qty: 25, minQty: 4, unit: 'طبق', type: 'food', kitchenStation: 'main', preparationTime: 15, active: true, deleted: false },
-      { id: 'demo-p-salad', name: 'سلطة سيزر', barcode: '6221001004', category: 'وجبات', sellPrice: 95, qty: 20, minQty: 4, unit: 'طبق', type: 'food', kitchenStation: 'main', preparationTime: 7, active: true, deleted: false },
-      { id: 'demo-p-fries', name: 'بطاطس مقلية', barcode: '6221001005', category: 'إضافات', sellPrice: 45, qty: 60, minQty: 10, unit: 'علبة', type: 'food', kitchenStation: 'grill', preparationTime: 6, active: true, deleted: false },
+      // شوربة وسلطات ومقبلات
+      { id: 'demo-p-burger', name: 'برجر لحم كلاسيك', barcode: '6221001001', category: 'ساندويتشات', sellPrice: 145, qty: 40, minQty: 5, unit: 'قطعة', type: 'food', kitchenStation: 'grill', preparationTime: 12, active: true, deleted: false, sizes: [{ name: 'عادي', price: 145, factor: 1 }, { name: 'دبل', price: 195, factor: 2 }], modifiers: [{ name: 'جبنة إضافية', price: 20 }, { name: 'بطاطس', price: 35 }], recipe: [{ productId: 'demo-ing-beef', qty: 0.15 }, { productId: 'demo-ing-bun', qty: 1 }] },
+      { id: 'demo-p-chicken', name: 'ساندويتش فراخ مقرمشة', barcode: '6221001002', category: 'ساندويتشات', sellPrice: 120, qty: 35, minQty: 5, unit: 'قطعة', type: 'food', kitchenStation: 'grill', preparationTime: 10, active: true, deleted: false, recipe: [{ productId: 'demo-ing-chicken', qty: 0.18 }, { productId: 'demo-ing-bun', qty: 1 }] },
+      { id: 'demo-p-pasta', name: 'باستا ألفريدو', barcode: '6221001003', category: 'بيتزا وباستا', sellPrice: 160, qty: 25, minQty: 4, unit: 'طبق', type: 'food', kitchenStation: 'main', preparationTime: 15, active: true, deleted: false },
+      { id: 'demo-p-salad', name: 'سلطة سيزر', barcode: '6221001004', category: 'سلطات', sellPrice: 95, qty: 20, minQty: 4, unit: 'طبق', type: 'food', kitchenStation: 'main', preparationTime: 7, active: true, deleted: false },
+      { id: 'demo-p-fries', name: 'بطاطس مقلية', barcode: '6221001005', category: 'مقبلات', sellPrice: 45, qty: 60, minQty: 10, unit: 'علبة', type: 'food', kitchenStation: 'grill', preparationTime: 6, active: true, deleted: false },
       // مشروبات ساخنة
       { id: 'demo-p-espresso', name: 'إسبريسو', barcode: '6221002001', category: 'مشروبات ساخنة', sellPrice: 40, qty: 100, minQty: 10, unit: 'فنجان', type: 'drink', kitchenStation: 'bar', preparationTime: 3, active: true, deleted: false, recipe: [{ productId: 'demo-ing-coffee', qty: 0.018 }] },
       { id: 'demo-p-latte', name: 'لاتيه', barcode: '6221002002', category: 'مشروبات ساخنة', sellPrice: 65, qty: 80, minQty: 10, unit: 'كوب', type: 'drink', kitchenStation: 'bar', preparationTime: 4, active: true, deleted: false, sizes: [{ name: 'وسط', price: 65, factor: 1 }, { name: 'كبير', price: 80, factor: 1.4 }], recipe: [{ productId: 'demo-ing-coffee', qty: 0.018 }, { productId: 'demo-ing-milk', qty: 0.2 }] },
@@ -47,6 +47,12 @@
       { id: 'demo-p-cheesecake', name: 'تشيز كيك فراولة', barcode: '6221004001', category: 'حلويات', sellPrice: 85, qty: 18, minQty: 4, unit: 'قطعة', type: 'dessert', kitchenStation: 'dessert', preparationTime: 3, active: true, deleted: false },
       { id: 'demo-p-brownie', name: 'براونيز بالشوكولاتة', barcode: '6221004002', category: 'حلويات', sellPrice: 60, qty: 22, minQty: 4, unit: 'قطعة', type: 'dessert', kitchenStation: 'dessert', preparationTime: 3, active: true, deleted: false },
       { id: 'demo-p-water', name: 'مياه معدنية صغيرة', barcode: '6221005001', category: 'مشروبات باردة', sellPrice: 15, qty: 120, minQty: 24, unit: 'زجاجة', type: 'drink', kitchenStation: 'bar', preparationTime: 1, active: true, deleted: false },
+      { id: 'demo-p-soup', name: 'شوربة كريمة الفراخ', barcode: '6221006001', category: 'شوربة', sellPrice: 65, qty: 25, minQty: 5, unit: 'طبق', type: 'food', kitchenStation: 'main', preparationTime: 8, active: true, deleted: false },
+      { id: 'demo-p-hummus', name: 'حمص بالطحينة', barcode: '6221006002', category: 'مقبلات', sellPrice: 55, qty: 30, minQty: 6, unit: 'طبق', type: 'food', kitchenStation: 'main', preparationTime: 5, active: true, deleted: false },
+      { id: 'demo-p-shawarma', name: 'شاورما فراخ', barcode: '6221006003', category: 'ساندويتشات', sellPrice: 95, qty: 45, minQty: 8, unit: 'قطعة', type: 'food', kitchenStation: 'grill', preparationTime: 9, active: true, deleted: false, recipe: [{ productId: 'demo-ing-chicken', qty: 0.12 }] },
+      { id: 'demo-p-grilled-chicken', name: 'نصف فرخة مشوية مع أرز', barcode: '6221006004', category: 'أطباق رئيسية', sellPrice: 210, qty: 20, minQty: 4, unit: 'طبق', type: 'food', kitchenStation: 'grill', preparationTime: 20, active: true, deleted: false, recipe: [{ productId: 'demo-ing-chicken', qty: 0.5 }] },
+      { id: 'demo-p-kebab', name: 'كباب وكفتة مشوية', barcode: '6221006005', category: 'مشويات', sellPrice: 320, qty: 15, minQty: 3, unit: 'طبق', type: 'food', kitchenStation: 'grill', preparationTime: 22, active: true, deleted: false, recipe: [{ productId: 'demo-ing-beef', qty: 0.3 }] },
+      { id: 'demo-p-pizza', name: 'بيتزا مارجريتا', barcode: '6221006006', category: 'بيتزا وباستا', sellPrice: 150, qty: 20, minQty: 4, unit: 'قطعة', type: 'food', kitchenStation: 'main', preparationTime: 14, active: true, deleted: false },
       // خامات (لا تُباع مباشرة)
       { id: 'demo-ing-beef', name: 'لحم بقري مفروم', barcode: '', category: 'خامات', sellPrice: 0, qty: 18, minQty: 5, unit: 'كيلو', type: 'ingredient', kitchenStation: 'main', active: false, deleted: false },
       { id: 'demo-ing-chicken', name: 'صدور فراخ', barcode: '', category: 'خامات', sellPrice: 0, qty: 14, minQty: 4, unit: 'كيلو', type: 'ingredient', kitchenStation: 'main', active: false, deleted: false },
@@ -54,6 +60,11 @@
       { id: 'demo-ing-coffee', name: 'بن إسبريسو', barcode: '', category: 'خامات', sellPrice: 0, qty: 4.5, minQty: 1, unit: 'كيلو', type: 'ingredient', kitchenStation: 'bar', active: false, deleted: false },
       { id: 'demo-ing-milk', name: 'حليب طازج', barcode: '', category: 'خامات', sellPrice: 0, qty: 26, minQty: 6, unit: 'لتر', type: 'ingredient', kitchenStation: 'bar', active: false, deleted: false }
     ];
+    // المنيو التجريبي مرتب بترتيب الفئات المعتمد ثم الاسم، والخامات آخرًا.
+    const demoCategoryOrder = ['شوربة', 'سلطات', 'مقبلات', 'ساندويتشات', 'أطباق رئيسية', 'مشويات', 'بيتزا وباستا', 'حلويات', 'مشروبات ساخنة', 'مشروبات باردة', 'خامات'];
+    products.sort((a, b) =>
+      (demoCategoryOrder.indexOf(a.category) - demoCategoryOrder.indexOf(b.category)) ||
+      a.name.localeCompare(b.name, 'ar'));
     const byId = new Map(products.map(p => [p.id, p]));
 
     /* ---------- التكلفة السرية (للمدير التجريبي فقط) ---------- */
@@ -71,7 +82,11 @@
       { id: 'demo-p-mojito', productId: 'demo-p-mojito', buyPrice: 20 },
       { id: 'demo-p-cheesecake', productId: 'demo-p-cheesecake', buyPrice: 38 },
       { id: 'demo-p-brownie', productId: 'demo-p-brownie', buyPrice: 26 },
-      { id: 'demo-p-water', productId: 'demo-p-water', buyPrice: 6 }
+      { id: 'demo-p-water', productId: 'demo-p-water', buyPrice: 6 },
+      { id: 'demo-p-soup', productId: 'demo-p-soup', buyPrice: 28 },
+      { id: 'demo-p-hummus', productId: 'demo-p-hummus', buyPrice: 22 },
+      { id: 'demo-p-grilled-chicken', productId: 'demo-p-grilled-chicken', buyPrice: 105 },
+      { id: 'demo-p-pizza', productId: 'demo-p-pizza', buyPrice: 65 }
     ];
 
     /* ---------- العملاء (مجاميعهم تُشتق من فواتيرهم بالأسفل) ---------- */
@@ -245,7 +260,7 @@
       customers,
       state: {
         products, deletedProducts: [], sales, moves,
-        categories: ['وجبات', 'مشروبات ساخنة', 'مشروبات باردة', 'حلويات', 'إضافات', 'خامات'],
+        categories: ['شوربة', 'سلطات', 'مقبلات', 'ساندويتشات', 'أطباق رئيسية', 'مشويات', 'بيتزا وباستا', 'حلويات', 'مشروبات ساخنة', 'مشروبات باردة', 'خامات'],
         settings, users: [admin, cashier],
         suppliers: ['مورد القهوة العربية', 'سوق الخضار المركزي'],
         parked, expenses, shifts: [shift], productCosts,

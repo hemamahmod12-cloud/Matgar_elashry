@@ -645,10 +645,10 @@ function renderPosChips(){
   const counts = new Map();
   activeProducts().forEach(p => {
     if(posMenuSection !== 'all' && MatgarUtils.menuSectionOf(p) !== posMenuSection) return;
-    const category = String(p.category || 'عام').trim() || 'عام';
+    const category = MatgarUtils.normalizeMenuCategory(p.category);
     counts.set(category, (counts.get(category) || 0) + 1);
   });
-  const categories = [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0], 'ar'));
+  const categories = [...counts.entries()].sort((a, b) => (MatgarUtils.menuCategoryOrder(a[0]) - MatgarUtils.menuCategoryOrder(b[0])) || a[0].localeCompare(b[0], 'ar'));
   if(posFilterCat !== 'الكل' && !counts.has(posFilterCat)) posFilterCat = 'الكل';
   const total = [...counts.values()].reduce((sum, n) => sum + n, 0);
   document.getElementById('posChips').innerHTML = [
@@ -666,7 +666,7 @@ function posTileHtml(p){
     <button class="product-tile ${qty <= 0 ? 'is-empty' : ''}" data-add="${esc(p.id)}" type="button" aria-label="إضافة ${esc(p.name)} إلى السلة">
       <span class="product-tile-head">
         <span class="product-avatar">${initial}</span>
-        <span class="product-category">${esc(p.category || 'عام')}</span>
+        <span class="product-category">${esc(MatgarUtils.normalizeMenuCategory(p.category))}</span>
       </span>
       <span class="product-tile-name">${esc(p.name)}</span>
       <span class="menu-meta">${(()=>{const section=MatgarUtils.menuSectionOf(p); return `<span class="menu-badge">${section==='drinks'?'مشروب':section==='desserts'?'حلوى':section==='food'?'وجبة':'أخرى'}</span>`;})()}${bestSellerTopIds.has(String(p.id)) ? '<span class="menu-badge">الأكثر مبيعًا</span>' : ''}${cleanMenuOptions(p.sizes).length ? `<span class="menu-badge">${cleanMenuOptions(p.sizes).length} أحجام</span>` : ''}${cleanMenuOptions(p.modifiers).length ? `<span class="menu-badge">${cleanMenuOptions(p.modifiers).length} إضافات</span>` : ''}${Number(p.preparationTime) > 0 ? `<span class="menu-badge">${Number(p.preparationTime)} د</span>` : ''}</span>
@@ -684,7 +684,7 @@ function renderPosList(){
   // مشروب تحت تبويب الأكل ولا وجبة تحت تبويب المشروبات أبدًا.
   let list = (term ? searchProducts(term) : activeProducts())
     .filter(p => posMenuSection === 'all' || MatgarUtils.menuSectionOf(p) === posMenuSection)
-    .filter(p => posFilterCat === 'الكل' || (String(p.category || 'عام').trim() || 'عام') === posFilterCat);
+    .filter(p => posFilterCat === 'الكل' || MatgarUtils.normalizeMenuCategory(p.category) === posFilterCat);
   // الأكثر مبيعًا أولًا من فواتير المحل الفعلية؛ بلا مبيعات يبقى
   // ترتيب المنيو العادي. الضغطة الواحدة على البلاطة تضيف للسلة
   // فورًا (معالج data-add موجود أصلًا) — فالفاتورة أسرع بلا كتابة.
