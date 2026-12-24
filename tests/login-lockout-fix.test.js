@@ -131,5 +131,5 @@ test('اللوجو علامة مائية بكامل الشاشة بشفافية 
   const css = read('style.css');
   assert.match(css, /body::before\{[^}]*background-size:cover;opacity:\.02/);
   assert.match(css, /body::before\{[^}]*pointer-events:none/);
-  assert.match(read('sw.js'), /matgar-elashry-shell-v84/);
+  assert.match(read('sw.js'), /matgar-elashry-shell-v85/);
 });
