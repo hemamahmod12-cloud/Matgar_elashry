@@ -494,7 +494,7 @@ const nav = async view => {
   assert.equal($('view-' + view).classList.contains('active'), true, `شاشة ${view} لم تُفتح`);
 };
 
-test('جرد الأزرار: 202 قالب زر + 3 عناصر role=button، وكل زر ثابت مربوط فعليًا', () => {
+test('جرد الأزرار: 204 قالب زر + 3 عناصر role=button، وكل زر ثابت مربوط فعليًا', () => {
   const counts = {};
   for (const f of ['index.html', 'src/app.js', 'src/cashier.js', 'src/thermal-print.js']) {
     counts[f] = (read(f).match(/<button\b/g) || []).length;
@@ -511,7 +511,8 @@ test('جرد الأزرار: 202 قالب زر + 3 عناصر role=button، وك
     // +1 زر إلغاء فاتورة أوفلاين فاشلة للمدير 2026-12-24 (بند 4)
     // +2 زرّا ح-5 2026-12-24 (تنبيه الطاولات العالقة في المطبخ «عرض الطاولات» + تحرير العالق في تفاصيل الطاولة)
     // +2 زرّا نافذة اختيار طلب الطاولة 2026-12-24 (دفعة ب بند 10: زر لكل طلب مفتوح + إغلاق)
-    'index.html': 68, 'src/app.js': 110, 'src/cashier.js': 28,
+    // +2 زرّا طباعة معلّقة 2026-12-24 (بند 4 إصلاح C: «اطبع» + تجاهل في قسم الطباعة المعلّقة)
+    'index.html': 68, 'src/app.js': 110, 'src/cashier.js': 30,
     'src/thermal-print.js': 0
   }, 'تغيّر جرد الأزرار — حدّث الجرد والاختبار معًا');
   const roleButtons = (read('src/app.js').match(/role="button"/g) || []).length;
