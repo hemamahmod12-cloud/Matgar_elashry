@@ -151,6 +151,6 @@ assert.match(app, /نسخة الكاش/);
 assert.match(app, /function refreshAppVersion\(\)/);
 assert.match(app, /registration\.update\(\)/);
 assert.match(app, /نسختك أحدث نسخة متاحة/);
-assert.match(sw, /matgar-elashry-shell-v81/);
+assert.match(sw, /matgar-elashry-shell-v82/);
 assert.doesNotMatch(sw, /matgar-elashry-shell-v43/);
 assert.match(app, /refreshAppVersionBtn.*refreshAppVersion/s);

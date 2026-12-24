@@ -224,7 +224,7 @@ assert.match(repo, /normalizeAllRecords\s*\n?\s*\}\);/, 'مصدَّرة من ا�
 assert.match(repo, /schemaVersion: global\.MatgarSchema\.SCHEMA_VERSION/, 'ختم إصدار المخطط');
 assert.match(repo, /withDefaults\(schemaName/, 'إنشاء/حفظ يمر بالمخطط في entryFor');
 assert.match(indexHtml, /src\/data-schema\.min\.js/, 'وحدة المخطط محملة في الصفحة');
-assert.match(sw, /matgar-elashry-shell-v81/);
+assert.match(sw, /matgar-elashry-shell-v82/);
 assert.match(sw, /data-schema\.min\.js/, 'وحدة المخطط في كاش العمل دون إنترنت');
 assert.ok(fs.existsSync(path.join(root, 'docs/DATA-SCHEMA.md')), 'توثيق المخطط موجود');
 
