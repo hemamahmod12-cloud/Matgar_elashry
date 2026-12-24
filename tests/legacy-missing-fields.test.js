@@ -78,7 +78,10 @@ function returnBranchOld(resource) {
   return resource.returned === false;
 }
 function returnBranchNew(resource) {
-  return (!('returned' in resource) || resource.returned === false);
+  // بند 8 (v82): القواعد الآن !flagOn(resource.data.get('returned', false))
+  // — غائب أو نصي «false» غير مرتجعة، وtrue/«true» مرتجعة فعلًا.
+  const v = ('returned' in resource) ? resource.returned : false;
+  return !(v === true || v === 1 || v === 'true' || v === '1');
 }
 
 /* ---------- مستودع وهمي (نمط اختبارات التوصيل/الوصفات) ---------- */
@@ -306,7 +309,9 @@ test('استرجاع فاتورة قديمة بلا returned: الفرع الق�
   assert.equal(returnBranchNew(legacySale), true);
   assert.equal(returnBranchNew({ ...legacySale, returned: true }), false, 'مرتجعة فعلًا ترفض');
   assert.equal(returnBranchNew({ ...legacySale, returned: false }), true);
-  assert.match(rules, /\(\!\('returned' in resource\.data\) \|\| resource\.data\.returned == false\)/);
+  assert.equal(returnBranchNew({ ...legacySale, returned: 'false' }), true, 'نصي «false» غير مرتجعة (بند 8)');
+  assert.equal(returnBranchNew({ ...legacySale, returned: 'true' }), false, 'نصي «true» مرتجعة فعلًا');
+  assert.match(rules, /!flagOn\(resource\.data\.get\('returned', false\)\)/);
 });
 
 test('استرجاع فاتورة قديمة بلا returned يتم في العميل كاملًا (مخزون ووردية)', async () => {

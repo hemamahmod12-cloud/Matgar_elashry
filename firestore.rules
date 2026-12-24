@@ -607,7 +607,7 @@ service cloud.firestore {
           || !(shift.get('shiftNo', null) is int) || d.shiftNo == shift.shiftNo)
         && d.cashierId == sale.get('cashierId', '')
         && d.status == 'recorded' && d.salesCountDelta == -1
-        && d.invoiceNo == sale.get('invoiceNo', 0)
+        && d.invoiceNo == oldNum(sale, 'invoiceNo')
         && (d.shiftNo is int || d.shiftNo == null)
         && d.createdAt is timestamp
         && d.keys().hasOnly(['saleId', 'invoiceNo', 'originalShiftId', 'shiftNo',
@@ -722,8 +722,10 @@ service cloud.firestore {
           && sale.get('returned', false) == (d.action == 'استرجاع فاتورة')
           && d.details.get('originalCashierId', sale.get('originalCashierId', null))
               == sale.get('originalCashierId', null)
-          && d.details.get('invoiceNo', sale.get('invoiceNo', 0))
-              == sale.get('invoiceNo', 0));
+          // 8: رقم فاتورة قديم نصي ('1005') أو غائب يطابق قيدًا
+          // مطبَّعًا — المساواة الصارمة كانت ترفض قيد المراجعة
+          // فيقتل الاسترجاع كله.
+          && oldNum(d.details, 'invoiceNo') == oldNum(sale, 'invoiceNo'));
     }
 
     match /stores/{storeId} {
@@ -904,9 +906,10 @@ service cloud.firestore {
             ))
           // استرجاع: ضمن معاملة طلب استرجاع مكتمل لصاحب الفاتورة/المدير. فاتورة قديمة بلا returned تُعامل كغير مرتجعة (كما في العميل !s.returned) —
           // اشتراط الحقل كان يرفض استرجاعها للكاشير صاحبها بـ permission-denied، والمدير وحده كان يمر من فرع isAdmin الأخير.
+          // 8: returned نصي قديم ('false') غير مرتجعة أيضًا — == false الصارمة كانت ترفضه فيقتل الاسترجاع كله.
           || (changedOnly(['returned', 'returnedAt', 'returnedBy', 'returnRequestId',
                 'loyaltyBalanceAfterReturn', 'loyaltyReversalShortfall'])
-            && (!('returned' in resource.data) || resource.data.returned == false)
+            && !flagOn(resource.data.get('returned', false))
             && request.resource.data.returned == true
             && request.resource.data.returnedBy == request.auth.uid
             // ح-4: صاحب الفاتورة الأصلي (زامَنها المدير عنه) يرجعها

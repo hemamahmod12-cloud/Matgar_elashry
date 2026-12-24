@@ -32,7 +32,7 @@ function createCashier(options = {}) {
   const elements = new Map();
   const calls = {
     toasts: [], healthErrors: [], dispatched: [], timers: [],
-    confirmSale: [], renders: 0, cloudSyncSuccess: 0
+    confirmSale: [], renders: 0, cloudSyncSuccess: 0, deletedParked: []
   };
   let timerSeq = 0;
   const context = {
@@ -105,6 +105,9 @@ function createCashier(options = {}) {
     let saleInProgress = false;
     let offlineSyncInProgress = false;
     let offlineRetryTimer = null;
+    // بند 5: معلّقة مفتوحة في السلة — تُحذف بعد نجاح بيعها فقط.
+    let resumedParkedId = null;
+    async function deleteParkedAfterSale(id) { globalThis.__calls.deletedParked.push(id); }
     const SPLIT_PART_FIELDS = [['نقدي','splitCashAmount'],['بطاقة','splitCardAmount'],['محفظة','splitWalletAmount']];
     const state = globalThis.__state;
     const currentUser = globalThis.__currentUser;

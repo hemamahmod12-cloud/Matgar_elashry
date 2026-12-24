@@ -1,6 +1,10 @@
 import { state, save, currentUser, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, syncDirtyLocalData, dispatchOfflineQueueChanged, markCloudSyncSuccess, recordHealthError, updateShiftBadge, currentOpenShift, refreshOwnShifts, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, availableServingsFor, confirmInApp, promptInApp, setSaleInProgress, setOfflineSyncInProgress, setActiveOfflineOperationId } from './app.js';
 /* ---------------- cart state (in-memory only) ---------------- */
 let cart = []; // {productId, name, price, qty, discount, size, factor, modifiers} — بلا أي تكلفة: سرية للمدير
+// 5: معلّقة مفتوحة في السلة حاليًا — تُحذف فقط بعد نجاح بيعها
+// (حي أو بعد مزامنة طابورها)، لا لحظة استرجاعها: حذفها قبل
+// البيع كان يضيّعها بإغلاق الصفحة قبل الدفع.
+let resumedParkedId = null;
 export function setCart(value){ cart = value; }
 // م-14: offline-status يؤجل إعادة تحميل تحديث SW ما دامت سلة
 // مفتوحة (السلة في الذاكرة فقط) — عدّاد فقط، بلا بيانات سلة.
@@ -788,15 +792,18 @@ function renderParkedSection(){
         // والواجهة لا تعرض زرًا سيفشل.
         const mine = !o.createdById || String(o.createdById) === String(currentUser?.id || '')
           || currentUser?.role === 'admin';
+        // 5: معلّقة مفتوحة في السلة (أو بيعها في طابور المزامنة):
+        // بلا زر استرجاع ثانٍ يكرر سطورها في السلة.
+        const resumed = String(o.id) === String(resumedParkedId || '');
         return `
         <div class="row between" style="padding:6px 0; border-bottom:1px solid var(--line-soft);">
           <div>
-            <div style="font-weight:700; font-size:13.5px;">${esc(o.name || 'طلب معلّق')}${mine ? '' : ` <span class="muted">· ${esc(o.createdByName || 'كاشير آخر')}</span>`}</div>
+            <div style="font-weight:700; font-size:13.5px;">${esc(o.name || 'طلب معلّق')}${mine ? '' : ` <span class="muted">· ${esc(o.createdByName || 'كاشير آخر')}</span>`}${resumed ? ' <span class="pill pill-warn">مفتوحة في السلة</span>' : ''}</div>
             <div class="muted">${items.length} صنف · ${money(items.reduce((sum,i)=>sum+(Number(i.price)||0)*(Number(i.qty)||0)-(Number(i.discount)||0),0))} · ${fmtDateShort(o.date)}</div>
           </div>
           <div class="row">
-            ${mine ? `<button class="btn btn-primary btn-sm" data-resume="${esc(o.id)}">استرجاع</button>
-            <button class="btn btn-danger btn-sm" data-dropparked="${esc(o.id)}">حذف</button>`
+            ${mine && !resumed ? `<button class="btn btn-primary btn-sm" data-resume="${esc(o.id)}">استرجاع</button>` : ''}
+            ${mine ? `<button class="btn btn-danger btn-sm" data-dropparked="${esc(o.id)}">حذف</button>`
               : '<span class="pill pill-warn">بتنتظر الحساب</span>'}
           </div>
         </div>`;
@@ -811,6 +818,11 @@ function renderParkedSection(){
 async function resumeParkedInvoice(id){
   const order = (state.parked || []).find(o => o && String(o.id) === String(id));
   if(!order){ toast('الفاتورة المعلّقة غير موجودة — حدّث الشاشة'); return false; }
+  // 5: مفتوحة في السلة أصلًا — استرجاع ثانٍ يكرر سطورها.
+  if(String(order.id) === String(resumedParkedId || '')){
+    toast('الفاتورة المعلّقة دي مفتوحة في السلة حاليًا');
+    return false;
+  }
   if(order.createdById && String(order.createdById) !== String(currentUser?.id || '')
     && currentUser?.role !== 'admin'){
     toast(`الفاتورة المعلّقة دي بتاعة ${order.createdByName || 'كاشير آخر'} — هو أو المدير يسترجعها`);
@@ -824,6 +836,30 @@ async function resumeParkedInvoice(id){
   // كله برسالة تحدد الصنف، والسلة الحالية لا تُمس.
   const zeroPrice = MatgarUtils.findZeroPriceSaleLines(orderItems, findProduct);
   if(zeroPrice.length){ toast(MatgarUtils.zeroPriceSaleMessage(orderItems, findProduct)); return false; }
+  // 5: أسعار تغيّرت منذ التعليق — بيعها بسعرها المخزّن القديم
+  // يرفضه الخادم (إجمالي لا يطابق الأسعار الحالية) فتصبح الفاتورة
+  // بلا بيع. مسار تصحيح: حدّث الأسعار للمنيو الحالية قبل البناء،
+  // والسطر الذي حُذف حجمه/إضافته من المنيو يُحذف من السلة صراحةً.
+  // الرفض يبقي المعلّقة والسلة الحالية كما هما.
+  const drift = MatgarUtils.parkedPriceDrift(orderItems, findProduct);
+  const driftByLine = new Map();
+  const droppedNames = [];
+  if(drift.length){
+    const driftText = drift.slice(0, 5).map(entry => {
+      const current = entry.currentPrice === null
+        ? 'غير متاح حاليًا — سيُحذف من السلة'
+        : `${money(entry.storedPrice)} ← ${money(entry.currentPrice)}`;
+      return `«${entry.name}»: ${current}`;
+    }).join('\n');
+    const extra = drift.length > 5 ? `\nو${drift.length - 5} صنف آخر تغيّر سعره` : '';
+    if(!await confirmInApp('أسعار تغيّرت منذ التعليق',
+      `تغيّرت أسعار بعض أصناف هذه الفاتورة منذ تعليقها:\n${driftText}${extra}\n\nحدّث الأسعار للمنيو الحالية واسترجع الفاتورة؟`,
+      'تحديث الأسعار والاسترجاع')) return false;
+    drift.forEach(entry => {
+      if(entry.currentPrice === null) droppedNames.push(entry.name);
+      else driftByLine.set(entry.line, entry.currentPrice);
+    });
+  }
   if(cart.length && !await confirmInApp('استرجاع فاتورة معلّقة', 'في سلة حالية مفتوحة، هل تريد استبدالها بالفاتورة المعلّقة؟', 'استبدال السلة')) return false;
   // التجميع عبر السطور: نفس الصنف بحجمين قد يجتاز كل سطر وحده
   // ويتجاوز المتاح بمجموعه (مع معامل الحجم)، فالفحص على المجموع.
@@ -845,12 +881,18 @@ async function resumeParkedInvoice(id){
   const previousOrder = { ...restaurantOrder };
   const seenKeys = new Set();
   cart = orderItems.map((i, index) => {
+    // 5: سطر بلا تسعير حالي (حجم/إضافة حُذفت) يُسقَط من السلة —
+    // وافق الكاشير على ذلك في تأكيد تحديث الأسعار أعلاه.
+    if(drift.some(entry => entry.line === i && entry.currentPrice === null)) return { __drop: true };
     const line = { ...i };
     delete line.buyPrice;
     // تطبيع سطور قديمة: كمية/سعر/خصم نصية أرقامًا، ومفتاح فريد لكل سطر
     // حتى لا تتشارك أحجام مختلفة مفتاحًا واحدًا في الحذف والإنقاص.
     line.qty = Math.max(0, Number(i.qty) || 0);
-    line.price = Math.max(0, Number(i.price ?? i.unitPrice) || 0);
+    // 5: سعر محدَّث للمنيو الحالية إن تغيّر، وإلا المخزّن كما هو.
+    line.price = driftByLine.has(i)
+      ? driftByLine.get(i)
+      : Math.max(0, Number(i.price ?? i.unitPrice) || 0);
     line.discount = Math.max(0, Number(i.discount ?? i.lineDiscount) || 0);
     line.factor = Number(i.factor) > 0 ? Number(i.factor) : 1;
     line.modifiers = cleanMenuOptions(i.modifiers);
@@ -859,19 +901,36 @@ async function resumeParkedInvoice(id){
     seenKeys.add(key);
     line.lineKey = key;
     return line;
-  }).filter(line => line.qty > 0);
+  }).filter(line => line.qty > 0 && !line.__drop);
+  if(!cart.length){
+    cart = previousCart;
+    restoreRestaurantOrder(previousOrder);
+    toast('كل أصناف الفاتورة المعلّقة غير متاحة بأسعار المنيو الحالية — بقيت المعلّقة كما هي');
+    return false;
+  }
   restoreRestaurantOrder(order.restaurantOrder);
+  // 5: لا حذف قبل البيع — المعلّقة تبقى في القائمة (معلَمة
+  // «مفتوحة في السلة») حتى ينجح بيعها فيحذفها تأكيد البيع؛
+  // إغلاق الصفحة قبل الدفع يبقيها معلّقة لا تضيع.
+  resumedParkedId = order.id;
+  window.dispatchEvent(new CustomEvent('parked-invoices-changed'));
+  renderParkedSection(); renderCart();
+  if(droppedNames.length) toast(`حُذف من السلة لعدم توفره حاليًا: ${[...new Set(droppedNames)].slice(0, 3).join('، ')}`);
+  return true;
+}
+// 5: حذف معلّقة بعد نجاح بيعها فقط — فشل الحفظ هنا لا يلغي
+// البيع (تمّ فعلًا)؛ تبقى المعلّقة في القائمة ليحذفها الكاشير يدويًا.
+async function deleteParkedAfterSale(parkedId){
+  const order = (state.parked || []).find(o => o && String(o.id) === String(parkedId));
+  if(!order) return;
   order.deleted = true;
   if(!await save('parked')){
     order.deleted = false;
-    cart = previousCart;
-    restoreRestaurantOrder(previousOrder);
-    toast('تعذر استرجاع الفاتورة المعلّقة — لم تُمس السلة الحالية');
-    return false;
+    toast('تم البيع، لكن تعذّر حذف الفاتورة المعلّقة — احذفها يدويًا من القائمة');
+    return;
   }
   window.dispatchEvent(new CustomEvent('parked-invoices-changed'));
-  renderParkedSection(); renderCart();
-  return true;
+  renderParkedSection();
 }
 document.getElementById('parkedSection').addEventListener('click', async e => {
   const resume = e.target.closest('[data-resume]');
@@ -886,6 +945,9 @@ document.getElementById('parkedSection').addEventListener('click', async e => {
       toast('تعذر حذف الفاتورة المعلّقة');
       return;
     }
+    // 5: حذف المعلّقة المفتوحة آمن — سطورها في السلة (أو بيعها
+    // في الطابور) لا تُمس؛ يُفك ارتباطها فقط فتُسترجع من جديد.
+    if(order && String(order.id) === String(resumedParkedId || '')) resumedParkedId = null;
     window.dispatchEvent(new CustomEvent('parked-invoices-changed'));
     renderParkedSection();
   }
@@ -909,6 +971,9 @@ document.getElementById('holdBtn').addEventListener('click', async () => {
   holdBtn.disabled = false;
   window.dispatchEvent(new CustomEvent('parked-invoices-changed'));
   cart = [];
+  // 5: السلة عُلّقت كفاتورة جديدة؛ المعلّقة الأصلية (إن كانت
+  // مفتوحة) تبقى في القائمة قابلة للاسترجاع من جديد.
+  resumedParkedId = null;
   renderCart(); renderParkedSection();
   toast('تم تعليق الفاتورة');
 });
@@ -1557,11 +1622,13 @@ function saleCustomerFields(orderMeta, payment, result){
 
 // لقطة بيع للطابور المحلي — مسار واحد للبيع الأوفلاين (م-5:
 // وللفشل الشبكي أثناء «متصل شكليًا» بنفس operationId).
-async function enqueueOfflineSaleSnapshot({ cartLines, payment, orderMeta, customer, shiftId, clientOperationId, nextAttemptAt }){
+async function enqueueOfflineSaleSnapshot({ cartLines, payment, orderMeta, customer, shiftId, clientOperationId, nextAttemptAt, parkedId }){
   return window.MatgarOfflineQueue.enqueue({
     clientOperationId,
     cashierId: currentUser?.id || null,
     cashierName: currentUser?.name || '',
+    // 5: معلّقة بيعها في الطابور — تُحذف عند نجاح مزامنتها لا قبلها.
+    ...(parkedId ? { parkedId } : {}),
     items: cartLines.map(line => ({ ...line, recipe: frozenRecipeFor(line), factor: 1 })),
     subtotal: payment.subtotal,
     discount: payment.discount,
@@ -1649,7 +1716,7 @@ async function confirmSale(options = {}){
     const clientOperationId = createClientOperationId();
     await enqueueOfflineSaleSnapshot({
       cartLines, payment, orderMeta, customer: offlineCustomer,
-      shiftId: saleShiftId, clientOperationId
+      shiftId: saleShiftId, clientOperationId, parkedId: resumedParkedId
     });
     cart = [];
     clearCustomerAfterSale();
@@ -1850,6 +1917,15 @@ async function confirmSale(options = {}){
       clearCustomerAfterSale();
       scheduleRender();
     }
+    // 5: نجح البيع — الآن فقط تُحذف المعلّقة التي بيعها (حية، أو
+    // مزامنة طابور حملت معرّفها). بيع حي فشل فلا يمسّها.
+    const completedParkedId = fromOfflineQueue
+      ? (options.payload && options.payload.parkedId)
+      : resumedParkedId;
+    if(completedParkedId){
+      if(!fromOfflineQueue) resumedParkedId = null;
+      await deleteParkedAfterSale(completedParkedId);
+    }
     return sale;
       }catch(e){
         // فشل البيع بسبب وردية (أُغلقت من جهاز آخر مثلًا) يعني أن
@@ -1874,7 +1950,7 @@ async function confirmSale(options = {}){
               cartLines, payment, orderMeta,
               customer: validateCustomer(orderMeta),
               shiftId: saleShiftId, clientOperationId,
-              nextAttemptAt: Date.now() + 30000
+              nextAttemptAt: Date.now() + 30000, parkedId: resumedParkedId
             });
             // ح-1: حرر معلّق هذا التبويب (وأثره القديم في المشترك)
             // بعد أن صار الطابور صاحب المعرّف.

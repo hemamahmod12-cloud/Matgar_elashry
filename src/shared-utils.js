@@ -1011,6 +1011,61 @@
     const extra = bad.length > 3 ? ` و${bad.length - 3} صنف آخر` : '';
     return `لا يمكن إتمام البيع — سعر ${names}${extra} غير محدد أو صفر، حدد سعره من إدارة المنتجات أولًا`;
   }
+  // 5: سعر وحدة سطر معلَّق من مستند المنتج الحالي — نفس معادلة
+  // تسعير الخادم (حجم بالاسم + إضافات بالاسم من قوائم المنتج
+  // الحالية): سعر الحجم/الإضافة المخزّن في المعلّقة قديم ولا
+  // يُستخدم. null إن تعذّر التسعير (منتج غائب/محذوف/بلا سعر،
+  // أو حجم/إضافة حُذفت من المنيو بعد التعليق) فيُصحَّح السطر
+  // بدل بيعه بسعر قديم أو رفض الفاتورة كلها.
+  function currentSaleLinePrice(line, product) {
+    if (!product || typeof product !== 'object') return null;
+    if (isDeletedFlag(product.deleted) || product.needsPrice === true) return null;
+    const sizeName = String(line && line.size || '').trim();
+    let base;
+    if (sizeName) {
+      const sizes = Array.isArray(product.sizes) ? product.sizes : [];
+      const size = sizes.find(s => String(s && s.name || '').trim() === sizeName);
+      if (!size || typeof size.price !== 'number' || !Number.isFinite(size.price)) return null;
+      base = size.price;
+    } else {
+      if (typeof product.sellPrice !== 'number' || !Number.isFinite(product.sellPrice)) return null;
+      base = product.sellPrice;
+    }
+    let extra = 0;
+    const productModifiers = Array.isArray(product.modifiers) ? product.modifiers : [];
+    for (const mod of (Array.isArray(line && line.modifiers) ? line.modifiers : [])) {
+      const name = String(mod && mod.name || '').trim();
+      if (!name) continue;
+      const match = productModifiers.find(m => String(m && m.name || '').trim() === name);
+      if (!match || typeof match.price !== 'number' || !Number.isFinite(match.price)) return null;
+      extra += match.price;
+    }
+    const price = base + extra;
+    return Number.isFinite(price) && price >= 0 ? price : null;
+  }
+  // 5: فروق أسعار فاتورة معلّقة عن المنيو الحالية:
+  // [{line, name, storedPrice, currentPrice}] — currentPrice
+  // null = السطر لا يُسعَّر من المنيو الحالية. سعر مخزّن نصي
+  // مساوٍ رقميًا لا يُحسب فرقًا.
+  function parkedPriceDrift(items, findProduct) {
+    const out = [];
+    (Array.isArray(items) ? items : []).forEach(line => {
+      if (!line || typeof line !== 'object') return;
+      const product = typeof findProduct === 'function'
+        ? findProduct(line.productId) : null;
+      const stored = Math.max(0, Number(line.price ?? line.unitPrice) || 0);
+      const current = currentSaleLinePrice(line, product);
+      if (current === null || Math.abs(current - stored) > 0.005) {
+        out.push({
+          line,
+          name: String(line.baseName || line.name || ''),
+          storedPrice: stored,
+          currentPrice: current
+        });
+      }
+    });
+    return out;
+  }
   // بطاقات المطبخ: بطاقة واحدة لكل طلب (2026-12-23). التجميع
   // القديم حسب الصنف كان يعرض الطلب مرة لكل صنف، وضغطة أي بطاقة
   // تقدّم الطلب كاملًا — فالطابخ يرى الطلب مكررًا ولا يعرف أن الزر
@@ -1093,6 +1148,22 @@
       }
     }));
     return [...byId.values()];
+  }
+  // 6: دمج مبيعات وردية طازجة من الخادم لحظة الإغلاق — نسخة
+  // الوردية المحلية تُستبدل كاملة بالطازجة (بيع من جهاز آخر، أو
+  // مرتجعة بعد فتح المدير، أو فاتورة لم تعد موجودة)، ومبيعات
+  // الورديات الأخرى تبقى كما هي. الخادم مرجع الوردية وحدها، لا
+  // كل المبيعات (نافذة التاريخ لها دمجها الخاص).
+  function mergeShiftSales(localSales, freshSales, shiftId) {
+    const id = String(shiftId || '');
+    const fresh = Array.isArray(freshSales) ? freshSales : [];
+    const freshIds = new Set(fresh.filter(item => item && item.id !== undefined)
+      .map(item => String(item.id)));
+    const kept = (Array.isArray(localSales) ? localSales : [])
+      .filter(item => item && item.id !== undefined
+        && String(item.shiftId || '') !== id
+        && !freshIds.has(String(item.id)));
+    return [...fresh, ...kept];
   }
 
   function formatMoney(value, currency = 'ج.م') {
@@ -4668,6 +4739,7 @@
     recipeUnitCost, productUnitCost, saleItemUnitCost, saleItemLabel,
     checkLocalSaleStock, queuedReservedQuantities, productsWithQueuedReservations,
     isPermanentSyncError, isNetworkSyncError, nextOfflineRetryDelayMs, availableServings,
+    currentSaleLinePrice, parkedPriceDrift, mergeShiftSales,
     PURCHASE_STATUS_LABELS, purchaseOrderTotals,
     applyPurchaseReceipt, mergePurchaseLines, stockCountLines, stockCountTotals, stockCountXlsxSheets,
     nextCalendarDayMs, storePeriodReport, storePeriodReportCached, periodReportFingerprint,

@@ -33,5 +33,8 @@ test('زر التطبيع: تأكيد داخل المنصة وحارس دور م
   assert.ok(flow.includes('MatgarUtils.isAdminRole(currentUser.role)'), 'حارس دور متسامح');
   assert.ok(flow.includes('MatgarUtils.findById(state.users'), 'إعادة إيجاد المستخدم من أحدث قائمة');
   const repo = fs.readFileSync('src/collections-repository.js', 'utf8');
-  assert.ok(repo.includes('MatgarUtils.isAdminRole'), 'حارس المستودع متسامح أيضًا');
+  // بند 7 (v82): حارس المستودع يطبّع الدور بـ normalizeRole وحده —
+  // manager/مدير مديرٌ في المعاملة كما في الواجهة والقواعد.
+  assert.ok(repo.includes("normalizeRole(userSnap.exists && userSnap.data().role) === 'admin'"),
+    'حارس المستودع متسامح أيضًا');
 });

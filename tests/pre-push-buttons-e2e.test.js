@@ -403,6 +403,10 @@ async function loadPlatform(){
     fetchFullHistory: async () => null,
     readOwnShifts: async () => [],
     readShiftExpenses: async () => [],
+    // بند 6: إغلاق الوردية يعيد قراءة مبيعات الخادم لحظة الإغلاق —
+    // «خادم» المحاكاة هو نفس مبيعات الحالة المزروعة.
+    readShiftSales: async shiftId => (windowStub.__seedSales || [])
+      .filter(x => String(x.shiftId || '') === String(shiftId || '')),
     subscribeUser: () => () => {},
     subscribeProducts: () => () => {},
     subscribeOwnSales: () => () => {},
@@ -790,7 +794,12 @@ test('تعليق فاتورة واسترجاعها وحذف معلقة', async (
   const resumeBtns = p.document.querySelectorAll('[data-resume]');
   p.click(resumeBtns.at(-1)); await p.tick(40);
   assert.equal(run('cart.length'), 1, 'الاسترجاع لم يعد بالسلة');
-  assert.equal(run("state.parked.filter(o => o.deleted !== true).length"), parkedBefore);
+  // بند 5: المعلّقة لا تُحذف عند الاسترجاع — تبقى مفتوحة في السلة
+  // حتى ينجح بيعها، فإغلاق الصفحة قبل الدفع لا يضيّعها.
+  assert.equal(run("state.parked.filter(o => o.deleted !== true).length"), parkedBefore + 1,
+    'المعلّقة المسترجعة تبقى حتى نجاح البيع');
+  assert.match(p.document.querySelector('#parkedSection')?.textContent || '', /مفتوحة في السلة/,
+    'المعلّقة المفتوحة موسومة في القائمة');
   run('setCart([]); renderCart(); renderParkedSection();');
   const drop = p.document.querySelector('[data-dropparked]');
   assert.ok(drop, 'لا فاتورة معلقة لحذفها');

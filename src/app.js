@@ -5473,6 +5473,26 @@ async function refreshShiftExpenses(shift){
         && !freshIds.has(String(e.id)))];
   }catch(_e){ /* المحلي يبقى — لا نعطّل الإغلاق بقراءة تجديد */ }
 }
+// 6: تجديد مبيعات الوردية من الخادم قبل ملخص/إغلاق — بيع من
+// جهاز آخر بعد فتح مدير الوردية لا يصل نسخة هذا الجهاز، فيُغلق
+// بمتوقع قديم: فارق وهمي في الدرج، أو رفض قواعد حين يتجاوز
+// المتوقع الافتتاحي + نقدي الوردية المخزّن. ترجع true عند
+// التجديد (أو محلي فقط بلا خادم)، false عند فشل قراءة خادمية
+// لازمة — والإغلاق نفسه يرفض
+// المتابعة على نسخة قديمة (لا إغلاق أعمى)، أما فتح المدير
+// فيكتفي بالمحاولة (الفحص الحاسم عند زر الإغلاق).
+async function refreshShiftSales(shift){
+  if(!COLLECTIONS_BACKEND_ENABLED) return true; // محلي فقط: النسخة المحلية هي الحقيقة
+  if(!shift || !navigator.onLine) return false;
+  if(typeof MatgarCollections === 'undefined' || !MatgarCollections.readShiftSales) return false;
+  try{
+    const fresh = await MatgarUtils.withTimeout(
+      MatgarCollections.readShiftSales(shift.id), 10000, 'مهلة مبيعات الوردية');
+    if(!Array.isArray(fresh)) return false;
+    state.sales = MatgarUtils.mergeShiftSales(state.sales, fresh, shift.id);
+    return true;
+  }catch(_e){ return false; }
+}
 function currentOpenShift(){
   // 3: الأقدم المفتوحة من وردياتي/اليتيمة هي الحالية وتُغلق
   // أولًا — find على قائمة مرتبة الأحدث أولًا كانت تعرض
@@ -5624,6 +5644,9 @@ async function openShiftManager(){
     return;
   }
   await refreshShiftExpenses(shift);
+  // 6: مبيعات الخادم لحظة فتح المدير (أفضل جهد — الفحص الحاسم
+  // عند زر الإغلاق) حتى لا يعرض الملخص متوقعًا قديمًا.
+  await refreshShiftSales(shift);
   const sales = shiftSales(shift);
   // النقد المتوقع = رصيد الافتتاح + جزء النقدي من المبيعات − مصروفات
   // الوردية. البطاقة والمحفظة للعرض فقط، لا تدخل الدرج.
@@ -5695,6 +5718,14 @@ async function openShiftManager(){
     // ملخص إغلاق الوردية (2026-12-21): تأكيد صريح بالملخص قبل
     // التنفيذ، وفرق بلا سبب لا يُغلق — يطلب سببًا مختصرًا إجباريًا.
     await refreshShiftExpenses(shift);
+    // 6: مبيعات الخادم لحظة الإغلاق لا لحظة فتح النافذة — فشل
+    // التجديد يوقف الإغلاق بدل متوقع قديم وفارق وهمي أو رفض قواعد.
+    if(COLLECTIONS_BACKEND_ENABLED && !await refreshShiftSales(shift)){
+      closeShiftBtn.disabled = false;
+      closeShiftBtn.textContent = originalText;
+      toast('تعذّر تجديد مبيعات الوردية من الخادم — تحقق من الاتصال وحاول إغلاق الوردية مرة أخرى');
+      return;
+    }
     const summary = MatgarUtils.shiftCloseSummary(shift, state.sales, state.expenses, closingCash, Date.now(), state.shifts);
     const freshExpectedCash = summary.expectedCash;
     const expectedChanged = freshExpectedCash !== expectedCash;
@@ -5756,6 +5787,13 @@ async function closeOtherCashierShift(shiftId, afterClose){
   const queuedBlockOther = await queuedShiftCloseBlock(shift.id);
   if(queuedBlockOther){
     toast(queuedBlockOther);
+    if(typeof afterClose === 'function') afterClose(); else openSystemHealth();
+    return;
+  }
+  // 6: مبيعات الخادم قبل حساب متوقع وردية الغير — نسخة قديمة
+  // تغلقها بمتوقع ناقص فيُرفض الإغلاق أو يُسجَّل فارق وهمي.
+  if(COLLECTIONS_BACKEND_ENABLED && !await refreshShiftSales(shift)){
+    toast('تعذّر تجديد مبيعات الوردية من الخادم — تحقق من الاتصال وحاول مرة أخرى');
     if(typeof afterClose === 'function') afterClose(); else openSystemHealth();
     return;
   }

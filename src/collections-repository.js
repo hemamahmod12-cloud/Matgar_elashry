@@ -335,7 +335,7 @@
   // وحده كانت تخفيها عنه فيُحرم من رؤية فاتورته. استعلام مفرد
   // بلا فهرس مركب جديد؛ مستندات كهذه نادرة (مزامنة مدير فقط).
   async function readOriginalCashierSales(currentUser) {
-    if (!currentUser || currentUser.role !== 'cashier') return [];
+    if (!currentUser || normalizeRole(currentUser.role) !== 'cashier') return [];
     try {
       return await readFiltered('sales', 'originalCashierId', '==', String(currentUser.id));
     } catch (err) {
@@ -387,7 +387,7 @@
   }
 
   function salesBaseQuery(currentUser) {
-    return currentUser && currentUser.role === 'cashier'
+    return normalizeRole(currentUser && currentUser.role) === 'cashier'
       ? collection('sales').where('cashierId', '==', String(currentUser.id))
       : collection('sales');
   }
@@ -416,7 +416,7 @@
   // يُبنَ بعد، البديل قراءة مبيعاته وتصفيتها وقصّها محليًا — صحيح دائمًا
   // لكن قراءاته غير محدودة حتى يُبنى الفهرس.
   async function readSalesWindow(currentUser, startMs) {
-    const isCashier = !!(currentUser && currentUser.role === 'cashier');
+    const isCashier = normalizeRole(currentUser && currentUser.role) === 'cashier';
     try {
       const snapshots = await Promise.all(
         salesHistoryQueries(currentUser, startMs, Infinity, SALES_HISTORY_LIMIT + 1)
@@ -462,7 +462,7 @@
         && (!currentUser || String(shift.openedById || '') === String(currentUser.id)
           || isOrphanShift(shift)));
     if (!openShifts.length) return [];
-    const isCashier = !!(currentUser && currentUser.role === 'cashier');
+    const isCashier = normalizeRole(currentUser && currentUser.role) === 'cashier';
     // ح-4: فواتير وردية مفتوحة زامَنها المدير عن صاحبها (cashierId
     // المدير) تدخل في حساب نقد وردية صاحبها وإلا نقص متوقعها.
     const originals = isCashier ? await readOriginalCashierSales(currentUser) : [];
@@ -548,7 +548,7 @@
   async function fetchSalesBetween(currentUser, startMs, beforeMs) {
     const fromMs = Math.max(0, Number(startMs) || 0);
     const untilMs = Number.isFinite(beforeMs) ? Number(beforeMs) : Infinity;
-    const isCashier = !!(currentUser && currentUser.role === 'cashier');
+    const isCashier = normalizeRole(currentUser && currentUser.role) === 'cashier';
     try {
       const snapshots = await Promise.all(
         salesHistoryQueries(currentUser, fromMs, untilMs, 0).map(query => query.get()));
@@ -585,7 +585,7 @@
   async function fetchShiftsBetween(currentUser, startMs, beforeMs) {
     const fromMs = Math.max(0, Number(startMs) || 0);
     const untilMs = Number.isFinite(beforeMs) ? Number(beforeMs) : Infinity;
-    const isCashier = !!(currentUser && currentUser.role === 'cashier');
+    const isCashier = normalizeRole(currentUser && currentUser.role) === 'cashier';
     let query = collection('shifts');
     if (isCashier) query = query.where('openedById', '==', String(currentUser.id));
     query = query.where('openedAt', '>=', fromMs);
@@ -635,7 +635,7 @@
         parts.push(await countQueries([collection('stockMoves')]));
         parts.push(await countQueries([collection('expenses')]));
         parts.push(await countQueries([collection('customers')]));
-        if (!currentUser || currentUser.role !== 'cashier') {
+        if (!currentUser || normalizeRole(currentUser.role) !== 'cashier') {
           parts.push(await countQueries([collection('productCosts')]));
           parts.push(await countQueries([collection('purchaseOrders')]));
           parts.push(await countQueries([collection('stockCounts')]));
@@ -648,7 +648,7 @@
       }
       if (!opts.fullHistory && opts.includeShifts) {
         let shiftsQuery = collection('shifts');
-        if (currentUser && currentUser.role === 'cashier') {
+        if (currentUser && normalizeRole(currentUser.role) === 'cashier') {
           shiftsQuery = shiftsQuery.where('openedById', '==', String(currentUser.id));
         }
         shiftsQuery = shiftsQuery.where('openedAt', '>=', startMs);
@@ -680,7 +680,7 @@
   // كاملة لا نافذة 90 يومًا، وثمن قراءتها الكاملة يُدفع مرة عند إنشائها
   // بطلب صريح من المدير وبعد تحذير الحصة، لا عند كل دخول.
   async function fetchFullHistory(currentUser) {
-    const isCashier = !!(currentUser && currentUser.role === 'cashier');
+    const isCashier = normalizeRole(currentUser && currentUser.role) === 'cashier';
     const [sales, moves, expenses, customers, productCosts, purchaseOrders, stockCounts, shifts, parkedOrders, returnAdjustments] = await Promise.all([
       isCashier
         ? readFiltered('sales', 'cashierId', '==', String(currentUser.id))
@@ -764,7 +764,7 @@
   // currentUser اختياري: قبل تسجيل الدخول يُقرأ كل شيء (وأي رفض من القواعد
   // يلتقطه loadAll كالمعتاد ويحوّل للوضع الاحتياطي).
   async function readState(currentUser) {
-    const isCashier = !!(currentUser && currentUser.role === 'cashier');
+    const isCashier = normalizeRole(currentUser && currentUser.role) === 'cashier';
     const usersPromise = isCashier
       ? collection('users').doc(String(currentUser.id)).get()
         .then(snap => (snap.exists ? [{ id: snap.id, ...snap.data() }] : []))
@@ -1141,7 +1141,7 @@
       const productRef = collection('products').doc(String(productId));
       const userSnap = await tx.get(userRef);
       const productSnap = await tx.get(productRef);
-      if (!userSnap.exists || userSnap.data().role !== 'admin' || !accountActive(userSnap.data())) {
+      if (!userSnap.exists || normalizeRole(userSnap.data().role) !== 'admin' || !accountActive(userSnap.data())) {
         throw new Error('حركة المخزون اليدوية للمدير فقط');
       }
       if (!productSnap.exists || isDeletedFlag(productSnap.data().deleted)) {
@@ -1183,7 +1183,7 @@
      تتغير بلا حركة ولا حركة بلا أثر. */
   async function requireAdminInTx(tx, uid) {
     const userSnap = await tx.get(collection('users').doc(uid));
-    if (!userSnap.exists || userSnap.data().role !== 'admin'
+    if (!userSnap.exists || normalizeRole(userSnap.data().role) !== 'admin'
         || !accountActive(userSnap.data())) {
       throw new Error('هذه العملية للمدير فقط');
     }
@@ -1199,7 +1199,7 @@
     const uid = currentUid();
     if (!uid) throw new Error('يجب تسجيل الدخول أولًا');
     const userSnap = await collection('users').doc(uid).get();
-    if (!userSnap.exists || userSnap.data().role !== 'admin') {
+    if (!userSnap.exists || normalizeRole(userSnap.data().role) !== 'admin') {
       throw new Error('ترحيل التكلفة للمدير فقط');
     }
     const [products, costs] = await Promise.all([
@@ -2253,6 +2253,21 @@
       .slice(0, 500);
   }
 
+  // 6: مبيعات وردية بعينها من الخادم لحظة الإغلاق — نسخة
+  // المبيعات المحلية تَقدَم ببيع من جهاز آخر بعد فتح مدير
+  // الوردية، فيُغلق بمتوقع قديم: فارق وهمي، أو رفض قواعد حين
+  // يتجاوز المتوقع الافتتاحي + نقدي الوردية المخزّن. نفس سقف
+  // المصروفات (501 للكشف، 500 للاستخدام).
+  async function readShiftSales(shiftId) {
+    const id = String(shiftId || '').trim();
+    if (!id) return [];
+    const snapshot = await collection('sales')
+      .where('shiftId', '==', id).limit(501).get();
+    return docsFromSnapshot(snapshot)
+      .filter(item => !isDeletedFlag(item.deleted))
+      .slice(0, 500);
+  }
+
   // أس-1 (إعادة مراجعة): تحديث ذاتي مصغّر لسجل المستخدم —
   // lastLoginAt/activeShiftId فقط، لا السجل المطبَّع كاملًا.
   // كاشير قديم role:'كاشير'/active:'1' كان حفظه الكامل يكتب
@@ -3092,6 +3107,17 @@
     if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
     if (typeof value === 'string' && /^-?[0-9]+(\.[0-9]+)?$/.test(value)) {
       return Number(value);
+    }
+    return 0;
+  }
+  // 8: رقم فاتورة قديم كما تكتبه القواعد (oldNum): صحيح كما هو،
+  // ونص رقمي خالص بقيمته، وغائب/غير رقمي صفر — لا undefined أبدًا:
+  // قيمة undefined في كتابة Firestore ترمي قبل القواعد فتقتل
+  // الاسترجاع كله، وقيد ح-3 يقارن بالرقم المطبَّع نفسه.
+  function legacyInvoiceNo(value) {
+    if (Number.isInteger(value) && value >= 0) return value;
+    if (typeof value === 'string' && /^-?[0-9]+$/.test(value.trim())) {
+      return Math.max(0, parseInt(value.trim(), 10));
     }
     return 0;
   }
@@ -4119,7 +4145,7 @@
           const shiftData = (shiftSnap && shiftSnap.exists) ? shiftSnap.data() : null;
           tx.set(collection('returnAdjustments').doc(`${saleRef.id}_return`), {
             saleId: saleRef.id,
-            invoiceNo: sale.invoiceNo,
+            invoiceNo: legacyInvoiceNo(sale.invoiceNo),
             originalShiftId: sale.shiftId === undefined || sale.shiftId === null
               ? '' : String(sale.shiftId),
             // رقم وردية قديم غير صحيح (نصي/كسري) لا يُكتب كما هو
@@ -4144,11 +4170,11 @@
           action: 'استرجاع فاتورة',
           targetType: 'sales',
           targetId: saleRef.id,
-          invoiceNo: sale.invoiceNo,
+          invoiceNo: legacyInvoiceNo(sale.invoiceNo),
           total: sale.total,
           byUserId: uid,
           byUserName: String(actor.name || ''),
-          details: { invoiceNo: sale.invoiceNo, total: sale.total, customerId: returnCustomerId || null, skippedRestockProductIds },
+          details: { invoiceNo: legacyInvoiceNo(sale.invoiceNo), total: sale.total, customerId: returnCustomerId || null, skippedRestockProductIds },
           createdAt: now
         });
         return { status: 'completed', saleId: saleRef.id, adjustmentRecorded, shiftClosed: !shiftIsOpen };
@@ -4206,9 +4232,9 @@
     if (!uid) throw new Error('يجب تسجيل الدخول أولًا');
     const userSnap = await withTimeout(collection('users').doc(uid).get(), 20000,
       'انتهت مهلة التحقق من حساب المدير');
-    const isAdmin = global.MatgarUtils && global.MatgarUtils.isAdminRole
-      ? global.MatgarUtils.isAdminRole(userSnap.exists && userSnap.data().role)
-      : userSnap.exists && userSnap.data().role === 'admin';
+    // 7: التطبيع المحلي وحده يحكم — بديل MatgarUtils الخام كان
+    // يرفض مديرًا بدور قديم (manager) من التطبيع نفسه.
+    const isAdmin = normalizeRole(userSnap.exists && userSnap.data().role) === 'admin';
     if (!isAdmin || !accountActive(userSnap.data())) {
       throw new Error('تنظيف وتطبيع السجلات للمدير فقط');
     }
@@ -4387,6 +4413,7 @@
     bootstrapFirstAdmin,
     readOwnShifts,
     readShiftExpenses,
+    readShiftSales,
     updateOwnUserFields,
     openShift,
     closeShift,

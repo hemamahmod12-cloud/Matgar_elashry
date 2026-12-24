@@ -112,6 +112,27 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
         total: 60, paymentMethod: 'نقدي', received: 60, change: 0,
         returned: false, shiftId: 'shift-closed-return', createdAt: serverTimestamp()
       });
+      // 8 (فحص v82): وردية مغلقة برقم نصي '5' وفاتورتان قديمتان
+      // عليها — إحداهما returned نصي 'false' ورقم فاتورة نصي
+      // '1005'، والأخرى بلا invoiceNo أصلًا. تُبذران بلا قواعد.
+      await setDoc(doc(db, 'stores/main/shifts', 'shift-legacy-closed'), {
+        shiftNo: '5', status: 'closed', openedAt: 1700000000000, closedAt: 1700003600000,
+        openedById: CASHIER_UID, openingCash: 100, deleted: false,
+        totalSales: 100, cashSales: 100, cardSales: 0, walletSales: 0,
+        deliveryFees: 0, salesCount: 2, lastSaleId: 'sale-legacy-text'
+      });
+      await setDoc(doc(db, 'stores/main/sales', 'sale-legacy-text'), {
+        invoiceNo: '1005', cashierId: CASHIER_UID, cashierName: 'Cashier',
+        items: [{ productId: 'p1', qty: 1 }], subtotal: 60, discount: 0, tax: 0,
+        total: 60, paymentMethod: 'نقدي', received: 60, change: 0,
+        returned: 'false', shiftId: 'shift-legacy-closed', createdAt: serverTimestamp()
+      });
+      await setDoc(doc(db, 'stores/main/sales', 'sale-legacy-noinv'), {
+        cashierId: CASHIER_UID, cashierName: 'Cashier',
+        items: [{ productId: 'p1', qty: 1 }], subtotal: 40, discount: 0, tax: 0,
+        total: 40, paymentMethod: 'نقدي', received: 40, change: 0,
+        returned: false, shiftId: 'shift-legacy-closed', createdAt: serverTimestamp()
+      });
       // ح-4: فاتورة زامَنها المدير عن صاحبها (بلا وردية): cashierId
       // المدير وoriginalCashierId صاحبها الأصلي.
       await setDoc(doc(db, 'stores/main/sales', 'sale-admin-synced'), {
@@ -675,6 +696,66 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
         cashierId: CASHIER_UID, returnedBy: CASHIER_UID, status: 'recorded',
         createdAt: serverTimestamp()
       })));
+
+    // 8 (فحص v82): استرجاع فاتورة قديمة returned نصي 'false'
+    // ورقم فاتورة نصي '1005' على وردية مغلقة برقم نصي '5' —
+    // العميل يكتب القيد برقم مطبَّع (1005) ورقم وردية null، وقيد
+    // المراجعة بالرقم المطبَّع نفسه؛ الدفعة كلها تمر.
+    await ok('cashier creates pending return request for legacy text sale',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/returnRequests', 'ret-legacy-text'), {
+        cashierId: CASHIER_UID, status: 'pending', saleId: 'sale-legacy-text',
+        items: [{ productId: 'p1', qty: 1 }]
+      })));
+    const legacyTextBatch = writeBatch(cashier);
+    legacyTextBatch.set(doc(cashier, 'stores/main/returnRequests', 'ret-legacy-text'),
+      { status: 'completed', completedAt: serverTimestamp() }, { merge: true });
+    legacyTextBatch.set(doc(cashier, 'stores/main/sales', 'sale-legacy-text'), {
+      returned: true, returnedAt: serverTimestamp(), returnedBy: CASHIER_UID,
+      returnRequestId: 'ret-legacy-text'
+    }, { merge: true });
+    legacyTextBatch.set(doc(cashier, 'stores/main/returnAdjustments', 'sale-legacy-text_return'), {
+      saleId: 'sale-legacy-text', invoiceNo: 1005, originalShiftId: 'shift-legacy-closed',
+      shiftNo: null, total: 60, cash: 60, card: 0, wallet: 0, deliveryFee: 0,
+      salesCountDelta: -1, cashierId: CASHIER_UID, returnedBy: CASHIER_UID,
+      status: 'recorded', createdAt: serverTimestamp()
+    });
+    legacyTextBatch.set(doc(cashier, 'stores/main/auditLog', 'sale-legacy-text_return'), {
+      action: 'استرجاع فاتورة', targetType: 'sales', targetId: 'sale-legacy-text',
+      invoiceNo: 1005, total: 60, byUserId: CASHIER_UID, byUserName: 'Cashier',
+      details: { invoiceNo: 1005, total: 60, customerId: null, skippedRestockProductIds: [] },
+      createdAt: serverTimestamp()
+    });
+    await ok('cashier return of legacy text returned/invoiceNo on text shiftNo',
+      assertSucceeds(legacyTextBatch.commit()));
+
+    // 8 (فحص v82): فاتورة قديمة بلا invoiceNo أصلًا — القيد
+    // والمراجعة برقم صفر المطبَّع، والاسترجاع كله يمر.
+    await ok('cashier creates pending return request for legacy no-invoiceNo sale',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/returnRequests', 'ret-legacy-noinv'), {
+        cashierId: CASHIER_UID, status: 'pending', saleId: 'sale-legacy-noinv',
+        items: [{ productId: 'p1', qty: 1 }]
+      })));
+    const legacyNoInvBatch = writeBatch(cashier);
+    legacyNoInvBatch.set(doc(cashier, 'stores/main/returnRequests', 'ret-legacy-noinv'),
+      { status: 'completed', completedAt: serverTimestamp() }, { merge: true });
+    legacyNoInvBatch.set(doc(cashier, 'stores/main/sales', 'sale-legacy-noinv'), {
+      returned: true, returnedAt: serverTimestamp(), returnedBy: CASHIER_UID,
+      returnRequestId: 'ret-legacy-noinv'
+    }, { merge: true });
+    legacyNoInvBatch.set(doc(cashier, 'stores/main/returnAdjustments', 'sale-legacy-noinv_return'), {
+      saleId: 'sale-legacy-noinv', invoiceNo: 0, originalShiftId: 'shift-legacy-closed',
+      shiftNo: null, total: 40, cash: 40, card: 0, wallet: 0, deliveryFee: 0,
+      salesCountDelta: -1, cashierId: CASHIER_UID, returnedBy: CASHIER_UID,
+      status: 'recorded', createdAt: serverTimestamp()
+    });
+    legacyNoInvBatch.set(doc(cashier, 'stores/main/auditLog', 'sale-legacy-noinv_return'), {
+      action: 'استرجاع فاتورة', targetType: 'sales', targetId: 'sale-legacy-noinv',
+      invoiceNo: 0, total: 40, byUserId: CASHIER_UID, byUserName: 'Cashier',
+      details: { invoiceNo: 0, total: 40, customerId: null, skippedRestockProductIds: [] },
+      createdAt: serverTimestamp()
+    });
+    await ok('cashier return of legacy sale without invoiceNo',
+      assertSucceeds(legacyNoInvBatch.commit()));
 
     // ح-4: فاتورة زامَنها المدير عن صاحبها — صاحبها الأصلي يراها
     // ويرجعها (بلا وردية: قيد مردود أيضًا في المعاملة نفسها).
