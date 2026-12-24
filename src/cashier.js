@@ -13,8 +13,8 @@ function guardCartEdit(){
   toast('السلة مقفلة مؤقتًا — بيع أو مزامنة جارية، انتظر لحظات ثم أعد المحاولة');
   return true;
 }
-// 5: معلّقة مفتوحة في السلة حاليًا — تُحذف فقط بعد نجاح بيعها
-// (حي أو بعد مزامنة طابورها)، لا لحظة استرجاعها: حذفها قبل
+// 5: معلّقة مفتوحة في السلة حاليًا — تُحذف بعد بيعها (حي أو
+// إدراجه في طابور المزامنة)، لا لحظة استرجاعها: حذفها قبل
 // البيع كان يضيّعها بإغلاق الصفحة قبل الدفع.
 let resumedParkedId = null;
 export function setCart(value){ cart = value; }
@@ -860,6 +860,19 @@ async function resumeParkedInvoice(id){
     toast('الفاتورة المعلّقة دي مفتوحة في السلة حاليًا');
     return false;
   }
+  // ح-8: بيعها محفوظ في طابور المزامنة (أوفلاين/فشل شبكي) —
+  // الحارس ذاكرة فقط كان يضيع بإعادة التحميل فتُسترجع وتُباع
+  // ثانيةً قبل مزامنة الأولى. الطابور نفسه هو السجل الدائم:
+  // أي سجل يحمل معرّفها يمنع استرجاعها حتى تُزامَن وتُحذف.
+  try{
+    const queued = window.MatgarOfflineQueue
+      ? await window.MatgarOfflineQueue.list() : [];
+    if(queued.some(record => record && record.payload
+      && String(record.payload.parkedId || '') === String(order.id))){
+      toast('الفاتورة المعلّقة دي اتباعت وبيعها في طابور المزامنة — لا تُباع مرة ثانية');
+      return false;
+    }
+  }catch(_e){ /* فشل قراءة الطابور لا يمنع الاسترجاع وحده */ }
   if(order.createdById && String(order.createdById) !== String(currentUser?.id || '')
     && currentUser?.role !== 'admin'){
     toast(`الفاتورة المعلّقة دي بتاعة ${order.createdByName || 'كاشير آخر'} — هو أو المدير يسترجعها`);
@@ -954,6 +967,16 @@ async function resumeParkedInvoice(id){
   renderParkedSection(); renderCart();
   if(droppedNames.length) toast(`حُذف من السلة لعدم توفره حاليًا: ${[...new Set(droppedNames)].slice(0, 3).join('، ')}`);
   return true;
+}
+// ح-8: بيع معلّقة أُدرج في طابور المزامنة = بيع تمّ — يُفك
+// ارتباطها وتُحذف فورًا لا عند المزامنة، وإلا استُرجعت بعد
+// إعادة تحميل وبِيعت ثانيةً. الحذف السحابي قد ينتظر الشبكة
+// فلا يُنتظر هنا حتى لا يعلّق البيع؛ وإن فشل حفظه يبقى سجل
+// الطابور حارسًا يمنع استرجاعها حتى تنجح المزامنة فتحذفها.
+function clearParkedAfterQueueing(parkedId){
+  if(!parkedId) return;
+  if(String(resumedParkedId || '') === String(parkedId)) resumedParkedId = null;
+  deleteParkedAfterSale(parkedId);
 }
 // 5: حذف معلّقة بعد نجاح بيعها فقط — فشل الحفظ هنا لا يلغي
 // البيع (تمّ فعلًا)؛ تبقى المعلّقة في القائمة ليحذفها الكاشير يدويًا.
@@ -1560,6 +1583,10 @@ function onlineSaleOperationId(payment, shiftId){
     orderType: restaurantOrder.orderType || '',
     tableReference: restaurantOrder.orderType === 'dine_in' ? (restaurantOrder.reference || '') : '',
     customerPhone: MatgarUtils.normalizeCustomerPhone(restaurantOrder.customerPhone),
+    // ح-8: المعلّقة المسترجعة جزء من هوية العملية — معلّقتان
+    // متطابقتان لا تنهاران في فاتورة واحدة، ونفس المعلّقة بعد
+    // إعادة تحميل تستعيد عمليتها فلا تتكرر إن نجحت بلا ردّ.
+    parkedId: resumedParkedId || '',
     // مفتاح توافق في البصمة فقط: حذفه يغيّر معرّف عملية بيع بدأ
     // قبل التحديث، فتتكرر فاتورة نجحت ولم يصل ردها. قيمته صفر
     // في البيع الجديد، ولا يعني كسبًا أو استبدالًا.
@@ -1759,7 +1786,8 @@ async function enqueueOfflineSaleSnapshot({ cartLines, payment, orderMeta, custo
     clientOperationId,
     cashierId: currentUser?.id || null,
     cashierName: currentUser?.name || '',
-    // 5: معلّقة بيعها في الطابور — تُحذف عند نجاح مزامنتها لا قبلها.
+    // ح-8: معرّف المعلّقة في السجل حارس استرجاعها بعد إعادة
+    // تحميل، وحذفها عند نجاح المزامنة تأكيد أخير.
     ...(parkedId ? { parkedId } : {}),
     items: cartLines.map(line => ({ ...line, recipe: frozenRecipeFor(line), factor: 1 })),
     subtotal: payment.subtotal,
@@ -1879,6 +1907,7 @@ async function confirmSale(options = {}){
       cartLines, payment, orderMeta, customer: offlineCustomer,
       shiftId: saleShiftId, clientOperationId, parkedId: resumedParkedId
     });
+    clearParkedAfterQueueing(resumedParkedId);
     // بند 4 (إصلاح C): البيع الأوفلاين كان بلا إيصال — الآن نافذة
     // نجاح بإيصال وزر طباعة (إيماءة مستخدم فلا حجب)، برقم مؤقت
     // حتى تتزامن الفاتورة ويأخذ رقمها الرسمي. لا طباعة تلقائية
@@ -2157,6 +2186,7 @@ async function confirmSale(options = {}){
               shiftId: saleShiftId, clientOperationId,
               nextAttemptAt: Date.now() + 30000, parkedId: resumedParkedId
             });
+            clearParkedAfterQueueing(resumedParkedId);
             // ح-1: حرر معلّق هذا التبويب (وأثره القديم في المشترك)
             // بعد أن صار الطابور صاحب المعرّف.
             MatgarUtils.clearPendingOnlineSaleOperation(
