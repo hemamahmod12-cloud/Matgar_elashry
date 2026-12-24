@@ -156,5 +156,7 @@ test('م-18: القواعد تسمح للكاشير بقراءة مصروف ور
   assert.match(head, /allow read: if isAdmin\(storeId\)/);
   assert.match(head, /shiftId/);
   assert.match(head, /openedById', ''\)\s*== request\.auth\.uid/);
-  assert.ok(rules.split('\n').length <= 1100, 'rules ≤1100 lines');
+  // ح-3/ح-4: سقف السطور 1140 (كان 1100) — مجموعة returnAdjustments
+  // ومسارات originalCashierId؛ حارس التعبيرات الحقيقي هو المحاكي.
+  assert.ok(rules.split('\n').length <= 1140, 'rules ≤1140 lines');
 });

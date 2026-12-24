@@ -389,17 +389,20 @@ test('إيصال بلا تاريخ يطبع شرطة لا تاريخ اليوم'
   assert.match(html, /<div class="meta">—<\/div>/);
 });
 
-test('إسناد فاتورة أوفلاين: مغلقة أو غائبة أو مجهولة محليًا تذهب للمفتوحة (م-1)', () => {
+test('إسناد فاتورة أوفلاين: مغلقة أو غائبة لا تُستبدل بالمفتوحة (ح-4 تلغي م-1)', () => {
   const shifts = [
     { id: 'closed1', status: 'closed' },
     { id: 'open1', status: 'open' }
   ];
   assert.equal(U.resolveOfflineShiftId(null, shifts, 'open1'), 'open1');
   assert.equal(U.resolveOfflineShiftId('', shifts, ''), null);
-  assert.equal(U.resolveOfflineShiftId('closed1', shifts, 'open1'), 'open1');
+  // ح-4: المغلقة تبقى بمعرّفها الأصلي — المعاملة ترفضها برسالة
+  // واضحة (خطأ دائم) بدل نسبتها لوردية/مالك غير ورديتها.
+  assert.equal(U.resolveOfflineShiftId('closed1', shifts, 'open1'), 'closed1');
   assert.equal(U.resolveOfflineShiftId('closed1', shifts, ''), 'closed1', 'بلا مفتوحة تبقى لإعادة المحاولة');
   assert.equal(U.resolveOfflineShiftId('open1', shifts, 'open1'), 'open1');
-  // م-1: المجهولة محليًا (محذوفة/أقدم من سقف القراءة) كانت ترجع
-  // بمعرّفها القديم فتُرفض وتُستهلك محاولاتها — تُسند للمفتوحة.
-  assert.equal(U.resolveOfflineShiftId('unknown1', shifts, 'open1'), 'open1');
+  // ح-4: المجهولة محليًا (محذوفة/أقدم من سقف القراءة) تبقى
+  // بمعرّفها — المعاملة تقرأها من الخادم، فإن كانت مفتوحة هناك
+  // تمرّ، وإن كانت مغلقة تُرفض بسبب واضح.
+  assert.equal(U.resolveOfflineShiftId('unknown1', shifts, 'open1'), 'unknown1');
 });

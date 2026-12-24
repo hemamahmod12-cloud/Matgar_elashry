@@ -74,7 +74,9 @@ test('م-9: فاتورة قديمة بلا cashierId يزامنها المدير
   const payload = calls.confirmSale[0].payload;
   assert.equal(payload.originalCashierId, null);
   assert.equal(payload.originalCashierName, 'اسم قديم');
-  assert.equal(payload.shiftId, 'shift-admin', 'وردية غائبة تُسند لمفتوحة المدير (م-1)');
+  // ح-4 (تلغي م-1): وردية غائبة لا تُسند لوردية المدير المفتوحة —
+  // مزامنة المدير اليدوية تضعها بلا وردية مع بقاء النسبة لصاحبها.
+  assert.equal(payload.shiftId, null, 'وردية غائبة لا تُسند لمفتوحة المدير (ح-4)');
   assert.equal(queue.store.has('op-legacy'), false);
 });
 

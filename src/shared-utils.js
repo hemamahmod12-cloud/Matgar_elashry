@@ -370,20 +370,22 @@
   function normalizeOrderType(value) {
     return orderTypeMeta(value).value;
   }
-  // إعادة إسناد فاتورة أوفلاين قديمة عند المزامنة: بلا shiftId، أو
-  // على وردية أُغلقت قبل المزامنة، أو ورديتها غائبة محليًا أصلًا
-  // (أقدم من سقف قراءة الكاشير أو محذوفة — م-1) — تُسند للوردية
-  // المفتوحة الحالية بدل موتها بعد 5 محاولات فاشلة على معرّف
-  // ترفضه المعاملة/القاعدة. بلا وردية مفتوحة: بلا shiftId ترجع
-  // null، وبمعرّف قديم يبقى كما هو للمحاولة بعد فتح وردية.
-  // وردية موجودة ومفتوحة تبقى كما هي دائمًا.
+  // ح-4 (2026-12-24): إعادة إسناد فاتورة أوفلاين لوردية غير
+  // ورديتها ممنوعة نهائيًا — م-1 أُلغيت. وردية مغلقة/غائبة محليًا
+  // لا تعني ميتة: المعاملة تقرأها من الخادم، فإن كانت مفتوحة هناك
+  // تمرّ بمعرّفها الأصلي، وإن كانت مغلقة فعلًا يرفضها الخادم برسالة
+  // واضحة وتُعلَّم الفاتورة فاشلة من أول مرة (خطأ دائم) بدل موتها
+  // بعد 5 محاولات أو نسبتها لوردية/مالك غير ورديتها. بلا shiftId
+  // أصلًا: تُسند للمفتوحة الحالية كما كان (لا وردية أصلية تُحفظ)،
+  // وبلا مفتوحة ترجع null.
   function resolveOfflineShiftId(payloadShiftId, shifts, openShiftId) {
     const current = String(openShiftId || '');
     if (!payloadShiftId) return current || null;
     const found = (Array.isArray(shifts) ? shifts : [])
       .find(item => String(item && item.id || '') === String(payloadShiftId));
     if (found && found.status === 'open') return String(payloadShiftId);
-    if (current) return current;
+    // مغلقة أو غائبة محليًا: يبقى معرّفها الأصلي كما هو — لا
+    // تُستبدل بالمفتوحة الحالية أبدًا.
     return String(payloadShiftId);
   }
   // م-6: فواتير وردية ما زالت في طابور الأوفلاين (منتظرة أو
@@ -2079,6 +2081,41 @@
       cashDifference: roundMoney(closedShifts.reduce((sum, shift) => sum + (shift.cashDifference || 0), 0))
     };
 
+    // ح-3: قيود مردود ورديات مغلقة/غائبة (returnAdjustments) —
+    // المرتجعة مستبعدة من الإيراد أصلًا (activeSales)، فالقيد هنا
+    // للظهور والمطابقة لا للخصم مرة ثانية: إجمالي الفترة + نصيب
+    // كل وردية أصلية، حتى لا يختفي المال المُرجع من حساب الورديات.
+    const periodAdjustments = (Array.isArray(data.returnAdjustments) ? data.returnAdjustments : [])
+      .filter(adj => adj && inPeriod(overviewTimestamp(adj.createdAt || adj.date), startMs, endMs));
+    const adjustmentsByShift = new Map();
+    periodAdjustments.forEach(adj => {
+      const key = adj.originalShiftId === undefined || adj.originalShiftId === null
+        || String(adj.originalShiftId).trim() === '' ? '' : String(adj.originalShiftId);
+      const entry = adjustmentsByShift.get(key) || { count: 0, total: 0, cash: 0 };
+      entry.count += 1;
+      entry.total = roundMoney(entry.total + (Number(adj.total) || 0));
+      entry.cash = roundMoney(entry.cash + (Number(adj.cash) || 0));
+      adjustmentsByShift.set(key, entry);
+    });
+    const returnAdjustments = {
+      count: periodAdjustments.length,
+      total: roundMoney(periodAdjustments.reduce((sum, adj) => sum + (Number(adj.total) || 0), 0)),
+      cash: roundMoney(periodAdjustments.reduce((sum, adj) => sum + (Number(adj.cash) || 0), 0)),
+      card: roundMoney(periodAdjustments.reduce((sum, adj) => sum + (Number(adj.card) || 0), 0)),
+      wallet: roundMoney(periodAdjustments.reduce((sum, adj) => sum + (Number(adj.wallet) || 0), 0)),
+      items: periodAdjustments.map(adj => ({
+        id: adj.id, saleId: adj.saleId, invoiceNo: adj.invoiceNo ?? null,
+        originalShiftId: adj.originalShiftId ?? null, shiftNo: adj.shiftNo ?? null,
+        total: roundMoney(Number(adj.total) || 0), cash: roundMoney(Number(adj.cash) || 0),
+        createdAt: overviewTimestamp(adj.createdAt || adj.date)
+      }))
+    };
+    shifts.forEach(shift => {
+      const entry = adjustmentsByShift.get(String(shift.id)) || { count: 0, total: 0 };
+      shift.returnAdjustmentsCount = entry.count;
+      shift.returnAdjustmentsTotal = entry.total;
+    });
+
     /* سطر تسوية (مراجعة 2026-12-20: إيراد 475 مقابل نقد ورديات
        مغلقة 50 بدا تناقضًا وهو عرض مضلل): مبيعات الفترة نفسها
        مقسمة ورديات مغلقة/مفتوحة/بلا وردية أو غير معروفة (shiftId
@@ -2217,6 +2254,7 @@
       daily,
       shifts,
       shiftTotals,
+      returnAdjustments,
       reconciliation,
       items,
       topItems,
@@ -2273,6 +2311,14 @@
         shift.openedByName, num(shift.openingCash), num(shift.closingCash),
         shift.expectedCash ?? '', shift.cashDifference ?? '',
         isDeletedFlag(shift.deleted) ? 1 : 0].join('|'));
+    }
+    // ح-3: قيود المردود تدخل البصمة — وإلا أعاد الكاش تقريرًا قديمًا
+    // بلا القيد الجديد.
+    for (const adj of (Array.isArray(data.returnAdjustments) ? data.returnAdjustments : [])) {
+      if (!adj) { mix('returnAdjustment:null'); continue; }
+      mix(['returnAdjustment', adj.id, adj.saleId, adj.originalShiftId,
+        overviewTimestamp(adj.createdAt || adj.date), num(adj.total),
+        num(adj.cash), num(adj.card), num(adj.wallet)].join('|'));
     }
     for (const product of [...(Array.isArray(data.products) ? data.products : []),
       ...(Array.isArray(data.deletedProducts) ? data.deletedProducts : [])]) {
@@ -2337,6 +2383,10 @@
       ['متوسط الفاتورة', Math.round(report.totals.averageInvoice * 100) / 100],
       ['عدد المرتجعات', report.totals.returnsCount],
       ['إجمالي المرتجعات', report.totals.returnsTotal],
+      // ح-3: قيود مردود ورديات مغلقة — للظهور لا للخصم (المرتجعة
+      // مستبعدة من الإيراد أصلًا)، فلا تُجمع فوق إجمالي المرتجعات.
+      ['قيود مردود ورديات مغلقة (عدد)', (report.returnAdjustments && report.returnAdjustments.count) || 0],
+      ['قيود مردود ورديات مغلقة (إجمالي)', (report.returnAdjustments && report.returnAdjustments.total) || 0],
       ['إجمالي الخصومات', report.totals.discountTotal],
       ['إجمالي الضريبة', report.totals.taxTotal],
       ['رسوم التوصيل', report.totals.deliveryFees || 0],
@@ -2786,6 +2836,9 @@
       [{ v: 'متوسط الفاتورة', style: 'label' }, { v: Math.round(report.totals.averageInvoice * 100) / 100, style: 'money' }],
       [{ v: 'عدد المرتجعات', style: 'label' }, { v: report.totals.returnsCount, style: 'int' }],
       [{ v: 'إجمالي المرتجعات', style: 'label' }, { v: report.totals.returnsTotal, style: 'money' }],
+      // ح-3: قيود مردود ورديات مغلقة — للظهور لا للخصم.
+      [{ v: 'قيود مردود ورديات مغلقة (عدد)', style: 'label' }, { v: (report.returnAdjustments && report.returnAdjustments.count) || 0, style: 'int' }],
+      [{ v: 'قيود مردود ورديات مغلقة (إجمالي)', style: 'label' }, { v: (report.returnAdjustments && report.returnAdjustments.total) || 0, style: 'money' }],
       [{ v: 'إجمالي الخصومات', style: 'label' }, { v: report.totals.discountTotal, style: 'money' }],
       [{ v: 'إجمالي الضريبة', style: 'label' }, { v: report.totals.taxTotal, style: 'money' }],
       [{ v: 'رسوم التوصيل', style: 'label' }, { v: report.totals.deliveryFees || 0, style: 'money' }],
@@ -3854,6 +3907,7 @@
   // تحمل اسم صنف أو أرقامًا (نفاد المخزون في processSaleRequest).
   const PERMANENT_SYNC_ERROR_MESSAGES = ['insufficient-stock', 'insufficient-payment',
     'insufficient-wallet-balance', 'payment-parts-mismatch', 'invalid-payment-parts',
+    'الوردية المحددة ليست مفتوحة',
     'طلب التوصيل يحتاج اسم العميل وتليفونه وعنوانه',
     'طلب تاريخي بخصم نقاط يحتاج عميلًا معروفًا بالتليفون',
     'طلب تاريخي بخصم نقاط غير مفعّل في إعداداته',

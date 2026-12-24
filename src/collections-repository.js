@@ -295,6 +295,19 @@
     return field === 'createdAt' ? timestampFromMillis(ms) : Number(ms) || 0;
   }
 
+  // ح-4: فواتير زامَنها المدير يدويًا عن صاحبها تحمل cashierId
+  // المدير وoriginalCashierId صاحبها — قراءة الكاشير بـ cashierId
+  // وحده كانت تخفيها عنه فيُحرم من رؤية فاتورته. استعلام مفرد
+  // بلا فهرس مركب جديد؛ مستندات كهذه نادرة (مزامنة مدير فقط).
+  async function readOriginalCashierSales(currentUser) {
+    if (!currentUser || currentUser.role !== 'cashier') return [];
+    try {
+      return await readFiltered('sales', 'originalCashierId', '==', String(currentUser.id));
+    } catch (err) {
+      return [];
+    }
+  }
+
   // أحدث N مستند داخل النافذة: orderBy تصاعدي + limitToLast يبقي الفهرس
   // المركب الحالي للكاشير (cashierId + createdAt/date تصاعدي) صالحًا كما
   // هو، وللمدير فهرس مفرد. لا فهرس جديد لهذا التغيير.
@@ -368,15 +381,18 @@
       const snapshots = await Promise.all(
         salesHistoryQueries(currentUser, startMs, Infinity, SALES_HISTORY_LIMIT + 1)
           .map(query => query.get()));
+      // ح-4: فواتير صاحبها الأصلي التي زامَنها المدير عنه.
+      const originals = isCashier ? await readOriginalCashierSales(currentUser) : [];
       return historyResult(
-        mergeById(...snapshots.map(docsFromSnapshot)),
+        mergeById(...snapshots.map(docsFromSnapshot), originals),
         SALES_HISTORY_LIMIT,
         startMs,
         snapshots.some(snapshot => snapshot.size > SALES_HISTORY_LIMIT));
     } catch (err) {
       if (!isCashier || !isIndexError(err)) throw err;
       const own = await readFiltered('sales', 'cashierId', '==', String(currentUser.id));
-      return historyResult(own, SALES_HISTORY_LIMIT, startMs, false);
+      const originals = await readOriginalCashierSales(currentUser);
+      return historyResult(mergeById(own, originals), SALES_HISTORY_LIMIT, startMs, false);
     }
   }
 
@@ -406,6 +422,9 @@
         && (!currentUser || String(shift.openedById || '') === String(currentUser.id)));
     if (!openShifts.length) return [];
     const isCashier = !!(currentUser && currentUser.role === 'cashier');
+    // ح-4: فواتير وردية مفتوحة زامَنها المدير عن صاحبها (cashierId
+    // المدير) تدخل في حساب نقد وردية صاحبها وإلا نقص متوقعها.
+    const originals = isCashier ? await readOriginalCashierSales(currentUser) : [];
     const lists = await Promise.all(openShifts.map(async shift => {
       if (!isCashier) {
         const snapshot = await collection('sales').where('shiftId', '==', String(shift.id)).get();
@@ -423,7 +442,8 @@
         return own.filter(item => String(item.shiftId || '') === String(shift.id));
       }
     }));
-    return mergeById(...lists);
+    return mergeById(...lists, originals.filter(item =>
+      openShifts.some(shift => String(item.shiftId || '') === String(shift.id))));
   }
 
   // طلبات مطبخ غير مسلّمة مهما كان عمرها (للمدير): طلب قديم لم يُسلَّم لا
@@ -463,12 +483,15 @@
     try {
       const snapshots = await Promise.all(
         salesHistoryQueries(currentUser, fromMs, untilMs, 0).map(query => query.get()));
-      return sortByDateDesc(mergeById(...snapshots.map(docsFromSnapshot)))
+      // ح-4: فواتير صاحبها الأصلي التي زامَنها المدير عنه.
+      const originals = isCashier ? await readOriginalCashierSales(currentUser) : [];
+      return sortByDateDesc(mergeById(...snapshots.map(docsFromSnapshot), originals))
         .filter(item => Number(item.date || 0) >= fromMs && Number(item.date || 0) < untilMs);
     } catch (err) {
       if (!isCashier || !isIndexError(err)) throw err;
       const own = await readFiltered('sales', 'cashierId', '==', String(currentUser.id));
-      return sortByDateDesc(own)
+      const originals = await readOriginalCashierSales(currentUser);
+      return sortByDateDesc(mergeById(own, originals))
         .filter(item => Number(item.date || 0) >= fromMs && Number(item.date || 0) < untilMs);
     }
   }
@@ -588,7 +611,7 @@
   // بطلب صريح من المدير وبعد تحذير الحصة، لا عند كل دخول.
   async function fetchFullHistory(currentUser) {
     const isCashier = !!(currentUser && currentUser.role === 'cashier');
-    const [sales, moves, expenses, customers, productCosts, purchaseOrders, stockCounts, shifts, parkedOrders] = await Promise.all([
+    const [sales, moves, expenses, customers, productCosts, purchaseOrders, stockCounts, shifts, parkedOrders, returnAdjustments] = await Promise.all([
       isCashier
         ? readFiltered('sales', 'cashierId', '==', String(currentUser.id))
         : readCollection('sales'),
@@ -604,7 +627,10 @@
       // المقصوصة (300/200) فتُمسح القديمة عند الاستعادة — تُجلبان
       // كاملتين للمدير هنا.
       isCashier ? Promise.resolve(null) : readCollection('shifts'),
-      isCashier ? Promise.resolve(null) : readCollection('parkedOrders')
+      isCashier ? Promise.resolve(null) : readCollection('parkedOrders'),
+      // ح-3: قيود المردود سجلات محاسبية — النسخة بلا إكمالها تفقدها.
+      isCashier ? readFiltered('returnAdjustments', 'cashierId', '==', String(currentUser.id))
+        : readCollection('returnAdjustments')
     ]);
     return {
       sales: sortByDateDesc(sales),
@@ -615,7 +641,8 @@
       purchaseOrders: sortByDateDesc(purchaseOrders),
       stockCounts: sortByDateDesc(stockCounts),
       ...(shifts ? { shifts: sortByDateDesc(shifts) } : {}),
-      ...(parkedOrders ? { parkedOrders } : {})
+      ...(parkedOrders ? { parkedOrders } : {}),
+      ...(returnAdjustments ? { returnAdjustments: sortByDateDesc(returnAdjustments) } : {})
     };
   }
 
@@ -712,8 +739,14 @@
             return collection(name).limit(limit + 1).get().then(docsFromSnapshot)
               .then(items => ({ items: items.slice(0, limit), truncated: items.length > limit }));
           });
+    // ح-3: قيود المردود (وردية مغلقة/غائبة): الكاشير قيوده هو
+    // فقط (cashierId صاحب الفاتورة)، والمدير أحدث 500.
+    const returnAdjustmentsPromise = isCashier
+      ? readFiltered('returnAdjustments', 'cashierId', '==', String(currentUser.id))
+          .then(items => ({ items, truncated: false }))
+      : adminOnly('returnAdjustments', 500);
     const [products, categories, settings, users, suppliers, parkedResult, expensesResult, shiftsResult,
-      productCosts, purchaseOrdersResult, stockCountsResult] = await Promise.all([
+      productCosts, purchaseOrdersResult, stockCountsResult, returnAdjustmentsResult] = await Promise.all([
       readCollection('products'),
       readCollection('categories'),
       collection('settings').doc('main').get(),
@@ -724,7 +757,8 @@
       shiftsPromise,
       isCashier ? Promise.resolve([]) : readCollection('productCosts'),
       adminOnly('purchaseOrders', 200),
-      adminOnly('stockCounts', 100)
+      adminOnly('stockCounts', 100),
+      returnAdjustmentsPromise
     ]);
     const expenses = expensesResult.items;
     const shifts = shiftsResult.items;
@@ -810,7 +844,9 @@
       // للمدير فقط؛ الكاشير يستلم قوائم فارغة ولا يقرأها من Firestore.
       productCosts,
       purchaseOrders: sortByDateDesc(purchaseOrdersResult.items),
-      stockCounts: sortByDateDesc(stockCountsResult.items)
+      stockCounts: sortByDateDesc(stockCountsResult.items),
+      // ح-3: قيود المردود لورديات مغلقة/غائبة — تظهر في التقرير الدوري.
+      returnAdjustments: sortByDateDesc(returnAdjustmentsResult.items)
     };
     // بذر لقطات الحفظ التفاضلي بما هو موجود فعلًا في Firestore الآن.
     // لقطتا sales/moves نافذتان فقط، وهذا آمن: الحفظ لا يحذف ناعمًا منهما
@@ -3565,7 +3601,8 @@
         const userSnap = await tx.get(collection('users').doc(uid));
         if (!userSnap.exists || !accountActive(userSnap.data())) throw accountInactiveError(userSnap.exists ? userSnap.data() : null);
         const actor = userSnap.data();
-        if (actor.role !== 'admin' && String(sale.cashierId || '') !== uid) {
+        if (actor.role !== 'admin' && String(sale.cashierId || '') !== uid
+          && String(sale.originalCashierId || '') !== uid) {
           throw new Error('لا يمكن استرجاع فاتورة مستخدم آخر');
         }
         let shiftRef = null;
@@ -3697,12 +3734,20 @@
             updatedBy: uid
           });
         }
-        if (shiftRef && shiftSnap && shiftSnap.exists && shiftSnap.data().status === 'open') {
+        // ح-3: مجاميع الوردية تُعكس فقط وهي مفتوحة — وردية مغلقة
+        // مجمّدة لا تُمس (تعديلها مرفوض بالقواعد للكاشير أصلًا).
+        // بدل اختفاء المال المُرجع من حساب كل الورديات، يُسجَّل
+        // قيد مردود returnAdjustments داخل المعاملة نفسها كلما لم
+        // تُعكس مجاميع وردية: مغلقة، أو غائبة، أو بلا وردية. القيد
+        // يحمل مبالغ الفاتورة نفسها وورديتها الأصلية فيظهر في
+        // التقرير الدوري وعلى ورديته — بلا خصم مكرر من الإيراد
+        // (المرتجعة مستبعدة منه أصلًا).
+        const shiftIsOpen = !!(shiftRef && shiftSnap && shiftSnap.exists
+          && shiftSnap.data().status === 'open');
+        const returnedAmounts = rulesPaymentAmounts(sale);
+        let adjustmentRecorded = false;
+        if (shiftIsOpen) {
           const shift = shiftSnap.data();
-          // ح-5: إجمالي فاتورة نصي («125.50») وأجزاء دفعها
-          // ومجاميع الوردية تُقرأ كلها بقراءة القواعد oldNum،
-          // والبطاقة = الإجمالي − النقدي كما في deltaEq تمامًا.
-          const returnedAmounts = rulesPaymentAmounts(sale);
           const moneyBase = oldNumValue;
           const countBase = (value) => (Number.isInteger(value) && value >= 0 ? value : 0);
           tx.update(shiftRef, {
@@ -3718,6 +3763,27 @@
             lastReturnSaleId: saleRef.id,
             updatedAt: now
           });
+        } else {
+          const shiftData = (shiftSnap && shiftSnap.exists) ? shiftSnap.data() : null;
+          tx.set(collection('returnAdjustments').doc(`${saleRef.id}_return`), {
+            saleId: saleRef.id,
+            invoiceNo: sale.invoiceNo,
+            originalShiftId: sale.shiftId === undefined || sale.shiftId === null
+              ? '' : String(sale.shiftId),
+            shiftNo: (shiftData && shiftData.shiftNo !== undefined && shiftData.shiftNo !== null)
+              ? shiftData.shiftNo : null,
+            total: roundCents(oldNumValue(sale.total)),
+            cash: roundCents(returnedAmounts.cash),
+            card: roundCents(oldNumValue(sale.total) - returnedAmounts.cash),
+            wallet: roundCents(returnedAmounts.wallet),
+            deliveryFee: roundCents(oldNumValue(sale.deliveryFee)),
+            salesCountDelta: -1,
+            cashierId: String(sale.cashierId || ''),
+            returnedBy: uid,
+            status: 'recorded',
+            createdAt: now
+          });
+          adjustmentRecorded = true;
         }
         tx.update(requestRef, { status: 'completed', completedAt: now });
         tx.set(collection('auditLog').doc(`${saleRef.id}_return`), {
@@ -3731,7 +3797,7 @@
           details: { invoiceNo: sale.invoiceNo, total: sale.total, customerId: returnCustomerId || null, skippedRestockProductIds },
           createdAt: now
         });
-        return { status: 'completed', saleId: saleRef.id };
+        return { status: 'completed', saleId: saleRef.id, adjustmentRecorded, shiftClosed: !shiftIsOpen };
       });
     } catch (err) {
       console.error('خطأ معالجة طلب الاسترجاع:', err);

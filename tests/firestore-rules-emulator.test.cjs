@@ -99,6 +99,28 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
         total: '125.50', paymentMethod: 'نقدي', received: '125.50', change: 0,
         returned: false, shiftId: 'shift-text-return', createdAt: serverTimestamp()
       });
+      // ح-3: وردية مغلقة بمجاميع نصية قديمة وفاتورة نقدية 60 عليها.
+      await setDoc(doc(db, 'stores/main/shifts', 'shift-closed-return'), {
+        shiftNo: 14, status: 'closed', openedAt: 1700000000000, closedAt: 1700003600000,
+        openedById: CASHIER_UID, openingCash: 100, deleted: false,
+        totalSales: '500.00', cashSales: '500', cardSales: 0, walletSales: 0,
+        deliveryFees: 0, salesCount: 5, lastSaleId: 'sale-closed-return'
+      });
+      await setDoc(doc(db, 'stores/main/sales', 'sale-closed-return'), {
+        invoiceNo: 997, cashierId: CASHIER_UID, cashierName: 'Cashier',
+        items: [{ productId: 'p1', qty: 1 }], subtotal: 60, discount: 0, tax: 0,
+        total: 60, paymentMethod: 'نقدي', received: 60, change: 0,
+        returned: false, shiftId: 'shift-closed-return', createdAt: serverTimestamp()
+      });
+      // ح-4: فاتورة زامَنها المدير عن صاحبها (بلا وردية): cashierId
+      // المدير وoriginalCashierId صاحبها الأصلي.
+      await setDoc(doc(db, 'stores/main/sales', 'sale-admin-synced'), {
+        invoiceNo: 996, cashierId: ADMIN_UID, originalCashierId: CASHIER_UID,
+        originalCashierName: 'Cashier',
+        items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0,
+        total: 10, paymentMethod: 'نقدي', received: 10, change: 0,
+        returned: false, createdAt: serverTimestamp()
+      });
       // وردية قديمة بلا openedById (طاولة مفتوحة): بيع الكاشير عليها
       // كان يُرفض رغم أن الواجهة تعتبرها وردية المشغّل الحالي.
       await setDoc(doc(db, 'stores/main/shifts', 'shift-no-owner'), {
@@ -618,6 +640,67 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     }, { merge: true });
     await ok('cashier return of text-total 125.50 invoice on text shift',
       assertSucceeds(textReturnBatch.commit()));
+
+    // ح-3: استرجاع فاتورة على وردية مغلقة — قيد مردود بدل عكس
+    // مجاميعها المغلقة؛ الوردية نفسها لا تُمس في المعاملة.
+    await ok('cashier creates pending return request for closed-shift sale',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/returnRequests', 'ret-closed'), {
+        cashierId: CASHIER_UID, status: 'pending', saleId: 'sale-closed-return',
+        items: [{ productId: 'p1', qty: 1 }]
+      })));
+    const closedReturnBatch = writeBatch(cashier);
+    closedReturnBatch.set(doc(cashier, 'stores/main/returnRequests', 'ret-closed'),
+      { status: 'completed', completedAt: serverTimestamp() }, { merge: true });
+    closedReturnBatch.set(doc(cashier, 'stores/main/sales', 'sale-closed-return'), {
+      returned: true, returnedAt: serverTimestamp(), returnedBy: CASHIER_UID,
+      returnRequestId: 'ret-closed'
+    }, { merge: true });
+    closedReturnBatch.set(doc(cashier, 'stores/main/returnAdjustments', 'sale-closed-return_return'), {
+      saleId: 'sale-closed-return', invoiceNo: 997, originalShiftId: 'shift-closed-return',
+      shiftNo: 14, total: 60, cash: 60, card: 0, wallet: 0, deliveryFee: 0,
+      salesCountDelta: -1, cashierId: CASHIER_UID, returnedBy: CASHIER_UID,
+      status: 'recorded', createdAt: serverTimestamp()
+    });
+    await ok('cashier return on closed shift records return adjustment',
+      assertSucceeds(closedReturnBatch.commit()));
+    await ok('original cashier reads own return adjustment',
+      assertSucceeds(getDoc(doc(cashier, 'stores/main/returnAdjustments', 'sale-closed-return_return'))));
+    await ok('other cashier cannot read return adjustment',
+      assertFails(getDoc(doc(otherCashier, 'stores/main/returnAdjustments', 'sale-closed-return_return'))));
+    await ok('return adjustment with wrong amount is denied',
+      assertFails(setDoc(doc(cashier, 'stores/main/returnAdjustments', 'sale-1_return'), {
+        saleId: 'sale-1', invoiceNo: 999, originalShiftId: null, shiftNo: null,
+        total: 999, cash: 999, card: 0, wallet: 0, deliveryFee: 0, salesCountDelta: -1,
+        cashierId: CASHIER_UID, returnedBy: CASHIER_UID, status: 'recorded',
+        createdAt: serverTimestamp()
+      })));
+
+    // ح-4: فاتورة زامَنها المدير عن صاحبها — صاحبها الأصلي يراها
+    // ويرجعها (بلا وردية: قيد مردود أيضًا في المعاملة نفسها).
+    await ok('original cashier reads admin-synced sale',
+      assertSucceeds(getDoc(doc(cashier, 'stores/main/sales', 'sale-admin-synced'))));
+    await ok('other cashier cannot read admin-synced sale of someone else',
+      assertFails(getDoc(doc(otherCashier, 'stores/main/sales', 'sale-admin-synced'))));
+    await ok('original cashier creates pending return request for admin-synced sale',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/returnRequests', 'ret-orig'), {
+        cashierId: CASHIER_UID, status: 'pending', saleId: 'sale-admin-synced',
+        items: [{ productId: 'p1', qty: 1 }]
+      })));
+    const origReturnBatch = writeBatch(cashier);
+    origReturnBatch.set(doc(cashier, 'stores/main/returnRequests', 'ret-orig'),
+      { status: 'completed', completedAt: serverTimestamp() }, { merge: true });
+    origReturnBatch.set(doc(cashier, 'stores/main/sales', 'sale-admin-synced'), {
+      returned: true, returnedAt: serverTimestamp(), returnedBy: CASHIER_UID,
+      returnRequestId: 'ret-orig'
+    }, { merge: true });
+    origReturnBatch.set(doc(cashier, 'stores/main/returnAdjustments', 'sale-admin-synced_return'), {
+      saleId: 'sale-admin-synced', invoiceNo: 996, originalShiftId: '',
+      shiftNo: null, total: 10, cash: 10, card: 0, wallet: 0, deliveryFee: 0,
+      salesCountDelta: -1, cashierId: ADMIN_UID, returnedBy: CASHIER_UID,
+      status: 'recorded', createdAt: serverTimestamp()
+    });
+    await ok('original cashier returns admin-synced sale (no permission-denied)',
+      assertSucceeds(origReturnBatch.commit()));
 
     // م-2: عدّادات legacy — كاشير بمعاملة بيع حقيقية فوق عدّاد
     // فواتير كسري، وشفاء عدّاد ورديات نصي/كسري/فاسد قبل الفتح.

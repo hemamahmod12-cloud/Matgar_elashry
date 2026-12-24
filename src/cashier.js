@@ -2010,17 +2010,18 @@ async function syncOfflineSales(manual = false){
       await window.MatgarOfflineQueue.update(operation.clientOperationId, {
         status:'syncing', attempts:attempt, lastAttemptAt:Date.now(), lastError:null, nextAttemptAt:0
       });
-      // حمولة قديمة بلا shiftId، أو على وردية أُغلقت قبل المزامنة:
-      // أعد إسنادها للوردية المفتوحة الحالية بدل موتها بعد 5
-      // محاولات فاشلة. بلا وردية مفتوحة تُترك للمحاولة (قد تُفتح
-      // وردية لاحقًا) فيرفضها confirmSale برسالة واضحة.
+      // ح-4: حمولة أوفلاين على وردية مغلقة/غائبة لا تُعاد إسنده
+      // لوردية أخرى أبدًا — resolveOfflineShiftId يعيد معرّفها
+      // الأصلي، والمعاملة ترفضه برسالة واضحة (خطأ دائم) فتبقى
+      // الفاتورة معلقة لصاحبها بدل نسبتها لوردية/مالك غيرها.
       const openShiftNow = currentOpenShift();
       let resolvedShiftId = MatgarUtils.resolveOfflineShiftId(
         payload.shiftId, state.shifts, openShiftNow ? openShiftNow.id : null);
-      // مدير يزامن فاتورة غيره وورديتها مغلقة/غائبة وبلا وردية
-      // مفتوحة له: بلا وردية بدل معرّف ميت ترفضه المعاملة —
+      // مزامنة المدير اليدوية الصريحة وحدها تضع فاتورة ورديتها
+      // مغلقة/غائبة بلا وردية (لا وردية المدير المفتوحة ولا أي
+      // وردية أخرى) مع بقاء النسبة لصاحبها الأصلي أسفل —
       // المدير يبيع بلا وردية أصلًا، والفاتورة لا تعلق.
-      if(isOtherUser && adminManualSync && !openShiftNow && payload.shiftId){
+      if(adminManualSync && payload.shiftId){
         const foundShift = (state.shifts || [])
           .find(item => String(item && item.id || '') === String(payload.shiftId));
         if(!foundShift || foundShift.status !== 'open') resolvedShiftId = null;
@@ -2124,7 +2125,7 @@ async function openOfflineSalesViewer(){
       ${items.length ? items.map(item => `<div class="card" style="padding:10px;">
         <div class="row between"><b>${item.status === 'failed' ? 'فشل الترحيل' : 'بانتظار المزامنة'}</b><span class="muted">${fmtDateShort(item.createdAt)}</span></div>
         <div class="muted">${(item.payload?.items || []).length} صنف · ${money(item.payload?.total || 0)} · محلي: ${esc(item.clientOperationId.slice(0,8))}${item.payload?.cashierName ? ` · صاحبها: ${esc(item.payload.cashierName)}` : ''}</div>
-        ${item.lastError ? `<div style="color:var(--danger);font-size:12px;margin-top:5px;">السبب: ${esc(item.lastError === 'insufficient-stock' ? 'المخزون غير كافٍ حاليًا' : item.lastError)}</div>` : ''}
+        ${item.lastError ? `<div style="color:var(--danger);font-size:12px;margin-top:5px;">السبب: ${esc(item.lastError === 'insufficient-stock' ? 'المخزون غير كافٍ حاليًا' : item.lastError === 'الوردية المحددة ليست مفتوحة' ? 'وردية الفاتورة مغلقة — لن تُنسب لوردية أخرى؛ يزامنها المدير يدويًا أو تُراجع معه' : item.lastError)}</div>` : ''}
       </div>`).join('') : '<div class="muted">لا توجد عمليات معلقة.</div>'}
     </div>
   `);

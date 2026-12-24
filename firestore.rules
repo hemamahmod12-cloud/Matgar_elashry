@@ -507,6 +507,30 @@ service cloud.firestore {
         );
     }
 
+    // ح-3: قيد مردود وردية مغلقة/غائبة — يُنشأ داخل معاملة
+    // الاسترجاع نفسها فقط: معرّفه حتمي (saleId + '_return')،
+    // والفاتورة مرتجعة بعد المعاملة، والمبالغ مطابقة لنصيبها
+    // (البطاقة = الإجمالي − النقدي كما في deltaEq)، وورديتها
+    // الأصلية كما في الفاتورة، والفاعل هو المسترجع.
+    function validReturnAdjustment(storeId, adjustmentId) {
+      let d = request.resource.data;
+      let sale = existsAfter(docRef(storeId, 'sales', d.get('saleId', '')))
+        ? getAfter(docRef(storeId, 'sales', d.get('saleId', ''))).data : {};
+      return adjustmentId == d.get('saleId', '') + '_return'
+        && sale.get('returned', false) == true
+        && d.get('originalShiftId', '') == sale.get('shiftId', '')
+        && d.cashierId == sale.get('cashierId', '') && d.returnedBy == request.auth.uid
+        && d.status == 'recorded' && d.salesCountDelta == -1
+        && d.invoiceNo == sale.get('invoiceNo', 0) && (d.shiftNo is int || d.shiftNo == null)
+        && d.keys().hasOnly(['saleId', 'invoiceNo', 'originalShiftId', 'shiftNo',
+            'total', 'cash', 'card', 'wallet', 'deliveryFee', 'salesCountDelta',
+            'cashierId', 'returnedBy', 'status', 'createdAt'])
+        && math.abs(d.total - oldNum(sale, 'total')) <= 0.011
+        && math.abs(d.cash - saleCashAmount(sale)) <= 0.011
+        && math.abs(d.card - (oldNum(sale, 'total') - saleCashAmount(sale))) <= 0.011
+        && math.abs(d.wallet - saleWalletAmount(sale)) <= 0.011
+        && math.abs(d.deliveryFee - oldNum(sale, 'deliveryFee')) <= 0.011;
+    }
     function validStockMoveCreate(storeId, moveId) {
       let d = request.resource.data;
       let product = existsAfter(docRef(storeId, 'products', d.get('productId', '')))
@@ -578,7 +602,7 @@ service cloud.firestore {
           && existsAfter(docRef(storeId, 'sales', d.targetId))
         ? getAfter(docRef(storeId, 'sales', d.targetId)).data : {};
       return !(d.action in ['بيع فاتورة', 'استرجاع فاتورة'])
-        || (sale.get('cashierId', '') == request.auth.uid
+        || ((sale.get('cashierId', '') == request.auth.uid || sale.get('originalCashierId', '') == request.auth.uid)
           && sale.get('returned', false) == (d.action == 'استرجاع فاتورة')
           && d.details.get('invoiceNo', sale.get('invoiceNo', 0))
               == sale.get('invoiceNo', 0));
@@ -711,10 +735,12 @@ service cloud.firestore {
 
       match /sales/{saleId} {
         // resource == null: فحص وجود قبل الإنشاء — بدونه يُرفض الكاشير.
+        // ح-4: فاتورة زامَنها المدير عن صاحبها (cashierId المدير)
+        // يراها صاحبها الأصلي أيضًا بـ originalCashierId.
         allow get: if isAdmin(storeId) || (isStaff(storeId)
-          && (resource == null || resource.data.cashierId == request.auth.uid));
+          && (resource == null || resource.data.cashierId == request.auth.uid || resource.data.get('originalCashierId', '') == request.auth.uid));
         allow list: if isAdmin(storeId)
-          || (isStaff(storeId) && resource.data.cashierId == request.auth.uid);
+          || (isStaff(storeId) && (resource.data.cashierId == request.auth.uid || resource.data.get('originalCashierId', '') == request.auth.uid));
         // إنشاء مباشر بلا طلب مكتمل وعدّاد مطابق ممنوع. المدير في الاستعادة فقط يستطيع إعادة فواتير تاريخية بلا طلب بيع.
         allow create: if (isStaff(storeId) && validSale(request.resource.data, storeId)
             && request.resource.data.saleRequestId == saleId)
@@ -762,7 +788,9 @@ service cloud.firestore {
             && (!('returned' in resource.data) || resource.data.returned == false)
             && request.resource.data.returned == true
             && request.resource.data.returnedBy == request.auth.uid
-            && (isAdmin(storeId) || resource.data.cashierId == request.auth.uid)
+            // ح-4: صاحب الفاتورة الأصلي (زامَنها المدير عنه) يرجعها
+            // كما يرجعها صاحب cashierId — بلا permission-denied.
+            && (isAdmin(storeId) || resource.data.cashierId == request.auth.uid || resource.data.get('originalCashierId', '') == request.auth.uid)
             && 'returnRequestId' in request.resource.data
             && existsAfter(docRef(storeId, 'returnRequests', request.resource.data.returnRequestId))
             && getAfter(docRef(storeId, 'returnRequests', request.resource.data.returnRequestId)).data.status == 'completed'
@@ -818,6 +846,16 @@ service cloud.firestore {
           && getAfter(docRef(storeId, 'sales', resource.data.saleId)).data.returned == true
           && getAfter(docRef(storeId, 'sales', resource.data.saleId)).data.returnRequestId == requestId;
         allow delete: if isAdmin(storeId);
+      }
+
+      // ح-3: قيود مردود الورديات المغلقة/الغائبة — قراءة لصاحب
+      // الفاتورة أو المسترجع أو المدير، وإنشاء مربوط بالمعاملة فقط.
+      match /returnAdjustments/{adjustmentId} {
+        allow get, list: if isAdmin(storeId) || (isStaff(storeId)
+          && (resource.data.cashierId == request.auth.uid
+              || resource.data.returnedBy == request.auth.uid));
+        allow create: if isStaff(storeId) && validReturnAdjustment(storeId, adjustmentId);
+        allow update, delete: if isAdmin(storeId);
       }
 
       match /invoiceCounters/{counterId} {

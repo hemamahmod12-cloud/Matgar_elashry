@@ -21,5 +21,9 @@ test('قواعد v58: قراءات مخزنة بـ let ومساعدا فروق �
   assert.match(rules, /data\.discount == 0 \|\| isAdmin\(storeId\)/);
   assert.match(rules, /counter\.get\('nextInvoiceNo', 0\) == data\.invoiceNo \+ 1/);
   assert.match(rules, /sale\.invoiceNo >= oldNum\(resource\.data, 'nextInvoiceNo'\)/);
-  assert.ok(rules.split('\n').length < 1100, 'القواعد أقصر من v57');
+  // ح-3/ح-4 (2026-12-24): مجموعة returnAdjustments كاملة
+  // (دالة تحقق + match) ومسارات originalCashierId رفعت السقف
+  // من 1100 إلى 1140 — الحارس الحقيقي ضد تضخم التعبيرات هو
+  // محاكي GitHub (حد 1000 تعبير)، لا عدد السطور هنا.
+  assert.ok(rules.split('\n').length < 1140, 'القواعد أقصر من v57');
 });

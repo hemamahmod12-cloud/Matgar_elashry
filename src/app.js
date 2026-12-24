@@ -690,6 +690,7 @@ async function loadAll(){
       state.parked = next.parked || [];
       state.expenses = next.expenses || [];
       state.shifts = next.shifts || [];
+      state.returnAdjustments = next.returnAdjustments || [];
       state.productCosts = next.productCosts || [];
       state.purchaseOrders = next.purchaseOrders || [];
       state.stockCounts = next.stockCounts || [];
@@ -726,6 +727,7 @@ async function loadAll(){
     state.parked       = pk ? JSON.parse(pk) : [];
     state.expenses     = ex ? JSON.parse(ex) : [];
     state.shifts       = sh ? JSON.parse(sh) : [];
+    state.returnAdjustments = [];
     // الوضع المحلي القديم: التكلفة والشراء والجرد للمدير فقط أيضًا.
     const localAdmin = currentUser?.role === 'admin';
     state.productCosts = localAdmin && pc ? JSON.parse(pc) : [];
@@ -765,6 +767,7 @@ async function loadAll(){
     state.parked = [];
     state.expenses = [];
     state.shifts = [];
+    state.returnAdjustments = [];
     state.productCosts = [];
     state.purchaseOrders = [];
     state.stockCounts = [];
@@ -3424,6 +3427,7 @@ function cachedPeriodReport(startMs, endMs, previousStartMs, previousEndMs) {
   return MatgarUtils.storePeriodReportCached(periodReportCache, {
     sales: state.sales, expenses: state.expenses, shifts: state.shifts,
     products: state.products, deletedProducts: state.deletedProducts, productCosts: state.productCosts,
+    returnAdjustments: state.returnAdjustments,
     startMs, endMs, previousStartMs, previousEndMs
   });
 }
@@ -3528,6 +3532,7 @@ function renderPeriodReport() {
             <strong class="num">${shift.invoiceCount} فاتورة · ${money(shift.salesTotal)}</strong>
           </div>`).join('') + `<div class="period-note">مجموع مبيعات الورديات المعروضة: ${report.shiftTotals.invoiceCount} فاتورة · ${money(report.shiftTotals.salesTotal)} (مغلقة ${money(report.shiftTotals.closedSalesTotal)} · مفتوحة ${money(report.shiftTotals.openSalesTotal)})</div>`
           + (report.shiftTotals.closedCount ? `<div class="period-note">نقد الورديات المغلقة فقط (لا يقارن بإيراد الفترة): متوقع ${money(report.shiftTotals.expectedCash)} · فعلي ${money(report.shiftTotals.actualCash)} · فارق ${money(report.shiftTotals.cashDifference)}</div>` : '')
+          + ((report.returnAdjustments && report.returnAdjustments.count) ? `<div class="period-note">⚠️ قيود مردود ورديات مغلقة في هذه الفترة: ${report.returnAdjustments.count} قيد · ${money(report.returnAdjustments.total)} (نقدي ${money(report.returnAdjustments.cash)}) — مال مُرجع بعد إغلاق ورديته، مسجَّل خارجها لا مخصومًا من الإيراد مرتين.</div>` : '')
           : '<div class="empty">لا توجد ورديات في هذه الفترة.</div>'}
         <div class="period-note">تسوية إيراد الفترة ${money(report.reconciliation.total)} (${report.reconciliation.invoiceCount} فاتورة) = ورديات مغلقة ${money(report.reconciliation.closed.total)} (${report.reconciliation.closed.count}) + ورديات مفتوحة ${money(report.reconciliation.open.total)} (${report.reconciliation.open.count}) + بلا وردية أو غير معروفة ${money(report.reconciliation.unknown.total)} (${report.reconciliation.unknown.count})</div>
       </section>
@@ -3797,7 +3802,15 @@ function openSaleDetail(saleId){
     document.getElementById('returnSaleBtn').addEventListener('click', async () => {
       if(returnInProgress) return;
       if(!requireCloudForSensitiveWrite()) return;
-      if(!await confirmInApp('إرجاع فاتورة', 'سيتم إرجاع كل الأصناف للمخزون وتعليم الفاتورة كمرتجعة. متأكد؟', 'إرجاع الفاتورة')) return;
+      // ح-3: تحذير لحظة الاسترجاع إن كانت وردية الفاتورة مغلقة —
+      // المال لا يعود لمجاميعها المغلقة بل يُسجَّل قيد مردود خارجها.
+      const saleShift = (state.shifts || []).find(sh => String(sh && sh.id || '') === String(s.shiftId || ''));
+      const shiftClosed = !!(saleShift && saleShift.status && saleShift.status !== 'open');
+      const shiftUnknown = !saleShift && s.shiftId !== undefined && s.shiftId !== null && String(s.shiftId).trim() !== '';
+      const returnWarning = shiftClosed
+        ? '\n\n⚠️ وردية الفاتورة مغلقة — المبلغ المُرجع لن يعود لمجاميعها، بل سيُسجَّل كقيد مردود خارج الوردية ويظهر في التقارير.'
+        : (shiftUnknown ? '\n\n⚠️ وردية الفاتورة غير ظاهرة هنا — إن كانت مغلقة سيُسجَّل المبلغ المُرجع كقيد مردود خارج الوردية ويظهر في التقارير.' : '');
+      if(!await confirmInApp('إرجاع فاتورة', 'سيتم إرجاع كل الأصناف للمخزون وتعليم الفاتورة كمرتجعة. متأكد؟' + returnWarning, 'إرجاع الفاتورة')) return;
       returnInProgress = true;
       const btn = document.getElementById('returnSaleBtn');
       if(btn){ btn.disabled = true; btn.textContent = 'جاري الاسترجاع...'; }
@@ -3811,7 +3824,7 @@ function openSaleDetail(saleId){
             items: (Array.isArray(s.items) ? s.items : []).map(item => ({ productId: item.productId, qty: item.qty }))
           }, `return_${s.id}`),
           MatgarUtils.OPERATION_TIMEOUT_MS, 'انتهت مهلة إنشاء طلب الاسترجاع — تحقق من الاتصال وحاول مرة أخرى');
-          await MatgarUtils.withTimeout(MatgarCollections.processReturnRequest(requestId),
+          const returnResult = await MatgarUtils.withTimeout(MatgarCollections.processReturnRequest(requestId),
             MatgarUtils.OPERATION_TIMEOUT_MS, 'انتهت مهلة تنفيذ الاسترجاع — تحقق من الاتصال وحاول مرة أخرى، لن يتكرر الإرجاع');
           customersLoadedAt = 0; // مجاميع العميل تغيرت، لا تعرض نسخة قديمة
           // تحديث محلي فوري بدل إعادة تحميل المتجر كله بعد كل استرجاع:
@@ -3825,6 +3838,23 @@ function openSaleDetail(saleId){
             if(p) p.qty = Number(p.qty || 0) + group.qty;
             state.moves.unshift({ id: uid(), date: Date.now(), productId, productName: group.name, type:'in', qty: group.qty, reason:'استرجاع فاتورة #'+s.invoiceNo });
           });
+          // ح-3: قيد مردود محلي فوري حتى يظهر في التقرير قبل وصول
+          // الاشتراك — نفس مبالغ المعاملة (البطاقة = الإجمالي − النقدي).
+          if(returnResult && returnResult.adjustmentRecorded){
+            const adjCash = MatgarUtils.paymentCashAmount(s);
+            const adjTotal = Number(s.total) || 0;
+            state.returnAdjustments = [{
+              id: `${s.id}_return`, saleId: s.id, invoiceNo: s.invoiceNo,
+              originalShiftId: s.shiftId ?? '',
+              shiftNo: saleShift ? (saleShift.shiftNo ?? null) : null,
+              total: adjTotal, cash: adjCash, card: adjTotal - adjCash,
+              wallet: MatgarUtils.paymentAmountOf(s, 'محفظة'),
+              deliveryFee: Number(s.deliveryFee) || 0, salesCountDelta: -1,
+              cashierId: String(s.cashierId || ''), returnedBy: currentUser.id,
+              status: 'recorded', createdAt: Date.now(), date: Date.now()
+            }, ...(state.returnAdjustments || [])];
+            toast('تم الاسترجاع — سُجّل المردود كقيد خارج الوردية المغلقة ويظهر في التقارير');
+          }
           invalidateProductIndex();
         } else {
           returnGroupsOf(s.items).forEach((group, productId) => {
