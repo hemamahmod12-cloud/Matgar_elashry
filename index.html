@@ -20,14 +20,22 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="مطعم وكافيه العشري">
 <meta name="mobile-web-app-capable" content="yes">
+<!-- د-تحسين: سياسة أمان محتوى (CSP) أساسية — تمنع تحميل سكربتات
+     من أي مصدر غير Firebase الرسمي والملفات المحلية، وتمنع
+     التضمين الخارجي. 'unsafe-inline' باقٍ لأن الصفحة فيها سكربتات
+     مضمّنة وأنماط مضمّنة لا تُنقل في هذه الدفعة؛ الخطوة التالية
+     هي نقلها لملفات خارجية ثم إسقاطه. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://hemamahmod12-cloud.github.io; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com wss://*.firebaseio.com; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
 <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
 <!-- defer: تنزيل Firebase بالتوازي مع تحليل الصفحة بدل حجب أول رسم.
      ترتيب التنفيذ محفوظ: السكربتات الكلاسيكية أسفل الصفحة لا تستخدم
      firebase عند التحميل، والسكربتات المؤجلة تُنفَّذ بترتيب ظهورها قبل
-     وحدة app.js (وحدة مؤجلة لاحقة في المستند) التي تهيئ Firebase. -->
-<script defer src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
-<script defer src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
-<script defer src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+     وحدة app.js (وحدة مؤجلة لاحقة في المستند) التي تهيئ Firebase.
+     د-تحسين: سلامة المصدر (SRI) — بصمة sha384 لكل SDK من gstatic
+     (جُلبت 2026-12-24 من firebasejs/10.7.1)؛ ملف مغيَّر يُرفض تحميله. -->
+<script defer src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js" integrity="sha384-yuGdyIzzYtOBlBG6JOWn+Ey9kpq7HocusNuxEGyyohr1eEyXpeEyehIIXC/hznw4" crossorigin="anonymous"></script>
+<script defer src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js" integrity="sha384-nwX2Qpkhc2sv6L0ZPkLefLGguao67toSowvePuQvGF6cG+8MUphGI2uI94Ls3JF7" crossorigin="anonymous"></script>
+<script defer src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js" integrity="sha384-lI+CxEx/bCvWP1b0OK13j5HTrTZP7yf1xle8TVOFq2smz6KC1RChTarRV/RHP5PP" crossorigin="anonymous"></script>
   <script>
     // التقاط أخطاء النظام من أول لحظة — قبل أي وحدة — حتى لا يضيع أي خطأ
     // ولو بسيطًا: يُسجَّل في سجل محلي محدود (آخر 50 نوعًا، التكرار بعدّاد)
@@ -160,11 +168,11 @@
   <div class="login-hero">
     <div class="mark" id="loginMark"><img src="icon-192.png" alt="شعار مطعم وكافيه العشري"></div>
     <div class="brand" id="loginBrand">مطعم وكافيه العشري</div>
-    <div class="tag">نظام إدارة المطعم والكافيه</div>
-    <div class="login-notice" id="loginNotice">اهلا بيك في مطعم وكافيه العشري</div>
+    <div class="tag" data-i18n>نظام إدارة المطعم والكافيه</div>
+    <div class="login-notice" id="loginNotice" data-i18n>اهلا بيك في مطعم وكافيه العشري</div>
     <div class="login-welcome-tools">
       <button type="button" id="loginLangBtn">English</button>
-      <button type="button" id="loginContactBtn">بيانات الاتصال</button>
+      <button type="button" id="loginContactBtn" data-i18n>بيانات الاتصال</button>
     </div>
     <div class="login-contact" id="loginContact"></div>
   </div>
@@ -178,23 +186,23 @@
         <label for="l_username" data-i18n>اسم المستخدم</label>
         <div class="input-icon-wrap">
           <span class="input-icon">👤</span>
-          <input id="l_username" placeholder="اكتب اسم المستخدم" autocomplete="username" autocapitalize="none" spellcheck="false" aria-describedby="loginError" style="padding-inline-start:42px;">
+          <input id="l_username" placeholder="اكتب اسم المستخدم" data-i18n autocomplete="username" autocapitalize="none" spellcheck="false" aria-describedby="loginError" style="padding-inline-start:42px;">
         </div>
       </div>
       <div class="field">
         <label for="l_password" data-i18n>كلمة المرور</label>
         <div class="input-icon-wrap">
           <span class="input-icon">🔒</span>
-          <input id="l_password" type="password" placeholder="اكتب كلمة المرور" autocomplete="current-password" aria-describedby="loginError" style="padding-inline-start:42px; padding-inline-end:50px;">
+          <input id="l_password" type="password" placeholder="اكتب كلمة المرور" data-i18n autocomplete="current-password" aria-describedby="loginError" style="padding-inline-start:42px; padding-inline-end:50px;">
           <button type="button" class="input-toggle" id="togglePwBtn" aria-label="إظهار كلمة المرور">👁</button>
         </div>
       </div>
       <div id="loginError" class="login-error" role="alert" aria-live="assertive" style="display:none;"></div>
-      <button type="submit" class="btn btn-primary btn-block login-submit" id="loginSubmitBtn">دخول إلى المنصة</button>
-      <button type="button" class="login-forgot" id="forgotPwBtn">نسيت كلمة المرور؟</button>
+      <button type="submit" class="btn btn-primary btn-block login-submit" id="loginSubmitBtn" data-i18n>دخول إلى المنصة</button>
+      <button type="button" class="login-forgot" id="forgotPwBtn" data-i18n>نسيت كلمة المرور؟</button>
       <div id="offlineLoginHint" class="muted" style="text-align:center;font-size:12px;margin-top:12px;line-height:1.6;"></div>
       </form>
-      <div class="login-theme-label">لون الواجهة: <b id="loginThemeName">أخضر فاتح</b></div>
+      <div class="login-theme-label" data-i18n>لون الواجهة: <b id="loginThemeName">أخضر فاتح</b></div>
       <div class="login-theme-choice" role="group" aria-label="اختيار لون الواجهة">
         <button type="button" data-theme-choice="light-mint" aria-label="أخضر فاتح" title="أخضر فاتح"><span class="theme-dot" data-dot="light-mint"></span></button>
         <button type="button" data-theme-choice="light-sky" aria-label="سماوي فاتح" title="سماوي فاتح"><span class="theme-dot" data-dot="light-sky"></span></button>
@@ -215,7 +223,7 @@
     <div class="topbar-brand">
       <div id="topbarLogo" class="topbar-logo"><img src="icon-192.png" alt="شعار مطعم وكافيه العشري"></div>
       <div>
-        <button class="store-name" id="storeNameBtn">مطعم وكافيه العشري</button>
+        <button class="store-name" id="storeNameBtn" title="اسم المتجر — اضغط لفتح الإعدادات" aria-label="اسم المتجر — اضغط لفتح الإعدادات">مطعم وكافيه العشري</button>
         <div class="date" id="todayDate"></div>
       </div>
     </div>
@@ -316,7 +324,6 @@
         <summary>حركة المكونات</summary>
         <button class="btn btn-primary btn-sm" id="openMoveBtn" data-i18n style="margin-bottom:8px;">+ تسجيل حركة</button>
         <div id="movesList" class="limit-6"></div>
-        <button class="btn btn-ghost btn-sm more-btn" type="button" data-more-for="movesList">المزيد ▾</button>
       </details>
       <!-- أوامر الشراء والجرد: للمدير فقط، وفيها تكلفة لا تصل للكاشير -->
       <details class="card fold-card">
@@ -464,7 +471,6 @@
       <details class="card fold-card">
         <summary>سجل الفواتير</summary>
         <div id="salesHistory" class="limit-6"></div>
-        <button class="btn btn-ghost btn-sm more-btn" type="button" data-more-for="salesHistory">المزيد ▾</button>
       </details>
       <details class="card fold-card">
         <summary>المصروفات</summary>
