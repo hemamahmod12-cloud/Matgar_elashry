@@ -3055,7 +3055,11 @@
           if (!shiftSnap.exists || shiftSnap.data().status !== 'open') {
             throw new Error('الوردية المحددة ليست مفتوحة');
           }
-          if (String(shiftSnap.data().openedById || '') !== uid && actor.role !== 'admin') {
+          // وردية قديمة بلا openedById: الواجهة تعتبرها وردية
+          // المشغّل الحالي، فتُشفى باسمه في تحديث المجاميع أسفل
+          // بدل رفض بيع الكاشير كله. وردية باسم غيره تبقى مرفوضة.
+          const shiftOwner = String(shiftSnap.data().openedById || '');
+          if (shiftOwner && shiftOwner !== uid && actor.role !== 'admin') {
             throw new Error('لا يمكن البيع على وردية مستخدم آخر');
           }
         } else if (actor.activeShiftId) {
@@ -3450,6 +3454,9 @@
             walletSales: roundCents(moneyBase(shift.walletSales) + payment.walletAmount),
             deliveryFees: roundCents(moneyBase(shift.deliveryFees) + deliveryFee),
             salesCount: countBase(shift.salesCount) + 1,
+            // شفاء مالك وردية قديمة غائب/غير نصي باسم البائع الحالي.
+            openedById: typeof shift.openedById === 'string' && shift.openedById
+              ? shift.openedById : uid,
             deleted: false, // شفاء وردية قديمة بلا deleted (القواعد تشترطه)
             lastSaleId: saleRef.id,
             updatedAt: now

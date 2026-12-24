@@ -340,7 +340,8 @@ service cloud.firestore {
         && (data.get('openedAt', o.get('openedAt', 0)) == o.get('openedAt', 0)
             || data.openedAt is number || data.openedAt is timestamp)
         && (data.get('openedById', o.get('openedById', '')) == o.get('openedById', '')
-            || data.openedById is string)
+            || (data.openedById is string
+                && (!(o.get('openedById', '') is string) || o.get('openedById', '') == '')))
         && (!('openingCash' in data) || money(data.openingCash)
             || data.openingCash == o.get('openingCash', 0))
         && (!('deleted' in data) || data.deleted is bool
@@ -867,12 +868,7 @@ service cloud.firestore {
       }
 
       match /shifts/{shiftId} {
-        allow get: if isAdmin(storeId)
-          || (isStaff(storeId) && (resource == null
-            || (('openedById' in resource.data) && resource.data.openedById == request.auth.uid)));
-        allow list: if isAdmin(storeId)
-          || (isStaff(storeId) && ('openedById' in resource.data)
-            && resource.data.openedById == request.auth.uid);
+        allow get, list: if isAdmin(storeId) || (isStaff(storeId) && (resource == null || resource.data.get('openedById', '') == request.auth.uid || resource.data.get('openedById', '') == '' || !(resource.data.get('openedById', '') is string)));
         allow create: if (isAdmin(storeId) && validShift(request.resource.data))
           || (isStaff(storeId) && validShift(request.resource.data)
           && request.resource.data.openedById == request.auth.uid
@@ -903,8 +899,11 @@ service cloud.firestore {
           && getAfter(docRef(storeId, 'users', request.auth.uid)).data.activeShiftId == shiftId);
         allow update: if (validShiftUpdate(request.resource.data) && (
           (isStaff(storeId)
-            && resource.data.openedById == request.auth.uid
-            && request.resource.data.openedById == resource.data.openedById
+            && (resource.data.get('openedById', '') == request.auth.uid
+                || resource.data.get('openedById', '') == ''
+                || !(resource.data.get('openedById', '') is string))
+            && (request.resource.data.get('openedById', '') == resource.data.get('openedById', '')
+                || request.resource.data.get('openedById', '') == request.auth.uid)
             && (!('deleted' in request.resource.data) || request.resource.data.deleted == false)
             && (
               // إغلاق ورديته فقط مع إخلاء مؤشره ومعادلة فارق الكاش.
@@ -934,7 +933,7 @@ service cloud.firestore {
                 && getAfter(docRef(storeId, 'users', request.auth.uid)).data.get('activeShiftId', null) != shiftId)
               // تحديث مجاميع بيع/استرجاعه، فروقها مطابقة لنصيب فاتورته.
               || (resource.data.status == 'open' && request.resource.data.status == 'open'
-                && changedOnly(['totalSales', 'cashSales', 'cardSales', 'walletSales', 'salesCount', 'lastSaleId', 'lastReturnSaleId', 'updatedAt', 'deliveryFees', 'loyaltyPointsEarned', 'loyaltyPointsRedeemed', 'deleted'])
+                && changedOnly(['totalSales', 'cashSales', 'cardSales', 'walletSales', 'salesCount', 'lastSaleId', 'lastReturnSaleId', 'updatedAt', 'deliveryFees', 'loyaltyPointsEarned', 'loyaltyPointsRedeemed', 'deleted', 'openedById'])
                 // ت-4: عدّادا نقاط تاريخيان بلا تغيير يمران كما هما
                 // (ولو خاطئي النوع)، وأي تغيير بحدود money.
                 && (request.resource.data.get('loyaltyPointsEarned', 0)

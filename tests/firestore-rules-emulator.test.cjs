@@ -99,6 +99,13 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
         total: '125.50', paymentMethod: 'نقدي', received: '125.50', change: 0,
         returned: false, shiftId: 'shift-text-return', createdAt: serverTimestamp()
       });
+      // وردية قديمة بلا openedById (طاولة مفتوحة): بيع الكاشير عليها
+      // كان يُرفض رغم أن الواجهة تعتبرها وردية المشغّل الحالي.
+      await setDoc(doc(db, 'stores/main/shifts', 'shift-no-owner'), {
+        shiftNo: 13, status: 'open', openedAt: 1700000000000,
+        openingCash: 0, deleted: false, totalSales: 0, cashSales: 0,
+        cardSales: 0, walletSales: 0, salesCount: 0
+      });
       await setDoc(doc(db, 'stores/main/sales', 'sale-1'), {
         invoiceNo: 999, cashierId: CASHIER_UID, cashierName: 'Cashier',
         items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 10,
@@ -547,6 +554,47 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     }, { merge: true });
     await ok('cashier sale on open shift with text cashSales 800',
       assertSucceeds(textSaleBatch.commit()));
+
+    // بيع كاشير على طاولة بوردية قديمة بلا openedById: تُشفى باسمه.
+    await ok('cashier creates pending table request (ownerless shift)',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/saleRequests', 'sale-table3'), {
+        cashierId: CASHIER_UID, status: 'pending', shiftId: 'shift-no-owner',
+        items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 10,
+        paymentMethod: 'نقدي',
+        restaurantOrder: { orderType: 'dine_in', reference: 'طاولة 3', note: '' }
+      })));
+    const tableBatch = writeBatch(cashier);
+    tableBatch.set(doc(cashier, 'stores/main/saleRequests', 'sale-table3'), {
+      status: 'completed', saleId: 'sale-table3', invoiceNo: 1002,
+      completedAt: serverTimestamp()
+    }, { merge: true });
+    tableBatch.set(doc(cashier, 'stores/main/sales', 'sale-table3'), {
+      invoiceNo: 1002, cashierId: CASHIER_UID, cashierName: 'Cashier',
+      saleRequestId: 'sale-table3',
+      items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 10,
+      paymentMethod: 'نقدي', received: 10, change: 0, returned: false,
+      shiftId: 'shift-no-owner', kitchenStatus: 'new', createdAt: serverTimestamp(),
+      restaurantOrder: { orderType: 'dine_in', reference: 'طاولة 3', note: '' }
+    });
+    tableBatch.set(doc(cashier, 'stores/main/invoiceCounters', 'main'),
+      { nextInvoiceNo: 1003, lastSaleId: 'sale-table3', lastCashierId: CASHIER_UID },
+      { merge: true });
+    tableBatch.set(doc(cashier, P),
+      { qty: 17, updatedAt: serverTimestamp(), updatedBy: CASHIER_UID,
+        lastStockMoveId: 'sale-table3_p1', lastSaleId: 'sale-table3' },
+      { merge: true });
+    tableBatch.set(doc(cashier, 'stores/main/stockMoves', 'sale-table3_p1'), {
+      productId: 'p1', productName: 'شاي', type: 'out', qty: 1, reason: 'بيع',
+      saleId: 'sale-table3', source: 'sale', byUserId: CASHIER_UID,
+      createdAt: serverTimestamp()
+    });
+    tableBatch.set(doc(cashier, 'stores/main/shifts', 'shift-no-owner'), {
+      totalSales: 10, cashSales: 10, cardSales: 0, walletSales: 0,
+      deliveryFees: 0, salesCount: 1, deleted: false, openedById: CASHIER_UID,
+      lastSaleId: 'sale-table3', updatedAt: serverTimestamp()
+    }, { merge: true });
+    await ok('cashier table sale on ownerless legacy shift heals owner',
+      assertSucceeds(tableBatch.commit()));
 
     // ح-5: استرجاع فاتورة إجماليها نصي ('125.50') من وردية
     // مجاميعها نصية — الفرق السالب يطابق oldNum في القواعد.
