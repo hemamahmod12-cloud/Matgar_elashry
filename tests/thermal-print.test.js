@@ -174,6 +174,6 @@ test('تحميل ملفي الطباعة والمساعد عند الطلب وك
   assert.ok(!index.match(/<script[^>]*src="src\/ai-assistant\.js"/), 'وسم المساعد لا يُحمَّل عند الفتح');
   assert.ok(app.includes("loadScriptOnce('src/ai-assistant.js')"), 'المساعد يُحمَّل عند الفتح');
   assert.ok(cashier.includes("loadScriptOnce('src/thermal-print.js')"), 'الطباعة تُحمَّل عند أول طباعة');
-  assert.ok(sw.includes('matgar-elashry-shell-v80'));
+  assert.ok(sw.includes('matgar-elashry-shell-v81'));
   assert.ok(sw.includes('src/thermal-print.min.js'));
 });

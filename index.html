@@ -366,8 +366,8 @@
       <div class="page-head"><div><h1>شاشة المطبخ KDS</h1><p>تابع الطلبات من جديد حتى التسليم — بطاقة لكل طلب بكل أصنافه</p></div><div class="page-mark">👨‍🍳</div></div>
       <div class="row" style="gap:8px;margin-bottom:12px;flex-wrap:wrap;"><span class="pill pill-warn">جديد</span><span class="pill pill-warn">قيد التحضير</span><span class="pill pill-ok">جاهز</span><span class="pill">تم التسليم</span></div>
       <div id="kitchenBoard" class="dashboard-grid"></div>
-      <div class="page-head" style="margin-top:22px;"><div><h1>طلبات التوصيل</h1><p>جديد ← في الطريق ← تم التسليم، ببيانات العميل ورسوم التوصيل</p></div><div class="page-mark">🛵</div></div>
-      <div id="deliveryBoard" class="dashboard-grid"></div>
+      <details class="card fold-card" open style="margin-top:16px;"><summary>طلبات التوصيل</summary>
+      <div id="deliveryBoard" class="dashboard-grid"></div></details>
     </section>
 
     <!-- ===== CUSTOMERS VIEW (admin) ===== -->
@@ -411,7 +411,7 @@
       </div>
       <div id="dailySummaryCard"></div>
       <div id="monthlySummaryBanner"></div>
-      <section class="card period-report-card" id="periodReportCard" aria-labelledby="periodReportTitle">
+      <details class="card fold-card period-report-card" id="periodReportCard"><summary>تقرير المحل الدوري</summary>
         <div class="row between" style="align-items:center;gap:10px;flex-wrap:wrap;">
           <div>
             <div class="h2" id="periodReportTitle" style="margin:0;">تقرير المحل الدوري</div>
@@ -433,12 +433,13 @@
           </div>
         </div>
         <div id="periodReportContent" aria-live="polite"></div>
-      </section>
-      <section class="card" id="monthlySummariesCard" style="margin-bottom:12px;" aria-labelledby="monthlySummariesTitle">
+      </details>
+      <details class="card fold-card" id="monthlySummariesCard"><summary>الملخصات الشهرية</summary>
         <div class="h2" id="monthlySummariesTitle">الملخصات الشهرية</div>
         <div class="muted" style="font-size:12.5px;margin:-4px 0 10px;">ملخص دقيق لكل شهر منتهٍ ضمن البيانات المحمّلة — افتحه أو نزّل شيت الشهر أرشيفًا معك.</div>
-        <div id="monthlySummaryList"></div>
-      </section>
+        <div id="monthlySummaryList" class="limit-6"></div>
+        <button class="btn btn-ghost btn-sm more-btn" type="button" data-more-for="monthlySummaryList">المزيد ▾</button>
+      </details>
       <div class="chips" id="rangeChips">
         <button type="button" class="chip active" data-range="today" aria-pressed="true" data-i18n>اليوم</button>
         <button type="button" class="chip" data-range="week" aria-pressed="false" data-i18n>آخر 7 أيام</button>

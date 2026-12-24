@@ -76,4 +76,4 @@ assert.match(app, /monthSheetDownloadedFor/);
 assert.match(app, /if\(!latest\.hasActivity \|\| latest\.partial\) return;/);
 
 // الكاش رُفع لأن ملفات مخزنة تغيّرت.
-assert.match(sw, /matgar-elashry-shell-v80/);
+assert.match(sw, /matgar-elashry-shell-v81/);
