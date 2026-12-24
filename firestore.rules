@@ -30,10 +30,8 @@ service cloud.firestore {
       return v == true || v == 1 || (v is string && v.trim().lower() in ['true', '1']);
     }
     // ح-5: مرتجعة بصيغها القديمة كلها كما في العميل
-    // normalizeReturnedFlag/isReturnedLegacy: علم returned، أو
-    // status نصية 'returned'، أو returnedAt موجود (رقم موجب/
-    // timestamp/نص غير فارغ). فحص العلم وحده كان يسمح باسترجاع
-    // ثانٍ يضاعف المخزون.
+    // normalizeReturnedFlag: علم، أو status 'returned'، أو
+    // returnedAt موجود — فحص العلم وحده يضاعف المخزون.
     function returnedLegacy(data) {
       let at = data.get('returnedAt', null);
       return flagOn(data.get('returned', false))
@@ -66,11 +64,9 @@ service cloud.firestore {
         && (!('syncedById' in data) || data.syncedById == request.auth.uid);
     }
     // 1: طلب تشغيلي مفتوح يُقرأ لكل موظف (مطبخ/طاولة/توصيل زميل)؛ المنتهي/المرتجع تاريخٌ لصاحبه والمدير فقط، والتكلفة مقفلة أصلًا.
-    // علم returned وحده هنا عمدًا لا returnedLegacy: هذه الدالة
-    // تُثبت استعلام القائمة (returned == false + حالة مفتوحة)،
-    // وحقلا status/returnedAt مجهولان للاستعلام فيكسران إثباته.
-    // المرتجعة بصيغة قديمة تُستبعد من اللوحة بتصفية العميل
-    // operationalOnly، واسترجاعها الثاني ممنوع بحرّاس التحديث.
+    // علم returned وحده هنا عمدًا: الدالة تُثبت استعلام القائمة
+    // وحقلا status/returnedAt مجهولان له فيكسران إثباته؛
+    // المرتجعة القديمة تستبعدها تصفية العميل operationalOnly.
     function operationalSale(data) {
       let ro = data.get('restaurantOrder', {});
       return !flagOn(data.get('returned', false))
@@ -83,13 +79,9 @@ service cloud.firestore {
     }
     // قيمة رقمية قديمة أو صفر (حقل غائب/خاطئ النوع)، وفرق مجموع وردية مطابق لنصيب فاتورة — مساعدان يختصران حرّاسًا مكررة كانت وحدها تتجاوز حد التعبيرات في تحديث الوردية.
     function oldNum(data, key) {
-      // ح-4: قيمة قديمة نصية رقمية تُقرأ بقيمتها لا صفرًا، بقصّ
-      // المسافات وتحويل الأرقام العربية/المشرقية والفاصلة العربية
-      // كما يقرأها العميل تمامًا (oldNumValue/parseArabicNumber):
-      // « 800 » و«٨٠٠» = 800 عند الطرفين، فلا يتجاوز متوقع إغلاق
-      // وردية قديمة سقف القواعد ولا يضيع افتتاحيها بصمت. التحويل
-      // لا يعمل إلا على نص فيه رقم عربي أصلًا (حد التعبيرات).
-      // غير الرقمية صفر كما كانت.
+      // ح-4: نص رقمي بقيمته بعد قصّ وتحويل أرقام عربية/مشرقية
+      // كما العميل تمامًا (« 800 » و«٨٠٠» = 800 عند الطرفين)؛
+      // التحويل على نص فيه رقم عربي فقط (حد التعبيرات).
       let v = data.get(key, 0);
       let raw = v is string ? v.trim() : '';
       let s = raw.matches('^.*[٠-٩۰-۹٫].*$')

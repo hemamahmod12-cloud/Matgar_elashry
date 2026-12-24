@@ -619,12 +619,10 @@ test('11 فاتورة محاكاة كاملة على بيانات قديمة ن�
     const receipt = print.receiptDocument(saleAfter, { settings: { printPaperWidth: 80 } });
     includes(`${label} إيصال حالة`, receipt, 'فاتورة مرتجعة');
     includes(`${label} إيصال إجمالي`, receipt, '91.00 ج.م');
-    await repo.createReturnRequest({
+    await assert.rejects(() => repo.createReturnRequest({
       cashierId: 'owner1', saleId: takeaway.sale.id,
       items: [{ productId: 'cake', qty: 2 }]
-    }, 'ret-e2e-09b');
-    await assert.rejects(() => repo.processReturnRequest('ret-e2e-09b'),
-      /مرتجعة بالفعل/);
+    }, 'ret-e2e-09b'), /مرتجعة بالفعل/); // ح-5: الرفض عند الإنشاء
     log.push(`${label}: فاتورة #${saleAfter.invoiceNo} أُرجعت 91.00، مخزون كيك رجع +2`);
   }
 
