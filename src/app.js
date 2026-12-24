@@ -101,9 +101,10 @@ function rebuildProductIndex(){
   products.forEach(product => {
     if(!product || !product.id) return;
     byId.set(String(product.id), product);
-    // أنواع قديمة نصية: deleted:"false" ليس محذوفًا، وactive:"false"/0 مخفي.
-    const isDeleted = product.deleted === true || product.deleted === 'true' || product.deleted === 1;
-    const isHidden = product.active === false || product.active === 'false' || product.active === 0;
+    // د-7: deleted/active موحّدة عبر isDeletedFlag/isActiveFlag —
+    // نص 'false' ليست محذوفة ونص 'true' محذوفة في كل الشاشات.
+    const isDeleted = MatgarUtils.isDeletedFlag(product.deleted);
+    const isHidden = !MatgarUtils.isActiveFlag(product.active);
     if(!isDeleted && !isHidden) active.push(product);
   });
   productIndex = { source: products, all: products, active, byId,
@@ -123,8 +124,8 @@ function searchProducts(term, limit, options = false){
   const result = [];
   for(const entry of productIndex.names){
     const p = entry.product;
-    const isDeleted = p.deleted === true || p.deleted === 'true' || p.deleted === 1;
-    const isHidden = p.active === false || p.active === 'false' || p.active === 0;
+    const isDeleted = MatgarUtils.isDeletedFlag(p.deleted);
+    const isHidden = !MatgarUtils.isActiveFlag(p.active);
     if((includeDeleted || !isDeleted) && (includeHidden || !isHidden) && (entry.name.includes(normalized) || entry.barcode.includes(normalizedBarcode) || (termBarcodeKey && entry.barcodeKey === termBarcodeKey))){
       result.push(entry.product);
       if(limit && result.length >= limit) break;
@@ -1844,6 +1845,30 @@ async function importProductsCsv(e){
         state.products = summary.merged.filter(product => !MatgarUtils.isDeletedFlag(product.deleted));
         state.deletedProducts = summary.merged.filter(product => MatgarUtils.isDeletedFlag(product.deleted));
       }
+      // د-6: تغيّر كمية صنف موجود بالاستيراد يُسجَّل حركة مخزون
+      // لكل صنف — بلا تغيير كمية ثانٍ (الكمية الجديدة مكتوبة
+      // أصلًا في الاستيراد). فشل تسجيل حركة لا يُفشل الاستيراد.
+      const importQtyMoves = MatgarUtils.importQtyChanges(
+        [...previousLocalState.products, ...previousLocalState.deletedProducts], summary.merged);
+      if(importQtyMoves.length){
+        if(db && storageMode === 'firebase'){
+          let movesFailed = 0;
+          for(const change of importQtyMoves){
+            try{
+              await MatgarCollections.recordStockMove({
+                productId: change.productId, productName: change.productName,
+                type: change.delta > 0 ? 'in' : 'out', qty: Math.abs(change.delta),
+                reason: 'استيراد منيو', source: 'import'
+              });
+            }catch(moveErr){ movesFailed += 1; recordHealthError('import-stock-move', moveErr); }
+          }
+          if(movesFailed) toast(`نُفذ الاستيراد لكن تعذر تسجيل ${movesFailed} حركة مخزون — راجع لوحة صحة النظام`);
+          importQtyMoves.forEach(change => state.moves.unshift({ id: uid(), date: Date.now(), productId: change.productId, productName: change.productName, type: change.delta > 0 ? 'in' : 'out', qty: Math.abs(change.delta), reason: 'استيراد منيو' }));
+        } else {
+          importQtyMoves.forEach(change => state.moves.unshift({ id: uid(), date: Date.now(), productId: change.productId, productName: change.productName, type: change.delta > 0 ? 'in' : 'out', qty: Math.abs(change.delta), reason: 'استيراد منيو' }));
+          await save('moves');
+        }
+      }
       invalidateProductIndex();
       logAudit('استيراد جماعي', 'products', { added: summary.added, updated: summary.updated, rejected: summary.rejected.length });
       renderAll();
@@ -1871,9 +1896,9 @@ async function importProductsCsv(e){
       }else if(!navigator.onLine || ['unavailable','deadline-exceeded','network-request-failed'].includes(code)){
         message = `انقطع الاتصال أثناء حفظ الاستيراد — ${savedNote} حاول مرة أخرى عند عودة الشبكة.`;
       }else if(stage === 'import'){
-        message = `تعذر حفظ الاستيراد (${code || (err && err.message) || 'خطأ غير معروف'}) — ${savedNote}`;
+        message = `تعذر حفظ الاستيراد — ${MatgarUtils.describeFirestoreError(err)} ${savedNote}`;
       }else{
-        message = `تعذر إتمام الاستيراد (${code || (err && err.message) || 'خطأ غير معروف'}) ولم تُحفظ الأصناف.`;
+        message = `تعذر إتمام الاستيراد — ${MatgarUtils.describeFirestoreError(err)} ولم تُحفظ الأصناف.`;
       }
       toast(message);
     } finally { e.target.value = ''; }
@@ -1893,7 +1918,9 @@ let showingTrash = false;
 // state.products قبل وصول التحديث اللحظي.
 function trashProducts(){
   const byId = new Map();
-  [...(state.deletedProducts || []), ...state.products.filter(product => product.deleted)]
+  // د-7: deleted نصي 'false' ليس محذوفًا — الفحص الخام product.deleted
+  // كان يرميه في سلة المحذوفات.
+  [...(state.deletedProducts || []), ...state.products.filter(product => MatgarUtils.isDeletedFlag(product && product.deleted))]
     .forEach(product => { if(product && product.id && !byId.has(String(product.id))) byId.set(String(product.id), product); });
   return [...byId.values()];
 }
@@ -1905,7 +1932,7 @@ function renderProdMgmt(){
   // الإدارة ترى المخفي أيضًا (خامة/صنف موقوف) مع شارة — وإلا استحال
   // تعديله أو إظهاره. الكاشير وحده لا يرى المخفي ولا يبيعه.
   const pool = showingTrash ? trashProducts()
-    : state.products.filter(product => product && !(product.deleted === true || product.deleted === 'true' || product.deleted === 1));
+    : state.products.filter(product => product && !MatgarUtils.isDeletedFlag(product.deleted));
   const sectionPool = showingTrash || prodMenuSection === 'all' ? pool
     : pool.filter(product => MatgarUtils.menuSectionOf(product) === prodMenuSection);
   const tabsWrap = document.getElementById('prodSectionTabs');
@@ -1917,9 +1944,11 @@ function renderProdMgmt(){
         .map(sec => ({ key: sec.key, label: sec.label, count: counts.get(sec.key) }))]
       .map(t => `<button type="button" class="chip ${t.key === prodMenuSection ? 'active' : ''}" data-prod-section="${esc(t.key)}" role="tab" aria-selected="${t.key === prodMenuSection}">${esc(t.label)} <span>${t.count}</span></button>`).join('');
   }
+  // د-8: البحث داخل تبويب القسم الحالي فقط — كان يعبر التبويبات
+  // كلها فيتجاهل القسم المختار.
   const list = !term ? sectionPool : showingTrash
     ? pool.filter(product => String(product.name || '').toLowerCase().includes(term) || MatgarUtils.normalizeBarcode(product.barcode).toLowerCase().includes(MatgarUtils.normalizeBarcode(term).toLowerCase()) || (MatgarUtils.barcodeKey(term) && MatgarUtils.barcodeKey(product.barcode) === MatgarUtils.barcodeKey(term)))
-    : searchProducts(term, 0, { includeHidden: true });
+    : MatgarUtils.filterMenuSectionSearch(sectionPool, prodMenuSection, prodSearchTerm);
   const wrap = document.getElementById('prodMgmtList');
   const moreWrap = document.getElementById('prodLoadMoreWrap');
   document.getElementById('prodMgmtTitle').textContent = showingTrash ? 'المحذوفات' : 'المنيو';
@@ -1929,11 +1958,14 @@ function renderProdMgmt(){
   const shown = list.slice(0, prodRenderLimit);
   const cardHtml = p => {
     const dExp = daysToExpiry(p.expiryDate);
-    let expBadge = (!showingTrash && (p.active === false || p.active === 'false' || p.active === 0))
+    let expBadge = (!showingTrash && !MatgarUtils.isActiveFlag(p.active))
       ? '<span class="pill pill-info">مخفي عن البيع</span>' : '';
     if(!showingTrash && dExp !== null){
       if(dExp < 0) expBadge += '<span class="pill pill-bad">منتهي الصلاحية</span>';
       else if(dExp <= 7) expBadge += `<span class="pill pill-warn">صلاحية ${dExp} يوم</span>`;
+    } else if(!showingTrash && p.expiryDate){
+      // د-تحسين: تاريخ صلاحية فاسد يظهر شارة تحذير على البطاقة نفسها.
+      expBadge += '<span class="pill pill-warn">تاريخ صلاحية غير صالح</span>';
     }
     const initial = esc(String(p.name || 'م').trim().charAt(0) || 'م');
     return `
@@ -1967,9 +1999,12 @@ function renderProdMgmt(){
     // شاشة المنيو: الأكل وحده والمشروبات وحدها والحلويات وحدها
     // بعناوين أقسام — لا شبكة واحدة مخلوطة. البحث يجمع نتائجه
     // بالأقسام نفسها؛ سلة المحذوفات تبقى قائمة مسطحة كما هي.
+    // د-8: عدّاد عنوان القسم من القائمة الكاملة المفلترة لا من
+    // المعروض (60) فقط — كان يعرض عدد البطاقات الظاهرة.
+    const sectionTotals = MatgarUtils.menuSectionTotals(list);
     wrap.innerHTML = MatgarUtils.groupMenuBySection(shown).map(g => `
       <div class="menu-section-group">
-        <h3 class="menu-section-title">${esc(g.label)} <span>(${g.items.length})</span></h3>
+        <h3 class="menu-section-title">${esc(g.label)} <span>(${sectionTotals[g.key] ?? g.items.length})</span></h3>
         <div class="product-grid admin-product-grid">${g.items.map(cardHtml).join('')}</div>
       </div>`).join('');
   }
@@ -2077,22 +2112,30 @@ document.getElementById('importCsvFile').addEventListener('change', importProduc
 function catOptions(selected){
   const cats = selected && !state.categories.includes(selected)
     ? [selected, ...state.categories] : state.categories;
-  return cats.map(c => `<option ${c===selected?'selected':''}>${esc(c)}</option>`).join('');
+  // د-1: خيار «عام (بلا فئة)» قيمة فارغة — صنف بلا فئة يبقى بلا
+  // فئة عند التعديل، لا يُختم بأول فئة في القائمة («شوربة»).
+  return `<option value="" ${!selected ? 'selected' : ''}>عام (بلا فئة)</option>` +
+    cats.map(c => `<option ${c===selected?'selected':''}>${esc(c)}</option>`).join('');
 }
 const unitOptions = ['قطعة','كرتونة','كيلو','لتر','علبة','كيس'];
-function parseMenuJson(value, label){
+function parseMenuJson(value, label, requirePositivePrice){
   const raw = String(value || '').trim();
   if(!raw) return [];
   let parsed;
   try { parsed = JSON.parse(raw); } catch(e){ throw new Error(`${label} يجب أن يكون بصيغة JSON صحيحة`); }
   if(!Array.isArray(parsed)) throw new Error(`${label} يجب أن يكون قائمة`);
-  return parsed.slice(0, 30).map(item => ({
+  return parsed.slice(0, 30).map(item => {
+    const itemName = String(item.name || '').trim().slice(0, 80);
+    // د-4: حجم بسعر صفر يُرفض عند الحفظ لا عند البيع.
+    if(requirePositivePrice && !(Number(item.price) > 0)) throw new Error('سعر الحجم «' + (itemName || '؟') + '» يجب أن يكون أكبر من صفر');
+    return {
     id: String(item.id || uid()),
-    name: String(item.name || '').trim().slice(0, 80),
+    name: itemName,
     price: Math.max(0, Number(item.price) || 0),
     // معامل وصفة الحجم اختياري: {"name":"كبير","price":60,"factor":1.5}
     ...(Number(item.factor) > 0 ? { factor: Math.min(100, Number(item.factor)) } : {})
-  })).filter(item => item.name);
+    };
+  }).filter(item => item.name);
 }
 
 function openProductForm(p, overrides){
@@ -2100,7 +2143,7 @@ function openProductForm(p, overrides){
   const v = overrides || {
     name: editing?p.name:'',
     barcode: editing?(p.barcode||''):'',
-    category: editing?p.category:state.categories[0],
+    category: editing?MatgarUtils.categoryForEditForm(p):'',
     buyPrice: editing?MatgarUtils.costValueOf(state.productCosts, p.id):'',
     recipe: editing?MatgarUtils.normalizeRecipe(p.recipe, p.id):[],
     sellPrice: editing?p.sellPrice:'',
@@ -2109,7 +2152,7 @@ function openProductForm(p, overrides){
     unit: editing?p.unit:unitOptions[0],
     supplier: editing?(p.supplier||''):'',
     expiryDate: editing?(p.expiryDate||''):'',
-    type: editing?MatgarUtils.menuTypeOf(p):MatgarUtils.menuTypeOf({category:state.categories[0]}),
+    type: editing?MatgarUtils.menuTypeOf(p):'other',
     description: editing?(p.description||''):'',
     active: editing?MatgarUtils.isActiveFlag(p.active):true,
     sizes: editing?JSON.stringify(p.sizes||[], null, 0):'',
@@ -2218,7 +2261,7 @@ function openProductForm(p, overrides){
     const snapshot = {
       name: document.getElementById('f_name').value,
       barcode: MatgarUtils.normalizeBarcode(document.getElementById('f_barcode').value),
-      category: document.getElementById('f_category').value,
+      category: MatgarUtils.categoryForSave(document.getElementById('f_category').value, editing ? p.category : ''),
       buyPrice: document.getElementById('f_buy').value,
       sellPrice: document.getElementById('f_sell').value,
       qty: document.getElementById('f_qty').value,
@@ -2261,13 +2304,13 @@ function openProductForm(p, overrides){
         const saved = await save('categories');
         if(!saved){
           state.categories = state.categories.filter(c => c !== name);
-          e.target.innerHTML = catOptions(state.categories[0]) + '<option value="__new__">+ فئة جديدة</option>';
-          e.target.value = state.categories[0];
+          e.target.innerHTML = catOptions(v.category || '') + '<option value="__new__">+ فئة جديدة</option>';
+          e.target.value = v.category || '';
           toast('تعذر حفظ الفئة الجديدة — تحقق من الاتصال وحاول مرة أخرى');
           return;
         }
         e.target.innerHTML = catOptions(name) + '<option value="__new__">+ فئة جديدة</option>';
-      } else { e.target.value = state.categories[0]; }
+      } else { e.target.value = v.category || ''; }
     }
   });
   document.getElementById('saveProdBtn').addEventListener('click', async () => {
@@ -2301,7 +2344,7 @@ function openProductForm(p, overrides){
       name,
       deleted: false, // القواعد تشترط deleted is bool عند إنشاء المنتج
       barcode: MatgarUtils.normalizeBarcode(document.getElementById('f_barcode').value),
-      category: document.getElementById('f_category').value,
+      category: MatgarUtils.categoryForSave(document.getElementById('f_category').value, editing ? p.category : ''),
       // لا buyPrice على مستند المنتج: التكلفة في productCosts سرية.
       sellPrice, minQty, recipe,
       // النموذج يحدد سعرًا صريحًا (ولو صفرًا بقرار المدير) فيزيل
@@ -2317,7 +2360,7 @@ function openProductForm(p, overrides){
       kitchenStation: document.getElementById('f_station').value,
     };
     try {
-      data.sizes = parseMenuJson(document.getElementById('f_sizes').value, 'الأحجام');
+      data.sizes = parseMenuJson(document.getElementById('f_sizes').value, 'الأحجام', true);
       data.modifiers = parseMenuJson(document.getElementById('f_modifiers').value, 'الإضافات');
     } catch(error) {
       failSave(error.message);
@@ -2486,9 +2529,12 @@ function openProductForm(p, overrides){
 }
 
 /* ================= RENDER: STOCK / MOVEMENTS ================= */
+let stockMovesShown = 25; // د-3: حركات المخزون تُعرض 25 أولًا ثم المزيد
 function renderStockView(){
   const low = MatgarUtils.lowStockProducts(state.products);
   const expiring = activeProducts().filter(p => { const d = daysToExpiry(p.expiryDate); return d !== null && d <= 7; });
+  // د-تحسين: تاريخ صلاحية فاسد (نص لا يُحوَّل) كان يمرّ بصمت بلا تنبيه.
+  const corruptExpiry = activeProducts().filter(p => p.expiryDate && daysToExpiry(p.expiryDate) === null);
   const banner = document.getElementById('lowStockBanner');
   let bannerHtml = movesRefreshFailed ? '<div class="card" style="background:var(--amber-soft); border-color:var(--line); margin-bottom:8px;">⚠️ تعذر تحديث حركات المخزون من السحابة — المعروض قد يكون قديمًا.</div>' : '';
   if(low.length){
@@ -2510,6 +2556,11 @@ function renderStockView(){
       <b style="color:var(--danger);">صلاحية:</b> ${expiring.length} منتج قربت أو انتهت صلاحيته (${expiring.slice(0,3).map(p=>esc(p.name)).join('، ')}${expiring.length>3?'...':''})
     </div>`;
   }
+  if(corruptExpiry.length){
+    bannerHtml += `<div class="card" style="background:var(--amber-soft); border-color:var(--line); margin-bottom:8px;">
+      <b style="color:var(--amber);">⚠️ تاريخ صلاحية غير صالح:</b> ${corruptExpiry.length} منتج (${corruptExpiry.slice(0,3).map(p=>esc(p.name)).join('، ')}${corruptExpiry.length>3?'...':''}) — صحح التاريخ من إدارة المنيو حتى يعمل تنبيه الصلاحية.
+    </div>`;
+  }
   banner.innerHTML = bannerHtml;
   // الكميات الحالية قبل الحركات وقبل الرجوع المبكر عند غيابها:
   // شاشة بلا حركات كانت تخفي الكميات كلها.
@@ -2526,7 +2577,9 @@ function renderStockView(){
       : '<div class="empty">لا توجد أصناف في المخزون بعد.</div>';
   }
   const wrap = document.getElementById('movesList');
-  const recent = state.moves.slice(0, 25);
+  // د-3: آخر 25 فقط كانت تخفي الباقي بلا وصول — زر «عرض المزيد»
+  // يضيف 25 في كل ضغطة حتى نهاية الحركات المحمّلة.
+  const recent = state.moves.slice(0, stockMovesShown);
   renderPurchaseOrders();
   renderStockCounts();
   if(recent.length === 0){ wrap.innerHTML = '<div class="empty">لا توجد حركات مخزون بعد.</div>'; return; }
@@ -2540,7 +2593,13 @@ function renderStockView(){
       </div>
       <div class="muted">${esc(m.reason || '')} · ${fmtDateShort(m.date)}</div>
     </div>
-  `).join('');
+  `).join('') + (MatgarUtils.shouldShowMore(state.moves.length, recent.length)
+    ? `<button class="btn btn-ghost btn-block" id="stockMovesMoreBtn" type="button" style="margin-top:6px;">عرض المزيد (متبقي ${state.moves.length - recent.length})</button>` : '');
+  document.getElementById('stockMovesMoreBtn')?.addEventListener('click', () => {
+    stockMovesShown += 25;
+    document.getElementById('movesList')?.classList.add('expanded');
+    renderStockView();
+  });
 }
 
 document.getElementById('openMoveBtn').addEventListener('click', () => {
@@ -2814,11 +2873,20 @@ function openPurchaseOrderForm(order){
   const editing = !!order;
   const items = editing ? (order.items || []) : [];
   const ingredientOptions = selectedId => {
+    // د-5: أصناف الوصفات لا تُشترى مباشرة — تظهر معطّلة مع سببها،
+    // فلا يختارها المدير خطأً؛ الخادم يرفضها أيضًا كحارس أخير.
     const options = state.products
       .slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ar'))
-      .map(item => `<option value="${esc(item.id)}" ${String(item.id) === String(selectedId) ? 'selected' : ''}>${esc(item.name)} (${esc(item.unit || 'قطعة')} · متاح ${esc(item.qty)})</option>`).join('');
-    if(selectedId && !state.products.some(item => String(item.id) === String(selectedId)))
-      return `<option value="${esc(selectedId)}" selected>صنف محذوف/غير متاح — اختر بديلًا أو احذف السطر</option>` + options;
+      .map(item => MatgarUtils.hasRecipe(item)
+        ? `<option value="${esc(item.id)}" disabled>🚫 ${esc(item.name)} — صنف وصفة، اشترِ مكوناته</option>`
+        : `<option value="${esc(item.id)}" ${String(item.id) === String(selectedId) ? 'selected' : ''}>${esc(item.name)} (${esc(item.unit || 'قطعة')} · متاح ${esc(item.qty)})</option>`).join('');
+    if(selectedId){
+      const selected = state.products.find(item => String(item.id) === String(selectedId));
+      if(selected && MatgarUtils.hasRecipe(selected))
+        return `<option value="${esc(selectedId)}" selected>🚫 ${esc(selected.name)} — صنف وصفة، احذف السطر واشترِ مكوناته</option>` + options;
+      if(!selected)
+        return `<option value="${esc(selectedId)}" selected>صنف محذوف/غير متاح — اختر بديلًا أو احذف السطر</option>` + options;
+    }
     // سطر قديم بلا productId (أو سطر جديد): بلا خيار افتراضي يظهر
     // أول صنف أبجديًا مختارًا فيُنسَب إليه السطر بصمت عند الحفظ.
     if(!selectedId) return `<option value="" selected>— اختر الصنف —</option>` + options;
@@ -3395,7 +3463,7 @@ function renderReports(){
       <div class="num" style="font-weight:700;">${money(s.total)}</div>
     </div>
   `; }).join('') + (sales.length > salesHistoryLimit ? `<button class="btn btn-ghost btn-block" id="salesHistoryMoreBtn" style="margin-top:6px;">عرض المزيد (متبقي ${sales.length - salesHistoryLimit})</button>` : '') : '<div class="empty">لا توجد فواتير في هذه الفترة.</div>';
-  document.getElementById('salesHistoryMoreBtn')?.addEventListener('click', () => { salesHistoryLimit = sales.length; renderReports(); });
+  document.getElementById('salesHistoryMoreBtn')?.addEventListener('click', () => { salesHistoryLimit = sales.length; document.getElementById('salesHistory')?.classList.add('expanded'); renderReports(); });
   renderPeriodReport();
   renderMonthlySummaries();
   renderMonthlyBanner();
@@ -4002,8 +4070,8 @@ function openSaleDetail(saleId){
       const shiftClosed = !!(saleShift && saleShift.status && saleShift.status !== 'open');
       const shiftUnknown = !saleShift && s.shiftId !== undefined && s.shiftId !== null && String(s.shiftId).trim() !== '';
       const returnWarning = shiftClosed
-        ? '\n\n⚠️ وردية الفاتورة مغلقة — المبلغ المُرجع لن يعود لمجاميعها، بل سيُسجَّل كقيد مردود خارج الوردية ويظهر في التقارير.'
-        : (shiftUnknown ? '\n\n⚠️ وردية الفاتورة غير ظاهرة هنا — إن كانت مغلقة سيُسجَّل المبلغ المُرجع كقيد مردود خارج الوردية ويظهر في التقارير.' : '');
+        ? '\n\n⚠️ وردية الفاتورة مغلقة — المبلغ المُرجع سيظهر في التقارير كمردود، ولن يغيّر مجاميع الوردية المغلقة.'
+        : (shiftUnknown ? '\n\n⚠️ وردية الفاتورة غير ظاهرة هنا — إن كانت مغلقة سيظهر المبلغ المُرجع في التقارير كمردود.' : '');
       if(!await confirmInApp('إرجاع فاتورة', 'سيتم إرجاع كل الأصناف للمخزون وتعليم الفاتورة كمرتجعة. متأكد؟' + returnWarning, 'إرجاع الفاتورة')) return;
       returnInProgress = true;
       const btn = document.getElementById('returnSaleBtn');
@@ -4055,8 +4123,11 @@ function openSaleDetail(saleId){
               cashierId: String(s.cashierId || ''), returnedBy: currentUser.id,
               status: 'recorded', createdAt: Date.now(), date: Date.now()
             }, ...(state.returnAdjustments || [])];
-            toast('تم الاسترجاع — سُجّل المردود كقيد خارج الوردية المغلقة ويظهر في التقارير');
           }
+          // د-16: نجاح الاسترجاع يُعلَن دائمًا بمقداره — كان صامتًا
+          // حين لا يُسجَّل قيد مردود.
+          const restoredQty = [...returnGroupsOf(s.items).values()].reduce((n, g) => n + (Number(g.qty) || 0), 0);
+          toast(MatgarUtils.returnResultMessage({ ok: true, restoredQty, total: Number(s.total) || 0 }));
           invalidateProductIndex();
           }
         } else {
@@ -4069,6 +4140,8 @@ function openSaleDetail(saleId){
           });
           s.returned = true;
           await save('products'); await save('moves'); await save('sales');
+          // د-16: نجاح الاسترجاع يُعلَن في المسار المحلي أيضًا.
+          toast(MatgarUtils.returnResultMessage({ ok: true, restoredQty: [...returnGroupsOf(s.items).values()].reduce((n, g) => n + (Number(g.qty) || 0), 0), total: Number(s.total) || 0 }));
         }
         // معاملة الاسترجاع في النموذج الجديد تسجّل القيد بنفسها؛ التسجيل
         // هنا للمسار المحلي فقط حتى لا يتكرر القيد في السجل.
@@ -4136,7 +4209,21 @@ function renderKitchen(){
     const la = lateBySaleId.get(String(a.id)); const lb = lateBySaleId.get(String(b.id));
     return ((lb && lb.late ? 1 : 0) - (la && la.late ? 1 : 0)) || (Number(b.date || 0) - Number(a.date || 0));
   });
-  const pending = pendingAll.slice(0,40);
+  // د-تحسين: بحث المطبخ (فاتورة/عميل/طاولة/صنف) فوق سقف الـ 40.
+  const kq = kitchenSearchTerm.trim().toLowerCase();
+  const searchedAll = kq ? pendingAll.filter(sale => {
+    const customer = MatgarUtils.deliveryCustomerSummary(sale);
+    return String(sale.invoiceNo ?? '').includes(kq)
+      || String(customer.name || '').toLowerCase().includes(kq)
+      || String(customer.phone || '').includes(kq)
+      || String(sale.restaurantOrder?.reference || '').toLowerCase().includes(kq)
+      || (Array.isArray(sale.items) ? sale.items : []).some(i => String(i.name || i.baseName || '').toLowerCase().includes(kq));
+  }) : pendingAll;
+  const pending = searchedAll.slice(0,40);
+  // د-13: شرح شاشة المطبخ (KDS) بالعربي في أعلى الشاشة — ماذا
+  // تعرض والشارات ماذا تعني، بدل اختصار KDS بلا شرح.
+  const kdsHeadHtml = `<details style="margin-bottom:8px;"><summary style="cursor:pointer;font-size:13px;color:var(--muted);">ما هذه الشاشة؟ (شرح شاشة المطبخ)</summary><div class="muted" style="font-size:13px;line-height:1.7;margin-top:4px;">${esc(MatgarUtils.kdsExplanation())}</div></details>
+    <input id="kitchenSearchInput" type="search" placeholder="ابحث برقم الفاتورة أو اسم العميل أو الطاولة أو الصنف" value="${esc(kitchenSearchTerm)}" autocomplete="off" style="width:100%;margin-bottom:8px;">`;
   // ح-5: فواتير صالة قديمة بلا حالة مطبخ لا تظهر في بطاقات
   // المطبخ أصلًا (فوق)، وطاولاتها عالقة مشغولة — تنبيه للمدير
   // فقط بعددها، والتحرير من تفاصيل الطاولة (زر «تسليم الطلب
@@ -4151,7 +4238,7 @@ function renderKitchen(){
           <button class="btn btn-outline btn-sm" type="button" data-kitchen-goto-tables="1">عرض الطاولات</button>
         </div>
       </div>` : '';
-  if(!pending.length){ wrap.innerHTML = stuckBar + '<div class="empty">لا توجد طلبات معلقة في المطبخ الآن.</div>'; renderDeliveryBoard(); return; }
+  if(!pending.length){ wrap.innerHTML = kdsHeadHtml + stuckBar + `<div class="empty">${kq ? 'لا توجد طلبات مطابقة للبحث في المطبخ.' : 'لا توجد طلبات معلقة في المطبخ الآن.'}</div>`; renderDeliveryBoard(); return; }
   // بطاقة واحدة لكل طلب: أصناف الطلب كلها داخل بطاقته، والزر يقدّم
   // ذلك الطلب فقط — التجميع القديم حسب الصنف كان يعرض الطلب مرة
   // لكل صنف، وضغطة أي بطاقة تقدّم الطلب كاملًا.
@@ -4174,10 +4261,10 @@ function renderKitchen(){
           <span><b>⏰ ${lateCount} طلب متأخر</b> — واقف في مرحلته أكتر من ${lateMinutes} دقيقة، في أول الشاشة</span>
         </div>
       </div>` : '';
-  wrap.innerHTML = stuckBar + lateBar + bulkBar + (pendingAll.length > pending.length
-    ? `<div class="muted" style="margin-bottom:8px;">يُعرض ${pending.length} طلبًا من ${pendingAll.length} معلقًا — المتأخر أولًا ثم الأحدث؛ سلّم المعروض لتظهر بقية الطلبات.</div>` : '')
+  wrap.innerHTML = kdsHeadHtml + stuckBar + lateBar + bulkBar + (searchedAll.length > pending.length
+    ? `<div class="muted" style="margin-bottom:8px;">${esc(MatgarUtils.kitchenBoardLimitLabel(pending.length, searchedAll.length))} — المتأخر أولًا ثم الأحدث؛ سلّم المعروض لتظهر بقية الطلبات.</div>` : '')
     + groups.map(group => { const sale = group.sale; const meta=KITCHEN_STATUS[sale.kitchenStatus||'new']||KITCHEN_STATUS.new; const age=ageBySaleId.get(String(sale.id)); const late=lateBySaleId.get(String(sale.id)); const isLate = !!(late && late.late); const alert = (age && age.stale) || isLate; const customer=MatgarUtils.deliveryCustomerSummary(sale); const isDelivery=MatgarUtils.isDeliverySale(sale); const showCustomer = isDelivery || customer.hasCustomer; return `<div class="card" style="margin-bottom:8px;padding:10px;border:1px solid ${alert ? 'var(--danger)' : 'var(--line)'};${alert ? 'background:var(--bad-soft);' : ''}">
-        <div class="row between"><b>طلب #${esc(sale.invoiceNo)}</b><span>${isLate ? `<span class="pill pill-bad">⏰ متأخر — ${esc(late.label)}</span> ` : ''}${age ? `<span class="pill ${age.stale?'pill-bad':''}">${age.stale?'⚠️ ':''}${esc(age.label)}</span> ` : ''}<span class="pill ${sale.kitchenStatus==='ready'?'pill-ok':'pill-warn'}">${meta.label}</span></span></div>
+        <div class="row between"><b>طلب #${esc(sale.invoiceNo)}</b><span>${isLate ? `<span class="pill pill-bad" title="حالة الطلب الحالية — ليست زر تصفية">⏰ متأخر — ${esc(late.label)}</span> ` : ''}${age ? `<span class="pill ${age.stale?'pill-bad':''}" title="عمر الطلب — ليست زر تصفية">${age.stale?'⚠️ ':''}${esc(age.label)}</span> ` : ''}<span class="pill ${sale.kitchenStatus==='ready'?'pill-ok':'pill-warn'}" title="مرحلة الطلب الحالية — ليست زر تصفية">${meta.label}</span></span></div>
         ${group.items.length ? `<div style="margin:7px 0;">${group.items.map(({item, station}) => `<div class="row between" style="padding:4px 0;border-bottom:1px solid var(--line-soft);"><span style="font-size:15px;font-weight:900;">${esc(saleItemLabel(item))} × ${esc(item.qty)}</span><span class="muted" style="font-size:12px;">${esc(kitchenStationLabel(station))}</span></div>`).join('')}</div>` : '<div class="muted" style="margin:7px 0;">بلا أصناف</div>'}
         <div class="muted" style="font-size:12px;">${esc(MatgarUtils.orderLabelForSale(sale))} · ${esc(sale.restaurantOrder?.note || 'بدون ملاحظات')}</div>
         ${showCustomer ? `<div class="muted" style="font-size:12.5px;">${isDelivery ? '🚴 توصيل — ' : ''}${customer.hasCustomer ? `${esc(customer.name)}${customer.phone ? ` · <span class="num">${esc(customer.phone)}</span>` : ''} · ${esc(customer.address)}` : 'بيانات العميل: بلا بيانات'}</div>` : ''}
@@ -4461,15 +4548,25 @@ function openTableOrderDetail(sale){
   // تعديل للفاتورة — تسليم فقط)، وبقية الطلبات لا ترى الزر.
   const isStuck = MatgarUtils.isStuckKitchenSale(sale);
   const isAdmin = currentUser && currentUser.role === 'admin';
+  // د-15: حالة «جديد» بلا إرشاد كانت تترك الكاشير بلا خطوة تالية،
+  // وزر «عرض في المطبخ» لا يجد الطلب وسط 40 طلبًا.
+  const statusGuidance = {
+    new: 'الطلب جديد — لم يبدأ تحضيره بعد. اضغط «بدء التحضير» هنا أو من شاشة المطبخ.',
+    preparing: 'الطلب قيد التحضير الآن — تابع مرحلته من شاشة المطبخ.',
+    ready: 'الطلب جاهز — سلّمه للعميل وحرّر الطاولة من زر «تسليم الطلب».',
+    served: 'الطلب تم تسليمه — الطاولة تحررت.'
+  }[(sale.kitchenStatus || 'new')] || '';
   openModal(`
     <div class="modal-title">طلب ${esc(sale.restaurantOrder?.reference || 'صالة')} — فاتورة #${esc(sale.invoiceNo)}</div>
     <div class="muted" style="margin-bottom:10px;">${esc(meta.label)} · ${items.length} صنف · الإجمالي ${esc(MatgarUtils.formatMoney(total, currency))}</div>
+    ${statusGuidance ? `<div class="muted" style="margin-bottom:10px;line-height:1.7;">${esc(statusGuidance)}</div>` : ''}
     ${isStuck ? `<div class="card" style="margin-bottom:10px;background:var(--amber-soft);border-color:var(--line);">⚠️ فاتورة قديمة بلا حالة مطبخ — لا تظهر في شاشة المطبخ، وطاولتها عالقة «مشغولة». تسليمها يحرر الطاولة.</div>` : ''}
     <div style="max-height:40vh;overflow:auto;margin-bottom:12px;">
       ${items.length ? items.map(i => `<div class="row between" style="padding:5px 0;border-bottom:1px solid var(--line-soft);"><span>${esc(i.name || i.baseName || 'صنف')}</span><span>${Number(i.qty) || 0} × ${esc(MatgarUtils.formatMoney(i.price ?? i.unitPrice, currency))}</span></div>`).join('') : '<div class="muted">بلا أصناف</div>'}
     </div>
     <div class="row">
       <button class="btn btn-primary" type="button" data-table-print="1">طباعة تذكرة المطبخ</button>
+      ${meta.next && !isStuck ? `<button class="btn btn-primary" type="button" data-table-advance="1">${esc(meta.nextLabel)}</button>` : ''}
       <button class="btn btn-outline" type="button" data-table-goto-kitchen="1">عرض في المطبخ</button>
       ${isStuck && isAdmin ? `<button class="btn btn-danger" type="button" data-table-release-stuck="1">تسليم الطلب وتحرير الطاولة</button>` : ''}
       <button class="btn btn-ghost" type="button" data-close data-i18n>إغلاق</button>
@@ -4477,7 +4574,8 @@ function openTableOrderDetail(sale){
   `);
   const body = document.getElementById('modalBody');
   body?.querySelectorAll('[data-table-print]')?.forEach(btn => btn.addEventListener('click', () => printKitchenTicket(sale)));
-  body?.querySelectorAll('[data-table-goto-kitchen]')?.forEach(btn => btn.addEventListener('click', () => { closeModal(); selectView('kitchen'); }));
+  body?.querySelectorAll('[data-table-advance]')?.forEach(btn => btn.addEventListener('click', async () => { closeModal(); await advanceKitchenOrder(sale.id); }));
+  body?.querySelectorAll('[data-table-goto-kitchen]')?.forEach(btn => btn.addEventListener('click', () => { kitchenSearchTerm = String(sale.invoiceNo ?? ''); closeModal(); selectView('kitchen'); }));
   body?.querySelectorAll('[data-table-release-stuck]')?.forEach(btn => btn.addEventListener('click', async () => { closeModal(); await serveStuckTableSale(sale); }));
 }
 document.addEventListener('click', e => {
@@ -4491,7 +4589,7 @@ document.addEventListener('click', e => {
     return;
   }
 });
-document.getElementById('customersBackBtn')?.addEventListener('click', () => selectView('reports'));
+document.getElementById('customersBackBtn')?.addEventListener('click', () => selectView(MatgarUtils.customersBackTarget(customersEntryView)));
 document.getElementById('addTableBtn')?.addEventListener('click', async () => {
   if(!currentUser || currentUser.role !== 'admin'){ toast('إضافة الطاولات للمدير فقط'); return; }
   const input = document.getElementById('newTableName');
@@ -4565,22 +4663,64 @@ function deliveryOrderCardHtml(sale){
       </div>
     </div>`;
 }
+// د-تحسين: بحث المطبخ والتوصيل — السقفان (40/60) بلا بحث كانا
+// يخفيان الطلب المطلوب. إعادة الرسم بعد الكتابة تعيد التركيز
+// للحقل حتى لا ينقطع البحث مع كل حرف.
+let kitchenSearchTerm = '';
+let deliverySearchTerm = '';
+function refocusSearchInput(id, term){
+  const el = document.getElementById(id);
+  if(!el) return;
+  el.focus();
+  try{ el.setSelectionRange(term.length, term.length); }catch(_e){}
+}
+document.addEventListener('input', e => {
+  if(e.target && e.target.id === 'kitchenSearchInput'){
+    kitchenSearchTerm = e.target.value;
+    renderKitchen();
+    refocusSearchInput('kitchenSearchInput', kitchenSearchTerm);
+  } else if(e.target && e.target.id === 'deliverySearchInput'){
+    deliverySearchTerm = e.target.value;
+    renderDeliveryBoard();
+    refocusSearchInput('deliverySearchInput', deliverySearchTerm);
+  } else if(e.target && e.target.id === 'settingsSearch'){
+    // د-تحسين: بحث الإعدادات يصفّي الحقول ويفتح الأقسام المطوية.
+    const q = e.target.value.trim().toLowerCase();
+    const body = document.getElementById('modalBody');
+    if(!body) return;
+    if(q) body.querySelectorAll('details').forEach(d => { d.open = true; });
+    body.querySelectorAll('.field, .field-row').forEach(el => {
+      el.style.display = !q || el.textContent.toLowerCase().includes(q) ? '' : 'none';
+    });
+  }
+});
 function renderDeliveryBoard(){
   const wrap = document.getElementById('deliveryBoard');
   if(!wrap) return;
   // م-24: مفتوحة فقط (لا served/قديم بلا حالة) والأحدث أولًا.
   const ordersAll = MatgarUtils.openDeliveryOrders(operationalSalesList(), Date.now());
-  const orders = MatgarUtils.openDeliveryOrders(operationalSalesList(), Date.now(), 60);
+  // د-تحسين: بحث في طلبات التوصيل (فاتورة/اسم/تليفون/عنوان) — سقف
+  // 60 بلا بحث كان يخفي الطلب المطلوب.
+  const q = deliverySearchTerm.trim().toLowerCase();
+  const filteredAll = q ? ordersAll.filter(sale => {
+    const customer = MatgarUtils.deliveryCustomerSummary(sale);
+    return String(sale.invoiceNo ?? '').includes(q)
+      || String(customer.name || '').toLowerCase().includes(q)
+      || String(customer.phone || '').includes(q)
+      || String(customer.address || '').toLowerCase().includes(q);
+  }) : ordersAll;
+  const orders = filteredAll.slice(0, 60);
+  const searchHtml = `<input id="deliverySearchInput" type="search" placeholder="ابحث برقم الفاتورة أو اسم العميل أو التليفون" value="${esc(deliverySearchTerm)}" autocomplete="off" style="width:100%;margin-bottom:8px;">`;
   // دفعة ب (2): قديمة (أقدم من 48 ساعة) أو بلا تاريخ لا
   // تختفي — قسم منفصل «قديمة / بلا تاريخ» تحت طلبات اليوم
   // حتى تُراجع وتُغلق من اللوحة نفسها لا أن تُنسى.
   const staleOrders = MatgarUtils.staleDeliveryOrders(operationalSalesList(), Date.now());
   if(!orders.length && !staleOrders.length){
-    wrap.innerHTML = '<div class="empty">لا توجد طلبات توصيل مفتوحة الآن.</div>';
+    wrap.innerHTML = searchHtml + `<div class="empty">${q ? 'لا توجد طلبات توصيل مطابقة للبحث.' : 'لا توجد طلبات توصيل مفتوحة الآن.'}</div>`;
     return;
   }
-  wrap.innerHTML = (ordersAll.length > orders.length
-    ? `<div class="muted" style="margin-bottom:8px;">يُعرض أقدم ${orders.length} طلب توصيل من ${ordersAll.length} مفتوحًا.</div>` : '')
+  wrap.innerHTML = searchHtml + (filteredAll.length > orders.length
+    ? `<div class="muted" style="margin-bottom:8px;">${esc(MatgarUtils.deliveryBoardLimitLabel(orders.length, filteredAll.length))}</div>` : '')
     + orders.map(sale => deliveryOrderCardHtml(sale)).join('')
     + (staleOrders.length
       ? `<div class="card" style="margin:12px 0 8px;padding:10px;background:var(--amber-soft);border-color:var(--line);"><b>⚠️ طلبات قديمة / بلا تاريخ (${staleOrders.length})</b><div class="muted" style="font-size:12.5px;">أقدم من 48 ساعة أو بلا تاريخ — راجعها قبل التسليم: قد تكون سُلّمت ولم تُغلق، أو فاتورة قديمة لم تصل.</div></div>`
@@ -4669,12 +4809,15 @@ async function renderCustomers(){
       if(found) list = [found, ...list];
     }
     if(seq !== customersRenderSeq) return; // بحث أحدث سبق هذا الرسم
+    // د-تحسين: البحث مقصور على 20 نتيجة — عرض 500 عميل دفعة
+    // واحدة كان تعدادًا يثقل الصفحة. بلا بحث: أول 20 من القائمة.
     const filtered = term
-      ? list.filter(c => String(c.name || '').includes(term)
-          || String(c.phone || c.id).includes(phoneTerm || term))
-      : list;
+      ? MatgarUtils.customerSearchResults(list, term, 20)
+      : list.slice(0, 20);
     if(meta){
-      meta.textContent = `معروض ${filtered.length} عميل من أحدث ${list.length} محمّلين (سقف 500 حمايةً للحصة). البحث برقم كامل يصل لأي عميل ولو خارج القائمة.`;
+      meta.textContent = term
+        ? `معروض ${filtered.length} عميل مطابق للبحث (حد العرض 20) من ${list.length} محمّلين. البحث برقم كامل يصل لأي عميل ولو خارج القائمة.`
+        : `معروض ${filtered.length} عميل من أحدث ${list.length} محمّلين (سقف العرض 20). ابحث بالاسم أو الرقم لتصل لأي عميل.`;
     }
     wrap.innerHTML = filtered.length
       ? `<div class="card" style="padding:6px 14px;">${filtered.map(customerRowHtml).join('')}</div>`
@@ -5023,23 +5166,30 @@ function renderOverview(){
 }
 
 /* ================= NAV ================= */
+// د-9: نقطة دخول شاشة العملاء — زر الرجوع يعود إليها لا للتقارير دائمًا.
+let customersEntryView = 'reports';
 const PAGE_CONTEXT = {
-  overview: ['متابعة المحل','حال المحل الآن في نظرة سريعة'],
-  cashier: ['الطلبات والكاشير','استقبال طلبات الصالة والسفري والتوصيل والاستلام'],
-  stock: ['مخزون المكونات والحركات','متابعة الكميات والإضافات والنواقص'],
-  products: ['إدارة المنيو','إضافة وتعديل واستيراد أصناف المطعم والكافيه'],
-  kitchen: ['شاشة المطبخ KDS','متابعة الطلبات ومحطات التحضير'],
-  tables: ['إدارة الطاولات','متابعة إشغال طاولات الصالة'],
-  reports: ['تحليلات المطعم والكافيه','قراءة أداء المطعم والمبيعات'],
+  overview: ['نظرة عامة','حال المحل الآن في نظرة سريعة'],
+  cashier: ['الكاشير','استقبال طلبات الصالة والسفري والتوصيل والاستلام'],
+  stock: ['المخزون','متابعة الكميات والإضافات والنواقص'],
+  products: ['المنيو','إضافة وتعديل واستيراد أصناف المطعم والكافيه'],
+  kitchen: ['المطبخ','طلبات الصالة والتوصيل المفتوحة — كل طلب بطاقة بمرحلته، والأقدم أولًا'],
+  tables: ['الطاولات','متابعة إشغال طاولات الصالة'],
+  reports: ['التقارير','قراءة أداء المطعم والمبيعات'],
   customers: ['العملاء','بحث بالتليفون وسجل طلبات كل عميل']
 };
 function updatePageContext(view){
+  // د-11: العنوان والوصف من مصدر واحد (SCREEN_NAMES) — لا اسمين
+  // لشاشة واحدة في موضعين. الإنجليزية من قاموس الترجمة نفسه.
   const context = PAGE_CONTEXT[view] || PAGE_CONTEXT.cashier;
   const title = document.getElementById('pageTitle');
   const subtitle = document.getElementById('pageSubtitle');
-  if(title) title.textContent = context[0];
-  if(subtitle) subtitle.textContent = context[1];
-  document.title = `${context[0]} · ${state.settings.storeName || 'مطعم وكافيه العشري'}`;
+  const english = typeof getWelcomeLanguage === 'function' && getWelcomeLanguage() === 'en';
+  const titleText = english ? (PLATFORM_TRANSLATIONS[context[0]] || context[0]) : context[0];
+  const subtitleText = english ? (PLATFORM_TRANSLATIONS[context[1]] || context[1]) : context[1];
+  if(title) title.textContent = titleText;
+  if(subtitle) subtitle.textContent = subtitleText;
+  document.title = `${titleText} · ${state.settings.storeName || 'مطعم وكافيه العشري'}`;
 }
 // حركات المخزون بلا اشتراك لحظي (توفير قراءات اللقطة الأولى): تُحدَّث
 // نافذًا عند فتح شاشة المخزون إن مرت 5 دقائق على آخر جلب، فتصل حركات
@@ -5086,6 +5236,21 @@ function renderView(view){
   else if(view === 'tables') renderTables();
   else if(view === 'reports') renderReports();
   else if(view === 'customers') renderCustomers();
+  refreshMoreButtons();
+}
+
+// د-10: زر «المزيد» الثابت يُخفى حين لا يوجد المزيد — قائمة
+// قصيرة (6 عناصر أو أقل) تجعله زرًا ميتًا. يُستدعى بعد كل رسم.
+function refreshMoreButtons(){
+  document.querySelectorAll('.more-btn[data-more-for]').forEach(btn => {
+    const target = document.getElementById(btn.getAttribute('data-more-for'));
+    if(!target){ btn.style.display = 'none'; return; }
+    const count = target.children.length;
+    const expanded = target.classList.contains('expanded');
+    // موسَّعة: الزر يبقى «أقل» للطي؛ مطوية وقصيرة: لا داعي للزر.
+    btn.style.display = (expanded || count > 6) ? '' : 'none';
+    if(expanded) btn.textContent = 'أقل ▴';
+  });
 }
 
 function selectView(view){
@@ -5095,6 +5260,12 @@ function selectView(view){
   // تُفتح من التقارير والإعدادات، فغياب الزر لا يمنع فتحها.
   if(!section || (btn && btn.classList.contains('hidden'))) return false;
   if(view === 'customers' && currentUser?.role !== 'admin') return false;
+  // د-9: سجّل الشاشة التي جئنا منها قبل التبديل — زر الرجوع في
+  // العملاء يعود إليها.
+  if(view === 'customers'){
+    const prev = activeView();
+    if(prev && prev !== 'customers') customersEntryView = prev;
+  }
   document.querySelectorAll('nav.tabbar button').forEach(b => { b.classList.remove('active'); b.removeAttribute('aria-current'); });
   if(btn){ btn.classList.add('active'); btn.setAttribute('aria-current', 'page'); }
   document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
@@ -6748,7 +6919,7 @@ async function executeAiProposal(proposal){
     const productId = uid();
     const data = {
       id: productId, name: proposal.name, deleted: false, barcode: '',
-      category: proposal.category || state.categories[0] || 'عام',
+      category: proposal.category || '',
       sellPrice: proposal.sellPrice, minQty: proposal.minQty || 0, recipe: [],
       needsPrice: false, unit: proposal.unit || 'قطعة', supplier: '',
       expiryDate: '', type: MatgarUtils.menuTypeOf({ category: proposal.category }),
@@ -6858,6 +7029,7 @@ function openSettings(){
   const initial = esc((currentUser.name||'?').trim().charAt(0));
   openModal(`
     <div class="modal-title">الإعدادات</div>
+    <div class="field" style="margin-bottom:10px;"><input id="settingsSearch" type="search" placeholder="ابحث في الإعدادات... (مثال: ضريبة، طابعة، توصيل)" autocomplete="off"></div>
     <div class="card" style="margin-bottom:10px;">
       <div class="row between">
         <div class="row" style="gap:10px;">
@@ -6877,8 +7049,6 @@ function openSettings(){
       <button class="btn btn-primary btn-block" id="syncOfflineDirectBtn" style="margin-bottom:8px;" data-i18n>مزامنة الآن</button>
       <button class="btn btn-outline btn-block" id="offlineSalesBtn" data-i18n>فتح مركز المزامنة</button>
     </div>
-    ${isAdmin ? `<div class="card" style="margin-bottom:14px;">
-    </div>` : ''}
     ${installCardHtml()}
     <button class="btn btn-ghost btn-block" id="systemHealthBtn" style="margin-bottom:14px;">لوحة صحة النظام <span class="health-entry-badge" id="systemHealthBadge" hidden></span></button>
     <div class="card" style="margin-bottom:14px;">
@@ -6903,22 +7073,25 @@ function openSettings(){
       <div class="field"><label for="s_tax">نسبة الضريبة %</label><input id="s_tax" type="number" inputmode="decimal" value="${esc(state.settings.taxRate||0)}"></div>
       <div class="field"><label for="s_currency">رمز العملة</label><input id="s_currency" value="${esc(state.settings.currency||'ج.م')}"></div>
     </div>
-    <div class="h2" style="margin:14px 0 8px;">التوصيل</div>
+    <details class="card fold-card" open><summary>التوصيل</summary>
     <div class="muted" style="font-size:12px;margin-bottom:10px;line-height:1.7;">رسوم التوصيل تُضاف بعد الضريبة ولا تخضع لها ولا للخصم.</div>
     <div class="field"><label for="s_deliveryFee">رسوم التوصيل الافتراضية</label><input id="s_deliveryFee" type="number" inputmode="decimal" min="0" value="${esc(MatgarUtils.deliverySettings(state.settings).deliveryFee)}"></div>
     <div class="field"><label>مناطق التوصيل ورسوم كل منطقة</label><div class="muted" style="font-size:12px;margin-bottom:8px;line-height:1.6;">الكاشير يختار المنطقة عند التوصيل فتُضاف رسومها تلقائيًا للإجمالي. بلا منطقة يُستخدم الرسم الافتراضي أعلاه.</div><div id="deliveryZonesList">${MatgarUtils.deliverySettings(state.settings).deliveryZones.map(zone => deliveryZoneRowHtml(zone)).join('')}</div><button class="btn btn-outline btn-block" id="addDeliveryZoneBtn" type="button" style="margin-bottom:8px;">+ إضافة منطقة</button></div>
-    <div class="h2" style="margin:14px 0 8px;">المطبخ</div>
+    </details>
+    <details class="card fold-card" open><summary>المطبخ</summary>
     <div class="field"><label for="s_kitchenLateMinutes">حد التأخير في المطبخ (دقائق)</label><input id="s_kitchenLateMinutes" type="number" inputmode="numeric" min="1" max="1440" value="${esc(MatgarUtils.kitchenLateSettings(state.settings).kitchenLateMinutes)}"><div class="muted" style="font-size:12px;margin-top:4px;line-height:1.6;">الطلب اللي يفضل في مرحلة أكتر من المدة دي يظهر أحمر في أول شاشة المطبخ مع شارة «متأخر». الافتراضي 15 دقيقة.</div></div>
     <div class="field"><label for="s_kitchenSimpleMode">وضع المطبخ المبسط</label><select id="s_kitchenSimpleMode"><option value="0" ${MatgarUtils.kitchenSimpleModeSettings(state.settings).kitchenSimpleMode ? '' : 'selected'}>إيقاف (الافتراضي — خطوات: بدء التحضير ثم جاهز ثم تسليم)</option><option value="1" ${MatgarUtils.kitchenSimpleModeSettings(state.settings).kitchenSimpleMode ? 'selected' : ''}>تشغيل — زر «تم» واحد يجهّز الطلب ويسلّمه</option></select><div class="muted" style="font-size:12px;margin-top:4px;line-height:1.6;">التشغيل يختصر الضغطات بس: ضغطة «تم» واحدة في شاشة المطبخ تُنهي الطلب، والحالات تتكتب بنفس ترتيبها المهني. تغييره للمدير فقط، والكاشير والمطبخ يستخدمونه كما ضبطته.</div></div>
     <div class="field"><label for="s_defaultMinQty">حد التنبيه الافتراضي للأصناف الجديدة</label><input id="s_defaultMinQty" type="number" inputmode="numeric" min="0" max="1000" value="${esc(MatgarUtils.defaultMinQtySettings(state.settings).defaultMinQty)}"><div class="muted" style="font-size:12px;margin-top:4px;line-height:1.6;">الحد اللي يبدأ به أي صنف جديد عند إنشائه؛ تقدر تغيّره لكل صنف من شاشة المنيو. الافتراضي 5.</div></div>
+    </details>
     <button class="btn btn-outline btn-block" id="openCustomersSettingsBtn" type="button" style="margin-bottom:12px;">👥 فتح شاشة العملاء</button>
-    <div class="h2" style="margin:14px 0 8px;">الطابعة الحرارية</div>
+    <details class="card fold-card"><summary>الطابعة الحرارية</summary>
     <div class="muted" style="font-size:12px;margin-bottom:10px;line-height:1.7;">إيصال العميل وتذكرة المطبخ بعرض ورق الطابعة الحرارية (58 أو 80مم) عبر طباعة المتصفح. بصراحة: سيظهر حوار طباعة المتصفح وتختار منه الطابعة بنفسك — لا توجد طباعة صامتة مضمونة من صفحة ويب، ولا QR على الإيصال حاليًا حتى لا نضيف مكتبة ثقيلة. الطباعة التلقائية تفتح نافذة الطباعة بعد البيع/عند إرسال الطلب للمطبخ، وقد يحجبها المتصفح إن لم تسمح بالنوافذ المنبثقة لهذا الموقع — وإن حُجبت تُحفظ في «طباعة معلّقة» أسفل شاشة الكاشير فتطبعها بضغطة. وإن فعّلت الإيصال والتذكرة معًا قد يحجب الثانية، فاطبعها من زرها.</div>
     <div class="field-row">
       <div class="field"><label for="s_printPaperWidth">عرض الورق</label><select id="s_printPaperWidth"><option value="80" ${normalizePrintSettings(state.settings).printPaperWidth === 80 ? 'selected' : ''}>80مم (الأشهر)</option><option value="58" ${normalizePrintSettings(state.settings).printPaperWidth === 58 ? 'selected' : ''}>58مم (صغيرة)</option></select></div>
       <div class="field"><label for="s_printAutoReceipt">طباعة الإيصال تلقائيًا بعد البيع</label><select id="s_printAutoReceipt"><option value="0" ${normalizePrintSettings(state.settings).printAutoReceipt ? '' : 'selected'}>إيقاف</option><option value="1" ${normalizePrintSettings(state.settings).printAutoReceipt ? 'selected' : ''}>تشغيل</option></select></div>
     </div>
     <div class="field"><label for="s_printAutoKitchen">طباعة تذكرة المطبخ تلقائيًا عند إرسال الطلب</label><select id="s_printAutoKitchen"><option value="0" ${normalizePrintSettings(state.settings).printAutoKitchen ? '' : 'selected'}>إيقاف</option><option value="1" ${normalizePrintSettings(state.settings).printAutoKitchen ? 'selected' : ''}>تشغيل</option></select></div>
+    </details>
     <div class="field"><label for="s_startupNotice">إشعار يظهر عند فتح المنصة</label><textarea id="s_startupNotice" rows="3" maxlength="500" placeholder="اكتب الإعلان أو التنبيه الذي تريد ظهوره بعد تسجيل الدخول...">${esc(state.settings.startupNotice || state.settings.announcement || state.settings.notification || '')}</textarea><div class="muted" style="font-size:12px;margin-top:4px;">يظهر لكل المستخدمين بعد الدخول في كل مرة تُفتح فيها المنصة. اتركه فارغًا لإخفائه.</div></div>
     <div class="field">
       <label>شعار المنصة</label>
@@ -7433,6 +7606,8 @@ function renderUsersList(){
         toast('تعذر حذف المستخدم — ' + (e && e.message ? e.message : ''));
         return;
       }
+      // د-تحسين: حذف المستخدم يحرّر حجز اسمه حتى يُعاد استخدامه.
+      if(COLLECTIONS_BACKEND_ENABLED){ try{ await MatgarCollections.releaseUsername(u.username, targetId); }catch(_e){} }
       state.users = state.users.filter(x => !MatgarUtils.sameId(x.id, targetId));
       clearOfflineSession(u.username);
       await save('users');
@@ -7511,6 +7686,10 @@ function openEditUserForm(u){
     if(newPassword && newPassword.length < 6){ errEl.textContent = 'كلمة المرور 6 أحرف على الأقل'; errEl.style.display = 'block'; return; }
     const usernameChanged = newUsername !== u.username;
     if(usernameChanged && usernameLocked){ errEl.textContent = 'اسم المستخدم لا يتغير إلا بواسطة المدير'; errEl.style.display = 'block'; return; }
+    // د-تحسين: تتبّع حجز الاسم الجديد لتحريره عند الفشل، والقديم
+    // لتحريره عند النجاح.
+    let usernameReserved = false;
+    const oldUsername = u.username;
     if(!usernameChanged && !newPassword){
       // مفيش تغيير في بيانات الدخول، بس تحديث الاسم — نتيجة الحفظ
       // تُفحص هنا كما في مسار تعديل الغير: تجاهلها كان يغلق النافذة
@@ -7535,6 +7714,13 @@ function openEditUserForm(u){
     if(usernameChanged){
       const nameProblem = MatgarUtils.usernameEmailProblem(newUsername, state.users, u.id);
       if(nameProblem){ errEl.textContent = nameProblem; errEl.style.display = 'block'; return; }
+      // د-تحسين: احجز الاسم الجديد قبل تغييره — فشل الحجز يعني
+      // جهازًا آخر سبقك إليه. يُحرَّر عند فشل الحفظ، ويُحرَّر
+      // القديم عند نجاحه.
+      if(COLLECTIONS_BACKEND_ENABLED){
+        try{ await MatgarCollections.reserveUsername(newUsername, u.id); usernameReserved = true; }
+        catch(reserveErr){ errEl.textContent = 'اسم المستخدم ده مستخدم بالفعل'; errEl.style.display = 'block'; return; }
+      }
     }
     try{
       if(auth && auth.currentUser){
@@ -7555,12 +7741,21 @@ function openEditUserForm(u){
       if(u.authEmail) rememberAuthEmail(newUsername, u.authEmail);
       const savedUser = await save('users');
       if(!savedUser) throw Object.assign(new Error('users-save-failed'), { code:'store/users-save-failed' });
+      // د-تحسين: نجاح تغيير الاسم يحرّر حجز الاسم القديم.
+      if(usernameReserved && COLLECTIONS_BACKEND_ENABLED){
+        try{ await MatgarCollections.releaseUsername(oldUsername, u.id); }catch(_e){}
+      }
       await cacheOfflineSession(newUsername, newPassword || currentPw, u);
       logAudit('تعديل حساب شخصي', 'users', { usernameChanged, passwordChanged: !!newPassword });
       closeModal();
       openSettings();
       toast('تم حفظ التعديلات');
     }catch(e){
+      // د-تحسين: فشل الحفظ بعد الحجز يحرّر الاسم الجديد حتى لا
+      // يبقى محجوزًا بلا مستخدم.
+      if(usernameReserved && COLLECTIONS_BACKEND_ENABLED){
+        try{ await MatgarCollections.releaseUsername(newUsername, u.id); }catch(_e){}
+      }
       const authMessages = {
         'auth/wrong-password':'كلمة المرور الحالية غير صحيحة',
         'auth/invalid-credential':'بيانات الدخول الحالية غير صحيحة',
@@ -7571,7 +7766,8 @@ function openEditUserForm(u){
         'auth/invalid-email':'اسم المستخدم الحالي لا ينتج بريدًا داخليًا صالحًا',
         'store/users-save-failed':'تم تحديث حساب Firebase لكن تعذر حفظ بيانات المستخدم في Firestore. راجع Rules ثم لا تكرر العملية.'
       };
-      errEl.textContent = authMessages[e.code] || ('تعذر حفظ التعديلات — ' + (e.code || e.message || ''));
+      // د-17: لا كود خام للمستخدم — رسالة عربية مفهومة أو عامة.
+      errEl.textContent = authMessages[e.code] || MatgarUtils.friendlyAuthError(e) || 'تعذر حفظ التعديلات — تحقق من الاتصال وحاول مرة أخرى';
       errEl.style.display = 'block';
     }
   });
@@ -7703,9 +7899,16 @@ function openUserForm(){
         existing.active = true;
         if(!await save('users')) throw new Error('تعذر حفظ سجل المستخدم');
       } else {
+        // د-تحسين: احجز الاسم في القواعد قبل إنشاء السجل — جهاز
+        // آخر أنشأ نفس الاسم في نفس اللحظة يُرفض هنا لا بعدها.
+        if(COLLECTIONS_BACKEND_ENABLED){
+          try{ await MatgarCollections.reserveUsername(username, newId); }
+          catch(reserveErr){ throw Object.assign(new Error('اسم المستخدم مستخدم بالفعل'), { code:'username-taken' }); }
+        }
         state.users.push({ id: newId, name, username, role, authEmail: email, active: true });
         if(!await save('users')){
           state.users = state.users.filter(user => user.id !== newId);
+          if(COLLECTIONS_BACKEND_ENABLED){ try{ await MatgarCollections.releaseUsername(username, newId); }catch(_e){} }
           throw new Error('تعذر حفظ سجل المستخدم');
         }
       }
@@ -8210,12 +8413,21 @@ const PLATFORM_TRANSLATIONS = {
   'رقم الطاولة / العميل':'Table / customer reference','مثال: طاولة 4 أو اسم العميل':'Example: Table 4 or customer name','ملاحظات الطلب':'Order notes','بدون بصل، إضافات، ملاحظات للمطبخ...':'No onions, extras, kitchen notes...',
   'مخزون المكونات والحركات':'Inventory & movements','تابع مخزون المكونات وسجل التوريد والهالك والتسويات':'Track quantities and record additions and shortages','حركة المكونات':'Inventory movement','+ تسجيل حركة':'+ Record movement','آخر حركات المخزون':'Recent movements',
   'إدارة المنيو':'Product management','أنشئ منيو المطعم والكافيه وأدر الأصناف والأسعار والإضافات':'Add, edit, and import hundreds of items at once','ابحث في المنيو':'Search for a product','+ إضافة صنف للمنيو':'+ Add new product',
-  'استيراد قائمة المنيو Excel / CSV':'Import Excel / CSV','نموذج الملف':'Template','تصدير قائمة المنيو':'Save products to phone','المنيو':'Products','🗑️ المحذوفات':'🗑️ Deleted',
+  'استيراد قائمة المنيو Excel / CSV':'Import Excel / CSV','نموذج الملف':'Template','تصدير قائمة المنيو':'Save products to phone','🗑️ المحذوفات':'🗑️ Deleted',
   'تحليلات المطعم والكافيه':'Reports & analytics','تابع المبيعات والأصناف الأكثر طلبًا وأداء التشغيل':'Review sales, expenses, and store status','لوحة الإدارة · الأداء التشغيلي':'Management dashboard · operations','نظرة واضحة على المتجر':'Clear view of your store',
   'الأداء مستقر':'Performance is stable','ملخص الفترة الحالية':'Current period summary','اليوم':'Today','آخر 7 أيام':'Last 7 days','آخر 30 يوم':'Last 30 days','الكل':'All',
   'الأكثر طلبًا':'Top sellers','سجل الفواتير':'Invoice history','المصروفات':'Expenses','+ إضافة مصروف':'+ Add expense','المكونات التي تحتاج توريدًا':'Current stock shortages',
   'إجمالي السلة':'Cart total','تعليق':'Hold','إتمام الدفع':'Complete payment','الكاشير':'Cashier','المخزون':'Inventory','التقارير':'Reports',
   'تسجيل الدخول':'Sign in','ادخل بيانات حسابك للمتابعة':'Enter your account details to continue','دخول':'Sign in','اسم المستخدم':'Username','كلمة المرور':'Password',
+  // د-12: ترجمة التنقل والعناوين — كانت ناقصة/مكسورة بالإنجليزية.
+  'نظرة عامة':'Overview','المخزون':'Inventory','المنيو':'Menu','المطبخ':'Kitchen','الطاولات':'Tables','العملاء':'Customers','التقارير':'Reports',
+  'حال المحل الآن في نظرة سريعة':'Your store at a glance','استقبال طلبات الصالة والسفري والتوصيل والاستلام':'Dine-in, takeaway, delivery and pickup orders',
+  'متابعة الكميات والإضافات والنواقص':'Track quantities, additions and shortages','إضافة وتعديل واستيراد أصناف المطعم والكافيه':'Add, edit and import restaurant and café items',
+  'طلبات الصالة والتوصيل المفتوحة — كل طلب بطاقة بمرحلته، والأقدم أولًا':'Open dine-in and delivery orders — one card per order, oldest first',
+  'متابعة إشغال طاولات الصالة':'Track dining-room table occupancy','قراءة أداء المطعم والمبيعات':'Read restaurant and sales performance',
+  'بحث بالتليفون وسجل طلبات كل عميل':'Search by phone and view each customer’s order history',
+  'دخول إلى المنصة':'Sign in to the platform','اهلا بيك في مطعم وكافيه العشري':'Welcome to the restaurant & café','بيانات الاتصال':'Contact details','لون الواجهة:':'Interface color:',
+  'نظام إدارة المطعم والكافيه':'Restaurant & café management system','نسيت كلمة المرور؟':'Forgot your password?','اكتب اسم المستخدم':'Enter your username','اكتب كلمة المرور':'Enter your password',
   '⚙':'⚙','مزامنة الآن':'Sync now','فتح مركز المزامنة':'Open sync center','مظهر المنصة':'Appearance','حفظ':'Save','إلغاء':'Cancel','إغلاق':'Close'
 };
 // ترجمة النصوص الثابتة. بلا وسيط: الصفحة كلها (تبديل اللغة والتهيئة).

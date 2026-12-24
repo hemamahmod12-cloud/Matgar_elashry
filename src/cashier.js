@@ -457,14 +457,18 @@ function cleanMenuOptions(value){
 }
 function addConfiguredLine(p, options){
   if(guardCartEdit()) return;
-  if(!p || p.deleted === true || p.deleted === 'true' || p.active === false || p.active === 'false' || p.active === 0){
+  // د-7: deleted/active موحّدة — نص 'true' محذوفة ونص 'false' مخفية.
+  if(!p || MatgarUtils.isDeletedFlag(p.deleted) || !MatgarUtils.isActiveFlag(p.active)){
     toast('هذا الصنف مخفي عن البيع أو محذوف'); return;
   }
-  // صنف معلَّم بلا سعر (استيراد/استرجاع بصفر): لا يُضاف للسلة
-  // حتى يحدد المدير سعره، بدل بيعه مجانًا بصمت.
-  if(p.needsPrice){ toast('سعر الصنف غير محدد — حدد سعره من إدارة المنتجات أولًا'); return; }
+  // د-4: السعر الحي من المنيو الحالية لا علم needsPrice القديم —
+  // علم بقي true بعد تحديد السعر كان يمنع إضافة صنف مسعّر،
+  // وصفر حي يُرفض هنا لا عند التأكيد.
   const size = options?.size || null;
   const modifiers = cleanMenuOptions(options?.modifiers);
+  const livePrice = MatgarUtils.currentSaleLinePrice(
+    { productId: p.id, size: size?.name || '', modifiers }, p);
+  if(livePrice === null || livePrice <= 0){ toast('سعر الصنف غير محدد — حدد سعره من إدارة المنتجات أولًا'); return; }
   const extra = modifiers.reduce((sum, item) => sum + Number(item.price || 0), 0);
   const rawPrice = Number(size?.price ?? p.sellPrice ?? 0) + extra;
   if(!Number.isFinite(rawPrice)){
@@ -808,7 +812,9 @@ function renderParkedSection(){
   const wrap = document.getElementById('parkedSection');
   if(!wrap) return;
   const parkedList = (Array.isArray(state.parked) ? state.parked : [])
-    .filter(o => o && typeof o === 'object' && o.deleted !== true);
+    // د-7: deleted نصي 'true' محذوفة أيضًا — الفحص الخام !== true
+    // كان يعرضها معلّقة بينما مواضع أخرى تخفيها.
+    .filter(o => o && typeof o === 'object' && !MatgarUtils.isDeletedFlag(o.deleted));
   if(parkedList.length === 0){ wrap.innerHTML = ''; return; }
   wrap.innerHTML = `
     <div class="card" style="margin-bottom:10px;">
@@ -847,6 +853,8 @@ function renderParkedSection(){
 async function resumeParkedInvoice(id){
   const order = (state.parked || []).find(o => o && String(o.id) === String(id));
   if(!order){ toast('الفاتورة المعلّقة غير موجودة — حدّث الشاشة'); return false; }
+  // د-7: معلّقة محذوفة (bool أو نص 'true') لا تُسترجع أبدًا.
+  if(MatgarUtils.isDeletedFlag(order.deleted)){ toast('هذه الفاتورة المعلّقة محذوفة'); return false; }
   // 5: مفتوحة في السلة أصلًا — استرجاع ثانٍ يكرر سطورها.
   if(String(order.id) === String(resumedParkedId || '')){
     toast('الفاتورة المعلّقة دي مفتوحة في السلة حاليًا');
@@ -1099,6 +1107,12 @@ document.getElementById('reprintLastSaleBtn').addEventListener('click', () => {
 });
 document.addEventListener('keydown', e => {
   if(!currentUser) return;
+  // د-تحسين: اختصارات لوحة المفاتيح (F2/F4/Ctrl+K/Ctrl+Enter)
+  // على الهاتف بلا فائدة — تُعطَّل على الشاشات اللمسية، ويبقى
+  // Escape وحبس Tab داخل النوافذ المنبثقة.
+  if(MatgarUtils.isTouchDevice()
+    && (e.key === 'F2' || e.key === 'F4'
+      || ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'k' || e.key === 'Enter')))) return;
   const cashierVisible = document.getElementById('view-cashier')?.classList.contains('active');
   const modalOpen = document.getElementById('modalBack')?.classList.contains('open');
   if((e.key === 'F2' || e.key === 'F4' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k')) && (!cashierVisible || modalOpen)) return;
@@ -1488,6 +1502,38 @@ function pendingOnlineSaleStorage(){
   try{ return typeof sessionStorage !== 'undefined' ? sessionStorage : null; }
   catch(_e){ return null; }
 }
+// د-تحسين (ح-1): معرّف تبويب لا ينسخه تكرار التبويب — نسخ
+// التبويب ينسخ sessionStorage فيتشارك التبويبان العملية المعلقة
+// فينهار بيعان في فاتورة واحدة. علامة حياة في localStorage
+// تكشف التكرار: علامة حديثة تعني تبويبًا حيًا آخر يملك المعرّف
+// المخزّن → معرّف جديد ولا تبنّي لعمليته. إعادة تحميل التبويب
+// نفسه تحذف علامته عند الإغلاق (beforeunload) فيحتفظ بمعرّفه
+// وتستعيد عمليته كما كان (ح-8).
+let tabInstanceId = null;
+function currentTabId(){
+  if(tabInstanceId) return tabInstanceId;
+  let stored = null, markerMs = 0;
+  try{ stored = sessionStorage.getItem('matgar-tab-id'); }catch(_e){}
+  try{ markerMs = Number(localStorage.getItem('matgar-tab-live-' + (stored || '')) || 0); }catch(_e){}
+  const resolved = MatgarUtils.resolveTabId({ storedTabId: stored, liveMarkerMs: markerMs, nowMs: Date.now() });
+  tabInstanceId = resolved.tabId;
+  try{
+    sessionStorage.setItem('matgar-tab-id', tabInstanceId);
+    localStorage.setItem('matgar-tab-live-' + tabInstanceId, String(Date.now()));
+  }catch(_e){}
+  return tabInstanceId;
+}
+function storageFingerprint(fingerprint){
+  return fingerprint + '\n tab:' + currentTabId();
+}
+try{
+  setInterval(() => {
+    try{ if(tabInstanceId) localStorage.setItem('matgar-tab-live-' + tabInstanceId, String(Date.now())); }catch(_e){}
+  }, 2000);
+  window.addEventListener('beforeunload', () => {
+    try{ if(tabInstanceId) localStorage.removeItem('matgar-tab-live-' + tabInstanceId); }catch(_e){}
+  });
+}catch(_e){}
 function onlineSaleOperationId(payment, shiftId){
   // ح-8: بصمة جوهر البيع فقط (مستخدم/وردية/أصناف/إجمالي) —
   // تغيير المستلم أو الملاحظة أو اسم العميل عند إعادة المحاولة
@@ -1521,7 +1567,9 @@ function onlineSaleOperationId(payment, shiftId){
     // تعيد استخدام المعرّف نفسه فيرجع الخادم الفاتورة الموجودة
     // بدل بيع مكرر — وتبويب آخر ببيع مماثل لا يراها.
     const storage = pendingOnlineSaleStorage();
-    let storedId = MatgarUtils.readPendingOnlineSaleOperation(storage, fingerprint);
+    // د-تحسين (ح-1): مفتاح التخزين يشمل معرّف التبويب — تبويب
+    // مكرَّر لا يرى عملية التبويب الأصل المعلقة ولا يتبناها.
+    let storedId = MatgarUtils.readPendingOnlineSaleOperation(storage, storageFingerprint(fingerprint));
     if(!storedId){
       // توافق: عملية بدأت قبل هذا التحديث وحُفظت في المفتاح
       // المشترك — يتبناها هذا التبويب وحده ويُمسح من المشترك
@@ -1534,7 +1582,7 @@ function onlineSaleOperationId(payment, shiftId){
     }
     const id = storedId || createClientOperationId();
     pendingOnlineSaleOperation = { fingerprint, id };
-    MatgarUtils.writePendingOnlineSaleOperation(storage, fingerprint, id);
+    MatgarUtils.writePendingOnlineSaleOperation(storage, storageFingerprint(fingerprint), id);
   }
   return pendingOnlineSaleOperation.id;
 }
@@ -1643,7 +1691,7 @@ async function confirmSaleViaCollections(payment, shiftId, payload){
     // يُمسح أيضًا. مسار المزامنة لا يمسح شيئًا هنا.
     MatgarUtils.clearPendingOnlineSaleOperation(
       pendingOnlineSaleStorage(),
-      pendingOnlineSaleOperation?.fingerprint);
+      pendingOnlineSaleOperation ? storageFingerprint(pendingOnlineSaleOperation.fingerprint) : pendingOnlineSaleOperation?.fingerprint);
     try{
       MatgarUtils.clearPendingOnlineSaleOperation(
         typeof localStorage !== 'undefined' ? localStorage : null,
@@ -2109,7 +2157,7 @@ async function confirmSale(options = {}){
             // بعد أن صار الطابور صاحب المعرّف.
             MatgarUtils.clearPendingOnlineSaleOperation(
               pendingOnlineSaleStorage(),
-              pendingOnlineSaleOperation?.fingerprint);
+              pendingOnlineSaleOperation ? storageFingerprint(pendingOnlineSaleOperation.fingerprint) : pendingOnlineSaleOperation?.fingerprint);
             try{
               MatgarUtils.clearPendingOnlineSaleOperation(
                 typeof localStorage !== 'undefined' ? localStorage : null,
