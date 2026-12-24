@@ -201,36 +201,41 @@ service cloud.firestore {
         && data.deleted is bool;
     }
     function productQtyChangeHasMove(storeId, productId) {
-      // حد وصولات القواعد 20 مستندًا لكل معاملة: ربط كل خصم بمستند
-      // حركته كان يضيف مستندين لكل صنف/مكون فوق أساس المعاملة،
-      // فيُرفض بيع شرعي من ~9 أصناف مخصومة بـ permission-denied
-      // (لقطة 235/300 الحية). الربط الآن بالفاتورة نفسها — مستند
-      // مقروء أصلًا في المعاملة ومخزّن — بمعرّف حركة حتمي واتجاه
-      // كمية مطابق لحالة الفاتورة. مقدار الخصم لم يكن مربوطًا
-      // بأصناف الفاتورة أصلًا (القواعد لا تجمع قائمة، والحركة
-      // يكتبها البائع نفسه)، فلا حماية مالية تُفقد؛ تُفقد فقط
-      // مساواة مقدار الحركة لمقدار الخصم كاتساق تدقيقي.
+      // ح-1: بلا أي وصول مستند — كل صنف مخصوم كان يضيف وصولين
+      // (قراءتان على الفاتورة بعد المعاملة) هنا ووصولين في إنشاء
+      // حركته، فبيع 12 صنفًا = 48 وصولًا فوق أساس المعاملة 12
+      // > حد 20 وصولًا للمعاملة فيُرفض بـ permission-denied
+      // (لقطة 235/300 الحية). الربط الآن بحقول الطلب نفسه وحده:
+      // معرّف حركة حتمي saleId_productId للبيع وsaleId_return_
+      // productId للاسترجاع (اتجاه الكمية من اللاحقة)، وlastSaleId
+      // غير فارغ، ومعرّف حركة مختلف عن سابقه (لا إعادة تشغيل
+      // نفس الحركة لتضخيم المخزون)، والفاعل updatedBy. التنازل:
+      // لم يعد يُتحقق هنا من وجود الفاتورة ولا أنها للكاشير نفسه
+      // — الفاتورة نفسها ما زالت تُتحقق كاملةً في validSale
+      // (طلب+عدّاد)، والعدّاد والطلب والوردية والعميل والتدقيق ما
+      // زالت تقرأ الفاتورة بعد المعاملة؛ خصم بلا فاتورة يترك حركة
+      // يتيمة وlastSaleId يشير لغير موجود، قابل للكشف في التدقيق،
+      // لكنه لم يعد مستحيلًا قواعديًا. مقدار الخصم لم يكن مربوطًا
+      // بأصناف الفاتورة أصلًا (القواعد لا تجمع قائمة)، فلا حماية
+      // مالية تُفقد هنا.
       let oldQty = ('qty' in resource.data) && resource.data.qty is number
         ? resource.data.qty : 0;
       let saleId = request.resource.data.get('lastSaleId', '');
-      let sale = saleId is string && saleId.size() > 0
-          && existsAfter(docRef(storeId, 'sales', saleId))
-        ? getAfter(docRef(storeId, 'sales', saleId)).data : {};
+      let moveId = request.resource.data.get('lastStockMoveId', '');
       return ('qty' in request.resource.data)
         && request.resource.data.qty is number
         && request.resource.data.qty != oldQty
-        && sale.get('cashierId', '') == request.auth.uid
+        && request.resource.data.updatedBy == request.auth.uid
+        && saleId is string && saleId.size() > 0
+        && moveId is string && moveId.size() > 0
+        && moveId != resource.data.get('lastStockMoveId', '')
         && (
           // بيع: خصم (كمية تنقص) وحركة حتمية saleId_productId.
-          (sale.get('returned', false) == false
-            && request.resource.data.qty < oldQty
-            && request.resource.data.get('lastStockMoveId', '')
-                == saleId + '_' + productId)
+          (request.resource.data.qty < oldQty
+            && moveId == saleId + '_' + productId)
           // استرجاع: إعادة (كمية تزيد) وحركة saleId_return_productId.
-          || (sale.get('returned', false) == true
-            && request.resource.data.qty > oldQty
-            && request.resource.data.get('lastStockMoveId', '')
-                == saleId + '_return_' + productId)
+          || (request.resource.data.qty > oldQty
+            && moveId == saleId + '_return_' + productId)
         );
     }
     // أجزاء الدفع (تقسيم دفع): القواعد لا تستطيع التكرار على قائمة، فتُفحص العناصر الثلاثة صراحة — طرق معروفة غير مكررة، مبالغ موجبة عند التقسيم، والمجموع يساوي الإجمالي
@@ -656,11 +661,15 @@ service cloud.firestore {
     }
     function validStockMoveCreate(storeId, moveId) {
       let d = request.resource.data;
-      // لا وصول لمستند المنتج هنا (حد 20 وصولًا للمعاملة، انظر
-      // productQtyChangeHasMove): الربط بالفاتورة الحتمية وحده.
-      let sale = d.get('saleId', '') is string && d.get('saleId', '').size() > 0
-          && existsAfter(docRef(storeId, 'sales', d.saleId))
-        ? getAfter(docRef(storeId, 'sales', d.saleId)).data : {};
+      // ح-1: بلا أي وصول مستند — إنشاء الحركة كان يقرأ الفاتورة
+      // (قراءتان على الفاتورة بعد المعاملة) لكل صنف، فبيع 12 صنفًا = 24 وصولًا
+      // للحركات وحدها فوق أساس المعاملة. الربط الآن بمعرّف الحركة
+      // الحتمي نفسه: saleId_productId لبيع (مصدر sale ونوع out)
+      // وsaleId_return_productId لاسترجاع (مصدر return ونوع in)،
+      // والفاعل byUserId. التنازل كما في productQtyChangeHasMove:
+      // وجود الفاتورة وملكيتها للكاشير وحالتها (مرتجعة أم لا) لا
+      // يُتحقق هنا؛ الفاتورة تُتحقق في كتابات المعاملة الأخرى،
+      // وحركة بلا فاتورة يتيمة قابلة للكشف في التدقيق.
       return d.keys().hasAll(['productId', 'productName', 'type', 'qty', 'reason', 'saleId', 'source', 'byUserId', 'createdAt'])
         && d.productId is string
         && d.type in ['in', 'out']
@@ -673,14 +682,12 @@ service cloud.firestore {
             && d.byUserId == request.auth.uid
             && (!(d.source in ['manual', 'purchase', 'stocktake', 'import']) || isAdmin(storeId))
             && (d.source in ['manual', 'purchase', 'stocktake', 'import']
-              || (sale.get('cashierId', '') == request.auth.uid
-                // معرّف حتمي وحالة فاتورة مطابقة: حركة واحدة لكل منتج.
-                && ((d.source == 'sale' && d.type == 'out'
-                      && moveId == d.saleId + '_' + d.productId
-                      && sale.get('returned', false) == false)
-                    || (d.source == 'return' && d.type == 'in'
-                      && moveId == d.saleId + '_return_' + d.productId
-                      && sale.get('returned', false) == true)))))
+              || ((d.source == 'sale' && d.type == 'out'
+                    && d.saleId is string && d.saleId.size() > 0
+                    && moveId == d.saleId + '_' + d.productId)
+                  || (d.source == 'return' && d.type == 'in'
+                    && d.saleId is string && d.saleId.size() > 0
+                    && moveId == d.saleId + '_return_' + d.productId))))
         );
     }
     function validCounterSaleLink(storeId) {
@@ -810,7 +817,9 @@ service cloud.firestore {
       match /products/{productId} {
         allow read: if isStaff(storeId);
         allow create: if isAdmin(storeId) && validProduct(request.resource.data);
-        // تغيير الكمية لا يمر وحده أبدًا: يجب أن توجد بعد المعاملة حركة بنفس المنتج والمقدار والفاعل. بقية حقول المنتج للمدير فقط. حذف ناعم/استرجاع
+        // تغيير الكمية لا يمر وحده أبدًا: معرّف حركة حتمي من الفاتورة والمنتج واتجاه كمية مطابق (ح-1: بلا قراءة مستند — قراءة
+        // الفاتورة لكل صنف كانت تقتل بيع 12 صنفًا فوق حد 20 وصولًا؛ وجود الفاتورة وملكيتها يُتحققان في كتابات المعاملة الأخرى).
+        // بقية حقول المنتج للمدير فقط. حذف ناعم/استرجاع
         // من المدير يمر وحده حتى لو كان المستند القديم ناقص حقول validProduct — نقل صنف للسلة لا يجب أن يفشل بسبب بيانات تاريخية لا علاقة لها بالحذف.
         allow update: if (validProductUpdate(request.resource.data)
           && (
