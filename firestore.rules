@@ -665,14 +665,14 @@ service cloud.firestore {
         && d.productId is string
         && d.type in ['in', 'out']
         && d.qty is number && d.qty > 0
-        && d.source in ['sale', 'return', 'manual', 'purchase', 'stocktake']
+        && d.source in ['sale', 'return', 'manual', 'purchase', 'stocktake', 'import']
         && (
           // المدير في الاستعادة يعيد حركات تاريخية لا يطابق آخرها lastStockMoveId — بلا هذا الفرع تفشل الاستعادة منتصفها.
           isAdmin(storeId)
           || (isStaff(storeId)
             && d.byUserId == request.auth.uid
-            && (!(d.source in ['manual', 'purchase', 'stocktake']) || isAdmin(storeId))
-            && (d.source in ['manual', 'purchase', 'stocktake']
+            && (!(d.source in ['manual', 'purchase', 'stocktake', 'import']) || isAdmin(storeId))
+            && (d.source in ['manual', 'purchase', 'stocktake', 'import']
               || (sale.get('cashierId', '') == request.auth.uid
                 // معرّف حتمي وحالة فاتورة مطابقة: حركة واحدة لكل منتج.
                 && ((d.source == 'sale' && d.type == 'out'
@@ -767,9 +767,26 @@ service cloud.firestore {
                     in ['admin', 'administrator', 'manager', 'مدير'])
                 || !flagOn(request.resource.data.get('active', true)))))
             || (isStaff(storeId) && userId == request.auth.uid
-              && changedOnly(['activeShiftId', 'name', 'authEmail', 'lastLoginAt'])) // ت-3: username مقفل للموظف (لا فحص تكرار ممكن في القواعد)
+              && changedOnly(['activeShiftId', 'lastLoginAt'])) // د-تحسين: الكاشير لا يغيّر اسمه ولا بريده بنفسه — كان مسموحًا name/authEmail هنا
           );
         allow delete: if isAdmin(storeId) && userId != request.auth.uid;
+      }
+
+      // د-تحسين: حجز اسم المستخدم — مستند واحد لكل اسم (المعرّف هو
+      // الاسم الصغير نفسه) فلا يُنشئ جهازان مستخدمين بنفس الاسم
+      // في نفس اللحظة. الإنشاء/الحذف للمدير فقط؛ القراءة للموظف
+      // ليفحص التكرار قبل الإنشاء. العميل يحجز قبل إنشاء الحساب
+      // ويحرر عند الفشل أو تغيير الاسم.
+      match /usernames/{username} {
+        allow get: if isStaff(storeId);
+        allow list: if isAdmin(storeId);
+        allow create: if isAdmin(storeId)
+          && username.size() > 0 && username.size() <= 100
+          && request.resource.data.uid is string
+          && request.resource.data.uid.size() > 0
+          && request.resource.data.keys().hasAll(['uid']);
+        allow update: if false;
+        allow delete: if isAdmin(storeId);
       }
 
       match /settings/{docId} {

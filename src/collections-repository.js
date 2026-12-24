@@ -1267,6 +1267,36 @@
     return { id, date: Date.now(), productId: String(productId), productName: result.productName, type, qty: moveQty, reason: String(reason || ''), newQty: result.newQty };
   }
 
+  // د-6: تسجيل حركة مخزون بلا تغيير كمية — للاستيراد: الكمية
+  // الجديدة مكتوبة أصلًا في مستند المنتج، فالحركة أثر تدقيقي
+  // فقط. createStockMove يغيّر الكمية في معاملة فلا يصلح هنا.
+  // مصدر 'import' للمدير فقط (القواعد)، والكمية موجبة دائمًا.
+  async function recordStockMove({ productId, productName, type, qty, reason, source }) {
+    const uid = currentUid();
+    if (!uid) throw new Error('يجب تسجيل الدخول أولًا');
+    const moveQty = Math.abs(Number(qty) || 0);
+    if (!productId || !['in', 'out'].includes(type) || !(moveQty > 0)) {
+      throw new Error('بيانات حركة المخزون غير صالحة');
+    }
+    const userSnap = await collection('users').doc(uid).get();
+    if (!userSnap.exists || normalizeRole(userSnap.data().role) !== 'admin' || !accountActive(userSnap.data())) {
+      throw new Error('تسجيل حركة المخزون للمدير فقط');
+    }
+    const id = createId();
+    await collection('stockMoves').doc(id).set({
+      productId: String(productId),
+      productName: String(productName || ''),
+      type,
+      qty: moveQty,
+      reason: String(reason || '').slice(0, 300),
+      saleId: '',
+      source: source === 'import' ? 'import' : 'manual',
+      byUserId: uid,
+      createdAt: serverTimestamp()
+    });
+    return { id, date: Date.now(), productId: String(productId), productName: String(productName || ''), type, qty: moveQty, reason: String(reason || '') };
+  }
+
   /* ===== التكلفة السرية وأوامر الشراء والجرد (مدير فقط) =====
      كل عملية هنا تتحقق من دور المدير داخل المعاملة نفسها، والقواعد
      تمنع الكاشير من قراءة/كتابة هذه المجموعات أصلًا. الاستلام
@@ -1439,6 +1469,11 @@
         const productSnap = await tx.get(collection('products').doc(line.productId));
         if (!productSnap.exists || isDeletedFlag(productSnap.data().deleted)) {
           throw new Error('أحد أصناف أمر الشراء غير موجود');
+        }
+        // د-5: صنف الوصفة لا يُشترى مباشرة — كميته المخزنة لا
+        // تُستخدم أبدًا (حصصه من مكوناته). الشراء لمكوناته لا له.
+        if (MatgarUtils.hasRecipe(productSnap.data())) {
+          throw new Error('لا يمكن شراء صنف الوصفة مباشرة: ' + String(productSnap.data().name || line.name) + ' — اشترِ مكوناته بدلًا منه');
         }
         line.name = String(productSnap.data().name || line.name);
       }
@@ -2367,6 +2402,39 @@
     snapshot.set(newId, fingerprint(entryFor('users', clean, 0).data));
     lastWritten.set('users', snapshot);
     return { id: newId, ...verify.data() };
+  }
+
+  // د-تحسين: حجز اسم المستخدم في مجموعة usernames (المعرّف هو
+  // الاسم الصغير نفسه) — القواعد ترفض إنشاء حجز مكرر، فيستحيل
+  // إنشاء مستخدمين بنفس الاسم من جهازين في نفس اللحظة. الحجز
+  // قبل إنشاء الحساب، والتحرير عند فشل الإنشاء أو تغيير الاسم.
+  function usernameDocId(username) {
+    return String(username || '').trim().toLowerCase();
+  }
+  async function reserveUsername(username, uid) {
+    const name = usernameDocId(username);
+    if (!name) throw new Error('اسم المستخدم غير صالح');
+    if (!uid) throw new Error('معرّف المستخدم غير موجود');
+    const ref = collection('usernames').doc(name);
+    const snap = await ref.get();
+    if (snap.exists) {
+      const data = snap.data() || {};
+      if (String(data.uid || '') === String(uid)) return true;
+      throw new Error('اسم المستخدم مستخدم بالفعل');
+    }
+    await ref.set({ uid: String(uid), createdAt: serverTimestamp() });
+    return true;
+  }
+  async function releaseUsername(username, uid) {
+    const name = usernameDocId(username);
+    if (!name) return false;
+    const ref = collection('usernames').doc(name);
+    const snap = await ref.get();
+    if (!snap.exists) return false;
+    const data = snap.data() || {};
+    if (uid && String(data.uid || '') !== String(uid)) return false;
+    await ref.delete();
+    return true;
   }
 
   // إعداد أول مدير: سجل المستخدم وعلامة الإعداد في دفعة واحدة تتحقق
@@ -3566,12 +3634,12 @@
     if (typeof product.sellPrice !== 'number' || !Number.isFinite(product.sellPrice)) {
       throw new Error('سعر البيع ناقص لهذا الصنف: ' + String(product.name || product.id || ''));
     }
-    // ح-6: صنف معلَّم بلا سعر، أو سعر وحدته النهائي صفر (أساسي
+    // ح-6: صنف بلا سعر، أو سعر وحدته النهائي صفر (أساسي
     // صفر، أو حجم بسعر صفر بلا إضافات مدفوعة) — لا يُباع مجانًا
     // أبدًا، لا أونلاين ولا عند الاسترجاع/التأكيد قبله.
-    if (product.needsPrice === true) {
-      throw new Error('سعر البيع غير محدد لهذا الصنف: ' + String(product.name || product.id || ''));
-    }
+    // د-4: علم needsPrice القديم وحده لا يرفض — قد يبقى true بعد
+    // تحديد السعر. الفحصان أعلاه وأدناه (سعر غائب/صفر فعليًا)
+    // هما الحكم، فيمرّ بيع مدفوع كان العلم القديم يقتله.
     let base = numberOrZero(product.sellPrice);
     const sizeName = String(requested.size || '').trim();
     let size = '';
@@ -4653,6 +4721,8 @@
     LARGE_HISTORY_FETCH_THRESHOLD,
     subscribeUser,
     relinkUserRecord,
+    reserveUsername,
+    releaseUsername,
     bootstrapFirstAdmin,
     readOwnShifts,
     readShiftExpenses,
@@ -4667,6 +4737,7 @@
     createReturnRequest,
     processReturnRequest,
     createStockMove,
+    recordStockMove,
     migrateProductCosts,
     saveProductCost,
     savePurchaseOrder,
