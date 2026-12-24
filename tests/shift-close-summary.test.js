@@ -96,5 +96,5 @@ test('المستودع: سبب الفارق يُكتب في معاملة الإ�
   assert.match(repoJs, /سمحت القواعد بالحقل في قائمة حقول الإغلاق/, 'التعليل موثّق في الكود');
   assert.match(repoJs, /cashDifferenceNote: String\(patch\.cashDifferenceNote\)\.slice\(0, 200\)/, 'السبب يُكتب مقصوصًا في المعاملة');
   const closeBlock = repoJs.slice(repoJs.indexOf('async function closeShift'));
-  assert.match(closeBlock.slice(0, 3000), /cashDifferenceNote:/, 'كتابة الحقل في المعاملة');
+  assert.match(closeBlock.slice(0, 5000), /cashDifferenceNote:/, 'كتابة الحقل في المعاملة');
 });

@@ -2137,7 +2137,17 @@
 
   function subscribeUser(uid, onChange, onError) {
     return collection('users').doc(String(uid)).onSnapshot(snap => {
-      onChange(snap.exists ? { id: snap.id, ...snap.data() } : null);
+      if (!snap.exists) { onChange(null); return; }
+      const data = snap.data() || {};
+      // 12: الدور/النشاط مطبّعان كما في readState — لقطة خام
+      // (مدير/manager/ADMIN، active:'1') كانت تكتب فوق
+      // currentUser المطبّع عند الدخول فيفقد المدير صلاحيته
+      // في كل فحوص الواجهة الصارمة role === 'admin'.
+      onChange({
+        id: snap.id, ...data,
+        role: normalizeRole(data.role) || data.role,
+        active: data.active === undefined ? true : isTrueFlag(data.active)
+      });
     }, onError);
   }
 
@@ -2268,6 +2278,21 @@
     return true;
   }
 
+  // 3: الورديات المفتوحة فعلًا لمالك (أو اليتيمة بلا مالك نصي
+  // عند تمرير ''/null) مرتبة الأقدم أولًا — المؤشر وحده لا يكفي
+  // حارسًا: مؤشر ضائع/مشير لمغلقة كان يسمح بوردية ثالثة فوق
+  // ورديتين مفتوحتين وتبقى الأقدم يتيمة. المحذوفة مستبعدة.
+  async function readOpenShifts(ownerValues) {
+    const snapshots = await Promise.all(ownerValues.map(owner =>
+      collection('shifts').where('openedById', '==', owner)
+        .where('status', '==', 'open').limit(20).get()));
+    const merged = mergeById(...snapshots.map(docsFromSnapshot))
+      .filter(shift => shift.status === 'open' && !isDeletedFlag(shift.deleted));
+    return merged.sort((a, b) =>
+      (timestampMillis(a.openedAt) - timestampMillis(b.openedAt))
+      || ((Number(a.shiftNo) || 0) - (Number(b.shiftNo) || 0)));
+  }
+
   // فتح/إغلاق وردية بمعاملة ومؤشر على سجل المستخدم: جهازان لا يفتحان
   // ورديتين لنفس الكاشير، ورقم الوردية من عدّاد ذري لا من طول القائمة.
   async function openShift(shift) {
@@ -2299,6 +2324,29 @@
       if (error && /عدّاد الورديات قديم/.test(error.message || '')) throw error;
       // قراءة العدّاد قبل المعاملة أفضل جهد فقط؛ المعاملة نفسها
       // تقرؤه وتفشل برسالتها إن تعذّرت القراءة هنا.
+    }
+    // 3: لا وردية جديدة فوق مفتوحة قائمة ولو ضاع المؤشر أو
+    // أشار لمغلقة — تُشفى الإشارة للأقدم المفتوحة ويُرفض الفتح
+    // برسالة تسميها، فتُغلق الأقدم أولًا ولا تولد ثالثة يتيمة.
+    // سباق جهازين بلا مفتوحة أصلًا تحسمه معاملة المؤشر أسفل.
+    let existingOpen = [];
+    try {
+      existingOpen = await readOpenShifts([uid, '', null]);
+    } catch (_queryError) {
+      throw new Error('تعذر التحقق من الورديات المفتوحة — تحقق من الاتصال وحاول مرة أخرى');
+    }
+    if (existingOpen.length) {
+      const oldest = existingOpen[0];
+      try {
+        const userSnap = await collection('users').doc(uid).get();
+        if (userSnap.exists
+            && String(userSnap.data().activeShiftId || '') !== String(oldest.id)) {
+          await collection('users').doc(uid).update({ activeShiftId: String(oldest.id) });
+        }
+      } catch (_healError) { /* الرفض نفسه هو الحماية؛ الشفاء أفضل جهد */ }
+      throw new Error(existingOpen.length > 1
+        ? `توجد ${existingOpen.length} ورديات مفتوحة لهذا المستخدم — أغلق الأقدم (#${oldest.shiftNo ?? '—'}) أولًا قبل فتح وردية جديدة`
+        : `توجد وردية مفتوحة بالفعل لهذا المستخدم (#${oldest.shiftNo ?? '—'}) — أغلقها قبل فتح وردية جديدة`);
     }
     const record = await db().runTransaction(async tx => {
       const userRef = collection('users').doc(uid);
@@ -2357,6 +2405,23 @@
   async function closeShift(shiftId, patch) {
     const uid = currentUid();
     if (!uid) throw new Error('يجب تسجيل الدخول أولًا');
+    // 3: أقدم وردية مفتوحة متبقية للمالك بعد هذا الإغلاق —
+    // المؤشر يعاد إليها داخل المعاملة بدل إخلائه وتركها يتيمة.
+    // قراءة قبل المعاملة وتتحقق المعاملة من بقائها مفتوحة؛
+    // فشل القراءة لا يعطّل الإغلاق (المؤشر يُخلى كما قبل).
+    let remainingCandidate = null;
+    let remainingCount = 0;
+    try {
+      const preSnap = await collection('shifts').doc(String(shiftId)).get();
+      if (preSnap.exists) {
+        const preOwner = shiftOwnerId(preSnap.data());
+        const values = (!preOwner || preOwner === uid) ? [uid, '', null] : [preOwner];
+        const remaining = (await readOpenShifts(values))
+          .filter(item => String(item.id) !== String(shiftId));
+        remainingCandidate = remaining[0] || null;
+        remainingCount = remaining.length;
+      }
+    } catch (_remainingError) { remainingCandidate = null; remainingCount = 0; }
     const closed = await db().runTransaction(async tx => {
       const userRef = collection('users').doc(uid);
       const shiftRef = collection('shifts').doc(String(shiftId));
@@ -2403,9 +2468,26 @@
         ownerRef = collection('users').doc(ownerId);
         ownerSnap = await tx.get(ownerRef);
       }
+      // المتبقية المرشحة ما زالت مفتوحة ولنفس المالك/يتيمة؟
+      // أُغلقت من جهاز آخر بين القراءة والمعاملة فلا مؤشر لها.
+      let nextOpenShiftId = null;
+      if (remainingCandidate) {
+        const candidateSnap = await tx.get(
+          collection('shifts').doc(String(remainingCandidate.id)));
+        if (candidateSnap.exists
+            && candidateSnap.data().status === 'open'
+            && !isDeletedFlag(candidateSnap.data().deleted)
+            && (shiftOwnerId(candidateSnap.data()) === (ownerId || uid)
+              || isOrphanShift(candidateSnap.data()))) {
+          nextOpenShiftId = String(remainingCandidate.id);
+        }
+      }
       tx.update(shiftRef, updated);
       if (String(userSnap.data().activeShiftId || '') === String(shiftId)) {
-        tx.update(userRef, { activeShiftId: null });
+        // مؤشر الفاعل يعاد لمتبقيته هو/اليتيمة فقط — مدير يغلق
+        // وردية كاشير لا يشير مؤشره لوردية الكاشير المتبقية.
+        const actorNext = (!ownerId || ownerId === uid) ? nextOpenShiftId : null;
+        tx.update(userRef, { activeShiftId: actorNext });
       }
       // إخلاء مؤشر المالك: validUserUpdate يشترط role في المستند
       // بعد التحديث، فتحديث بلا دور لمالك قديم بلا role يرفض إغلاق
@@ -2419,13 +2501,16 @@
       if (ownerRef && ownerSnap && ownerSnap.exists
           && String(ownerSnap.data().activeShiftId || '') === String(shiftId)) {
         if (hasStaffRole(ownerSnap.data())) {
-          tx.update(ownerRef, { activeShiftId: null, role: ownerSnap.data().role });
+          tx.update(ownerRef, { activeShiftId: nextOpenShiftId, role: ownerSnap.data().role });
           ownerActiveShiftCleared = true;
         } else {
           ownerActiveShiftCleared = false;
         }
       }
-      return { id: String(shiftId), ...shift, ...updated, ownerActiveShiftCleared };
+      return {
+        id: String(shiftId), ...shift, ...updated, ownerActiveShiftCleared,
+        nextOpenShiftId, remainingOpenCount: nextOpenShiftId ? remainingCount : 0
+      };
     });
     const snapshot = lastWritten.get('shifts') || new Map();
     snapshot.set(String(shiftId), fingerprint(entryFor('shifts', closed, 0).data));
@@ -2455,14 +2540,15 @@
   // وعدّاد الفواتير لا يرجع للخلف. أي فشل يرمي خطأ ولا يُعلن نجاحًا.
   async function restoreBackup(data, currentUser) {
     const uid = currentUid();
-    if (!uid || !currentUser || currentUser.role !== 'admin') {
+    // 12: مدير بدور قديم غير مطبّع مدير هنا أيضًا.
+    if (!uid || !currentUser || normalizeRole(currentUser.role) !== 'admin') {
       throw new Error('استعادة النسخة الاحتياطية للمدير فقط');
     }
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('ملف النسخة غير صالح');
     if (data.schemaVersion !== undefined && ![1, 2].includes(Number(data.schemaVersion))) {
       throw new Error('إصدار النسخة الاحتياطية غير مدعوم');
     }
-    const arrays = ['products', 'sales', 'moves', 'categories', 'suppliers', 'parked', 'expenses', 'shifts', 'customers', 'productCosts', 'purchaseOrders', 'stockCounts'];
+    const arrays = ['products', 'sales', 'moves', 'categories', 'suppliers', 'parked', 'expenses', 'shifts', 'customers', 'productCosts', 'purchaseOrders', 'stockCounts', 'returnAdjustments'];
     for (const key of arrays) {
       if (data[key] !== undefined && !Array.isArray(data[key])) throw new Error(`حقل ${key} في النسخة غير صالح`);
       if ((data[key] || []).length > 30000) throw new Error(`حقل ${key} أكبر من حد الاستعادة الآمن`);
@@ -2724,6 +2810,59 @@
         if (!doc.createdAt) doc.createdAt = timestampFromMillis(timestampMillis(doc.date) || 0);
       });
     }
+    // 11: قيود مردود الورديات المغلقة سجلات محاسبية تُستعاد
+    // كغيرها — غياب الحقل في نسخة قديمة لا يمس الحالية، ووجوده
+    // يدمج/يستبدل بحسب اكتمال النسخة أسفل. المعرّف حتمي
+    // `${saleId}_return` كما تنشئه معاملة الاسترجاع: قيد بمعرّف
+    // غريب أو مكرر لنفس الفاتورة يُدمج في الحتمي بدل يتيم مزدوج
+    // يضاعف المردود في التقارير.
+    if (Array.isArray(data.returnAdjustments)) {
+      const seenSaleIds = new Set();
+      const deduped = [];
+      data.returnAdjustments.forEach(item => {
+        const saleId = item && typeof item === 'object'
+          ? String(item.saleId || '').trim() : '';
+        if (saleId) {
+          if (seenSaleIds.has(saleId)) return;
+          seenSaleIds.add(saleId);
+          deduped.push({ ...item, saleId, id: `${saleId}_return` });
+        } else {
+          deduped.push(item); // المدقق أسفل يرفضه صراحة
+        }
+      });
+      prepared.returnAdjustments = prepare(deduped, 'returnAdjustments', doc => {
+        const saleId = String(doc.saleId || '').trim();
+        if (!saleId) throw new Error('قيد مردود بلا فاتورة في النسخة');
+        if (!Number.isInteger(Number(doc.invoiceNo)) || Number(doc.invoiceNo) < 1) {
+          throw new Error('قيد مردود برقم فاتورة غير صالح في النسخة');
+        }
+        const canonical = {
+          saleId,
+          invoiceNo: Number(doc.invoiceNo),
+          originalShiftId: doc.originalShiftId === null || doc.originalShiftId === undefined
+            ? '' : String(doc.originalShiftId),
+          shiftNo: Number.isInteger(Number(doc.shiftNo)) && Number(doc.shiftNo) >= 1
+            ? Number(doc.shiftNo) : null,
+          total: roundCents(Math.max(0, numberOrZero(doc.total))),
+          cash: roundCents(Math.max(0, numberOrZero(doc.cash))),
+          card: roundCents(Math.max(0, numberOrZero(doc.card))),
+          wallet: roundCents(Math.max(0, numberOrZero(doc.wallet))),
+          deliveryFee: roundCents(Math.max(0, numberOrZero(doc.deliveryFee))),
+          salesCountDelta: -1,
+          cashierId: String(doc.cashierId || ''),
+          returnedBy: String(doc.returnedBy || ''),
+          status: 'recorded',
+          createdAt: timestampFromMillis(
+            timestampMillis(doc.createdAt) || timestampMillis(doc.date) || 0)
+        };
+        if (Math.abs(canonical.cash + canonical.card - canonical.total) > 0.011
+            || canonical.wallet > canonical.total + 0.011) {
+          throw new Error(`قيد مردود فاتورة #${canonical.invoiceNo} بمبالغ غير متطابقة في النسخة`);
+        }
+        Object.keys(doc).forEach(key => delete doc[key]);
+        Object.assign(doc, canonical);
+      });
+    }
     // أسماء فئات مكررة بعد التطبيع تُدمج بدل رفض النسخة كلها.
     prepared.categories = [...new Map(prepared.categories.map(item => [item.id, item])).values()];
 
@@ -2782,6 +2921,9 @@
       if (name === 'expenses') return Array.isArray(data.expenses);
       if (name === 'stockMoves') return hasMoves;
       if (name === 'productCosts') return Array.isArray(data.productCosts);
+      // 11: حذف قيود زائدة عن النسخة لنسخة أكملت قيودها فعلًا
+      // فقط — جزئية تحمل قيود نافذتها تدمج ولا تحذف الأقدم.
+      if (name === 'returnAdjustments') return data.returnAdjustmentsComplete === true;
       return true;
     };
     const deleteOps = [];
@@ -2883,7 +3025,7 @@
       }
     }
     ['products', 'sales', 'moves', 'categories', 'suppliers', 'parked', 'expenses', 'shifts',
-      'productCosts', 'purchaseOrders', 'stockCounts']
+      'productCosts', 'purchaseOrders', 'stockCounts', 'returnAdjustments']
       .forEach(name => {
         const source = name === 'moves' ? prepared.stockMoves
           : name === 'parked' ? prepared.parkedOrders

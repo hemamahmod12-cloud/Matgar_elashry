@@ -619,6 +619,29 @@ service cloud.firestore {
         && math.abs(d.wallet - saleWalletAmount(sale)) <= 0.011
         && math.abs(d.deliveryFee - oldNum(sale, 'deliveryFee')) <= 0.011;
     }
+    // 11: استعادة مدير لقيد مردود تاريخي غير موجود حاليًا —
+    // إنشاؤه بلا فرع مدير كان يفشل الاستعادة منتصفها بقيد
+    // معاملة الاسترجاع (14) وحده. الشكل صارم والمعرّف حتمي
+    // والمبالغ متطابقة؛ الكاشير لا يمر من هنا أبدًا (isAdmin
+    // في قاعدة الإنشاء)، والمدير أصلًا يعدّل/يحذف القيود.
+    function validReturnAdjustmentRestore(adjustmentId) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['saleId', 'invoiceNo', 'originalShiftId', 'shiftNo',
+            'total', 'cash', 'card', 'wallet', 'deliveryFee', 'salesCountDelta',
+            'cashierId', 'returnedBy', 'status', 'createdAt'])
+        && d.saleId is string && d.saleId.size() > 0
+        && adjustmentId == d.saleId + '_return'
+        && d.invoiceNo is int && d.invoiceNo >= 1
+        && d.originalShiftId is string
+        && (d.shiftNo is int || d.shiftNo == null)
+        && money(d.total) && money(d.cash) && money(d.card)
+        && money(d.wallet) && money(d.deliveryFee)
+        && math.abs(d.cash + d.card - d.total) <= 0.011
+        && d.wallet <= d.total + 0.011
+        && d.salesCountDelta == -1 && d.status == 'recorded'
+        && d.cashierId is string && d.returnedBy is string
+        && d.createdAt is timestamp;
+    }
     function validStockMoveCreate(storeId, moveId) {
       let d = request.resource.data;
       // لا وصول لمستند المنتج هنا (حد 20 وصولًا للمعاملة، انظر
@@ -723,8 +746,12 @@ service cloud.firestore {
           && (!('passwordHash' in request.resource.data)
             || (('passwordHash' in resource.data) && request.resource.data.passwordHash == resource.data.passwordHash))
           && (
+            // 12: مدير بدور قديم (مدير/manager/ADMIN) يحدّث مؤشر
+            // ورديته — مقارنة role == 'admin' حرفيًا كانت ترفضه.
             (isAdmin(storeId) && !(userId == request.auth.uid
-              && (request.resource.data.role != 'admin' || request.resource.data.active != true)))
+              && (!(staffRole(request.resource.data)
+                    in ['admin', 'administrator', 'manager', 'مدير'])
+                || !flagOn(request.resource.data.get('active', true)))))
             || (isStaff(storeId) && userId == request.auth.uid
               && changedOnly(['activeShiftId', 'name', 'authEmail', 'lastLoginAt'])) // ت-3: username مقفل للموظف (لا فحص تكرار ممكن في القواعد)
           );
@@ -948,7 +975,10 @@ service cloud.firestore {
         allow get, list: if isAdmin(storeId) || (isStaff(storeId)
           && (resource.data.cashierId == request.auth.uid
               || resource.data.returnedBy == request.auth.uid));
-        allow create: if isStaff(storeId) && validReturnAdjustment(storeId, adjustmentId);
+        // فرع المدير أولًا: استعادة دفعة كبيرة لا تستهلك وصولات
+        // مستندات validReturnAdjustment لكل قيد (حد الوصولات).
+        allow create: if (isAdmin(storeId) && validReturnAdjustmentRestore(adjustmentId))
+          || (isStaff(storeId) && validReturnAdjustment(storeId, adjustmentId));
         allow update, delete: if isAdmin(storeId);
       }
 

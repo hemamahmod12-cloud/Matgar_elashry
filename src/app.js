@@ -1014,8 +1014,12 @@ function startRealtimeSync(){
         logout();
         return;
       }
-      const roleChanged = record.role !== currentUser.role;
-      Object.assign(currentUser, record);
+      // 12: التطبيع قبل الكتابة فوق currentUser — دور خام
+      // (مدير/manager/ADMIN) كان يسلب المدير صلاحيته فور
+      // وصول أول لقطة رغم دخوله مديرًا مطبّعًا.
+      const normalized = withNormalizedRole(record);
+      const roleChanged = normalized.role !== currentUser.role;
+      Object.assign(currentUser, normalized);
       if(roleChanged){ applyRolePermissions(); scheduleRender(); }
     }, onSubscriptionError('حسابي')));
     realtimeUnsubs.push(MatgarCollections.subscribeProducts((items, deletedItems) => {
@@ -1081,7 +1085,10 @@ function sanitizeAuditValue(value, depth = 0){
   return value;
 }
 async function logAudit(action, targetType, details){
-  if(!db) return;
+  // 4: يرجع نجاح الكتابة فعلًا — مسارات لا تتم بلا تدقيق
+  // (إلغاء فاتورة أوفلاين فاشلة) تنتظره وتتوقف عند فشله،
+  // وبقية المستدعين يتجاهلون القيمة كما قبل.
+  if(!db) return false;
   try{
     // سجل التدقيق تحت stores/{storeId}/auditLog (القواعد تمنع المجموعة القديمة على مستوى الجذر).
     const coll = (typeof MatgarCollections !== 'undefined' && MatgarCollections.collection)
@@ -1097,8 +1104,9 @@ async function logAudit(action, targetType, details){
       // القواعد تشترط وقت الخادم، وليس وقت الجهاز المحلي.
       createdAt: firebase.firestore.FieldValue.serverTimestamp()
     });
+    return true;
   }catch(e){ /* عيب 23: فشل تسجيل المراجعة ما يوقفش العملية الأساسية،
-    لكنه لا يُبتلع بصمت بعد الآن — يظهر في الكونسول للتشخيص. */ console.warn('تعذر تسجيل قيد المراجعة:', action, e); }
+    لكنه لا يُبتلع بصمت بعد الآن — يظهر في الكونسول للتشخيص. */ console.warn('تعذر تسجيل قيد المراجعة:', action, e); return false; }
 }
 async function loadAuditLog(limit){
   if(!db) return null;
@@ -1131,7 +1139,7 @@ async function cleanupLegacyPasswordHashes(){
           delete copy.passwordHash;
           return copy;
         });
-      currentUser = MatgarUtils.findById(state.users, currentUser.id) || currentUser;
+      currentUser = withNormalizedRole(MatgarUtils.findById(state.users, currentUser.id)) || currentUser;
     }
   }catch(e){ console.warn('تعذر تنظيف هاشات كلمات المرور القديمة:', e); }
 }
@@ -5466,16 +5474,10 @@ async function refreshShiftExpenses(shift){
   }catch(_e){ /* المحلي يبقى — لا نعطّل الإغلاق بقراءة تجديد */ }
 }
 function currentOpenShift(){
-  const userId = String(currentUser?.id || '');
-  const open = (state.shifts || []).filter(shift => shift && shift.status === 'open'
-    && !MatgarUtils.isDeletedFlag(shift.deleted));
-  // ورديتي أولًا، ثم وردية يتيمة (مالك غائب/فارغ/غير نصي كما
-  // تقرأها القواعد) فهي وردية المشغّل الحالي وتُشفى باسمه.
-  const ownerOf = shift => typeof shift.openedById === 'string'
-    ? shift.openedById.trim() : '';
-  return open.find(shift => userId && ownerOf(shift) === userId)
-    || open.find(shift => !ownerOf(shift))
-    || null;
+  // 3: الأقدم المفتوحة من وردياتي/اليتيمة هي الحالية وتُغلق
+  // أولًا — find على قائمة مرتبة الأحدث أولًا كانت تعرض
+  // الأحدث وتبقي الأقدم يتيمة لا تصلها يد الإغلاق.
+  return MatgarUtils.ownOpenShifts(state.shifts, currentUser?.id)[0] || null;
 }
 // قسم «ورديات مفتوحة لكاشير آخر» داخل مدير الوردية نفسه (كان مدفونًا
 // في لوحة الصحة): للمدير فقط، وبنفس إغلاق closeOtherCashierShift.
@@ -5490,6 +5492,24 @@ function otherShiftsSectionHtml(){
       const cash = MatgarUtils.shiftCashSummary(shift, state.sales, state.expenses, Date.now(), state.shifts);
       return `<div class="rline"><span>وردية #${esc(shift.shiftNo ?? '—')} · ${esc(shift.openedByName || 'كاشير')}</span><span class="muted">${esc(fmtDateShort(shift.openedAt))} · متوقع ${esc(money(cash.expectedCash))}</span><button class="btn btn-danger btn-sm" type="button" data-close-other-shift="${esc(shift.id)}" data-i18n>إغلاق</button></div>`;
     }).join('')}
+  </div>`;
+}
+// 3: وردياتي المفتوحة الإضافية بعد الحالية (الأقدم) — ظاهرة
+// بعددها وأرقامها حتى لا تبقى يتيمة خلف الحالية؛ تُغلق تباعًا
+// الأقدم فالأحدث من نفس المدير بعد إغلاق الحالية.
+function duplicateShiftsSectionHtml(){
+  if(!currentUser) return '';
+  const mine = MatgarUtils.ownOpenShifts(state.shifts, currentUser.id);
+  const extras = mine.slice(1).filter(shift => {
+    const owner = typeof shift.openedById === 'string' ? shift.openedById.trim() : '';
+    // يتيمة إضافية عند المدير تظهر أصلًا في قسم «للغير» القابل للإغلاق.
+    return owner === String(currentUser.id) || currentUser.role !== 'admin';
+  });
+  if(!extras.length) return '';
+  return `<div class="card" style="margin-top:12px;background:var(--amber-soft);border-color:var(--line);">
+    <b>⚠️ ${extras.length} وردية إضافية مفتوحة باسمك</b>
+    <div class="muted" style="margin:6px 0;">الحالية هي الأقدم وتُغلق أولًا، ثم تظهر التالية هنا للإغلاق — لا تُفتح وردية جديدة قبل إغلاقها كلها.</div>
+    ${extras.map(shift => `<div class="rline"><span>وردية #${esc(shift.shiftNo ?? '—')}</span><span class="muted">بدأت ${esc(fmtDateShort(shift.openedAt))}</span></div>`).join('')}
   </div>`;
 }
 function bindOtherShiftButtons(){
@@ -5507,15 +5527,24 @@ function updateShiftBadge(){
   // أن لا وردية مفتوحة في المحل أصلًا.
   const otherCount = currentUser && currentUser.role === 'admin'
     ? MatgarUtils.otherOpenShifts(state.shifts, currentUser.id).length : 0;
-  badge.classList.toggle('open', !!shift && !otherCount);
-  badge.classList.toggle('warn', otherCount > 0);
+  // 3: إضافية مفتوحة باسمي ظاهرة على الشارة لأي دور (بنفس
+  // ترشيح قسم الإضافية حتى لا تُعد اليتيمة مرتين عند المدير).
+  const duplicateCount = currentUser
+    ? MatgarUtils.ownOpenShifts(state.shifts, currentUser.id).slice(1)
+      .filter(item => {
+        const owner = typeof item.openedById === 'string' ? item.openedById.trim() : '';
+        return owner === String(currentUser.id) || currentUser.role !== 'admin';
+      }).length : 0;
+  badge.classList.toggle('open', !!shift && !otherCount && !duplicateCount);
+  badge.classList.toggle('warn', otherCount > 0 || duplicateCount > 0);
   badge.textContent = (shift
-    ? `وردية #${shift.shiftNo ?? '—'}${otherCount ? ` · +${otherCount} للغير` : ''}`
+    ? `وردية #${shift.shiftNo ?? '—'}${duplicateCount ? ` · +${duplicateCount} إضافية` : ''}${otherCount ? ` · +${otherCount} للغير` : ''}`
     : (otherCount ? `ورديتك غير مفتوحة · ${otherCount} للغير` : 'وردية غير مفتوحة'))
     + (shiftsRefreshFailed ? ' ⚠' : '');
   badge.title = (shift
     ? `إدارة الوردية الحالية · مبيعاتها ${money(shiftSales(shift).reduce((n,x)=>n+(Number(x.total)||0),0))}`
     : 'فتح وردية جديدة')
+    + (duplicateCount ? ` · ${duplicateCount} وردية إضافية مفتوحة باسمك تُغلق بعد الحالية` : '')
     + (otherCount ? ` · ${otherCount} وردية مفتوحة لكاشير آخر — اضغط لإدارتها` : '')
     + (shiftsRefreshFailed ? ' · تعذر تجديد الورديات من السحابة، المعروض قد يكون قديمًا' : '');
 }
@@ -5531,7 +5560,13 @@ async function queuedShiftCloseBlock(shiftId){
   catch(_error){ return 'تعذر فحص فواتير المزامنة المعلقة — حدّث الصفحة وحاول إغلاق الوردية مرة أخرى'; }
   const queued = MatgarUtils.queuedInvoicesForShift(records, shiftId);
   if(!queued.count) return '';
-  return `لا تُغلق الوردية الآن: ${queued.count} فاتورة من هذه الوردية لم تُزامَن بعد (${money(queued.total)}) — زامِنها من مركز المزامنة أولًا حتى يدخل نقدها في ملخص الإغلاق`;
+  // 4: الفاشل النهائي لا يُزامَن بزر المزامنة وحده — مساره
+  // إحياء/مزامنة مدير يدوية أو إلغاء مدير بسبب وتدقيق من مركز
+  // المزامنة، وإلا منعت الوردية من الإغلاق للأبد بلا مخرج.
+  const failedHint = queued.failedCount
+    ? ` منها ${queued.failedCount} فاشلة نهائيًا (${money(queued.failedTotal)}): تُحيى وتُزامَن من مركز المزامنة، أو يلغيها المدير هناك بسبب وتدقيق إن كانت مكررة/غير صحيحة`
+    : '';
+  return `لا تُغلق الوردية الآن: ${queued.count} فاتورة من هذه الوردية لم تُزامَن بعد (${money(queued.total)}) — زامِنها من مركز المزامنة أولًا حتى يدخل نقدها في ملخص الإغلاق.${failedHint}`;
 }
 async function openShiftManager(){
   // القرار (فتح/إغلاق) يُبنى على حالة الخادم لا على حالة قديمة: بلا
@@ -5545,7 +5580,7 @@ async function openShiftManager(){
       <div class="field"><label for="shiftOpeningCash">الرصيد الافتتاحي</label><input id="shiftOpeningCash" type="number" inputmode="decimal" value="0"></div>
       <div class="field"><label for="shiftOpeningNote">ملاحظة (اختياري)</label><input id="shiftOpeningNote" placeholder="وردية الصباح"></div>
       <button class="btn btn-primary btn-block" id="openShiftBtn">فتح الوردية</button>
-      ${otherShiftsSectionHtml()}`);
+      ${duplicateShiftsSectionHtml()}${otherShiftsSectionHtml()}`);
     bindOtherShiftButtons();
     document.getElementById('openShiftBtn').addEventListener('click', async () => {
       const openShiftBtn = document.getElementById('openShiftBtn');
@@ -5621,7 +5656,7 @@ async function openShiftManager(){
     <div class="field"><label for="shiftClosingCash">النقد الفعلي عند الإغلاق</label><input id="shiftClosingCash" type="number" inputmode="decimal" value="${esc(expectedCash)}"></div>
     <div class="rline" id="shiftCashDiffLine"><span>الفارق عن المتوقع</span><b class="num" id="shiftCashDiff">${money(0)}</b></div>
     <button class="btn btn-danger btn-block" id="closeShiftBtn">إغلاق الوردية وطباعة ملخصها</button>
-    ${otherShiftsSectionHtml()}`);
+    ${duplicateShiftsSectionHtml()}${otherShiftsSectionHtml()}`);
   bindOtherShiftButtons();
   // الفارق حي أثناء عدّ الدرج، قبل تأكيد الإغلاق — لا بعده في الطباعة.
   const closingCashInput = document.getElementById('shiftClosingCash');
@@ -5696,7 +5731,7 @@ async function openShiftManager(){
         }
         return shift;
       })(), MatgarUtils.OPERATION_TIMEOUT_MS, 'انتهت مهلة إغلاق الوردية');
-      closeModal(); updateShiftBadge(); printShift(closedShift); toast('تم إغلاق الوردية وحفظ ملخصها' + (expectedChanged ? ` — أُعيد حساب النقد المتوقع لحظة الإغلاق (${money(freshExpectedCash)} بدل ${money(expectedCash)})` : ''));
+      closeModal(); updateShiftBadge(); printShift(closedShift); toast('تم إغلاق الوردية وحفظ ملخصها' + (closedShift.nextOpenShiftId ? ' — تبقى وردية مفتوحة أخرى باسمك، افتح إدارة الوردية لإغلاقها' : '') + (expectedChanged ? ` — أُعيد حساب النقد المتوقع لحظة الإغلاق (${money(freshExpectedCash)} بدل ${money(expectedCash)})` : ''));
       // قيد مراجعة للفارق عند المدير فقط: قواعد سجل المراجعة تسمح
       // للكاشير بأفعال محددة ليس منها إغلاق وردية، فكتابته منه مرفوضة.
       if(cashDifferenceNote && currentUser && currentUser.role === 'admin'){ logAudit('إغلاق وردية بفارق', 'shifts', { shiftNo: shift.shiftNo, cashDifference: summary.cashDifference, reason: cashDifferenceNote }); }
@@ -5750,7 +5785,7 @@ async function closeOtherCashierShift(shiftId, afterClose){
       return shift;
     })(), MatgarUtils.OPERATION_TIMEOUT_MS, 'انتهت مهلة إغلاق الوردية');
     updateShiftBadge();
-    toast(`تم إغلاق وردية #${closedShift.shiftNo ?? '—'} للكاشير ${closedShift.openedByName || ''}`);
+    toast(`تم إغلاق وردية #${closedShift.shiftNo ?? '—'} للكاشير ${closedShift.openedByName || ''}` + (closedShift.nextOpenShiftId ? ' — تبقى له وردية مفتوحة أخرى' : ''));
     if(typeof afterClose === 'function') afterClose(); else openSystemHealth();
   }catch(e){
     toast(e && e.code === 'operation-timeout'
@@ -5862,6 +5897,15 @@ function buildBackupPayload(history){
     // القديم منهما إلا إن كانت النسخة كاملة فعلًا فيهما.
     shiftsComplete: Array.isArray(history?.shifts),
     parkedComplete: Array.isArray(history?.parkedOrders),
+    // 11: قيود مردود الورديات المغلقة جزء من النسخة — إسقاطها
+    // كان يفقدها عند الاستعادة على متجر فارغ أو يتركها يتيمة
+    // مزدوجة فوق فواتير مستبدلة. من التاريخ الكامل إن جُلب،
+    // وإلا قيود الحالة المحلية (نافذة) بلا علامة اكتمال فتُدمج
+    // عند الاستعادة ولا تحذف الأقدم منها.
+    returnAdjustmentsComplete: Array.isArray(history?.returnAdjustments),
+    ...((Array.isArray(history?.returnAdjustments)
+      || (state.returnAdjustments || []).length)
+      ? { returnAdjustments: history?.returnAdjustments || state.returnAdjustments } : {}),
     // العملاء فقط مع التاريخ الكامل؛ نسخة محلية بلا تاريخ لا تحمل
     // قائمة فارغة قد تمسح العملاء عند الاستعادة.
     ...(Array.isArray(history?.customers) ? { customers: history.customers } : {}),
@@ -7612,7 +7656,7 @@ function promptInApp(title, message, confirmLabel){
 async function normalizeRecordsFlow(){
   // إعادة إيجاد المستخدم الحالي من أحدث قائمة: نسخة جلسة قديمة قد
   // تحمل دورًا ناقصًا فيُرفض المدير الحقيقي خطأً.
-  if(currentUser) currentUser = MatgarUtils.findById(state.users, currentUser.id) || currentUser;
+  if(currentUser) currentUser = withNormalizedRole(MatgarUtils.findById(state.users, currentUser.id)) || currentUser;
   if(!currentUser || !MatgarUtils.isAdminRole(currentUser.role)){ toast('تنظيف وتطبيع السجلات للمدير فقط'); return; }
   if(normalizeRecordsInProgress){ toast('جارٍ تنظيف وتطبيع السجلات...'); return; }
   if(!navigator.onLine){ toast('لا يوجد اتصال بالإنترنت — التطبيع يحتاج اتصالًا'); return; }

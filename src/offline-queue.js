@@ -85,15 +85,27 @@
   }
   function normalizeRecord(record) {
     if (!record || typeof record !== 'object') return record;
-    const status = normalizeStatus(record.status);
+    let status = normalizeStatus(record.status);
+    const attempts = cleanCount(record.attempts);
     const corrupt = status === 'failed' && record.status !== 'failed'
       && !(typeof record.status === 'string' && record.status.trim().toLowerCase() === 'failed');
+    // 15: pending (أو بلا حالة) استنفدت محاولاتها >= MAX_ATTEMPTS
+    // عالقة للأبد: pending() تستبعدها وزر الإحياء للفاشل فقط.
+    // تحدث بانهيار الصفحة بعد كتابة syncing للمحاولة الخامسة ثم
+    // استعادتها pending، أو بسجل قديم. تُقرأ فاشلة نهائية بسبب
+    // ظاهر فتظهر حمراء وتُحيى يدويًا بتصفير attempts. syncing
+    // الجارية لا تُمس هنا — راكدتها recoverStaleSyncing أسفل.
+    const exhausted = attempts >= MAX_ATTEMPTS
+      && (status === 'pending' || !status);
+    if (exhausted) status = 'failed';
     return Object.assign({}, record, {
       status,
-      attempts: cleanCount(record.attempts),
-      nextAttemptAt: cleanTime(record.nextAttemptAt),
+      attempts,
+      nextAttemptAt: exhausted ? 0 : cleanTime(record.nextAttemptAt),
       createdAt: cleanTime(record.createdAt),
-      lastError: record.lastError || (corrupt ? 'corrupt-queue-record' : record.lastError || null)
+      lastError: record.lastError
+        || (corrupt ? 'corrupt-queue-record'
+          : exhausted ? 'sync-attempts-exhausted' : record.lastError || null)
     });
   }
 
@@ -200,7 +212,12 @@
       const cutoff = Date.now() - STALE_SYNCING_MS;
       const stale = (await allRecords()).filter(item => item.status === 'syncing' && Number(item.updatedAt || item.createdAt || 0) <= cutoff);
       await putMany(stale.map(item => Object.assign({}, item, {
-        status: 'pending', lastError: 'sync-interrupted', nextAttemptAt: 0, updatedAt: Date.now()
+        // 15: راكدة في محاولتها الأخيرة مستنفدة — فاشلة نهائية
+        // تُحيى يدويًا، لا pending عالقة تستبعدها pending().
+        status: Number(item.attempts || 0) >= MAX_ATTEMPTS ? 'failed' : 'pending',
+        lastError: Number(item.attempts || 0) >= MAX_ATTEMPTS
+          ? (item.lastError || 'sync-attempts-exhausted') : 'sync-interrupted',
+        nextAttemptAt: 0, updatedAt: Date.now()
       })));
       return stale.length;
     },

@@ -2148,6 +2148,72 @@ async function retryOfflineQueue(){
   await syncOfflineSales(true);
 }
 
+// 4: إلغاء فاتورة أوفلاين فاشلة نهائيًا — كانت تمنع إغلاق
+// ورديتها للأبد بلا أي مخرج. مسار آمن فقط: مدير (بأي صيغة
+// دور قديمة) + سبب إجباري + تأكيد صريح + قيد تدقيق ناجح
+// قبل الحذف من الطابور؛ فشل التدقيق/غياب الاتصال يوقف
+// الإلغاء فلا يختفي مال بلا أثر. الكاشير صاحبها لا يلغيها
+// بنفسه (إخفاء بيع)، والمنتظرة/الجارية لا تُلغى من هنا.
+async function cancelFailedOfflineSale(clientOperationId){
+  if(!window.MatgarOfflineQueue){ toast('طابور المزامنة غير متاح في هذا المتصفح'); return false; }
+  if(!MatgarUtils.isAdminRole(currentUser?.role)){
+    toast('إلغاء فاتورة فاشلة للمدير فقط — راجع المدير من مركز المزامنة');
+    return false;
+  }
+  if(!navigator.onLine){
+    toast('لا يوجد اتصال بالإنترنت — الإلغاء يحتاج تسجيل تدقيق على الخادم أولًا');
+    return false;
+  }
+  let item = null;
+  try{
+    item = (await window.MatgarOfflineQueue.list())
+      .find(record => String(record.clientOperationId) === String(clientOperationId)) || null;
+  }catch(_error){ toast('تعذر قراءة الفواتير المعلقة'); return false; }
+  if(!item){ toast('الفاتورة غير موجودة في الطابور الآن'); return false; }
+  if(item.status !== 'failed'){
+    toast('الإلغاء للفواتير الفاشلة نهائيًا فقط — المنتظرة تُزامَن أولًا');
+    return false;
+  }
+  const payload = item.payload || {};
+  const reasonRaw = await promptInApp('إلغاء فاتورة فاشلة',
+    'سبب الإلغاء (إجباري، يُسجَّل في التدقيق):', 'متابعة');
+  const reason = String(reasonRaw || '').trim().slice(0, 200);
+  if(!reason){ toast('اكتب سبب الإلغاء أولًا — لا إلغاء بلا سبب'); return false; }
+  const alreadySynced = (state.sales || [])
+    .some(sale => sale.clientOperationId === item.clientOperationId);
+  const confirmed = await confirmInApp('تأكيد إلغاء فاتورة فاشلة',
+    `إلغاء فاتورة ${money(payload.total || 0)} لصاحبها ${payload.cashierName || 'غير معروف'} نهائيًا من الطابور؟\nسبب الفشل: ${item.lastError || 'غير معروف'}\n${alreadySynced
+      ? 'الفاتورة موجودة أصلًا في المبيعات — هذا تنظيف لنسخة الطابور فقط.'
+      : 'إن لم تكن وصلت الخادم فلن تُسجَّل مبيعاتها ولا مخزونها. جرّب المزامنة أولًا إن شككت.'}\nالسبب: ${reason}`,
+    'إلغاء نهائي');
+  if(!confirmed) return false;
+  const audited = await MatgarUtils.withTimeout(logAudit(
+    'إلغاء فاتورة أوفلاين فاشلة', 'offlineQueue', {
+      clientOperationId: item.clientOperationId,
+      total: Number(payload.total) || 0,
+      cashierId: payload.cashierId || null,
+      cashierName: payload.cashierName || '',
+      shiftId: payload.shiftId || null,
+      attempts: Number(item.attempts) || 0,
+      lastError: item.lastError || null,
+      alreadySynced,
+      reason
+    }), 15000, 'انتهت مهلة تسجيل التدقيق').catch(() => false);
+  if(!audited){
+    toast('تعذر تسجيل قيد التدقيق — لم تُلغَ الفاتورة؛ تحقق من الاتصال وحاول مرة أخرى');
+    return false;
+  }
+  try{
+    await window.MatgarOfflineQueue.remove(item.clientOperationId);
+  }catch(_error){
+    toast('سُجّل التدقيق لكن تعذر حذف الفاتورة من الطابور — أعد المحاولة');
+    return false;
+  }
+  dispatchOfflineQueueChanged();
+  toast('أُلغيت الفاتورة الفاشلة وسُجّل الإلغاء في التدقيق');
+  return true;
+}
+
 async function openOfflineSalesViewer(){
   if(!window.MatgarOfflineQueue){ toast('طابور المزامنة غير متاح في هذا المتصفح'); return; }
   const items = await window.MatgarOfflineQueue.list();
@@ -2162,13 +2228,24 @@ async function openOfflineSalesViewer(){
       ${items.length ? items.map(item => `<div class="card" style="padding:10px;">
         <div class="row between"><b>${item.status === 'failed' ? 'فشل الترحيل' : 'بانتظار المزامنة'}</b><span class="muted">${fmtDateShort(item.createdAt)}</span></div>
         <div class="muted">${(item.payload?.items || []).length} صنف · ${money(item.payload?.total || 0)} · محلي: ${esc(item.clientOperationId.slice(0,8))}${item.payload?.cashierName ? ` · صاحبها: ${esc(item.payload.cashierName)}` : ''}</div>
-        ${item.lastError ? `<div style="color:var(--danger);font-size:12px;margin-top:5px;">السبب: ${esc(item.lastError === 'insufficient-stock' ? 'المخزون غير كافٍ حاليًا' : item.lastError === 'الوردية المحددة ليست مفتوحة' ? 'وردية الفاتورة مغلقة — لن تُنسب لوردية أخرى؛ يزامنها المدير يدويًا أو تُراجع معه' : item.lastError)}</div>` : ''}
+        ${item.lastError ? `<div style="color:var(--danger);font-size:12px;margin-top:5px;">السبب: ${esc(item.lastError === 'insufficient-stock' ? 'المخزون غير كافٍ حاليًا' : item.lastError === 'الوردية المحددة ليست مفتوحة' ? 'وردية الفاتورة مغلقة — لن تُنسب لوردية أخرى؛ يزامنها المدير يدويًا أو تُراجع معه' : item.lastError === 'sync-attempts-exhausted' ? 'استنفدت محاولات المزامنة — «مزامنة الآن» تحييها من جديد' : item.lastError)}</div>` : ''}
+        ${item.status === 'failed' && MatgarUtils.isAdminRole(currentUser?.role)
+          ? `<div class="row" style="margin-top:8px;"><button class="btn btn-danger btn-sm" type="button" data-cancel-failed="${esc(item.clientOperationId)}">إلغاء نهائي بسبب وتدقيق</button></div>`
+          : item.status === 'failed' ? '<div class="muted" style="margin-top:6px;">الإلغاء النهائي للمدير فقط بسبب وتدقيق.</div>' : ''}
       </div>`).join('') : '<div class="muted">لا توجد عمليات معلقة.</div>'}
     </div>
   `);
   document.getElementById('syncOfflineNowBtn')?.addEventListener('click', async () => {
     await retryOfflineQueue();
     openOfflineSalesViewer();
+  });
+  document.querySelectorAll('[data-cancel-failed]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      if(btn.disabled) return;
+      btn.disabled = true;
+      await cancelFailedOfflineSale(btn.getAttribute('data-cancel-failed'));
+      openOfflineSalesViewer();
+    });
   });
 }
 
@@ -2314,4 +2391,4 @@ function showReceipt(sale){
 }
 
 export function setModalCloseOverride(fn){ modalCloseOverride = fn; }
-export { cart, toast, openModal, closeModal, renderPosSectionTabs, renderPosChips, renderPosList, renderCart, renderParkedSection, resumeParkedInvoice, printSale, printKitchenTicket, openBarcodeScanner, barcodeSuccessFeedback, openOfflineSalesViewer, retryOfflineQueue, posFilterCat, posRenderLimit, posMenuSection, cartTotal, confirmSale, restoreRestaurantOrder, syncOfflineSales, receiptCustomerLines, receiptTotalsLines };
+export { cart, toast, openModal, closeModal, renderPosSectionTabs, renderPosChips, renderPosList, renderCart, renderParkedSection, resumeParkedInvoice, printSale, printKitchenTicket, openBarcodeScanner, barcodeSuccessFeedback, openOfflineSalesViewer, retryOfflineQueue, cancelFailedOfflineSale, posFilterCat, posRenderLimit, posMenuSection, cartTotal, confirmSale, restoreRestaurantOrder, syncOfflineSales, receiptCustomerLines, receiptTotalsLines };

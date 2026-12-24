@@ -1335,6 +1335,87 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     await ok('live 235/300 sale transaction (12 deductions, orphan shift, customer)',
       assertSucceeds(liveBatch.commit()));
 
+    // ===== فحص v82: بنود 11/12/3 =====
+    // 11: استعادة مدير لقيد مردود تاريخي غير موجود تنجح بشكل
+    // صارم ومعرّف حتمي؛ الكاشير بنفس الشكل مرفوض (14 يبقى)،
+    // ومبالغ غير متطابقة/معرّف غريب مرفوضان حتى للمدير.
+    const restoreAdjustment = {
+      saleId: 'sale-restored', invoiceNo: 700, originalShiftId: 'shift-closed-return',
+      shiftNo: 14, total: 60, cash: 60, card: 0, wallet: 0, deliveryFee: 0,
+      salesCountDelta: -1, cashierId: CASHIER_UID, returnedBy: CASHIER_UID,
+      status: 'recorded', createdAt: serverTimestamp()
+    };
+    await ok('11 admin restores historical return adjustment',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/returnAdjustments', 'sale-restored_return'),
+        restoreAdjustment)));
+    await ok('11 cashier cannot create restore-shaped adjustment',
+      assertFails(setDoc(doc(cashier, 'stores/main/returnAdjustments', 'sale-cashier-restore_return'),
+        { ...restoreAdjustment, saleId: 'sale-cashier-restore' })));
+    await ok('11 admin restore adjustment with mismatched amounts is denied',
+      assertFails(setDoc(doc(admin, 'stores/main/returnAdjustments', 'sale-bad-amount_return'),
+        { ...restoreAdjustment, saleId: 'sale-bad-amount', cash: 999 })));
+    await ok('11 admin restore adjustment with non-canonical id is denied',
+      assertFails(setDoc(doc(admin, 'stores/main/returnAdjustments', 'weird-id'),
+        { ...restoreAdjustment, saleId: 'sale-weird' })));
+
+    // 12: مدير بدور قديم يحدّث مؤشر ورديته بنفسه؛ خفض دوره
+    // بنفسه يبقى ممنوعًا.
+    await ok('12 legacy admin (manager) updates own shift pointer',
+      assertSucceeds(setDoc(doc(legacyAdmin, 'stores/main/users', LEGACY_ADMIN_UID),
+        { activeShiftId: 'shift-1' }, { merge: true })));
+    await ok('12 upper ADMIN with flag active updates own shift pointer',
+      assertSucceeds(setDoc(doc(ctx('upper-admin-uid'), 'stores/main/users', 'upper-admin-uid'),
+        { activeShiftId: null }, { merge: true })));
+    await ok('12 legacy admin cannot demote self',
+      assertFails(setDoc(doc(legacyAdmin, 'stores/main/users', LEGACY_ADMIN_UID),
+        { role: 'cashier' }, { merge: true })));
+
+    // 3: استعلامات الورديات المفتوحة (مالك/يتيمة فارغة/null)
+    // تمر للكاشير، وإغلاق الأحدث مع إعادة المؤشر للأقدم يمر.
+    await seed('stores/main/shifts/shift-dup-old', {
+      shiftNo: 31, status: 'open', openedAt: 1700000000000, openedById: CASHIER_UID,
+      openingCash: 50, deleted: false, totalSales: 0, cashSales: 0,
+      cardSales: 0, walletSales: 0, salesCount: 0
+    });
+    await seed('stores/main/shifts/shift-dup-new', {
+      shiftNo: 32, status: 'open', openedAt: 1700003600000, openedById: CASHIER_UID,
+      openingCash: 100, deleted: false, totalSales: 0, cashSales: 0,
+      cardSales: 0, walletSales: 0, salesCount: 0
+    });
+    await seed('stores/main/shifts/shift-orphan-empty', {
+      shiftNo: 33, status: 'open', openedAt: 1700000000000, openedById: '',
+      openingCash: 0, deleted: false, totalSales: 0, cashSales: 0,
+      cardSales: 0, walletSales: 0, salesCount: 0
+    });
+    await seed('stores/main/shifts/shift-orphan-null', {
+      shiftNo: 34, status: 'open', openedAt: 1700000000000, openedById: null,
+      openingCash: 0, deleted: false, totalSales: 0, cashSales: 0,
+      cardSales: 0, walletSales: 0, salesCount: 0
+    });
+    await seed('stores/main/users/' + CASHIER_UID, {
+      name: 'Cashier', username: 'ahmed', role: 'cashier', active: true,
+      activeShiftId: 'shift-dup-new'
+    });
+    await ok('3 cashier lists own open shifts',
+      assertSucceeds(getDocs(query(collection(cashier, 'stores/main/shifts'),
+        where('openedById', '==', CASHIER_UID), where('status', '==', 'open')))));
+    await ok('3 cashier lists orphan empty-owner open shifts',
+      assertSucceeds(getDocs(query(collection(cashier, 'stores/main/shifts'),
+        where('openedById', '==', ''), where('status', '==', 'open')))));
+    await ok('3 cashier lists orphan null-owner open shifts',
+      assertSucceeds(getDocs(query(collection(cashier, 'stores/main/shifts'),
+        where('openedById', '==', null), where('status', '==', 'open')))));
+    const dupClose = writeBatch(cashier);
+    dupClose.set(doc(cashier, 'stores/main/shifts', 'shift-dup-new'), {
+      status: 'closed', closedAt: 1700007200000, closingCash: 100,
+      expectedCash: 100, cashDifference: 0, deleted: false,
+      updatedAt: serverTimestamp()
+    }, { merge: true });
+    dupClose.set(doc(cashier, 'stores/main/users', CASHIER_UID),
+      { activeShiftId: 'shift-dup-old' }, { merge: true });
+    await ok('3 closing newest repoints to oldest remaining open shift',
+      assertSucceeds(dupClose.commit()));
+
     assert.ok(passed >= 40, `expected at least 40 checks, got ${passed}`);
     console.log(`firestore rules emulator tests: OK (${passed} checks)`);
   } finally {

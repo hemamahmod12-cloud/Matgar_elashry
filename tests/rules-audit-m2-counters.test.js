@@ -32,7 +32,19 @@ function makeRepo(seed) {
     update: async (data) => applySet(p, data, { merge: true }),
     collection: (name) => collection(`${p}/${name}`)
   });
-  const collection = (p) => ({ doc: (id) => ref(`${p}/${id}`) });
+  const collection = (p, wheres = []) => ({
+    doc: (id) => ref(`${p}/${id}`),
+    where: (field, op, value) => collection(p, [...wheres, [field, op, value]]),
+    limit: () => collection(p, wheres),
+    get: async () => {
+      const prefix = `${p}/`;
+      const found = [...docs.entries()]
+        .filter(([k]) => k.startsWith(prefix) && !k.slice(prefix.length).includes('/'))
+        .filter(([, data]) => wheres.every(([f, , v]) => data[f] !== undefined && data[f] === v))
+        .map(([k, data]) => ({ id: k.slice(prefix.length), data: () => ({ ...data }) }));
+      return { docs: found, size: found.length, empty: found.length === 0 };
+    }
+  });
   const db = {
     collection: (name) => collection(name),
     batch: () => {
@@ -109,6 +121,8 @@ async function openWithCounter(rawNext) {
   const seed = baseSeed({ nextInvoiceNo: 1000 });
   seed[`stores/main/users/${CASHIER}`] = { name: 'Cashier', username: 'ahmed', role: 'cashier', active: true, activeShiftId: null };
   seed['stores/main/invoiceCounters/shift'] = { nextShiftNo: rawNext };
+  // 3: لا وردية مفتوحة قائمة عند فتح الجديدة (السابقة مغلقة).
+  seed['stores/main/shifts/shift-1'] = { ...seed['stores/main/shifts/shift-1'], status: 'closed' };
   const { repo, docs, writes } = makeRepo(seed);
   const shift = await repo.openShift({
     id: 'shift-new', status: 'open', openedAt: 1700000000000,

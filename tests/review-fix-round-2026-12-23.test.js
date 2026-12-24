@@ -196,7 +196,7 @@ test('أس-1: updateOwnUserFields يكتب الحقول المسموحة وحد�
   // الواجهة تستعمل المسار المصغّر، ومؤشر الوردية مصغّر أصلًا.
   assert.match(appSrc, /updateOwnUserFields\(\s*\{ lastLoginAt: record\.lastLoginAt \}, record\)/);
   assert.match(repoSrc, /tx\.update\(userRef, \{ activeShiftId: shiftId \}\)/);
-  assert.match(repoSrc, /tx\.update\(userRef, \{ activeShiftId: null \}\)/);
+  assert.match(repoSrc, /tx\.update\(userRef, \{ activeShiftId: actorNext \}\)/); // 3: إعادة لأقدم متبقية أو إخلاء
 });
 
 /* المساعد: كتل إجراءات وفئة مصروف وخصوصية */

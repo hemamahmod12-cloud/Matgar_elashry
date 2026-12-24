@@ -391,10 +391,18 @@
   // م-6: فواتير وردية ما زالت في طابور الأوفلاين (منتظرة أو
   // فاشلة أو مجهولة الحالة=فاشلة) — إغلاق الوردية قبل مزامنتها
   // يجعل النقد المتوقع ناقصًا ثم يُنسب إيرادها لوردية أخرى.
+  // 4/15: الفاشل النهائي مميز عن المنتظر (failed صريحة/مجهولة،
+  // أو pending استنفدت محاولاتها >=5) حتى تقول رسالة المنع
+  // مساره الصحيح: مزامنة/إحياء، أو إلغاء مدير مدقق من مركز
+  // المزامنة — لا «زامِنها» فقط لفاشل لن يُزامَن أبدًا.
   function queuedInvoicesForShift(records, shiftId) {
     const target = shiftId === null || shiftId === undefined ? '' : String(shiftId);
     let count = 0;
     let total = 0;
+    let failedCount = 0;
+    let failedTotal = 0;
+    let pendingCount = 0;
+    let pendingTotal = 0;
     if (target) {
       (Array.isArray(records) ? records : []).forEach(record => {
         const payload = record && record.payload;
@@ -402,11 +410,21 @@
         if (String(payload.shiftId) !== target) return;
         const status = record.status ? String(record.status).trim().toLowerCase() : '';
         if (status === 'done' || status === 'synced' || status === 'completed') return;
+        const amount = Number(payload.total) || 0;
         count += 1;
-        total += Number(payload.total) || 0;
+        total += amount;
+        const exhausted = Number(record.attempts) >= 5 && status !== 'syncing';
+        const failed = status === 'failed' || exhausted
+          || (status !== '' && status !== 'pending' && status !== 'syncing');
+        if (failed) { failedCount += 1; failedTotal += amount; }
+        else { pendingCount += 1; pendingTotal += amount; }
       });
     }
-    return { count, total: roundMoney(total) };
+    return {
+      count, total: roundMoney(total),
+      failedCount, failedTotal: roundMoney(failedTotal),
+      pendingCount, pendingTotal: roundMoney(pendingTotal)
+    };
   }
   /* ============ فصل المنيو: أكل / مشروبات / حلويات / أخرى ============
      قاعدة غير متماثلة (مراجعة حية 2026-12-20: المنيو كله ظهر «أكل»
@@ -721,6 +739,24 @@
     if (name.length > TABLE_REFERENCE_MAX_LENGTH) return { ok: false, name: '', error: 'اسم الطاولة طويل — 40 حرفًا كحد أقصى' };
     if (/[<>"'\\\/]/.test(name)) return { ok: false, name: '', error: 'اسم الطاولة لا يقبل الرموز < > " \' \\ /' };
     return { ok: true, name, error: '' };
+  }
+  // 3: وردياتي المفتوحة كلها (ورديتي + اليتيمة بلا مالك نصي،
+  // فهي وردية المشغّل الحالي وتُشفى باسمه) مرتبة الأقدم أولًا —
+  // بلا تاريخ في المقدمة فهي الأقدم مجهولة العمر. الحالية هي
+  // الأقدم لا الأحدث: ورديتان مفتوحتان لنفس الكاشير كانتا
+  // تعرضان الأحدث وتبقى الأقدم يتيمة لا تُغلق ولا تُحسب.
+  // المحذوفة بكل صيغ deleted القديمة مستبعدة، ومالك بمسافات
+  // حول معرّفه يُقرأ مقصوصًا كما في القواعد.
+  function ownOpenShifts(shifts, userId) {
+    const uid = String(userId || '');
+    const ownerOf = shift => typeof shift.openedById === 'string'
+      ? shift.openedById.trim() : '';
+    return (Array.isArray(shifts) ? shifts : [])
+      .filter(shift => shift && shift.status === 'open'
+        && !isDeletedFlag(shift.deleted)
+        && (ownerOf(shift) === '' || (uid !== '' && ownerOf(shift) === uid)))
+      .sort((a, b) => (kitchenTimestampMs(a.openedAt) - kitchenTimestampMs(b.openedAt))
+        || ((Number(a.shiftNo) || 0) - (Number(b.shiftNo) || 0)));
   }
   // ورديات مفتوحة لغير المستخدم الحالي: يراها المدير ليغلق وردية
   // كاشير آخر (من مدير الوردية نفسه ولوحة الصحة). المحذوفة بكل
@@ -4133,6 +4169,9 @@
       const status = record && record.status;
       const text = status ? String(status).trim().toLowerCase() : '';
       if (text && text !== 'pending' && text !== 'syncing') return;
+      // 15: pending استنفدت محاولاتها فاشلة نهائية بعد تطبيع
+      // الطابور — لا تحجز مخزونًا للأبد ولو وصلت هنا خامًا.
+      if (text !== 'syncing' && Number(record && record.attempts) >= 5) return;
       const items = record && record.payload && Array.isArray(record.payload.items)
         ? record.payload.items : [];
       items.forEach(line => {
@@ -4620,7 +4659,7 @@
     PAYMENT_METHODS, paymentPartsOf, paymentPartsCorrupt, paymentAmountOf, paymentCashAmount, paymentLabel,
     normalizeWhatsappNumber, dailyWhatsappSummary, whatsappDailyLink, whatsappExcelSharePlan,
     normalizeCustomerPhone, createSearchRateLimiter, deliverySettings, deliveryFeeForZone, isDeliverySale, openDeliveryOrders, deliveryCustomerSummary, ORDER_TYPES, orderTypeMeta,
-    normalizeOrderType, orderLabelForSale, TABLE_STATUS, tablePickerOptions, normalizeTableReference, otherOpenShifts, kitchenOrderAge, staleKitchenOrders, isStuckKitchenSale, stuckTableSales, kitchenStuckReleasePlan, findZeroPriceSaleLines, zeroPriceSaleMessage, kitchenOrderGroups, KITCHEN_WARN_MS, KITCHEN_BULK_SERVE_MS, kitchenLateSettings, kitchenSimpleModeSettings, kitchenAdvancePlan, canChangeKitchenSimpleMode, applyKitchenSimpleModeSetting, kitchenOrderLate, kitchenStageStartMs, KITCHEN_LATE_DEFAULT_MINUTES, userRoleLabel, userLastLoginMs, userLastLoginText, userStatusLabel, defaultMinQtySettings, DEFAULT_MIN_QTY_DEFAULT, nextShiftNo, mergeOwnShifts, mergeSalesById, resolveOfflineShiftId, queuedInvoicesForShift,
+    normalizeOrderType, orderLabelForSale, TABLE_STATUS, tablePickerOptions, normalizeTableReference, ownOpenShifts, otherOpenShifts, kitchenOrderAge, staleKitchenOrders, isStuckKitchenSale, stuckTableSales, kitchenStuckReleasePlan, findZeroPriceSaleLines, zeroPriceSaleMessage, kitchenOrderGroups, KITCHEN_WARN_MS, KITCHEN_BULK_SERVE_MS, kitchenLateSettings, kitchenSimpleModeSettings, kitchenAdvancePlan, canChangeKitchenSimpleMode, applyKitchenSimpleModeSetting, kitchenOrderLate, kitchenStageStartMs, KITCHEN_LATE_DEFAULT_MINUTES, userRoleLabel, userLastLoginMs, userLastLoginText, userStatusLabel, defaultMinQtySettings, DEFAULT_MIN_QTY_DEFAULT, nextShiftNo, mergeOwnShifts, mergeSalesById, resolveOfflineShiftId, queuedInvoicesForShift,
     MENU_SECTIONS, MENU_CATEGORIES, normalizeMenuCategory, menuCategoryOrder, sortProductsByMenuCategory, menuSectionOf, menuTypeOf, menuSectionLabel, groupMenuBySection, rankProductsBySales,
     receiptPreviewData, lastSuccessfulSale,
     describeFirestoreError,

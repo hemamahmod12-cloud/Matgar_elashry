@@ -93,8 +93,10 @@ test('الطابور: سجل بلا حالة يُعامل كمعلّق في ال
   assert.equal(queue.isWaitingStatus('failed'), false, 'الفاشل وحده خارج المنتظر');
   assert.equal(queue.isWaitingStatus('done'), false);
 
-  // العدّاد: معلّق + بلا حالة + قيد إرسال + مستنفد المحاولات؛ بلا فاشل ولا منتهٍ.
-  assert.equal(await queue.count(), 4);
+  // العدّاد: معلّق + بلا حالة + قيد إرسال؛ المستنفد (15) فاشل
+  // نهائي يُحيى يدويًا لا منتظر عالق، والفاشل/المنتهي خارجان.
+  assert.equal(await queue.count(), 3);
+  assert.equal(await queue.failedCount(), 2);
   // المزامنة: معلّق + بلا حالة فقط (قيد الإرسال يعمل عليه تشغيل آخر،
   // والفاشل يحتاج إعادة يدوية، والمستنفد توقف بعد 5 محاولات).
   const ids = (await queue.pending()).map(item => item.clientOperationId).sort();

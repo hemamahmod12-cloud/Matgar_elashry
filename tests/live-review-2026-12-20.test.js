@@ -159,14 +159,15 @@ test('ج: شارة المدير وقسم ورديات الغير داخل مدي
   const app = read('src/app.js');
   assert.match(app, /ورديتك غير مفتوحة · \$\{otherCount\} للغير/);
   assert.match(app, /· \+\$\{otherCount\} للغير/);
-  assert.match(app, /classList\.toggle\('warn', otherCount > 0\)/);
+  assert.match(app, /classList\.toggle\('warn', otherCount > 0 \|\| duplicateCount > 0\)/);
   const managerAt = app.indexOf('async function openShiftManager()');
   const manager = app.slice(managerAt, app.indexOf('async function closeOtherCashierShift', managerAt));
   assert.equal((manager.match(/otherShiftsSectionHtml\(\)/g) || []).length, 2,
     'القسم في فرعي فتح/إغلاق وردية المدير');
   assert.match(app, /ورديات مفتوحة لكاشير آخر/);
   const currentAt = app.indexOf('function currentOpenShift()');
-  assert.match(app.slice(currentAt, currentAt + 600), /isDeletedFlag\(shift\.deleted\)/);
+  assert.match(app.slice(currentAt, currentAt + 600), /ownOpenShifts\(state\.shifts, currentUser\?\.id\)/);
+  assert.match(read('src/shared-utils.js'), /function ownOpenShifts[\s\S]{0,600}isDeletedFlag\(shift\.deleted\)/);
   assert.match(read('style.css'), /\.shift-badge\.warn/);
 });
 
@@ -347,5 +348,5 @@ test('و: سطر التسوية ظاهر في شاشة التقارير', () => 
 });
 
 test('الكاش v61', () => {
-  assert.match(read('sw.js'), /matgar-elashry-shell-v83/);
+  assert.match(read('sw.js'), /matgar-elashry-shell-v84/);
 });
