@@ -213,6 +213,21 @@
         return 'رسوم التوصيل يجب أن تكون رقمًا لا يقل عن صفر — القيمة المدخلة غير صالحة ولم يُحفظ شيء';
       }
     }
+    // دفعة D: باقي الإعدادات الرقمية لا تُقصّ بصمت أيضًا.
+    if (values.kitchenLateMinutes !== undefined && values.kitchenLateMinutes !== null
+        && String(values.kitchenLateMinutes).trim() !== '') {
+      const minutes = parseArabicNumber(values.kitchenLateMinutes);
+      if (minutes === null || minutes < 1 || minutes > 1440) {
+        return 'دقائق تأخر المطبخ يجب أن تكون رقمًا بين 1 و 1440 — القيمة المدخلة غير صالحة ولم يُحفظ شيء';
+      }
+    }
+    if (values.defaultMinQty !== undefined && values.defaultMinQty !== null
+        && String(values.defaultMinQty).trim() !== '') {
+      const minQty = parseArabicNumber(values.defaultMinQty);
+      if (minQty === null || minQty < 0 || minQty > 1000) {
+        return 'الحد الأدنى الافتراضي للمخزون يجب أن يكون رقمًا بين 0 و 1000 — القيمة المدخلة غير صالحة ولم يُحفظ شيء';
+      }
+    }
     const zones = Array.isArray(values.deliveryZones) ? values.deliveryZones : [];
     for (const zone of zones) {
       if (!zone || typeof zone !== 'object') continue;
@@ -3005,8 +3020,12 @@
         shift.shiftNo ?? '',
         shift.status === 'open' ? 'مفتوحة' : 'مغلقة',
         shift.openedByName,
-        new Date(shift.openedAt).toISOString(),
-        shift.closedAt ? new Date(shift.closedAt).toISOString() : '',
+        // دفعة D: تاريخ عربي مقروء لا ISO، ووردية قديمة بلا
+        // openedAt لا ترمي RangeError فينهار الشيت كله.
+        Number(shift.openedAt) > 0
+          ? new Date(shift.openedAt).toLocaleString('ar-EG') : 'بلا تاريخ',
+        Number(shift.closedAt) > 0
+          ? new Date(shift.closedAt).toLocaleString('ar-EG') : '',
         shift.invoiceCount,
         shift.salesTotal,
         shift.cashSales,
@@ -3017,6 +3036,14 @@
         shift.cashDifference ?? ''
       ]),
       ['إجمالي الورديات المغلقة', report.shiftTotals.closedCount, '', '', '', '', '', '', '', '', report.shiftTotals.expectedCash, report.shiftTotals.actualCash, report.shiftTotals.cashDifference],
+      [],
+      // دفعة D: تفصيل قيود المردود لا عددها وإجماليها فقط.
+      ['تفصيل قيود مردود الورديات المغلقة'],
+      ['رقم الفاتورة', 'رقم الوردية الأصلية', 'الإجمالي', 'نقدي', 'التاريخ'],
+      ...((report.returnAdjustments && report.returnAdjustments.items) || []).map(adj => [
+        adj.invoiceNo ?? '—', adj.shiftNo ?? '—', adj.total, adj.cash,
+        adj.createdAt > 0 ? new Date(adj.createdAt).toLocaleString('ar-EG') : 'بلا تاريخ'
+      ]),
       [],
       ['تحليل المنيو — كل الأصناف'],
       ['الصنف', 'الفئة', 'الحالة', 'الكمية المباعة', 'الإيراد', 'نسبة الكمية %', 'نسبة الإيراد %', 'عدد الفواتير'],
@@ -3574,6 +3601,24 @@
       { name: 'تحليل المنيو', rows: menuRows, colWidths: [30, 20, 16, 16, 18, 16, 16, 16], freezeRows: 2, printTitleRows: 2, landscape: true },
       { name: 'المصاريف', rows: expenseRows, colWidths: [18, 20, 34, 18, 18], freezeRows: 2, printTitleRows: 2 }
     ];
+    // دفعة D: ورقة تفصيل قيود المردود متى وُجدت — الشيت كان
+    // يعرض عددها وإجماليها في الملخص ويفقد تفصيلها.
+    const adjItems = (report.returnAdjustments && report.returnAdjustments.items) || [];
+    if (adjItems.length) {
+      sheets.push({ name: 'قيود المردود', freezeRows: 2, printTitleRows: 2,
+        colWidths: [16, 18, 18, 18, 22],
+        rows: [
+          [{ v: `${title} — قيود مردود الورديات المغلقة`, style: 'title', span: 5 }],
+          header(['رقم الفاتورة', 'رقم الوردية الأصلية', 'الإجمالي', 'نقدي', 'التاريخ']),
+          ...adjItems.map(adj => [
+            { v: adj.invoiceNo ?? '—', style: 'center' },
+            { v: adj.shiftNo ?? '—', style: 'center' },
+            { v: adj.total, style: 'money' },
+            { v: adj.cash, style: 'money' },
+            { v: adj.createdAt || '', style: 'datetime' }
+          ])
+        ] });
+    }
     if (undatedRows) sheets.push({ name: 'بلا تاريخ', rows: undatedRows, colWidths: [18, 18, 14, 30, 10], freezeRows: 2, printTitleRows: 2 });
     return sheets;
   }

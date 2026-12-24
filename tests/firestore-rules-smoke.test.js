@@ -71,7 +71,7 @@ assert.doesNotMatch(originFn, /resource\.data\.createdBy(?!\w)/);
 assert.doesNotMatch(originFn, /resource\.data\.createdAt(?!\w)/);
 assert.match(originFn, /resource\.data\.get\('createdBy', ''\)\.size\(\) > 0/);
 assert.match(originFn, /request\.resource\.data\.get\('createdBy', ''\) == resource\.data\.get\('createdBy', ''\)/);
-assert.ok(fs.existsSync('firestore.rules.legacy'));
+assert.ok(!fs.existsSync('firestore.rules.legacy'), 'قواعد انتقالية قديمة أُزيلت (خطة D)');
 assert.ok(!fs.existsSync('firestore.rules.next'));
 assert.match(fs.readFileSync('tests/firestore-rules-emulator.test.cjs', 'utf8'), /initializeTestEnvironment/);
 console.log('firestore rules smoke tests: OK');

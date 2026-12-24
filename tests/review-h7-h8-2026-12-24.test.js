@@ -524,8 +524,8 @@ test('ح-7: نسخة كاملة معلنة تستبدل كما قبل — الز
 /* ---------- ح-7/ح-8: واجهة app.js ---------- */
 test('ح-7: buildBackupPayload يوسم الكاملة والجزئية ونافذتها', () => {
   const fn = appSrc.slice(appSrc.indexOf('function buildBackupPayload'));
-  assert.match(fn, /complete:\s*fromFullHistory\s*\|\|\s*!windowed/);
-  assert.match(fn, /partial:\s*windowed\s*&&\s*!fromFullHistory/);
+  assert.match(fn, /complete:\s*!cashierScoped\s*&&\s*\(fromFullHistory\s*\|\|\s*!windowed\)/);
+  assert.match(fn, /partial:\s*cashierScoped\s*\|\|\s*\(windowed\s*&&\s*!fromFullHistory\)/);
   assert.match(fn, /windowStartMs/);
   // القصّ ليس مجرد تفعيل السحابة: حالة محلية كاملة بلا نافذة
   // مقروءة وبلا فشل سحابي تبقى كاملة (كحالة مزروعة في اختبار e2e)؛

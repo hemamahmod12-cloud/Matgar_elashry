@@ -1323,6 +1323,10 @@
   // فقط. createStockMove يغيّر الكمية في معاملة فلا يصلح هنا.
   // مصدر 'import' للمدير فقط (القواعد)، والكمية موجبة دائمًا.
   async function recordStockMove({ productId, productName, type, qty, reason, source }) {
+    // دفعة D: مسار الاستيراد وحده — حركة بلا تغيير كمية بمصدر
+    // يدوي كانت باب حركة وهمية؛ اليدوي يمر بـcreateStockMove
+    // الذي يغيّر الكمية فعلًا في معاملة.
+    if (source !== 'import') throw new Error('تسجيل حركة بلا تغيير كمية للاستيراد فقط');
     const uid = currentUid();
     if (!uid) throw new Error('يجب تسجيل الدخول أولًا');
     const moveQty = Math.abs(Number(qty) || 0);
@@ -1341,7 +1345,7 @@
       qty: moveQty,
       reason: String(reason || '').slice(0, 300),
       saleId: '',
-      source: source === 'import' ? 'import' : 'manual',
+      source: 'import',
       byUserId: uid,
       createdAt: serverTimestamp()
     });
@@ -4255,6 +4259,10 @@
             || saleRequest.walletBalanceSource === 'manual-unverified'
             ? { walletBalanceSource: saleRequest.walletBalanceSource } : {}),
           restaurantOrder,
+          // دفعة D: منتجات الخصم الفعلية (أصناف+مكونات) — القواعد
+          // تربط خصم المخزون وحركته بها، فلا خصم لمنتج غريب عن
+          // الفاتورة. فاتورة قديمة بلا الحقل تمر في الاسترجاع.
+          stockProductIds: stockDeductions.map(d => d.ref.id),
           // كل فاتورة تبدأ بحالة مطبخ new — حتى الأوفلاين: فاتورة
           // صالة كانت تُزامن served فلا تظهر في KDS أبدًا، وتُطبع
           // تذكرتها عند المزامنة (syncOfflineSales) إن كان الإعداد مفعّلًا.

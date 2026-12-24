@@ -945,6 +945,38 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
         totalSpent: 0, lastSaleId: '', createdAt: serverTimestamp(),
         createdBy: CASHIER_UID, updatedAt: serverTimestamp(), updatedBy: CASHIER_UID
       }, { merge: true })));
+    // خطة D: طلب استرجاع يتيم/لفاتورة زميل مرفوض من الإنشاء،
+    // وحجز الأسماء لا يقرأه كاشير، وتصحيح عميل قديم فاسد
+    // العدّادين لا يضخّمهما فوق قيمتهما المقروءة.
+    await ok('cashier return request for missing sale is denied',
+      assertFails(setDoc(doc(cashier, 'stores/main/returnRequests', 'ret-orphan-d'), {
+        cashierId: CASHIER_UID, status: 'pending', saleId: 'no-such-sale',
+        items: [{ productId: 'p1', qty: 1 }]
+      })));
+    await ok('other cashier return request for own sale is denied',
+      assertFails(setDoc(doc(otherCashier, 'stores/main/returnRequests', 'ret-other-d'), {
+        cashierId: OTHER_CASHIER_UID, status: 'pending', saleId: 'sale-m2',
+        items: [{ productId: 'p1', qty: 1 }]
+      })));
+    await ok('admin reserves username',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/usernames', 'reserved-d'),
+        { uid: 'some-uid' })));
+    await ok('cashier cannot read username reservation',
+      assertFails(getDoc(doc(cashier, 'stores/main/usernames', 'reserved-d'))));
+    await seed('stores/main/customers/01007776655', {
+      name: 'قديم فاسد', phone: '01007776655', address: '',
+      ordersCount: 2.7, totalSpent: '800', lastSaleId: 'sale-0',
+      createdAt: serverTimestamp(), createdBy: CASHIER_UID,
+      updatedAt: serverTimestamp(), updatedBy: CASHIER_UID
+    });
+    await ok('cashier cannot inflate legacy customer totals',
+      assertFails(setDoc(doc(cashier, 'stores/main/customers/01007776655'), {
+        ordersCount: 99, totalSpent: 99999, updatedBy: CASHIER_UID
+      }, { merge: true })));
+    await ok('cashier corrects legacy customer totals to read values',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/customers/01007776655'), {
+        ordersCount: 2, totalSpent: 800, updatedBy: CASHIER_UID
+      }, { merge: true })));
     await ok('cashier audit sale entry bound to real own sale',
       assertSucceeds(setDoc(doc(cashier, 'stores/main/auditLog', 'audit-m3-sale'), {
         action: 'بيع فاتورة', targetType: 'sales', targetId: 'sale-m2',

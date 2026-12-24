@@ -96,6 +96,37 @@
     const text = String(status).trim().toLowerCase();
     return KNOWN_STATUSES.includes(text) ? text : 'failed';
   }
+  // دفعة D: مبالغ/كميات قديمة بأرقام عربية («١٠٠») في حمولة
+  // الطابور — Number عليها NaN فيصفّرها مسار المزامنة. تُقرأ
+  // بقيمتها هنا مرة واحدة عند القراءة.
+  function arabicNumber(value) {
+    if (typeof value === 'number') return value;
+    if (typeof value !== 'string') return value;
+    const cleaned = value.trim()
+      .replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+      .replace(/[۰-۹]/g, d => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+      .replace(/٫/g, '.').replace(/٬/g, '');
+    return /^-?(\d+\.?\d*|\.\d+)$/.test(cleaned) ? Number(cleaned) : value;
+  }
+  function normalizePayloadAmounts(payload) {
+    if (!payload || typeof payload !== 'object') return payload;
+    const out = { ...payload };
+    ['total', 'subtotal', 'discount', 'tax', 'deliveryFee', 'received',
+      'cashReceived', 'change', 'walletBalance'].forEach(key => {
+      if (key in out) out[key] = arabicNumber(out[key]);
+    });
+    if (Array.isArray(out.items)) {
+      out.items = out.items.map(line => line && typeof line === 'object'
+        ? { ...line, qty: arabicNumber(line.qty),
+            price: arabicNumber(line.price),
+            discount: arabicNumber(line.discount) } : line);
+    }
+    if (Array.isArray(out.paymentParts)) {
+      out.paymentParts = out.paymentParts.map(part => part && typeof part === 'object'
+        ? { ...part, amount: arabicNumber(part.amount) } : part);
+    }
+    return out;
+  }
   function normalizeRecord(record) {
     if (!record || typeof record !== 'object') return record;
     let status = normalizeStatus(record.status);
@@ -112,6 +143,7 @@
       && (status === 'pending' || !status);
     if (exhausted) status = 'failed';
     return Object.assign({}, record, {
+      payload: normalizePayloadAmounts(record.payload),
       status,
       attempts,
       // بند 7: seq فاسد/غائب = 0 (سجل قديم يُرتَّب بتاريخه).
@@ -183,7 +215,18 @@
   }
 
   const api = {
+    // دفعة D: إدراج تبويبين في اللحظة نفسها كان يساوي seq
+    // فينكسر الترتيب بالمعرّف العشوائي. قفل Web Locks (إن وُجد)
+    // يسرّب الإدراج بين التبويبات؛ بلا دعم يبقى الحد الموثق.
     async enqueue(payload, options) {
+      const locks = global.navigator && global.navigator.locks;
+      if (locks && typeof locks.request === 'function') {
+        return locks.request('matgar-offline-enqueue',
+          () => api.enqueueInner(payload, options));
+      }
+      return api.enqueueInner(payload, options);
+    },
+    async enqueueInner(payload, options) {
       if (!payload || !payload.clientOperationId) throw new Error('invalid-payload');
       // بند 7: seq = الأعلى الموجود (seq أو تاريخ إنشاء قديم) + 1،
       // وبحد أدنى وقت الإدراج — فيبقى فوق كل سجل قديم حتى مع

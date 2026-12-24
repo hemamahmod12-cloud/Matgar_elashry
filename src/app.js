@@ -662,6 +662,9 @@ function refreshOfflineReservations(){
 
 async function loadAll(){
   perfStart('loadAll');
+  // دفعة D: حجز كميات الطابور يُحمَّل مع فتح المنصة لا عند أول
+  // إضافة للسلة (كانت الأولى بلا حجز حتى يصل الرد).
+  refreshOfflineReservations();
   dataLoadFailed = false;
   // ح-13: معرّف جلسة التحميل — نتيجة متأخرة بعد دخول مستخدم آخر
   // لا تستبدل حالته ببيانات جلسة سابقة.
@@ -1517,7 +1520,7 @@ async function maybeAutoMonthlySheet(){
   // مع أول نسخة أسبوعية في شهر جديد، يُنزَّل شيت الشهر المنتهي إن كانت
   // بياناته محمّلة وكاملة؛ وإلا يُكتفى بنسخة JSON ولا يُنزَّل شيت ناقص.
   const latest = latestMonthlySummary();
-  if(!latest.hasActivity || latest.partial) return;
+  if(!latest.hasActivity || latest.partial || latest.comparisonPartial) return;
   if(weeklyBackupState().monthSheetDownloadedFor === latest.key) return;
   try{
     await downloadReportSheet(latest.report, { ...latest.range, label: monthLabel(latest.range.startMs) }, `ملخص شهر ${monthLabel(latest.range.startMs)}`, false, 'ملخص-شهري');
@@ -3678,7 +3681,9 @@ function latestMonthlySummary() {
   const hasActivity = report.totals.invoiceCount > 0 || report.totals.expenses > 0 || report.shifts.length > 0;
   // ح-8: سجلات بلا تاريخ تجعل الملخص جزئيًا أيضًا.
   const undatedCount = (report.undated && report.undated.totalCount) || 0;
-  return { range, report, key: range.key, hasActivity, partial: !isHistoryCompleteFromMs(range.startMs) || undatedCount > 0, undatedCount };
+  // دفعة D: جزئية المقارنة منفصلة عن جزئية الشهر نفسه — الشيت
+  // التلقائي كان ينزّل مقارنة ناقصة بلا علامة ولا تأكيد.
+  return { range, report, key: range.key, hasActivity, partial: !isHistoryCompleteFromMs(range.startMs) || undatedCount > 0, comparisonPartial: !isHistoryCompleteFromMs(previous.startMs), undatedCount };
 }
 function monthlySummaryBannerHtml() {
   if (!currentUser || currentUser.role !== 'admin') return '';
@@ -3688,7 +3693,7 @@ function monthlySummaryBannerHtml() {
     <div class="row between" style="gap:10px;flex-wrap:wrap;align-items:center;">
       <div>
         <div class="h2" style="margin:0;">📅 ملخص شهر ${esc(monthLabel(latest.range.startMs))} جاهز</div>
-        <div class="muted" style="font-size:13px;margin-top:3px;">إيرادات ${money(latest.report.totals.revenue)} · مصاريف ${money(latest.report.totals.expenses)} · صافي ${money(latest.report.totals.net)} · ${latest.report.totals.invoiceCount} فاتورة${latest.partial ? ' · بيانات جزئية' : ''}${latest.undatedCount ? ` · ${latest.undatedCount} سجل بلا تاريخ` : ''}</div>
+        <div class="muted" style="font-size:13px;margin-top:3px;">إيرادات ${money(latest.report.totals.revenue)} · مصاريف ${money(latest.report.totals.expenses)} · صافي ${money(latest.report.totals.net)} · ${latest.report.totals.invoiceCount} فاتورة${latest.partial ? ' · بيانات جزئية' : ''}${latest.comparisonPartial ? ' · المقارنة بالشهر السابق جزئية' : ''}${latest.undatedCount ? ` · ${latest.undatedCount} سجل بلا تاريخ` : ''}</div>
       </div>
       <div class="row" style="gap:8px;">
         <button class="btn btn-primary btn-sm" data-monthly-open="1">عرض الملخص</button>
@@ -3730,7 +3735,7 @@ function renderPeriodReport() {
     ${partial ? `<div class="partial-banner"><b>⚠️ بيانات جزئية:</b> لم تُجلب كل فواتير هذه الفترة بعد بسبب سقف حماية الحصة.
       <button class="btn btn-outline btn-sm" data-period-fetch="1" type="button">جلب باقي الفترة</button></div>` : ''}
     ${undatedPartial ? `<div class="partial-banner"><b>⚠️ سجلات بلا تاريخ (${undated.totalCount}):</b> فواتير ${undated.sales.count} (${money(undated.sales.total)}) · مصروفات ${undated.expenses.count} (${money(undated.expenses.total)}) · ورديات ${undated.shifts.count} — غير محسوبة في أي رقم أعلاه؛ تفصيلها في قسم «بلا تاريخ» أسفل التقرير.</div>` : ''}
-    ${(report.returnAdjustments && report.returnAdjustments.truncated) ? `<div class="partial-banner"><b>⚠️ قيود المردود مقصوصة عند سقف القراءة (500):</b> المعروض ${report.returnAdjustments.count} قيد فقط من ${report.returnAdjustments.totalKnown} قيد معروف — إجمالي المردود أعلاه ناقص؛ الأقدم غير محمّل.</div>` : ''}
+    ${(report.returnAdjustments && report.returnAdjustments.truncated) ? `<div class="partial-banner"><b>⚠️ قيود المردود مقصوصة عند سقف القراءة (500):</b> المعروض ${report.returnAdjustments.count} قيد فقط من على الأقل ${report.returnAdjustments.totalKnown} قيد معروف — إجمالي المردود أعلاه ناقص؛ الأقدم غير محمّل.</div>` : ''}
     ${(report.invalidExpenses && report.invalidExpenses.count) ? `<div class="partial-banner"><b>⚠️ مصروفات مستبعدة (${report.invalidExpenses.count}):</b> سالبة أو بلا مبلغ صالح — لم تدخل المصاريف أعلاه؛ صحّح مبالغها من شاشة المصروفات.</div>` : ''}
     ${(report.deletedSales && report.deletedSales.count) ? `<div class="partial-banner"><b>فواتير محذوفة مستبعدة (${report.deletedSales.count} · ${money(report.deletedSales.total)}):</b> محذوفة ناعمًا فلا تدخل الإيراد أعلاه.</div>` : ''}
     <div class="muted" style="margin-bottom:10px;">${esc(range.label)} · من ${esc(new Date(range.startMs).toLocaleDateString('ar-EG'))} إلى ${esc(new Date(range.endMs - 1).toLocaleDateString('ar-EG'))}${partial ? ' · بيانات جزئية' : ''}${undatedPartial ? ' · سجلات بلا تاريخ' : ''}</div>
@@ -4141,6 +4146,20 @@ function openSaleDetail(saleId){
             }
           });
           s.returned = true;
+          // دفعة D: قيد مردود في الحالة المحلية أيضًا حتى يظهر
+          // في التقرير — المسار المحلي كان يفقده كليًا.
+          state.returnAdjustments = [{
+            id: `${s.id}_return`, saleId: s.id, invoiceNo: s.invoiceNo,
+            originalShiftId: s.shiftId ?? '',
+            shiftNo: saleShift ? (saleShift.shiftNo ?? null) : null,
+            total: Number(s.total) || 0,
+            cash: MatgarUtils.paymentCashAmount(s),
+            card: (Number(s.total) || 0) - MatgarUtils.paymentCashAmount(s),
+            wallet: MatgarUtils.paymentAmountOf(s, 'محفظة'),
+            deliveryFee: Number(s.deliveryFee) || 0, salesCountDelta: -1,
+            cashierId: String(s.cashierId || ''), returnedBy: currentUser.id,
+            status: 'recorded', createdAt: Date.now(), date: Date.now()
+          }, ...(state.returnAdjustments || [])];
           await save('products'); await save('moves'); await save('sales');
           // د-16: نجاح الاسترجاع يُعلَن في المسار المحلي أيضًا.
           toast(MatgarUtils.returnResultMessage({ ok: true, restoredQty: [...returnGroupsOf(s.items).values()].reduce((n, g) => n + (Number(g.qty) || 0), 0), total: Number(s.total) || 0 }));
@@ -4266,7 +4285,7 @@ function renderKitchen(){
   wrap.innerHTML = kdsHeadHtml + stuckBar + lateBar + bulkBar + (searchedAll.length > pending.length
     ? `<div class="muted" style="margin-bottom:8px;">${esc(MatgarUtils.kitchenBoardLimitLabel(pending.length, searchedAll.length))} — المتأخر أولًا ثم الأحدث؛ سلّم المعروض لتظهر بقية الطلبات.</div>` : '')
     + groups.map(group => { const sale = group.sale; const meta=KITCHEN_STATUS[sale.kitchenStatus||'new']||KITCHEN_STATUS.new; const age=ageBySaleId.get(String(sale.id)); const late=lateBySaleId.get(String(sale.id)); const isLate = !!(late && late.late); const alert = (age && age.stale) || isLate; const customer=MatgarUtils.deliveryCustomerSummary(sale); const isDelivery=MatgarUtils.isDeliverySale(sale); const showCustomer = isDelivery || customer.hasCustomer; return `<div class="card" style="margin-bottom:8px;padding:10px;border:1px solid ${alert ? 'var(--danger)' : 'var(--line)'};${alert ? 'background:var(--bad-soft);' : ''}">
-        <div class="row between"><b>طلب #${esc(sale.invoiceNo)}</b><span>${isLate ? `<span class="pill pill-bad" title="حالة الطلب الحالية — ليست زر تصفية">⏰ متأخر — ${esc(late.label)}</span> ` : ''}${age ? `<span class="pill ${age.stale?'pill-bad':''}" title="عمر الطلب — ليست زر تصفية">${age.stale?'⚠️ ':''}${esc(age.label)}</span> ` : ''}<span class="pill ${sale.kitchenStatus==='ready'?'pill-ok':'pill-warn'}" title="مرحلة الطلب الحالية — ليست زر تصفية">${meta.label}</span></span></div>
+        <div class="row between"><b>طلب #${esc(sale.invoiceNo ?? '—')}</b><span>${isLate ? `<span class="pill pill-bad" title="حالة الطلب الحالية — ليست زر تصفية">⏰ متأخر — ${esc(late.label)}</span> ` : ''}${age ? `<span class="pill ${age.stale?'pill-bad':''}" title="عمر الطلب — ليست زر تصفية">${age.stale?'⚠️ ':''}${esc(age.label)}</span> ` : ''}<span class="pill ${sale.kitchenStatus==='ready'?'pill-ok':'pill-warn'}" title="مرحلة الطلب الحالية — ليست زر تصفية">${meta.label}</span></span></div>
         ${group.items.length ? `<div style="margin:7px 0;">${group.items.map(({item, station}) => `<div class="row between" style="padding:4px 0;border-bottom:1px solid var(--line-soft);"><span style="font-size:15px;font-weight:900;">${esc(saleItemLabel(item))} × ${esc(item.qty)}</span><span class="muted" style="font-size:12px;">${esc(kitchenStationLabel(station))}</span></div>`).join('')}</div>` : '<div class="muted" style="margin:7px 0;">بلا أصناف</div>'}
         <div class="muted" style="font-size:12px;">${esc(MatgarUtils.orderLabelForSale(sale))} · ${esc(sale.restaurantOrder?.note || 'بدون ملاحظات')}</div>
         ${showCustomer ? `<div class="muted" style="font-size:12.5px;">${isDelivery ? '🚴 توصيل — ' : ''}${customer.hasCustomer ? `${esc(customer.name)}${customer.phone ? ` · <span class="num">${esc(customer.phone)}</span>` : ''} · ${esc(customer.address)}` : 'بيانات العميل: بلا بيانات'}</div>` : ''}
@@ -4469,7 +4488,7 @@ function renderTables(){
     const sub = table.status === 'busy'
       ? (table.openCount > 1
         ? `${table.openCount} طلبات مفتوحة: ${table.openSales.map(s => '#' + (s.invoiceNo ?? '—')).join('، ')} · ${esc(KITCHEN_STATUS[table.kitchenStatus||'new']?.label||'جديد')} · ${table.itemCount} صنف · ${esc(MatgarUtils.formatMoney(table.total, state.settings.currency || 'ج.م'))}`
-        : `طلب #${esc(table.invoiceNo)} · ${esc(KITCHEN_STATUS[table.kitchenStatus||'new']?.label||'جديد')} · ${table.itemCount} صنف · ${esc(MatgarUtils.formatMoney(table.total, state.settings.currency || 'ج.م'))}`)
+        : `طلب #${esc(table.invoiceNo ?? '—')} · ${esc(KITCHEN_STATUS[table.kitchenStatus||'new']?.label||'جديد')} · ${table.itemCount} صنف · ${esc(MatgarUtils.formatMoney(table.total, state.settings.currency || 'ج.م'))}`)
       : table.status === 'awaiting_payment'
       ? `فاتورة معلّقة · ${table.itemCount} صنف · ${esc(MatgarUtils.formatMoney(table.total, state.settings.currency || 'ج.م'))}`
       : 'متاحة — اضغط لبدء طلب';
@@ -4529,7 +4548,7 @@ function openTableOrdersChooser(name, sales){
       const meta = KITCHEN_STATUS[sale.kitchenStatus || 'new'] || KITCHEN_STATUS.new;
       const count = Array.isArray(sale.items)
         ? sale.items.reduce((n, i) => n + Math.max(0, Number(i && i.qty) || 0), 0) : 0;
-      return `<button class="btn btn-outline btn-block" type="button" data-table-choose-sale="${esc(sale.id)}" style="margin-bottom:6px;">فاتورة #${esc(sale.invoiceNo)} · ${esc(meta.label)} · ${count} صنف · ${esc(MatgarUtils.formatMoney(Number(sale.total) || 0, state.settings.currency || 'ج.م'))}</button>`;
+      return `<button class="btn btn-outline btn-block" type="button" data-table-choose-sale="${esc(sale.id)}" style="margin-bottom:6px;">فاتورة #${esc(sale.invoiceNo ?? '—')} · ${esc(meta.label)} · ${count} صنف · ${esc(MatgarUtils.formatMoney(Number(sale.total) || 0, state.settings.currency || 'ج.م'))}</button>`;
     }).join('')}
     <button class="btn btn-ghost btn-block" type="button" data-close>إغلاق</button>
   `);
@@ -4559,7 +4578,7 @@ function openTableOrderDetail(sale){
     served: 'الطلب تم تسليمه — الطاولة تحررت.'
   }[(sale.kitchenStatus || 'new')] || '';
   openModal(`
-    <div class="modal-title">طلب ${esc(sale.restaurantOrder?.reference || 'صالة')} — فاتورة #${esc(sale.invoiceNo)}</div>
+    <div class="modal-title">طلب ${esc(sale.restaurantOrder?.reference || 'صالة')} — فاتورة #${esc(sale.invoiceNo ?? '—')}</div>
     <div class="muted" style="margin-bottom:10px;">${esc(meta.label)} · ${items.length} صنف · الإجمالي ${esc(MatgarUtils.formatMoney(total, currency))}</div>
     ${statusGuidance ? `<div class="muted" style="margin-bottom:10px;line-height:1.7;">${esc(statusGuidance)}</div>` : ''}
     ${isStuck ? `<div class="card" style="margin-bottom:10px;background:var(--amber-soft);border-color:var(--line);">⚠️ فاتورة قديمة بلا حالة مطبخ — لا تظهر في شاشة المطبخ، وطاولتها عالقة «مشغولة». تسليمها يحرر الطاولة.</div>` : ''}
@@ -4651,7 +4670,7 @@ function deliveryOrderCardHtml(sale){
   // ح-8: تاريخ ISO يُعرض عبر overviewTimestamp لا Number().
   const orderTime = MatgarUtils.overviewTimestamp(sale.date || sale.createdAt) > 0 ? fmtDateShort(MatgarUtils.overviewTimestamp(sale.date || sale.createdAt)) : '';
   return `<div class="card" style="margin-bottom:8px;padding:12px;border-right:4px solid var(--accent);">
-      <div class="row between"><b>طلب توصيل #${esc(sale.invoiceNo)}</b><span class="pill ${sale.deliveryStatus === 'on_way' ? 'pill-warn' : 'pill-ok'}">${esc(meta.label)}</span></div>
+      <div class="row between"><b>طلب توصيل #${esc(sale.invoiceNo ?? '—')}</b><span class="pill ${sale.deliveryStatus === 'on_way' ? 'pill-warn' : 'pill-ok'}">${esc(meta.label)}</span></div>
       ${orderTime ? `<div class="muted" style="font-size:12.5px;">🕐 ${esc(orderTime)}</div>` : ''}
       ${customer.hasCustomer
         ? `<div style="font-weight:700;margin-top:6px;">${esc(customer.name)}${customer.phone ? ` · <span class="num">${esc(customer.phone)}</span>` : ''}</div>
@@ -5755,7 +5774,7 @@ document.getElementById('forgotPwBtn')?.addEventListener('click', () => {
         msgEl.textContent = 'إن كان لحسابك بريد حقيقي مسجل، ستصلك رسالة إعادة تعيين عليه. وإلا تواصل مع المدير.';
         msgEl.style.display = 'block';
       } else {
-        errEl.textContent = 'تعذر إرسال الرابط — تحقق من الاتصال وحاول مرة أخرى' + (e && e.code ? ` (${e.code})` : '');
+        errEl.textContent = 'تعذر إرسال الرابط — تحقق من الاتصال وحاول مرة أخرى';
         errEl.style.display = 'block';
       }
     }finally{
@@ -6243,7 +6262,10 @@ function buildBackupPayload(history){
   // محلية بعد فشل قراءة سحابية (firebase-fallback) — اللقطة كُتبت
   // من حالة مقصوصة غالبًا ولا يُعلم اكتمالها. أما حالة محلية
   // كاملة (بلا نافذة وبلا فشل، كحالة مزروعة) فنسختها كاملة كما قبل.
-  const fromFullHistory = !!history;
+  // دفعة D: نسخة كاشير لا تُوسم كاملة أبدًا — تاريخه مقصور
+  // على مبيعاته وبلا عملاء/تكاليف، واستعادتها ككاملة تمسح.
+  const cashierScoped = !!(currentUser && currentUser.role !== 'admin');
+  const fromFullHistory = !!history && !cashierScoped;
   const windowed = COLLECTIONS_BACKEND_ENABLED
     && (historyWindowStartMs > 0 || storageMode === 'firebase-fallback');
   const windowStartMs = windowed && !fromFullHistory
@@ -6252,8 +6274,8 @@ function buildBackupPayload(history){
     schemaVersion: 2,
     exportedAt: Date.now(),
     exportedBy: currentUser ? { id:currentUser.id, username:currentUser.username } : null,
-    complete: fromFullHistory || !windowed,
-    partial: windowed && !fromFullHistory,
+    complete: !cashierScoped && (fromFullHistory || !windowed),
+    partial: cashierScoped || (windowed && !fromFullHistory),
     windowStartMs,
     products: [...state.products, ...(state.deletedProducts || [])],
     // التاريخ الكامل يُمرَّر من buildFullBackupPayload؛ الحالة المحلية
@@ -7226,6 +7248,8 @@ function openSettings(){
       const settingsError = MatgarUtils.validateSettingsForm({
         taxRate: document.getElementById('s_tax')?.value,
         deliveryFee: document.getElementById('s_deliveryFee')?.value,
+        kitchenLateMinutes: document.getElementById('s_kitchenLateMinutes')?.value,
+        defaultMinQty: document.getElementById('s_defaultMinQty')?.value,
         deliveryZones: zoneRows
       });
       if(settingsError) return { error: settingsError, settings: null };
@@ -7745,7 +7769,7 @@ function openEditUserForm(u){
         try{ await MatgarCollections.releaseUsername(oldUsername, u.id); }catch(_e){}
       }
       await cacheOfflineSession(newUsername, newPassword || currentPw, u);
-      logAudit('تعديل حساب شخصي', 'users', { usernameChanged, passwordChanged: !!newPassword });
+      logAudit('تعديل حساب شخصي', 'users', { usernameChanged, passwordChanged: !!newPassword, ...(usernameChanged ? { oldUsername, newUsername } : {}) });
       closeModal();
       openSettings();
       toast('تم حفظ التعديلات');

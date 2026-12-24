@@ -21,10 +21,11 @@
 <meta name="apple-mobile-web-app-title" content="مطعم وكافيه العشري">
 <meta name="mobile-web-app-capable" content="yes">
 <!-- د-تحسين: سياسة أمان محتوى (CSP) أساسية — تمنع تحميل سكربتات
-     من أي مصدر غير Firebase الرسمي والملفات المحلية، وتمنع
-     التضمين الخارجي. 'unsafe-inline' باقٍ لأن الصفحة فيها سكربتات
-     مضمّنة وأنماط مضمّنة لا تُنقل في هذه الدفعة؛ الخطوة التالية
-     هي نقلها لملفات خارجية ثم إسقاطه. -->
+     من أي مصدر غير Firebase الرسمي والملفات المحلية.
+     حدود صريحة (دفعة D): 'unsafe-inline' باقٍ لأن الصفحة فيها
+     سكربتات وأنماط مضمّنة، وframe-ancestors لا يعمل في meta
+     أصلًا (يحتاج ترويسة خادم، وGitHub Pages لا يتيحها) فلا
+     حماية من التضمين الخارجي حاليًا — لا تدّعِ غير ذلك. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://hemamahmod12-cloud.github.io; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com wss://*.firebaseio.com; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
 <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
 <!-- defer: تنزيل Firebase بالتوازي مع تحليل الصفحة بدل حجب أول رسم.
