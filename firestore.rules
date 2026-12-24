@@ -669,10 +669,9 @@ service cloud.firestore {
         allow delete: if isAdmin(storeId);
       }
 
-      // مفتاح Gemini للمساعد (2026-12-23): المدير فقط قراءة وكتابة وحذفًا — الكاشير لا يقرأه ولا يكتبه أبدًا، ولا يظهر في أي مستند يصله. المستند
-      // الوحيد المسموح aiKey، والمفتاح نص 1..200 حرف؛ أي مستند آخر أو قيمة فارغة مرفوض.
+      // مفتاح Gemini: المدير يكتبه مرة وكل موظف مسجل يقرأه ليعمل المساعد للكل (قرار المالك 2026-12-24)؛ الكتابة للمدير فقط. تنبيه: كاشير مسجل قد يستخرجه تقنيًا من طلبه — مقبول بقرار المالك والمفتاح قابل للتدوير.
       match /adminSecrets/{secretId} {
-        allow get: if isAdmin(storeId) && secretId == 'aiKey';
+        allow get: if isStaff(storeId) && secretId == 'aiKey';
         allow create, update: if isAdmin(storeId) && secretId == 'aiKey'
           && request.resource.data.key is string
           && request.resource.data.key.size() > 0

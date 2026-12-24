@@ -207,31 +207,29 @@ test('مفتاح قديم محلي فقط ما زال يعمل بالدوال ا
 
 /* ---------- الربط: القواعد والتطبيق والاستثناءات ---------- */
 
-test('القواعد: adminSecrets للمدير فقط، والكاشير مرفوض نصًا', () => {
+test('القواعد: قراءة المفتاح لكل موظف، والكتابة للمدير فقط', () => {
   const rules = read('firestore.rules');
   const at = rules.indexOf('match /adminSecrets/{secretId}');
   assert.ok(at >= 0, 'لا يوجد مسار adminSecrets في القواعد');
   const block = rules.slice(at, rules.indexOf('}', rules.indexOf('allow delete', at)) + 1);
-  assert.match(block, /allow get: if isAdmin\(storeId\) && secretId == 'aiKey'/);
+  assert.match(block, /allow get: if isStaff\(storeId\) && secretId == 'aiKey'/);
   assert.match(block, /allow create, update: if isAdmin\(storeId\) && secretId == 'aiKey'/);
   assert.match(block, /request\.resource\.data\.key is string/);
   assert.match(block, /allow delete: if isAdmin\(storeId\) && secretId == 'aiKey'/);
-  assert.doesNotMatch(block, /isStaff/);
   assert.doesNotMatch(block, /allow list/);
 });
 
-test('التطبيق: المخزن السحابي للمدير فقط ويُحقن عند الدخول ويُسحب عند الخروج', () => {
+test('التطبيق: المخزن السحابي لكل موظف ويُحقن عند الدخول ويُسحب عند الخروج', () => {
   const app = read('src/app.js');
   assert.match(app, /MatgarCollections\.collection\('adminSecrets'\)\.doc\('aiKey'\)/);
-  assert.match(app, /setCloudKeyStore\(adminOnline \? aiKeyCloudStore : null\)/);
+  assert.match(app, /setCloudKeyStore\(staffOnline \? aiKeyCloudStore : null\)/);
   assert.match(app, /syncAiKeyCloudStore\(\);/);
   // يُستدعى في showApp (بعد الدخول) وفي logout (بعد تصفير المستخدم).
   const showAppAt = app.indexOf('function showApp(){');
   assert.ok(app.indexOf('syncAiKeyCloudStore();', showAppAt) > showAppAt, 'لا ربط عند الدخول');
   const logoutAt = app.indexOf('function logout(reason){');
   assert.ok(app.indexOf('syncAiKeyCloudStore();', logoutAt) > logoutAt, 'لا سحب عند الخروج');
-  // الكاشير لا يصل للمخزن: الحقن مشروط بالدور، والدوال تتحقق منه.
-  assert.match(app, /currentUser && currentUser\.role === 'admin'/);
+  assert.match(app, /currentUser\.role === 'admin' \|\| currentUser\.role === 'cashier'/);
   // المساعد يستخدم القراءة غير المتزامنة مع مهلة، لا القراءة المحلية وحدها.
   assert.match(app, /key: await fetchAiKeyForAssistant\(\)/);
   assert.match(app, /hasKey = !!\(await fetchAiKeyForAssistant\(\)\)/);
@@ -261,10 +259,10 @@ test('المفتاح لا يظهر في سجل مراجعة ولا نسخة اح
   assert.doesNotMatch(read('src/ai-assistant.js'), /AIza[0-9A-Za-z_-]{20,}/);
 });
 
-test('نص الإعدادات: «محفوظ في المنصة للمدير بس» بدل «على الجهاز ده بس»', () => {
+test('نص الإعدادات: المفتاح مرة واحدة ويشتغل للكل', () => {
   const app = read('src/app.js');
-  assert.match(app, /محفوظ في المنصة للمدير بس — يشتغل على كل أجهزتك ✅/);
-  assert.match(app, /مفتاح Gemini \(محفوظ في المنصة للمدير بس\)/);
+  assert.match(app, /محفوظ في المنصة — يشتغل للمدير والكاشير على كل الأجهزة ✅/);
+  assert.match(app, /مفتاح Gemini \(يُدخل مرة واحدة ويشتغل للمدير والكاشير\)/);
   assert.match(app, /محفوظ في المنصة — الصق مفتاحًا جديدًا للتغيير/);
   assert.match(app, /اتمسح المفتاح من المنصة ومن الجهاز ده/);
   // النصوص القديمة زالت؛ وبقيت عبارة «على الجهاز ده بس» في رسالة

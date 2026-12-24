@@ -148,9 +148,8 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     await ok('admin writes productCosts',
       assertSucceeds(setDoc(doc(admin, 'stores/main/productCosts', 'p1'), { buyPrice: 3 })));
 
-    // مفتاح Gemini (2026-12-23): مستند adminSecrets/aiKey للمدير
-    // فقط — الكاشير (حتى القديم ناقص الحقول) لا يقرأه ولا يكتبه،
-    // وغير المسجَّل مرفوض، وأي مستند آخر أو مفتاح فارغ مرفوض.
+    // مفتاح Gemini: المدير يكتبه مرة، وكل موظف مسجل يقرأه ليعمل
+    // المساعد للكل؛ الكتابة للمدير فقط وغير المسجل مرفوض.
     const AIK = 'stores/main/adminSecrets/aiKey';
     await ok('admin reads aiKey doc (absent)',
       assertSucceeds(getDoc(doc(admin, AIK))));
@@ -164,10 +163,10 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
         { key: 'x' })));
     await ok('admin cannot write empty aiKey',
       assertFails(setDoc(doc(admin, AIK), { key: '' })));
-    await ok('cashier cannot read aiKey doc',
-      assertFails(getDoc(doc(cashier, AIK))));
-    await ok('legacy cashier cannot read aiKey doc',
-      assertFails(getDoc(doc(legacyCashier, AIK))));
+    await ok('cashier reads aiKey doc (assistant for all)',
+      assertSucceeds(getDoc(doc(cashier, AIK))));
+    await ok('legacy cashier reads aiKey doc',
+      assertSucceeds(getDoc(doc(legacyCashier, AIK))));
     await ok('cashier cannot write aiKey doc',
       assertFails(setDoc(doc(cashier, AIK), { key: 'x' })));
     await ok('unauthenticated cannot read aiKey doc',

@@ -4787,10 +4787,8 @@ function logout(reason){
   // أي تسجيل خروج (صريح أو تلقائي لعدم النشاط) يلغي الدخول دون إنترنت
   // على هذا الجهاز حتى الدخول التالي بالإنترنت.
   clearOfflineSession();
-  // م-12: النسخة المحلية من مفتاح Gemini لا تبقى على الجهاز بعد
-  // الخروج فيستخدمها حساب كاشير تالٍ؛ المدير يجلبها من السحابة
-  // عند دخوله التالي (مخزن السحابة للمدير فقط). مسح مباشر بالمفتاح
-  // نفسه لأن وحدة المساعد كسولة وقد لا تكون محملة أصلًا.
+  // النسخة المحلية من مفتاح Gemini لا تبقى على الجهاز بعد الخروج؛
+  // أي موظف يجلبها من السحابة عند دخوله التالي بلا إعادة إدخال.
   try{ localStorage.removeItem('matgar-gemini-key-v1'); }catch(_e){}
   // ت-17: بيانات العملاء لا تبقى في ذاكرة الجهاز بعد الخروج.
   customersCache = [];
@@ -5967,10 +5965,11 @@ window.addEventListener('offline', () => updateHealthBadge(true));
    مالية ولا أسعار شراء ولا بيانات مدير. السياق المرسل ملخص
    من state بلا بيانات عملاء. */
 let lastOfflinePendingCount = null;
-// مخزن مفتاح Gemini السحابي (2026-12-23، بقرار صاحب المنصة):
-// مستند stores/main/adminSecrets/aiKey — القواعد تسمح للمدير
-// فقط؛ الكاشير مرفوض تمامًا على الخادم. يُحقن في المساعد عند
-// دخول مدير فقط ويُسحب عند الخروج؛ بلا حقن يعمل المساعد محليًا.
+// مخزن مفتاح Gemini السحابي: مستند stores/main/adminSecrets/aiKey
+// — المدير يكتبه مرة واحدة من الإعدادات، والقواعد تسمح بقراءته
+// لكل موظف مسجل (مدير/كاشير) ليعمل المساعد للكل بلا إعادة
+// إدخال (قرار المالك 2026-12-24)؛ الكتابة والحذف للمدير فقط.
+// يُحقن عند دخول أي موظف ويُسحب عند الخروج.
 // القيمة لا تُسجَّل في سجل المراجعة ولا في سجل الأخطاء أبدًا —
 // الدوال هنا تُرجع نجاحًا/فشلًا فقط، والمفتاح نفسه لا يمر إلا
 // إلى Firestore في حقل key.
@@ -6010,8 +6009,8 @@ const aiKeyCloudStore = {
 };
 function syncAiKeyCloudStore(){
   if(!window.MatgarAI || typeof window.MatgarAI.setCloudKeyStore !== 'function') return;
-  const adminOnline = currentUser && currentUser.role === 'admin';
-  window.MatgarAI.setCloudKeyStore(adminOnline ? aiKeyCloudStore : null);
+  const staffOnline = currentUser && (currentUser.role === 'admin' || currentUser.role === 'cashier');
+  window.MatgarAI.setCloudKeyStore(staffOnline ? aiKeyCloudStore : null);
 }
 // قراءة المفتاح للسؤال بمهلة قصيرة: المحلي فوري؛ والسحابة (جهاز
 // جديد بلا نسخة محلية) تُنتظر 8 ثوانٍ فقط ثم يُعرض «لا مفتاح»
@@ -6034,8 +6033,8 @@ async function openAiAssistant(){
     ? 'اسأل عن محلك، مثل: «مبيعات اليوم كام؟» أو «اقترح عليا أصناف أضيفها للمنيو» أو «ضيف صنف عصير قصب بسعر 40» — أرقام المحل من بيانات المنصة، والاقتراحات من خبرة عامة، وأي إجراء لا يُنفذ إلا بعد تأكيدك.'
     : 'اسأل عن شغلك، مثل: «سعر الشاي كام؟» أو «إيه المتوفر في المنيو؟» أو «إزاي أعلّق فاتورة؟» — الرد من بيانات المنصة نفسها.';
   const noKeyNote = isAdmin
-    ? 'لسه ما دخلتش مفتاح Gemini — ادخله من الإعدادات الأول عشان المساعد يشتغل. المفتاح مجاني من aistudio.google.com، ومحفوظ في المنصة للمدير بس — يشتغل على كل أجهزتك.'
-    : 'المساعد محتاج مفتاح Gemini — اطلب من المدير يدخله من الإعدادات، المفتاح مجاني من aistudio.google.com ومحفوظ في المنصة للمدير بس.';
+    ? 'لسه ما دخلتش مفتاح Gemini — ادخله من الإعدادات الأول عشان المساعد يشتغل. المفتاح مجاني من aistudio.google.com، ومحفوظ في المنصة — يشتغل للكل على كل الأجهزة.'
+    : 'المساعد محتاج مفتاح Gemini — اطلب من المدير يدخله من الإعدادات، المفتاح مجاني من aistudio.google.com ومحفوظ في المنصة للكل.';
   openModal(`
     <div class="modal-title">🤖 المساعد الذكاء الاصطناعي</div>
     <div class="muted" style="margin-bottom:10px;line-height:1.7;">${hints}</div>
@@ -6364,8 +6363,8 @@ function openSettings(){
     ` : ''}
     <hr class="line">
     <div class="h2" style="margin:12px 0 8px;">المساعد الذكاء الاصطناعي</div>
-    <div class="muted" style="margin-bottom:8px;line-height:1.7;">اسأله عن المبيعات والمخزون ويرد من بيانات محلك نفسها. بيشتغل بمفتاح Gemini المجاني: اعمله بنفسك من aistudio.google.com والصقه هنا — محفوظ في المنصة للمدير بس ويشتغل على كل أجهزتك، عمره ما يتحط في الكود ولا يطلع لحد غير Google. الخطة المجانية محدودة الطلبات يوميًا، وGoogle قد تستخدم محتواها لتحسين منتجاتها، فاللي بيتبعت ملخص أرقام وأسماء أصناف وأسعار بيعها وتكاليفها في سياق المدير فقط، بلا بيانات عملاء؛ وسياق الكاشير بلا تكاليف ولا إجماليات مالية.</div>
-    <div class="field"><label for="aiKeyInput">مفتاح Gemini (محفوظ في المنصة للمدير بس)</label><input id="aiKeyInput" type="password" autocomplete="off" placeholder="${esc(window.MatgarAI && window.MatgarAI.getKey() ? 'محفوظ في المنصة — الصق مفتاحًا جديدًا للتغيير' : 'الصق المفتاح هنا')}"></div>
+    <div class="muted" style="margin-bottom:8px;line-height:1.7;">اسأله عن المبيعات والمخزون ويرد من بيانات محلك نفسها. بيشتغل بمفتاح Gemini المجاني: اعمله بنفسك من aistudio.google.com والصقه هنا — محفوظ في المنصة ويشتغل للمدير والكاشير على كل الأجهزة، عمره ما يتحط في الكود ولا يطلع لحد غير Google. الخطة المجانية محدودة الطلبات يوميًا، وGoogle قد تستخدم محتواها لتحسين منتجاتها، فاللي بيتبعت ملخص أرقام وأسماء أصناف وأسعار بيعها وتكاليفها في سياق المدير فقط، بلا بيانات عملاء؛ وسياق الكاشير بلا تكاليف ولا إجماليات مالية.</div>
+    <div class="field"><label for="aiKeyInput">مفتاح Gemini (يُدخل مرة واحدة ويشتغل للمدير والكاشير)</label><input id="aiKeyInput" type="password" autocomplete="off" placeholder="${esc(window.MatgarAI && window.MatgarAI.getKey() ? 'محفوظ في المنصة — الصق مفتاحًا جديدًا للتغيير' : 'الصق المفتاح هنا')}"></div>
     <div class="row" style="gap:8px;margin-bottom:8px;">
       <button class="btn btn-outline" id="aiSaveKeyBtn" type="button" style="flex:1;">حفظ المفتاح</button>
       <button class="btn btn-ghost" id="aiClearKeyBtn" type="button" style="flex:0 0 auto;">مسح المفتاح</button>
@@ -6639,6 +6638,11 @@ function openSettings(){
     document.getElementById('importFile').addEventListener('change', importBackup);
     const auditBtn = document.getElementById('auditLogBtn');
     if(auditBtn) auditBtn.addEventListener('click', openAuditLogViewer);
+    // المفتاح المحفوظ سحابيًا يظهر «محفوظ» حتى على جهاز جديد بلا نسخة محلية.
+    aiKeyCloudStore.get().then(saved => {
+      const input = document.getElementById('aiKeyInput');
+      if(saved && input && !input.value) input.placeholder = 'محفوظ في المنصة — الصق مفتاحًا جديدًا للتغيير';
+    }).catch(() => {});
     document.getElementById('aiSaveKeyBtn')?.addEventListener('click', async () => {
       const input = document.getElementById('aiKeyInput');
       const value = input?.value.trim() || '';
@@ -6660,7 +6664,7 @@ function openSettings(){
       }
       input.value = '';
       input.placeholder = 'محفوظ في المنصة — الصق مفتاحًا جديدًا للتغيير';
-      toast('محفوظ في المنصة للمدير بس — يشتغل على كل أجهزتك ✅');
+      toast('محفوظ في المنصة — يشتغل للمدير والكاشير على كل الأجهزة ✅');
     });
     document.getElementById('aiClearKeyBtn')?.addEventListener('click', async () => {
       if(!(await ensureAiAssistant())) return; // ح-11
