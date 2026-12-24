@@ -1531,14 +1531,22 @@ function debounce(fn, ms){
 function downloadCsvTemplate(){
   const headers = ['اسم الصنف','الباركود','الفئة','تكلفة الصنف','سعر البيع','الكمية','حد التنبيه','الوحدة','نوع الصنف في المنيو','الوصف','الأحجام','الإضافات','مدة التحضير','محطة التحضير','ظاهر للبيع'];
   const sampleProduct = ['كابتشينو','01001','مشروبات ساخنة',20,45,40,10,'كوب','drink','قهوة بالحليب','[{"name":"وسط","price":45},{"name":"كبير","price":60}]','[{"name":"نكهة فانيليا","price":10}]',5,'bar','نعم'];
+  // النموذج يحمل أصناف المنيو الحالية كلها لتعديلها وإعادة استيرادها؛
+  // المثال وحده فقط عند فراغ المنيو.
+  const currentProducts = (state.products || []).filter(p => !MatgarUtils.isDeletedFlag(p.deleted));
+  const dataRows = currentProducts.length
+    ? currentProducts.map(p => [p.name,MatgarUtils.normalizeBarcode(p.barcode),p.category||'عام',MatgarUtils.costValueOf(state.productCosts, p.id),p.sellPrice??0,p.qty??0,p.minQty??0,p.unit||'قطعة',MatgarUtils.menuTypeOf(p),p.description||'',JSON.stringify(p.sizes||[]),JSON.stringify(p.modifiers||[]),p.preparationTime||0,p.kitchenStation||'main',p.active === false ? 'لا' : 'نعم'])
+    : [sampleProduct];
   const note = 'الباركود هو هوية الصنف الثابتة: املأه لكل صنف ولا تغيّره، وعندها يحدّث الاستيراد الصنف نفسه حتى لو عدّلت اسمه.';
   const bytes = MatgarUtils.buildStyledXlsx([{
     name: 'المنيو', landscape: true, freezeRows: 3, printTitleRows: 3,
+    table: { headerRow: 3, name: 'MenuTable' },
+    colWidths: [28,16,18,14,14,12,12,12,16,30,34,34,14,16,14],
     rows: [
       [{ v: 'نموذج استيراد المنيو — مطعم وكافيه العشري', style: 'title', span: headers.length }],
       [{ v: note, style: 'warn', span: headers.length }],
       headers.map(v => ({ v, style: 'header' })),
-      sampleProduct.map((v, i) => ({ v, style: i === 1 ? 'center' : (typeof v === 'number' ? 'money' : 'text') }))
+      ...dataRows.map(row => row.map((v, i) => ({ v, style: i === 1 ? 'center' : (typeof v === 'number' ? 'money' : 'text') })))
     ]
   }]);
   downloadXlsxFile(bytes, 'نموذج-استيراد-منتجات.xlsx');
@@ -1610,6 +1618,7 @@ async function exportProductsCsv(){
   // الأصفار البادئة عند الفتح وإعادة الاستيراد، والأرقام أرقام بتنسيق مالي.
   const bytes = MatgarUtils.buildStyledXlsx([{
     name: 'المنيو', landscape: true, freezeRows: 3, printTitleRows: 3,
+    table: { headerRow: 3, name: 'MenuTable' },
     colWidths: [28,16,18,14,14,12,12,12,16,30,34,34,14,16,14],
     rows: [
       [{ v: `قائمة منيو ${state.settings.storeName || 'مطعم وكافيه العشري'}`, style: 'title', span: headers.length }],

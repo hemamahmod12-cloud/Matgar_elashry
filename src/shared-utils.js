@@ -2388,8 +2388,13 @@
   const XLSX_STYLE_IDS = {
     default: 0, title: 1, subtitle: 2, section: 3, header: 4, label: 5,
     labelBold: 6, money: 7, moneyTotal: 8, int: 9, percent: 10,
-    text: 11, center: 12, date: 13, datetime: 14, warn: 15, total: 16, qty: 17
+    text: 11, center: 12, date: 13, datetime: 14, warn: 15, total: 16, qty: 17,
+    // نسخ متناوبة (صفوف زوجية داخل جدول Excel) بخلفية فاتحة واضحة.
+    textAlt: 18, centerAlt: 19, moneyAlt: 20, intAlt: 21, qtyAlt: 22,
+    percentAlt: 23, labelAlt: 24
   };
+  const XLSX_ALT_STYLE = { text: 'textAlt', center: 'centerAlt', money: 'moneyAlt',
+    int: 'intAlt', qty: 'qtyAlt', percent: 'percentAlt', label: 'labelAlt' };
   function xlsxEscape(value) {
     return String(value ?? '')
       .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '')
@@ -2490,14 +2495,14 @@
       font(12, 'FFFFFF', true) + font(11, 'FFFFFF', true) + font(11, '1D2B24', true) +
       font(11, '92560F', true) +
       '</fonts>' +
-      '<fills count="7">' +
+      '<fills count="8">' +
       '<fill><patternFill patternType="none"/></fill>' +
       '<fill><patternFill patternType="gray125"/></fill>' +
-      fill('0C6F5A') + fill('D9EFE3') + fill('EEF7F2') + fill('095844') + fill('FAEAD2') +
+      fill('0C6F5A') + fill('D9EFE3') + fill('EEF7F2') + fill('095844') + fill('FAEAD2') + fill('E2F0E7') +
       '</fills>' +
       `<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>${border}</borders>` +
       '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
-      '<cellXfs count="18">' +
+      '<cellXfs count="25">' +
       xf(0, 0, 0, 0, right) +          // 0 default
       xf(1, 2, 0, 0, right) +          // 1 title
       xf(2, 4, 0, 0, right) +          // 2 subtitle
@@ -2516,6 +2521,13 @@
       xf(6, 6, 1, 0, right) +          // 15 warn
       xf(5, 3, 1, 0, right) +          // 16 total
       xf(0, 0, 1, 168, center) +       // 17 qty كمية كسرية (كيلو/لتر) لا تُقرَّب لعدد صحيح
+      xf(0, 7, 1, 0, right) +          // 18 textAlt
+      xf(0, 7, 1, 0, center) +         // 19 centerAlt
+      xf(0, 7, 1, 164, left) +         // 20 moneyAlt
+      xf(0, 7, 1, 165, center) +       // 21 intAlt
+      xf(0, 7, 1, 168, center) +       // 22 qtyAlt
+      xf(0, 7, 1, 166, center) +       // 23 percentAlt
+      xf(0, 7, 1, 0, right) +          // 24 labelAlt
       '</cellXfs>' +
       '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
       '</styleSheet>';
@@ -2545,7 +2557,41 @@
     }
     return `<c r="${ref}" s="${styleId}" t="inlineStr"><is><t xml:space="preserve">${xlsxEscape(value)}</t></is></c>`;
   }
-  function xlsxSheetXml(sheet) {
+  // جدول Excel حقيقي (ListObject) اختياري: sheet.table = { headerRow, name }.
+  // به يمتد التنسيق والفلتر تلقائيًا عند كتابة صف جديد أسفل الجدول
+  // (بلاغ 2026-12-24: إضافة صنف في صف 13 لم تأخذ تنسيق الجدول).
+  function xlsxTableInfo(sheet) {
+    if (!sheet || !sheet.table) return null;
+    const rows = Array.isArray(sheet.rows) ? sheet.rows : [];
+    const headerRow = Math.max(1, Number(sheet.table.headerRow) || Number(sheet.freezeRows) || 1);
+    const headerCells = Array.isArray(rows[headerRow - 1]) ? rows[headerRow - 1] : [];
+    const colCount = Math.max(1, headerCells.length);
+    const lastRow = Math.max(rows.length, headerRow + 1);
+    const used = new Set();
+    const names = headerCells.map((cell, i) => {
+      let name = String(cell && typeof cell === 'object' ? (cell.v ?? '') : (cell ?? '')).trim() || ('عمود ' + (i + 1));
+      let candidate = name; let n = 2;
+      while (used.has(candidate)) { candidate = name + ' ' + n; n += 1; }
+      used.add(candidate);
+      return candidate;
+    });
+    while (names.length < colCount) names.push('عمود ' + (names.length + 1));
+    const rawName = String(sheet.table.name || 'MatgarTable').replace(/[^A-Za-z0-9_]/g, '') || 'MatgarTable';
+    return { headerRow, colCount, lastRow, names, name: rawName,
+      ref: 'A' + headerRow + ':' + xlsxColumnName(colCount - 1) + lastRow };
+  }
+  function xlsxTableXml(info, id) {
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+      '<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ' +
+      `id="${id}" name="${info.name}" displayName="${info.name}" ref="${info.ref}" totalsRowShown="0">` +
+      `<autoFilter ref="${info.ref}"/>` +
+      `<tableColumns count="${info.names.length}">` +
+      info.names.map((name, i) => `<tableColumn id="${i + 1}" name="${xlsxEscape(name)}"/>`).join('') +
+      '</tableColumns>' +
+      '<tableStyleInfo name="TableStyleMedium9" showFirstColumn="0" showLastColumn="0" showRowStripes="1" showColumnStripes="0"/>' +
+      '</table>';
+  }
+  function xlsxSheetXml(sheet, tableRelId) {
     const rows = Array.isArray(sheet.rows) ? sheet.rows : [];
     const colCount = Math.max(1, ...rows.map(row => (Array.isArray(row) ? row.length : 0)));
     const widths = [];
@@ -2564,8 +2610,19 @@
       widths.push(Math.min(44, Math.max(12, Math.ceil(maxLen) + 3)));
     }
     const merges = [];
+    const tableInfo = xlsxTableInfo(sheet);
     const rowXml = rows.map((row, rowIndex) => {
-      const cells = Array.isArray(row) ? row : [];
+      let cells = Array.isArray(row) ? row : [];
+      if (tableInfo && rowIndex >= tableInfo.headerRow) {
+        // تناوب واضح + حدود لكل خلايا الصف حتى الفارغة منها.
+        const alt = (rowIndex - tableInfo.headerRow) % 2 === 1;
+        cells = Array.from({ length: tableInfo.colCount }, (_, colIndex) => {
+          const cell = cells[colIndex];
+          const base = cell && typeof cell === 'object' ? cell : { v: cell ?? '', style: typeof cell === 'number' ? 'money' : 'text' };
+          const style = alt && XLSX_ALT_STYLE[base.style] ? XLSX_ALT_STYLE[base.style] : (base.style || 'text');
+          return { ...base, style };
+        });
+      }
       const first = cells[0];
       const firstStyle = first && typeof first === 'object' ? first.style : '';
       const height = firstStyle === 'title' ? 30 : firstStyle === 'section' ? 24 : firstStyle === 'header' ? 32 : 20;
@@ -2582,7 +2639,8 @@
       ? `<pane ySplit="${freeze}" topLeftCell="A${freeze + 1}" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A${freeze + 1}" sqref="A${freeze + 1}"/>`
       : '<selection activeCell="A1" sqref="A1"/>';
     return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
-      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ' +
+      'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
       '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>' +
       `<sheetViews><sheetView workbookViewId="0" rightToLeft="1" showGridLines="0">${pane}</sheetView></sheetViews>` +
       `<sheetFormatPr defaultRowHeight="20"/>` +
@@ -2595,9 +2653,10 @@
       '<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/>' +
       `<pageSetup paperSize="9" orientation="${sheet.landscape ? 'landscape' : 'portrait'}" fitToWidth="1" fitToHeight="0"/>` +
       '<headerFooter><oddFooter>&amp;C&amp;P / &amp;N</oddFooter></headerFooter>' +
+      (tableRelId ? `<tableParts count="1"><tablePart r:id="${tableRelId}"/></tableParts>` : '') +
       '</worksheet>';
   }
-  // sheets: [{ name, rows, colWidths?, freezeRows?, landscape?, printTitleRows? }]
+  // sheets: [{ name, rows, colWidths?, freezeRows?, landscape?, printTitleRows?, table?: {headerRow, name} }]
   // الخلية: قيمة خام أو { v, style, span }.
   function buildStyledXlsx(sheets) {
     const list = (Array.isArray(sheets) ? sheets : []).filter(sheet => sheet && sheet.name);
@@ -2612,6 +2671,13 @@
       return candidate;
     };
     const named = list.map(sheet => ({ ...sheet, name: safeName(sheet.name) }));
+    let tableSeq = 0;
+    const tables = named.map(sheet => {
+      const info = xlsxTableInfo(sheet);
+      if (!info) return null;
+      tableSeq += 1;
+      return { ...info, id: tableSeq };
+    });
     const printTitles = named.map((sheet, index) => {
       const rows = Number(sheet.printTitleRows) || 0;
       if (!rows) return '';
@@ -2635,6 +2701,7 @@
       '<Default Extension="xml" ContentType="application/xml"/>' +
       '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
       named.map((_sheet, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('') +
+      tables.filter(Boolean).map(t => `<Override PartName="/xl/tables/table${t.id}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/>`).join('') +
       '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
       '</Types>';
     const rootRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
@@ -2647,7 +2714,19 @@
       { name: 'xl/workbook.xml', data: workbookXml },
       { name: 'xl/_rels/workbook.xml.rels', data: workbookRels },
       { name: 'xl/styles.xml', data: xlsxStylesXml() },
-      ...named.map((sheet, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: xlsxSheetXml(sheet) }))
+      ...named.flatMap((sheet, i) => {
+        const parts = [{ name: `xl/worksheets/sheet${i + 1}.xml`,
+          data: xlsxSheetXml(sheet, tables[i] ? 'rId1' : null) }];
+        if (tables[i]) {
+          parts.push({ name: `xl/worksheets/_rels/sheet${i + 1}.xml.rels`,
+            data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+              '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+              `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table${tables[i].id}.xml"/>` +
+              '</Relationships>' });
+          parts.push({ name: `xl/tables/table${tables[i].id}.xml`, data: xlsxTableXml(tables[i], tables[i].id) });
+        }
+        return parts;
+      })
     ]);
   }
 
