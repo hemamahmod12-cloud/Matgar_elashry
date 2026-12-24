@@ -3004,6 +3004,12 @@
     if (typeof product.sellPrice !== 'number' || !Number.isFinite(product.sellPrice)) {
       throw new Error('سعر البيع ناقص لهذا الصنف: ' + String(product.name || product.id || ''));
     }
+    // ح-6: صنف معلَّم بلا سعر، أو سعر وحدته النهائي صفر (أساسي
+    // صفر، أو حجم بسعر صفر بلا إضافات مدفوعة) — لا يُباع مجانًا
+    // أبدًا، لا أونلاين ولا عند الاسترجاع/التأكيد قبله.
+    if (product.needsPrice === true) {
+      throw new Error('سعر البيع غير محدد لهذا الصنف: ' + String(product.name || product.id || ''));
+    }
     let base = numberOrZero(product.sellPrice);
     const sizeName = String(requested.size || '').trim();
     let size = '';
@@ -3035,7 +3041,14 @@
       extra += numberOrZero(match.price);
       validatedModifiers.push({ name: String(match.name), price: numberOrZero(match.price) });
     }
-    return { unitPrice: roundCents(base + extra), size, factor, modifiers: validatedModifiers };
+    // ح-6 (تكملة): سعر الوحدة النهائي صفر يُرفض هنا أيضًا —
+    // حجم بسعر صفر بلا إضافات مدفوعة كان يمرّ لأن الفحص القديم
+    // يرفض السعر الغائب/غير الرقمي فقط، و0 رقم فيمرّ.
+    const unitPrice = roundCents(base + extra);
+    if (!(unitPrice > 0)) {
+      throw new Error('سعر البيع صفر لهذا الصنف: ' + String(product.name || product.id || '') + ' — حدد سعره من إدارة المنتجات أولًا');
+    }
+    return { unitPrice, size, factor, modifiers: validatedModifiers };
   }
 
   // معالجة طلب البيع في معاملة ذرية من المتصفح — نفس منطق دالة السيرفر

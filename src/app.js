@@ -3920,7 +3920,21 @@ function renderKitchen(){
     return ((lb && lb.late ? 1 : 0) - (la && la.late ? 1 : 0)) || (Number(b.date || 0) - Number(a.date || 0));
   });
   const pending = pendingAll.slice(0,40);
-  if(!pending.length){ wrap.innerHTML = '<div class="empty">لا توجد طلبات معلقة في المطبخ الآن.</div>'; renderDeliveryBoard(); return; }
+  // ح-5: فواتير صالة قديمة بلا حالة مطبخ لا تظهر في بطاقات
+  // المطبخ أصلًا (فوق)، وطاولاتها عالقة مشغولة — تنبيه للمدير
+  // فقط بعددها، والتحرير من تفاصيل الطاولة (زر «تسليم الطلب
+  // وتحرير الطاولة») لا من هنا، حتى لا يُسلَّم طلب لا يراه
+  // الطباخ بضغطة جماعية عمياء.
+  const stuckSales = currentUser && currentUser.role === 'admin'
+    ? MatgarUtils.stuckTableSales(state.sales || []) : [];
+  const stuckBar = stuckSales.length
+    ? `<div class="card" style="margin-bottom:8px;background:var(--amber-soft);border-color:var(--line);">
+        <div class="row between" style="gap:8px;flex-wrap:wrap;align-items:center;">
+          <span><b>⚠️ طاولات عالقة:</b> ${stuckSales.length} فاتورة صالة قديمة بلا حالة مطبخ لا تظهر هنا — حرّرها من تفاصيل طاولتها</span>
+          <button class="btn btn-outline btn-sm" type="button" data-kitchen-goto-tables="1">عرض الطاولات</button>
+        </div>
+      </div>` : '';
+  if(!pending.length){ wrap.innerHTML = stuckBar + '<div class="empty">لا توجد طلبات معلقة في المطبخ الآن.</div>'; renderDeliveryBoard(); return; }
   // بطاقة واحدة لكل طلب: أصناف الطلب كلها داخل بطاقته، والزر يقدّم
   // ذلك الطلب فقط — التجميع القديم حسب الصنف كان يعرض الطلب مرة
   // لكل صنف، وضغطة أي بطاقة تقدّم الطلب كاملًا.
@@ -3943,7 +3957,7 @@ function renderKitchen(){
           <span><b>⏰ ${lateCount} طلب متأخر</b> — واقف في مرحلته أكتر من ${lateMinutes} دقيقة، في أول الشاشة</span>
         </div>
       </div>` : '';
-  wrap.innerHTML = lateBar + bulkBar + (pendingAll.length > pending.length
+  wrap.innerHTML = stuckBar + lateBar + bulkBar + (pendingAll.length > pending.length
     ? `<div class="muted" style="margin-bottom:8px;">يُعرض ${pending.length} طلبًا من ${pendingAll.length} معلقًا — المتأخر أولًا ثم الأحدث؛ سلّم المعروض لتظهر بقية الطلبات.</div>` : '')
     + groups.map(group => { const sale = group.sale; const meta=KITCHEN_STATUS[sale.kitchenStatus||'new']||KITCHEN_STATUS.new; const age=ageBySaleId.get(String(sale.id)); const late=lateBySaleId.get(String(sale.id)); const isLate = !!(late && late.late); const alert = (age && age.stale) || isLate; const customer=MatgarUtils.deliveryCustomerSummary(sale); const isDelivery=MatgarUtils.isDeliverySale(sale); const showCustomer = isDelivery || customer.hasCustomer; return `<div class="card" style="margin-bottom:8px;padding:10px;border:1px solid ${alert ? 'var(--danger)' : 'var(--line)'};${alert ? 'background:var(--bad-soft);' : ''}">
         <div class="row between"><b>طلب #${esc(sale.invoiceNo)}</b><span>${isLate ? `<span class="pill pill-bad">⏰ متأخر — ${esc(late.label)}</span> ` : ''}${age ? `<span class="pill ${age.stale?'pill-bad':''}">${age.stale?'⚠️ ':''}${esc(age.label)}</span> ` : ''}<span class="pill ${sale.kitchenStatus==='ready'?'pill-ok':'pill-warn'}">${meta.label}</span></span></div>
@@ -4056,8 +4070,64 @@ async function serveStaleKitchenOrders(){
     ? `تم تسليم ${servedNos.length} طلب، وتعذر تسليم ${failedNos.length} (فواتير: ${failedNos.join('، ')}) — حاول مرة أخرى`
     : `تم تسليم ${servedNos.length} طلب قديم`);
 }
+let stuckTableServing = false;
+// ح-5: تحرير طاولة عالقة بفاتورة صالة قديمة بلا حالة مطبخ
+// (للمدير فقط، من تفاصيل الطاولة): تأكيد برقم الفاتورة، ثم
+// كتابة الانتقالات المتتابعة التي تسمح بها القواعد لفاتورة بلا
+// حالة — تحضير ← جاهز ← تم التسليم — عبر updateSaleKitchenStatus
+// نفسه، بلا حذف لأي بيانات وبلا تعديل للفاتورة نفسها. فشل في
+// المنتصف يرجع الشاشة لآخر حالة كُتبت فعلًا. حماية المطبخ لا
+// تُمس: القفز مرفوض، والطلب العادي لا يمر من هنا أصلًا (خطة
+// العالق [] لحالة معروفة)، والكاشير لا يرى الزر.
+async function serveStuckTableSale(sale){
+  if(stuckTableServing) return;
+  if(!currentUser || currentUser.role !== 'admin'){ toast('تحرير الطاولة العالقة للمدير فقط'); return; }
+  if(!sale || !MatgarUtils.isStuckKitchenSale(sale)){ toast('هذا الطلب ليس فاتورة عالقة بلا حالة مطبخ'); return; }
+  const plan = MatgarUtils.kitchenStuckReleasePlan(sale.kitchenStatus);
+  if(!plan.length){ toast('هذا الطلب ليس فاتورة عالقة بلا حالة مطبخ'); return; }
+  if(!await confirmInApp('تسليم طلب عالق وتحرير الطاولة',
+    `تسليم فاتورة #${sale.invoiceNo ?? '—'} (${sale.restaurantOrder?.reference || 'صالة'}) وتحرير طاولتها؟\nفاتورة قديمة بلا حالة مطبخ لا تظهر في شاشة المطبخ؛ ستتغير حالتها إلى «تم التسليم» فقط، بلا حذف أي بيانات.`,
+    'تسليم وتحرير')) return;
+  if(!currentUser || currentUser.role !== 'admin'){ toast('تحرير الطاولة العالقة للمدير فقط'); return; }
+  const target = (state.sales || []).find(s => String(s.id) === String(sale.id));
+  if(!target){ toast('طلب الطاولة غير موجود — حدّث الشاشة'); return; }
+  stuckTableServing = true;
+  let lastWrittenStatus = target.kitchenStatus;
+  let lastWrittenUpdatedAt = target.kitchenUpdatedAt;
+  target.kitchenStatus = 'served';
+  target.kitchenUpdatedAt = Date.now();
+  renderTables();
+  try{
+    for(const stepStatus of plan){
+      const stepUpdatedAt = Date.now();
+      if(COLLECTIONS_BACKEND_ENABLED && typeof MatgarCollections !== 'undefined' && MatgarCollections.updateSaleKitchenStatus){
+        await MatgarCollections.updateSaleKitchenStatus(target.id, { kitchenStatus: stepStatus, kitchenUpdatedAt: stepUpdatedAt });
+      } else {
+        target.kitchenStatus = stepStatus;
+        target.kitchenUpdatedAt = stepUpdatedAt;
+        if(!await save('sales')) throw new Error('تعذر الحفظ المحلي');
+      }
+      lastWrittenStatus = stepStatus;
+      lastWrittenUpdatedAt = stepUpdatedAt;
+    }
+  }catch(e){
+    target.kitchenStatus = lastWrittenStatus;
+    target.kitchenUpdatedAt = lastWrittenUpdatedAt;
+    stuckTableServing = false;
+    renderKitchen(); renderTables();
+    toast('تعذر تسليم الطلب العالق — ' + (e.message || ''));
+    return;
+  }
+  target.kitchenStatus = lastWrittenStatus;
+  target.kitchenUpdatedAt = lastWrittenUpdatedAt;
+  stuckTableServing = false;
+  logAudit('تسليم طلب صالة عالق بلا حالة مطبخ', 'sales', { invoiceNo: target.invoiceNo });
+  renderKitchen(); renderTables();
+  toast(`تم تسليم فاتورة #${target.invoiceNo ?? '—'} وتحرير طاولتها`);
+}
 document.getElementById('kitchenBoard')?.addEventListener('click', e => {
   if(e.target.closest('[data-kitchen-bulk-serve]')){ serveStaleKitchenOrders(); return; }
+  if(e.target.closest('[data-kitchen-goto-tables]')){ selectView('tables'); return; }
   const printBtn = e.target.closest('[data-kitchen-print]');
   if(printBtn){
     const sale = (state.sales || []).find(s => String(s.id) === printBtn.getAttribute('data-kitchen-print'));
@@ -4137,21 +4207,29 @@ function openTableOrderDetail(sale){
   const computed = items.reduce((s, i) => s + Math.max(0, (Number(i.price ?? i.unitPrice) || 0) * (Number(i.qty) || 0) - (Number(i.discount ?? i.lineDiscount) || 0)), 0);
   const total = Number(sale.total) > 0 ? Number(sale.total) : computed;
   const currency = state.settings.currency || 'ج.م';
+  // ح-5: فاتورة قديمة بلا حالة مطبخ — لا تظهر في المطبخ وطاولتها
+  // عالقة مشغولة للأبد. زر تحرير للمدير فقط هنا (لا حذف ولا
+  // تعديل للفاتورة — تسليم فقط)، وبقية الطلبات لا ترى الزر.
+  const isStuck = MatgarUtils.isStuckKitchenSale(sale);
+  const isAdmin = currentUser && currentUser.role === 'admin';
   openModal(`
     <div class="modal-title">طلب ${esc(sale.restaurantOrder?.reference || 'صالة')} — فاتورة #${esc(sale.invoiceNo)}</div>
     <div class="muted" style="margin-bottom:10px;">${esc(meta.label)} · ${items.length} صنف · الإجمالي ${esc(MatgarUtils.formatMoney(total, currency))}</div>
+    ${isStuck ? `<div class="card" style="margin-bottom:10px;background:var(--amber-soft);border-color:var(--line);">⚠️ فاتورة قديمة بلا حالة مطبخ — لا تظهر في شاشة المطبخ، وطاولتها عالقة «مشغولة». تسليمها يحرر الطاولة.</div>` : ''}
     <div style="max-height:40vh;overflow:auto;margin-bottom:12px;">
       ${items.length ? items.map(i => `<div class="row between" style="padding:5px 0;border-bottom:1px solid var(--line-soft);"><span>${esc(i.name || i.baseName || 'صنف')}</span><span>${Number(i.qty) || 0} × ${esc(MatgarUtils.formatMoney(i.price ?? i.unitPrice, currency))}</span></div>`).join('') : '<div class="muted">بلا أصناف</div>'}
     </div>
     <div class="row">
       <button class="btn btn-primary" type="button" data-table-print="1">طباعة تذكرة المطبخ</button>
       <button class="btn btn-outline" type="button" data-table-goto-kitchen="1">عرض في المطبخ</button>
+      ${isStuck && isAdmin ? `<button class="btn btn-danger" type="button" data-table-release-stuck="1">تسليم الطلب وتحرير الطاولة</button>` : ''}
       <button class="btn btn-ghost" type="button" data-close data-i18n>إغلاق</button>
     </div>
   `);
   const body = document.getElementById('modalBody');
   body?.querySelectorAll('[data-table-print]')?.forEach(btn => btn.addEventListener('click', () => printKitchenTicket(sale)));
   body?.querySelectorAll('[data-table-goto-kitchen]')?.forEach(btn => btn.addEventListener('click', () => { closeModal(); selectView('kitchen'); }));
+  body?.querySelectorAll('[data-table-release-stuck]')?.forEach(btn => btn.addEventListener('click', async () => { closeModal(); await serveStuckTableSale(sale); }));
 }
 document.addEventListener('click', e => {
   const moreBtn = e.target.closest('[data-more-for]');

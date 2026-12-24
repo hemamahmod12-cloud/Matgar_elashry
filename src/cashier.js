@@ -804,6 +804,11 @@ async function resumeParkedInvoice(id){
   const orderItems = (Array.isArray(order.items) ? order.items : [])
     .filter(i => i && typeof i === 'object' && i.productId != null);
   if(!orderItems.length){ toast('الفاتورة المعلّقة بلا أصناف صالحة'); return false; }
+  // ح-6: صنف بلا سعر (needsPrice) أو بسعر صفر في الفاتورة المعلّقة
+  // كان يُبنى في السلة بلا أي فحص فيُباع مجانًا — ارفض الاسترجاع
+  // كله برسالة تحدد الصنف، والسلة الحالية لا تُمس.
+  const zeroPrice = MatgarUtils.findZeroPriceSaleLines(orderItems, findProduct);
+  if(zeroPrice.length){ toast(MatgarUtils.zeroPriceSaleMessage(orderItems, findProduct)); return false; }
   if(cart.length && !await confirmInApp('استرجاع فاتورة معلّقة', 'في سلة حالية مفتوحة، هل تريد استبدالها بالفاتورة المعلّقة؟', 'استبدال السلة')) return false;
   // التجميع عبر السطور: نفس الصنف بحجمين قد يجتاز كل سطر وحده
   // ويتجاوز المتاح بمجموعه (مع معامل الحجم)، فالفحص على المجموع.
@@ -1584,6 +1589,15 @@ async function confirmSale(options = {}){
   if(cart.length === 0 || saleInProgress) return null;
   if(currentUser?.role !== 'admin' && !saleShiftId){
     toast('افتح وردية أولًا قبل البيع');
+    return null;
+  }
+  // ح-6: فحص أخير قبل أي حفظ — سلة وصلت بسطر سعر صفر (استرجاع
+  // قديم، أو سطر بُني قبل تثبيت السعر) لا تُباع مجانًا. قبل
+  // setSaleInProgress حتى لا يعلق الزر عند الرفض، ويغطي البيع
+  // الحي والأوفلاين ومزامنة الطابور (كلها تمر من هنا بسلتها).
+  const zeroPriceLines = MatgarUtils.findZeroPriceSaleLines(cart, findProduct);
+  if(zeroPriceLines.length){
+    toast(MatgarUtils.zeroPriceSaleMessage(cart, findProduct));
     return null;
   }
   const earlyConfirmBtn = document.getElementById('confirmSaleBtn');

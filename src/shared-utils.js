@@ -799,15 +799,45 @@
   // قواعد Firestore لا تسمح بقفزة (new ← served مرفوضة)، فالضغطة
   // الواحدة تكتب نفس الانتقالات المتتابعة كتابةً كتابةً، لا حالة
   // جديدة ولا كتابة مختصرة. بلا حالة/حالة مجهولة قديمة = «جديد»
-  // كما في الشاشة والقواعد، و«تم التسليم» بلا خطة.
+  // في العرض فقط؛ أما الكتابة فتبدأ من «تحضير» لأن القواعد لا
+  // تقبل الهدف «جديد» أبدًا (بلا حالة ← تحضير، ومجهولة ← تحضير)،
+  // فكتابة «جديد» هنا كانت تُرفض بـ permission-denied وتعلّق
+  // الطلب بلا مسار (ح-5).
   const KITCHEN_STATUS_ORDER = ['new', 'preparing', 'ready', 'served'];
   function kitchenAdvancePlan(status, simpleMode) {
     const index = KITCHEN_STATUS_ORDER.indexOf(status);
-    const from = index >= 0 ? index : 0;
-    if (from >= KITCHEN_STATUS_ORDER.length - 1) return [];
+    // أول خطوة تُكتب: التالية لموضع الحالة المعروفة، أو «تحضير»
+    // لبلا حالة/المجهولة (موضع «جديد» عرضًا، لكن كتابته مرفوضة).
+    const next = index >= 0 ? index + 1 : 1;
+    if (next >= KITCHEN_STATUS_ORDER.length) return [];
     return simpleMode === true
-      ? KITCHEN_STATUS_ORDER.slice(from + 1)
-      : [KITCHEN_STATUS_ORDER[from + 1]];
+      ? KITCHEN_STATUS_ORDER.slice(next)
+      : [KITCHEN_STATUS_ORDER[next]];
+  }
+  // ح-5: فاتورة صالة عالقة بلا حالة مطبخ — بلا حالة أو حالة
+  // مجهولة قديمة، غير مرتجعة، ولها مرجع طاولة. الطاولة تُحسب
+  // مشغولة بها (tablePickerOptions) بينما المطبخ لا يعرضها
+  // (فقط new/preparing/ready) و«تسليم القديم» يستبعدها، فتبقى
+  // مشغولة للأبد بلا مسار يحررها. حالة معروفة (حتى «جديد»)
+  // ليست عالقة — مسارها العادي في المطبخ موجود.
+  function isStuckKitchenSale(sale) {
+    if (!sale || typeof sale !== 'object' || isReturned(sale.returned)) return false;
+    const order = sale.restaurantOrder;
+    if (!order || order.orderType !== 'dine_in' || !String(order.reference || '').trim()) return false;
+    return !KITCHEN_STATUS_ORDER.includes(sale.kitchenStatus);
+  }
+  // العالق الأقدم أولًا — الأقدم هو الذي يعلّق طاولته في العرض.
+  function stuckTableSales(sales) {
+    return (Array.isArray(sales) ? sales : [])
+      .filter(isStuckKitchenSale)
+      .sort((a, b) => Number(a.date || 0) - Number(b.date || 0));
+  }
+  // خطة تحرير العالق: الانتقالات المتتابعة التي تسمح بها القواعد
+  // لفاتورة بلا حالة/مجهولة — تحضير ثم جاهز ثم تم التسليم، بلا
+  // قفزة وبلا كتابة «جديد». حالة معروفة = [] (ليست عالقة، ومسارها
+  // kitchenAdvancePlan العادي).
+  function kitchenStuckReleasePlan(status) {
+    return KITCHEN_STATUS_ORDER.includes(status) ? [] : ['preparing', 'ready', 'served'];
   }
   // تغيير وضع المطبخ المبسط للمدير فقط — حارس في الكود لا إخفاء
   // واجهة فقط: الكاشير يستخدم الوضع كما ضبطه المدير ولا يغيّره.
@@ -889,6 +919,59 @@
       .filter(entry => entry.age && entry.age.bulkEligible)
       .sort((a, b) => a.age.createdAtMs - b.age.createdAtMs)
       .map(entry => entry.sale);
+  }
+  // ح-6: سطور تُباع بسعر صفر — صنف معلَّم بلا سعر (needsPrice)
+  // أو سعر السطر الفعلي صفر/غير رقمي. السعر المفحوص هو سعر
+  // السطر نفسه (price/unitPrice) لأنه المُباع فعلًا؛ وإن غاب
+  // يُحسب من مستند المنتج (حجم مختار وإلا الأساسي + إضافاته
+  // المطابقة بالاسم). خصم يجعل إجمالي السطر صفرًا لا يُرفض —
+  // المرفوض سعر الوحدة صفر فقط. صنف غائب من المنيو ليس هنا
+  // (المعاملة ترفضه برسالتها «غير موجود»)، فيُتخطى بلا تمرير.
+  function findZeroPriceSaleLines(lines, findProduct) {
+    const bad = [];
+    (Array.isArray(lines) ? lines : []).forEach(line => {
+      if (!line || typeof line !== 'object') return;
+      const product = typeof findProduct === 'function'
+        ? findProduct(line.productId) : undefined;
+      if (!product || typeof product !== 'object') return;
+      const name = String(line.baseName || line.name || product.name
+        || line.productId || 'صنف');
+      if (product.needsPrice === true) {
+        bad.push({ productId: String(line.productId ?? ''), name, reason: 'needsPrice' });
+        return;
+      }
+      let unit = Number(line.price ?? line.unitPrice);
+      if (!Number.isFinite(unit)) {
+        const sizes = Array.isArray(product.sizes) ? product.sizes : [];
+        const sizeName = String(line.size || '').trim();
+        const size = sizeName
+          ? sizes.find(s => String(s && s.name || '').trim() === sizeName) : undefined;
+        unit = Number(size ? size.price : product.sellPrice);
+        if (Number.isFinite(unit)) {
+          const modifiers = Array.isArray(product.modifiers) ? product.modifiers : [];
+          (Array.isArray(line.modifiers) ? line.modifiers : []).forEach(mod => {
+            const match = modifiers.find(m =>
+              String(m && m.name || '').trim() === String(mod && mod.name || '').trim());
+            if (match) unit += Number(match.price) || 0;
+          });
+        }
+      }
+      if (!Number.isFinite(unit) || unit <= 0) {
+        bad.push({ productId: String(line.productId ?? ''), name, reason: 'zeroPrice' });
+      }
+    });
+    return bad;
+  }
+  // رسالة رفض عربية واحدة تحدد الأصناف (حتى 3 أسماء) وتوجه
+  // للمدير — نفس النص في الاسترجاع وتأكيد البيع. بلا سطور
+  // مخالفة = ''.
+  function zeroPriceSaleMessage(lines, findProduct) {
+    const bad = findZeroPriceSaleLines(lines, findProduct);
+    if (!bad.length) return '';
+    const names = [...new Set(bad.map(entry => entry.name))].slice(0, 3)
+      .map(name => `«${name}»`).join('، ');
+    const extra = bad.length > 3 ? ` و${bad.length - 3} صنف آخر` : '';
+    return `لا يمكن إتمام البيع — سعر ${names}${extra} غير محدد أو صفر، حدد سعره من إدارة المنتجات أولًا`;
   }
   // بطاقات المطبخ: بطاقة واحدة لكل طلب (2026-12-23). التجميع
   // القديم حسب الصنف كان يعرض الطلب مرة لكل صنف، وضغطة أي بطاقة
@@ -4359,7 +4442,7 @@
     PAYMENT_METHODS, paymentPartsOf, paymentPartsCorrupt, paymentAmountOf, paymentCashAmount, paymentLabel,
     normalizeWhatsappNumber, dailyWhatsappSummary, whatsappDailyLink, whatsappExcelSharePlan,
     normalizeCustomerPhone, createSearchRateLimiter, deliverySettings, deliveryFeeForZone, isDeliverySale, openDeliveryOrders, deliveryCustomerSummary, ORDER_TYPES, orderTypeMeta,
-    normalizeOrderType, orderLabelForSale, TABLE_STATUS, tablePickerOptions, normalizeTableReference, otherOpenShifts, kitchenOrderAge, staleKitchenOrders, kitchenOrderGroups, KITCHEN_WARN_MS, KITCHEN_BULK_SERVE_MS, kitchenLateSettings, kitchenSimpleModeSettings, kitchenAdvancePlan, canChangeKitchenSimpleMode, applyKitchenSimpleModeSetting, kitchenOrderLate, kitchenStageStartMs, KITCHEN_LATE_DEFAULT_MINUTES, userRoleLabel, userLastLoginMs, userLastLoginText, userStatusLabel, defaultMinQtySettings, DEFAULT_MIN_QTY_DEFAULT, nextShiftNo, mergeOwnShifts, resolveOfflineShiftId, queuedInvoicesForShift,
+    normalizeOrderType, orderLabelForSale, TABLE_STATUS, tablePickerOptions, normalizeTableReference, otherOpenShifts, kitchenOrderAge, staleKitchenOrders, isStuckKitchenSale, stuckTableSales, kitchenStuckReleasePlan, findZeroPriceSaleLines, zeroPriceSaleMessage, kitchenOrderGroups, KITCHEN_WARN_MS, KITCHEN_BULK_SERVE_MS, kitchenLateSettings, kitchenSimpleModeSettings, kitchenAdvancePlan, canChangeKitchenSimpleMode, applyKitchenSimpleModeSetting, kitchenOrderLate, kitchenStageStartMs, KITCHEN_LATE_DEFAULT_MINUTES, userRoleLabel, userLastLoginMs, userLastLoginText, userStatusLabel, defaultMinQtySettings, DEFAULT_MIN_QTY_DEFAULT, nextShiftNo, mergeOwnShifts, resolveOfflineShiftId, queuedInvoicesForShift,
     MENU_SECTIONS, MENU_CATEGORIES, normalizeMenuCategory, menuCategoryOrder, sortProductsByMenuCategory, menuSectionOf, menuTypeOf, menuSectionLabel, groupMenuBySection, rankProductsBySales,
     receiptPreviewData, lastSuccessfulSale,
     describeFirestoreError,
