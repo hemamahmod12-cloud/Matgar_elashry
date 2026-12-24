@@ -58,6 +58,7 @@ service cloud.firestore {
         && (data.get('kitchenStatus', '') in ['new', 'preparing', 'ready']
           || data.get('deliveryStatus', '') in ['new', 'on_way']
           || (ro is map && ro.get('orderType', '') == 'dine_in'
+            && ro.get('reference', '') is string && ro.get('reference', '').size() > 0
             && !(data.get('kitchenStatus', '') in ['new', 'preparing', 'ready', 'served']))
           || (ro is map && ro.get('orderType', '') == 'delivery'
             && !(data.get('deliveryStatus', '') in ['new', 'on_way', 'delivered'])));
@@ -220,6 +221,13 @@ service cloud.firestore {
         && request.resource.data.qty is number
         && request.resource.data.qty != oldQty
         && sale.get('cashierId', '') == request.auth.uid
+        // دفعة D: المنتج نفسه من أصناف/مكونات الفاتورة إن حملتها
+        // (stockProductIds في البيع الجديد) — خصم منتج غريب عن
+        // الفاتورة مرفوض. فاتورة قديمة بلا الحقل تمر كما قبل
+        // (استرجاعها لا يموت)، ومقدار الخصم يبقى حد Spark موثقًا:
+        // القواعد لا تجمع قائمة الأصناف.
+        && (!('stockProductIds' in sale)
+          || (sale.stockProductIds is list && productId in sale.stockProductIds))
         && (
           // بيع: خصم (كمية تنقص) وحركة حتمية saleId_productId.
           (sale.get('returned', false) == false
@@ -312,6 +320,8 @@ service cloud.firestore {
         && data.invoiceNo is int && data.invoiceNo >= 1000
         && data.cashierId == request.auth.uid && originalAttributionOk(data, storeId)
         && data.items is list && data.items.size() > 0 && data.items.size() <= 200
+        && (!('stockProductIds' in data)
+          || (data.stockProductIds is list && data.stockProductIds.size() <= 200))
         && money(data.subtotal) && money(data.discount) && money(data.tax) && money(data.total)
         && money(data.received) && money(data.change)
         && data.discount <= data.subtotal
@@ -675,6 +685,9 @@ service cloud.firestore {
             && (d.source in ['manual', 'purchase', 'stocktake', 'import']
               || (sale.get('cashierId', '') == request.auth.uid
                 // معرّف حتمي وحالة فاتورة مطابقة: حركة واحدة لكل منتج.
+                && (!('stockProductIds' in sale)
+                    || (sale.stockProductIds is list
+                      && d.productId in sale.stockProductIds))
                 && ((d.source == 'sale' && d.type == 'out'
                       && moveId == d.saleId + '_' + d.productId
                       && sale.get('returned', false) == false)
@@ -778,7 +791,9 @@ service cloud.firestore {
       // ليفحص التكرار قبل الإنشاء. العميل يحجز قبل إنشاء الحساب
       // ويحرر عند الفشل أو تغيير الاسم.
       match /usernames/{username} {
-        allow get: if isStaff(storeId);
+        // دفعة D: الحجز/التحرير مسارا مدير فقط في العميل، فقراءة
+        // الحجز للمدير وحده — كاشير كان يعدّد الأسماء المحجوزة.
+        allow get: if isAdmin(storeId);
         allow list: if isAdmin(storeId);
         allow create: if isAdmin(storeId)
           && username.size() > 0 && username.size() <= 100
@@ -1003,12 +1018,29 @@ service cloud.firestore {
         allow get: if isAdmin(storeId) || (isStaff(storeId)
           && (resource == null || resource.data.cashierId == request.auth.uid));
         allow list: if isAdmin(storeId);
+        // دفعة D: طلب الاسترجاع مربوط بفاتورة موجودة غير مرتجعة
+        // لصاحبه/الأصلي/المدير — طلب يتيم أو لفاتورة زميل مرفوض
+        // من الإنشاء لا عند التنفيذ فقط.
         allow create: if isStaff(storeId)
           && request.resource.data.cashierId == request.auth.uid
           && request.resource.data.status == 'pending'
           && request.resource.data.saleId is string
+          && request.resource.data.saleId.size() > 0
           && request.resource.data.items is list
-          && request.resource.data.items.size() <= 200;
+          && request.resource.data.items.size() > 0
+          && request.resource.data.items.size() <= 200
+          && request.resource.data.keys().hasOnly(
+            ['cashierId', 'saleId', 'items', 'status', 'createdAt'])
+          && exists(docRef(storeId, 'sales', request.resource.data.saleId))
+          && !flagOn(get(docRef(storeId, 'sales',
+              request.resource.data.saleId)).data.get('returned', false))
+          && (isAdmin(storeId)
+            || get(docRef(storeId, 'sales',
+                request.resource.data.saleId)).data.get('cashierId', '')
+              == request.auth.uid
+            || get(docRef(storeId, 'sales',
+                request.resource.data.saleId)).data.get('originalCashierId', '')
+              == request.auth.uid);
         allow update: if isStaff(storeId)
           && resource.data.cashierId == request.auth.uid
           && resource.data.status == 'pending'
@@ -1260,9 +1292,17 @@ service cloud.firestore {
                       && (!('points' in request.resource.data)
                           || request.resource.data.points == 0)))
               && (!('ordersCount' in resource.data) || request.resource.data.ordersCount == resource.data.ordersCount
-                  || !(resource.data.ordersCount is int && resource.data.ordersCount >= 0))
+                  || (!(resource.data.ordersCount is int && resource.data.ordersCount >= 0)
+                    // دفعة D: تصحيح قديم فاسد لا يتجاوز قيمته
+                    // المقروءة — تضخيم عدّاد عميل قديم بيد كاشير مرفوض.
+                    && request.resource.data.ordersCount
+                      <= (oldNum(resource.data, 'ordersCount') > 0
+                        ? oldNum(resource.data, 'ordersCount') : 0)))
               && (!('totalSpent' in resource.data) || request.resource.data.totalSpent == resource.data.totalSpent
-                  || !(resource.data.totalSpent is number && resource.data.totalSpent >= 0 && resource.data.totalSpent <= 100000000)))
+                  || (!(resource.data.totalSpent is number && resource.data.totalSpent >= 0 && resource.data.totalSpent <= 100000000)
+                    && request.resource.data.totalSpent
+                      <= (oldNum(resource.data, 'totalSpent') > 0
+                        ? oldNum(resource.data, 'totalSpent') : 0) + 0.011)))
             // تحديث طلبات داخل معاملة بيع أو استرجاع مرتبطة.
             || (isStaff(storeId)
               && changedOnly(['name', 'phone', 'address', 'points',
@@ -1283,7 +1323,7 @@ service cloud.firestore {
           // details خريطة دائمًا: قيد نصي مشوه وآخر بلا details ظهرا حيًا من كتابتين مختلفتي البنية لنفس العملية.
           && ('details' in request.resource.data)
           && request.resource.data.details is map
-          && request.resource.data.details.keys().size() <= 200
+          && request.resource.data.details.keys().size() <= 30
           && request.resource.data.action is string
           && request.resource.data.action.size() > 0
           && request.resource.data.action.size() <= 100
