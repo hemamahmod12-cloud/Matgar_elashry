@@ -4028,7 +4028,7 @@ function openSaleDetail(saleId){
   const s = MatgarUtils.findById(state.sales, saleId);
   if(!s) return;
   openModal(`
-    <div class="modal-title">فاتورة #${esc(s.invoiceNo ?? '—')} ${MatgarUtils.isReturned(s.returned)?'<span class="pill pill-bad">مرتجعة</span>':''}</div>
+    <div class="modal-title">فاتورة #${esc(s.invoiceNo ?? '—')} ${MatgarUtils.normalizeReturnedFlag(s)?'<span class="pill pill-bad">مرتجعة</span>':''}</div>
     <div class="receipt card" style="margin-bottom:12px;">
       <div class="muted" style="margin-bottom:4px;">${fmtDateShort(s.date)} · الكاشير: ${esc(s.cashierName||'—')}</div>
       <hr class="line">
@@ -4048,17 +4048,17 @@ function openSaleDetail(saleId){
       <div class="rline"><span>المستلم</span><span class="num">${money(s.received ?? s.total)}</span></div>`}
       <div class="rline"><span>الباقي</span><span class="num">${money(s.change)}</span></div>
     </div>
-    <div class="row" style="gap:8px; margin-bottom:10px;"><button class="btn btn-outline" id="reprintSaleBtn" style="flex:1;">🖨️ إعادة طباعة</button>${MatgarUtils.isReturned(s.returned) ? '' : '<button class="btn btn-danger" id="returnSaleBtn" style="flex:1;">استرجاع الفاتورة</button>'}</div>
-    ${MatgarUtils.isReturned(s.returned) ? '<div class="muted">تم استرجاع هذه الفاتورة بالفعل.</div>' : ''}
+    <div class="row" style="gap:8px; margin-bottom:10px;"><button class="btn btn-outline" id="reprintSaleBtn" style="flex:1;">🖨️ إعادة طباعة</button>${MatgarUtils.normalizeReturnedFlag(s) ? '' : '<button class="btn btn-danger" id="returnSaleBtn" style="flex:1;">استرجاع الفاتورة</button>'}</div>
+    ${MatgarUtils.normalizeReturnedFlag(s) ? '<div class="muted">تم استرجاع هذه الفاتورة بالفعل.</div>' : ''}
   `);
   document.getElementById('reprintSaleBtn').addEventListener('click', () => printSale(s));
-  if(!MatgarUtils.isReturned(s.returned)){
+  if(!MatgarUtils.normalizeReturnedFlag(s)){
     document.getElementById('returnSaleBtn').addEventListener('click', async () => {
       if(returnInProgress) return;
       if(!requireCloudForSensitiveWrite()) return;
       // ح-10: فاتورة عادت مرتجعة بعد فتح النافذة (جهاز آخر) — لا
       // استرجاع ثانٍ يضاعف المخزون؛ المسار المحلي بلا فحص خادم.
-      if(MatgarUtils.isReturned(s.returned)){
+      if(MatgarUtils.normalizeReturnedFlag(s)){
         toast('الفاتورة دي اتسترجعت بالفعل');
         closeModal();
         renderReports();

@@ -385,8 +385,8 @@ test('8) مرآة فرع الاسترجاع: returned نصي «false» غير م
   assert.equal(allowed({}), true, 'فاتورة بلا returned تُعامل غير مرتجعة');
   assert.equal(allowed({ returned: 'true' }), false, 'نص true مرتجعة فعلًا فتُرفض');
   assert.equal(allowed({ returned: true }), false);
-  assert.match(rules, /!flagOn\(resource\.data\.get\('returned', false\)\)\s*&&\s*request\.resource\.data\.returned == true/,
-    'فرع الاسترجاع في القواعد يستخدم flagOn لا == false الصارمة');
+  assert.match(rules, /!returnedLegacy\(resource\.data\)\s*&&\s*request\.resource\.data\.returned == true/,
+    'فرع الاسترجاع في القواعد يستخدم returnedLegacy (ح-5) لا العلم وحده');
   assert.doesNotMatch(rules, /\(\!\(\'returned\' in resource\.data\) \|\| resource\.data\.returned == false\)/,
     'الشرط الصارم القديم زال من فرع الاسترجاع');
 });

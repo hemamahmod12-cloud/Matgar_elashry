@@ -82,6 +82,15 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
         shiftNo: 9, status: 'open', openedAt: 1700000000000, openedById: CASHIER_UID,
         openingCash: '200', cashSales: '800', deleted: false
       });
+      // ح-4 (دفعة A): مجاميع نصية بمسافات وبأرقام عربية.
+      await setDoc(doc(db, 'stores/main/shifts', 'shift-legacy-spaces'), {
+        shiftNo: 13, status: 'open', openedAt: 1700000000000, openedById: CASHIER_UID,
+        openingCash: ' 200 ', cashSales: ' 800 ', deleted: false
+      });
+      await setDoc(doc(db, 'stores/main/shifts', 'shift-legacy-arabic'), {
+        shiftNo: 14, status: 'open', openedAt: 1700000000000, openedById: CASHIER_UID,
+        openingCash: '٢٠٠', cashSales: '٨٠٠', deleted: false
+      });
       await setDoc(doc(db, 'stores/main/shifts', 'shift-text-sale'), {
         shiftNo: 11, status: 'open', openedAt: 1700000000000, openedById: CASHIER_UID,
         openingCash: 500, deleted: false, totalSales: '1000', cashSales: '800',
@@ -542,6 +551,19 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
       { activeShiftId: null }, { merge: true });
     await ok('cashier closes legacy text-totals shift at true expected',
       assertSucceeds(legacyClose.commit()));
+    // ح-4 (دفعة A): نفس الإغلاق بمجاميع بمسافات وبأرقام عربية —
+    // oldNum يقصّ ويحوّل كما العميل فلا يتجاوز المتوقع سقفه.
+    for (const legacyId of ['shift-legacy-spaces', 'shift-legacy-arabic']) {
+      const batch = writeBatch(cashier);
+      batch.set(doc(cashier, 'stores/main/shifts', legacyId), {
+        status: 'closed', closedAt: serverTimestamp(), closingCash: 1000,
+        expectedCash: 1000, cashDifference: 0, updatedAt: serverTimestamp()
+      }, { merge: true });
+      batch.set(doc(cashier, 'stores/main/users', CASHIER_UID),
+        { activeShiftId: null }, { merge: true });
+      await ok('h4 cashier closes ' + legacyId + ' at true expected',
+        assertSucceeds(batch.commit()));
+    }
     await ok('admin creates negative-expected shift',
       assertSucceeds(setDoc(doc(admin, 'stores/main/shifts', 'shift-neg'), {
         shiftNo: 10, status: 'open', openedAt: 1700000000000, openedById: CASHIER_UID,
@@ -1273,6 +1295,55 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
       assertSucceeds(getDocs(query(collection(cashier, 'stores/main/sales'),
         where('returned', '==', false),
         where('deliveryStatus', 'in', ['new', 'on_way'])))));
+    // ح-2: قديم زميل بلا returned/kitchenStatus (صالة) وبلا
+    // deliveryStatus (توصيل) — العميل يجلب بنوع الطلب ويصفّي
+    // محليًا. هذا الاختبار يحسم في CI إن كانت القواعد تقبل قائمة
+    // نوع الطلب (القواعد ليست مرشحًا)؛ فشله يعني قرار توسيع
+    // قائمة في القواعد أو شفاء بيانات، لا ترقيع عميل.
+    await seed('stores/main/sales/sale-op-legacy-table', {
+      invoiceNo: 813, cashierId: OTHER_CASHIER_UID, items: [{ productId: 'p1', qty: 1 }],
+      subtotal: 10, discount: 0, tax: 0, total: 10, paymentMethod: 'نقدي',
+      received: 10, change: 0,
+      restaurantOrder: { orderType: 'dine_in', reference: 'طاولة 1', note: '' }
+    });
+    await seed('stores/main/sales/sale-op-legacy-delivery', {
+      invoiceNo: 814, cashierId: OTHER_CASHIER_UID, items: [{ productId: 'p1', qty: 1 }],
+      subtotal: 10, discount: 0, tax: 0, total: 10, paymentMethod: 'نقدي',
+      received: 10, change: 0, kitchenStatus: 'ready',
+      restaurantOrder: { orderType: 'delivery', reference: '', note: '' }
+    });
+    await ok('h2 cashier lists legacy dine-in sales by order type',
+      assertSucceeds(getDocs(query(collection(cashier, 'stores/main/sales'),
+        where('restaurantOrder.orderType', '==', 'dine_in')))));
+    await ok('h2 cashier lists legacy delivery sales by order type',
+      assertSucceeds(getDocs(query(collection(cashier, 'stores/main/sales'),
+        where('restaurantOrder.orderType', '==', 'delivery')))));
+    // ح-5: استرجاع ثانٍ لفاتورة مرتجعة بصيغة قديمة (status أو
+    // returnedAt بلا علم) مرفوض في القواعد نفسها — لا مضاعفة
+    // مخزون حتى لو تجاوز عميلٌ فحص الواجهة والمستودع.
+    for (const [saleId, extra] of [
+      ['sale-h5-status', { status: 'returned' }],
+      ['sale-h5-returnedat', { returnedAt: 1700000000000 }]
+    ]) {
+      await seed('stores/main/sales/' + saleId, {
+        invoiceNo: 815, cashierId: CASHIER_UID, items: [{ productId: 'p1', qty: 1 }],
+        subtotal: 10, discount: 0, tax: 0, total: 10, paymentMethod: 'نقدي',
+        received: 10, change: 0, createdAt: serverTimestamp(), ...extra
+      });
+      await seed('stores/main/returnRequests/ret-' + saleId, {
+        cashierId: CASHIER_UID, status: 'pending', saleId,
+        items: [{ productId: 'p1', qty: 1 }]
+      });
+      const batch = writeBatch(cashier);
+      batch.set(doc(cashier, 'stores/main/returnRequests', 'ret-' + saleId),
+        { status: 'completed', completedAt: serverTimestamp() }, { merge: true });
+      batch.set(doc(cashier, 'stores/main/sales', saleId), {
+        returned: true, returnedAt: serverTimestamp(), returnedBy: CASHIER_UID,
+        returnRequestId: 'ret-' + saleId
+      }, { merge: true });
+      await ok('h5 second return of legacy-returned ' + saleId + ' is denied',
+        assertFails(batch.commit()));
+    }
     await ok('1 colleague advances kitchen status',
       assertSucceeds(setDoc(doc(cashier, 'stores/main/sales', 'sale-op-kitchen'),
         { kitchenStatus: 'preparing' }, { merge: true })));
@@ -1496,6 +1567,76 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
       { activeShiftId: 'shift-dup-old' }, { merge: true });
     await ok('3 closing newest repoints to oldest remaining open shift',
       assertSucceeds(dupClose.commit()));
+
+    // ح-1: بيع كاشير كامل من 12 صنفًا في معاملة واحدة (لقطة حية
+    // 235/300) — قبل الإصلاح يُرفض بـ permission-denied لأن كل
+    // صنف مخصوم كان يضيف 4 وصولات getAfter/existsAfter على
+    // الفاتورة (2 في تحديث المنتج + 2 في إنشاء الحركة) فوق أساس
+    // المعاملة 12، فالمجموع 60 > حد 20 وصولًا للمعاملة. بعد
+    // الإصلاح وصولات كل صنف صفر (معرّف حركة حتمي بلا قراءة
+    // مستند) فيبقى الأساس 12. منتجات ووردية وعدّاد خاصة بهذا
+    // الفحص حتى لا تمسّ أرقام الفحوص السابقة.
+    const h1Products = Array.from({ length: 12 }, (_, i) => 'p-h1-' + String(i + 1).padStart(2, '0'));
+    for (const pid of h1Products) {
+      await ok('h1 admin creates product ' + pid,
+        assertSucceeds(setDoc(doc(admin, 'stores/main/products', pid),
+          { name: 'صنف ' + pid, qty: 20, sellPrice: 10, deleted: false })));
+    }
+    await ok('h1 admin creates open shift for 12-item sale',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/shifts', 'shift-h1'), {
+        shiftNo: 90, status: 'open', openedAt: 1700000000000, openedById: CASHIER_UID,
+        openingCash: 0, deleted: false, totalSales: 0, cashSales: 0,
+        cardSales: 0, walletSales: 0, salesCount: 0
+      })));
+    await seed('stores/main/invoiceCounters/main', { nextInvoiceNo: 9000 });
+    const h1Items = h1Products.map(pid => ({ productId: pid, qty: 1 }));
+    await ok('h1 cashier creates pending request with 12 items',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/saleRequests', 'sale-h1-12'), {
+        cashierId: CASHIER_UID, status: 'pending', shiftId: 'shift-h1',
+        items: h1Items, subtotal: 120, discount: 0, tax: 0, total: 120,
+        paymentMethod: 'نقدي'
+      })));
+    const h1Batch = writeBatch(cashier);
+    h1Batch.set(doc(cashier, 'stores/main/saleRequests', 'sale-h1-12'),
+      { status: 'completed', saleId: 'sale-h1-12', invoiceNo: 9000, completedAt: serverTimestamp() },
+      { merge: true });
+    h1Batch.set(doc(cashier, 'stores/main/sales', 'sale-h1-12'), {
+      invoiceNo: 9000, cashierId: CASHIER_UID, cashierName: 'Cashier', saleRequestId: 'sale-h1-12',
+      items: h1Items, subtotal: 120, discount: 0, tax: 0, total: 120,
+      paymentMethod: 'نقدي', received: 120, change: 0, returned: false,
+      shiftId: 'shift-h1', kitchenStatus: 'new', createdAt: serverTimestamp()
+    });
+    h1Batch.set(doc(cashier, 'stores/main/invoiceCounters', 'main'),
+      { nextInvoiceNo: 9001, lastSaleId: 'sale-h1-12', lastCashierId: CASHIER_UID },
+      { merge: true });
+    for (const pid of h1Products) {
+      h1Batch.set(doc(cashier, 'stores/main/products', pid),
+        { qty: 19, updatedAt: serverTimestamp(), updatedBy: CASHIER_UID,
+          lastStockMoveId: 'sale-h1-12_' + pid, lastSaleId: 'sale-h1-12' },
+        { merge: true });
+      h1Batch.set(doc(cashier, 'stores/main/stockMoves', 'sale-h1-12_' + pid), {
+        productId: pid, productName: 'صنف ' + pid, type: 'out', qty: 1, reason: 'بيع',
+        saleId: 'sale-h1-12', source: 'sale', byUserId: CASHIER_UID,
+        createdAt: serverTimestamp()
+      });
+    }
+    h1Batch.set(doc(cashier, 'stores/main/shifts', 'shift-h1'), {
+      totalSales: 120, cashSales: 120, cardSales: 0, walletSales: 0, deliveryFees: 0,
+      salesCount: 1, deleted: false, lastSaleId: 'sale-h1-12',
+      updatedAt: serverTimestamp()
+    }, { merge: true });
+    h1Batch.set(doc(cashier, 'stores/main/auditLog', 'sale-h1-12_sale'), {
+      action: 'بيع فاتورة', targetType: 'sales', targetId: 'sale-h1-12',
+      invoiceNo: 9000, total: 120, byUserId: CASHIER_UID, byUserName: 'Cashier',
+      details: { invoiceNo: 9000, total: 120, shiftId: 'shift-h1' },
+      createdAt: serverTimestamp()
+    });
+    await ok('h1 cashier full 12-item sale transaction succeeds (read limit)',
+      assertSucceeds(h1Batch.commit()));
+    await ok('h1 last product deducted to 19',
+      getDoc(doc(cashier, 'stores/main/products', 'p-h1-12')).then(snap => {
+        assert.equal(snap.data().qty, 19);
+      }));
 
     assert.ok(passed >= 40, `expected at least 40 checks, got ${passed}`);
     console.log(`firestore rules emulator tests: OK (${passed} checks)`);

@@ -543,8 +543,8 @@
   // لم يُسلَّم يجب أن يظهر في مطبخ الكاشير وطاولته مشغولة، لا
   // يختفي لأنه ليس طلبه ولا لخروجه من النافذة. returned == false
   // شرط القواعد للرؤية التشغيلية (المرتجع لا يعود للوحة)؛
-  // فاتورة قديمة بلا returned/kitchenStatus لا تصل بهذا الاستعلام
-  // (غياب الحقل لا يطابق where) وتبقى مسار المدير العالق (ح-5).
+  // والقديم بلا returned/kitchenStatus يصله readLegacyOperational
+  // أدناه (ح-2: غياب الحقل لا يطابق where أبدًا).
   // الأحدث أولًا وبحد 200 حتى لا يبتلع تراكم قديم ضخم الحصة.
   async function readKitchenPending() {
     try {
@@ -583,15 +583,66 @@
     return sortByDateDesc(docsFromSnapshot(snapshot));
   }
 
+  // ح-2: طلب تشغيلي مفتوح كما تعرّفه القواعد operationalSale
+  // حرفيًا، مع مرتجع بصيغه القديمة كلها (isReturnedLegacy) حتى
+  // لا يعود مرتجع status/returnedAt للوحة. الحالة الغائبة/الغريبة
+  // لصالة/توصيل تُطبَّع محليًا إلى 'new' (لا تُكتب) فتظهر على
+  // اللوحتين، وأول تقديم حالة يكتبها صريحة فيشفى المستند.
+  function operationalOnly(sales) {
+    return (Array.isArray(sales) ? sales : []).filter(sale => {
+      if (!sale || isReturnedLegacy(sale)) return false;
+      const type = sale.restaurantOrder && sale.restaurantOrder.orderType;
+      return ['new', 'preparing', 'ready'].includes(sale.kitchenStatus)
+        || ['new', 'on_way'].includes(sale.deliveryStatus)
+        || (type === 'dine_in'
+          && !['new', 'preparing', 'ready', 'served'].includes(sale.kitchenStatus))
+        || (type === 'delivery'
+          && !['new', 'on_way', 'delivered'].includes(sale.deliveryStatus));
+    }).map(sale => {
+      const type = sale.restaurantOrder && sale.restaurantOrder.orderType;
+      const patch = {};
+      if (type === 'dine_in'
+        && !['new', 'preparing', 'ready', 'served'].includes(sale.kitchenStatus)) {
+        patch.kitchenStatus = 'new';
+      }
+      if (type === 'delivery'
+        && !['new', 'on_way', 'delivered'].includes(sale.deliveryStatus)) {
+        patch.deliveryStatus = 'new';
+      }
+      return Object.keys(patch).length ? { ...sale, ...patch } : sale;
+    });
+  }
+
+  // ح-2: القديم بلا حقول حالة لا يطابقه أي where على الحالة أو
+  // returned (الغائب خارج الفهرس)، فالحقل الوحيد المضمون هو نوع
+  // الطلب نفسه: صالة/توصيل بحد 200 لكل نوع، والتصفية المحلية
+  // operationalOnly تُبقي المفتوح فقط (المسلّم/المرتجع/المنتهي
+  // يسقط محليًا). إن رفضت القواعد قائمة نوع الطلب حيًا (القواعد
+  // ليست مرشحًا — تحتاج إثباتًا من قيود الاستعلام، يُحسم في
+  // محاكي CI/حيًا بعد الرفع) يرجع فارغًا ولا يكسر التحميل ولا
+  // المسار الرئيسي المثبت أعلاه.
+  function legacyOperationalQuery(orderType) {
+    return collection('sales')
+      .where('restaurantOrder.orderType', '==', orderType)
+      .limit(200);
+  }
+  async function readLegacyOperational() {
+    const lists = await Promise.all(['dine_in', 'delivery'].map(orderType =>
+      legacyOperationalQuery(orderType).get()
+        .then(docsFromSnapshot)
+        .catch(() => [])));
+    return mergeById(...lists);
+  }
+
   // الرؤية التشغيلية الكاملة للكاشير: مطبخ + توصيل مفتوحان من
   // كل الموظفين، في قائمة منفصلة عن مبيعاته حتى لا تدخل طلبات
   // الزملاء تقاريره/ورديته. بلا تكاليف (productCosts مقفلة
   // بالقواعد) وبلا تاريخ منتهٍ (القواعد تقصرها على المفتوح).
   async function readOperationalSales() {
-    const [kitchen, delivery] = await Promise.all([
-      readKitchenPending(), readDeliveryOpen()
+    const [kitchen, delivery, legacy] = await Promise.all([
+      readKitchenPending(), readDeliveryOpen(), readLegacyOperational()
     ]);
-    return mergeById(kitchen, delivery);
+    return operationalOnly(mergeById(kitchen, delivery, legacy));
   }
 
   // جلب فترة محددة عند الطلب فقط (تقرير أسبوع/شهر/الكل عند حجم كبير، أو
@@ -1951,13 +2002,17 @@
   // الموظفين (نفس فلاتر readOperationalSales وقواعدها)، بلا
   // ترتيب خادمي حتى لا يحتاج فهرسًا مركبًا جديدًا للاشتراك.
   // طلب يُسلَّم/يُرجع يخرج من اللقطة فتتحرر طاولته لحظيًا.
+  // ح-2: اشتراكا نوع الطلب للقديم بلا حقول حالة، وخطؤهما
+  // (رفض قواعد محتمل حيًا) لا يكسر الاشتراك الرئيسي.
   function subscribeOperationalSales(onChange, onError) {
     let kitchen = null;
     let delivery = null;
+    const legacy = { dine_in: [], delivery: [] };
     let stopped = false;
     const emit = () => {
       if (stopped || kitchen === null || delivery === null) return;
-      onChange(sortByDateDesc(mergeById(kitchen, delivery)).slice(0, 400));
+      onChange(sortByDateDesc(operationalOnly(
+        mergeById(kitchen, delivery, legacy.dine_in, legacy.delivery))).slice(0, 400));
     };
     const unsubKitchen = collection('sales')
       .where('returned', '==', false)
@@ -1969,7 +2024,15 @@
       .where('deliveryStatus', 'in', ['new', 'on_way'])
       .limit(200)
       .onSnapshot(snapshot => { delivery = docsFromSnapshot(snapshot); emit(); }, onError);
-    return () => { stopped = true; unsubKitchen(); unsubDelivery(); };
+    const unsubLegacy = ['dine_in', 'delivery'].map(orderType =>
+      legacyOperationalQuery(orderType).onSnapshot(
+        snapshot => { legacy[orderType] = docsFromSnapshot(snapshot); emit(); },
+        () => { legacy[orderType] = []; emit(); }));
+    return () => {
+      stopped = true;
+      unsubKitchen(); unsubDelivery();
+      unsubLegacy.forEach(unsub => unsub());
+    };
   }
 
   // تحديث حالة المطبخ فقط — القواعد تسمح للموظف بتغيير حقول المطبخ فقط على الفاتورة.
@@ -3381,18 +3444,20 @@
     return Number.isFinite(number) ? number : 0;
   }
 
-  // ح-4/ح-5 (إعادة مراجعة): قراءة القواعد oldNum حرفيًا — رقم
-  // كما هو، ونص رقمي خالص ^-?[0-9]+(\.[0-9]+)?$ بقيمته، وما
-  // عداه صفر. بلا قصّ مسافات: ' 800 ' صفر عند الطرفين معًا،
-  // و'1e3'/'+800'/'800 ج.م' صفر أيضًا. أساس مجاميع الوردية
-  // وإجمالي الفاتورة المسترجعة يجب أن يطابق deltaEq تمامًا،
-  // وإلا رُفض بيع/استرجاع شرعي على سجل قديم نصي المجاميع.
+  // ح-4: قراءة القواعد oldNum حرفيًا — رقم كما هو، ونص رقمي
+  // بقيمته بعد قصّ المسافات وتحويل الأرقام العربية/المشرقية
+  // والفاصلة العربية (« 800 » و«٨٠٠» = 800 عند الطرفين)، وما
+  // عداه صفر ('1e3'/'+800'/'800 ج.م' صفر أيضًا). أساس مجاميع
+  // الوردية وإجمالي الفاتورة المسترجعة يجب أن يطابق deltaEq
+  // تمامًا، وإلا رُفض بيع/استرجاع/إغلاق شرعي على سجل قديم.
   function oldNumValue(value) {
     if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
-    if (typeof value === 'string' && /^-?[0-9]+(\.[0-9]+)?$/.test(value)) {
-      return Number(value);
-    }
-    return 0;
+    if (typeof value !== 'string') return 0;
+    const text = value.trim()
+      .replace(/[٠-٩]/g, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
+      .replace(/[۰-۹]/g, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
+      .replace(/٫/g, '.');
+    return /^-?[0-9]+(\.[0-9]+)?$/.test(text) ? Number(text) : 0;
   }
   // 8: رقم فاتورة قديم كما تكتبه القواعد (oldNum): صحيح كما هو،
   // ونص رقمي خالص بقيمته، وغائب/غير رقمي صفر — لا undefined أبدًا:
@@ -4247,6 +4312,14 @@
         return requestId;
       }
     }
+    // ح-5: لا طلب استرجاع لفاتورة مرتجعة بصيغة قديمة أصلًا —
+    // الرفض هنا قبل أي كتابة، وprocessReturnRequest خط الدفاع
+    // الثاني داخل المعاملة نفسها.
+    if (payload && payload.saleId) {
+      const saleSnap = await collection('sales').doc(String(payload.saleId)).get();
+      if (saleSnap.exists && isReturnedLegacy(saleSnap.data())) throw Object.assign(
+        new Error('الفاتورة مرتجعة بالفعل'), { code: 'already-returned' });
+    }
     await ref.set({
       ...payload,
       status: 'pending',
@@ -4283,7 +4356,10 @@
         // كود موحّد مع الواجهة: 'already-returned' — قبل التوحيد
         // كانت الرسالة العربية وحدها فمات فرع الواجهة الذي يفحص
         // الكود، ووصل الاسترجاع لرسالة فشل عامة.
-        if (isTrueFlag(sale.returned)) throw Object.assign(
+        // ح-5: مرتجعة بصيغها القديمة كلها (status/returnedAt بلا
+        // علم) كـ normalizeReturnedFlag — فحص العلم وحده كان
+        // يعيدها للمخزون مرة ثانية فيضاعفه.
+        if (isReturnedLegacy(sale)) throw Object.assign(
           new Error('الفاتورة مرتجعة بالفعل'), { code: 'already-returned' });
         const userSnap = await tx.get(collection('users').doc(uid));
         if (!userSnap.exists || !accountActive(userSnap.data())) throw accountInactiveError(userSnap.exists ? userSnap.data() : null);

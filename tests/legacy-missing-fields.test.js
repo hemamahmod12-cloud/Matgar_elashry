@@ -311,7 +311,7 @@ test('استرجاع فاتورة قديمة بلا returned: الفرع الق�
   assert.equal(returnBranchNew({ ...legacySale, returned: false }), true);
   assert.equal(returnBranchNew({ ...legacySale, returned: 'false' }), true, 'نصي «false» غير مرتجعة (بند 8)');
   assert.equal(returnBranchNew({ ...legacySale, returned: 'true' }), false, 'نصي «true» مرتجعة فعلًا');
-  assert.match(rules, /!flagOn\(resource\.data\.get\('returned', false\)\)/);
+  assert.match(rules, /!returnedLegacy\(resource\.data\)/); // ح-5: صيغ المرتجعة كلها
 });
 
 test('استرجاع فاتورة قديمة بلا returned يتم في العميل كاملًا (مخزون ووردية)', async () => {
