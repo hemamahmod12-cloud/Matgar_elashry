@@ -224,7 +224,10 @@ test('5) currentSaleLinePrice: أساسي + حجم + إضافات من المن�
   // د-4: سعر صفر حي يُرجع 0 من الدالة (رقم صالح) — والرفض عند
   // الكاشير (livePrice <= 0) لا في الدالة.
   assert.equal(U.currentSaleLinePrice({ productId: 'tea' }, { ...product, sellPrice: 0, needsPrice: true }), 0, 'علامة قديمة مع سعر صفر حي تُرجع صفرًا');
-  assert.equal(U.currentSaleLinePrice({ productId: 'tea' }, { ...product, sellPrice: '10' }), null, 'سعر نصي في المنتج لا يُسعَّر');
+  // دفعة C م-1: سعر نصي/عربي قديم يُسعَّر بقيمته؛ غير المقروء وحده null.
+  assert.equal(U.currentSaleLinePrice({ productId: 'tea' }, { ...product, sellPrice: '10' }), 10, 'سعر نصي قديم يُسعَّر بقيمته');
+  assert.equal(U.currentSaleLinePrice({ productId: 'tea' }, { ...product, sellPrice: '١٠' }), 10, 'سعر عربي قديم يُسعَّر بقيمته');
+  assert.equal(U.currentSaleLinePrice({ productId: 'tea' }, { ...product, sellPrice: 'abc' }), null, 'سعر غير مقروء لا يُسعَّر');
 });
 
 test('5) parkedPriceDrift: فرق سعري فقط، بلا إنذار كاذب على نصي مساوٍ', () => {

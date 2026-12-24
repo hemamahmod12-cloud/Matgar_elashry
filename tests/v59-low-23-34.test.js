@@ -150,7 +150,9 @@ test("عيب 30: lowStockProducts يستبعد active='false' النصية", () 
 
 test('عيب 31: الواجهة ترفض العدّ غير الرقمي برسالة بدل تصفيره', () => {
   assert.match(appSrc, /العدّ غير صحيح لـ:/);
-  assert.ok(appSrc.includes('if(!Number.isFinite(value) || value < 0)'),
+  // دفعة C م-5: الفحص بـ parseArabicNumber (عربي/لاتيني) وnull
+  // لغير المقروء — نفس رفض العيب 31 بلا تصفير.
+  assert.ok(appSrc.includes('if(value === null || value < 0)'),
     'قيمة العدّ تُفحص رقميًا قبل الحفظ');
   assert.ok(!/counted\[input\.getAttribute\('data-product'\)\] = parseFloat\(input\.value\) \|\| 0/.test(appSrc),
     'لم يعد parseFloat || 0 يصفّر العدّ بصمت');

@@ -3393,7 +3393,7 @@ function renderReports(){
   const shiftSummary = document.getElementById('shiftSummary');
   const currentShiftSales = currentShift ? shiftSales(currentShift) : [];
   if(shiftSummary) shiftSummary.innerHTML = currentShift
-    ? `<div class="row between"><div><div class="h2" style="margin:0;">الوردية الحالية #${currentShift.shiftNo}</div><div class="muted">بدأت ${fmtDateShort(currentShift.openedAt)} · ${currentShiftSales.length} فاتورة</div></div><strong class="num" style="color:var(--primary);">${money(currentShiftSales.reduce((n,x)=>n+(Number(x.total)||0),0))}</strong></div>`
+    ? `<div class="row between"><div><div class="h2" style="margin:0;">الوردية الحالية #${currentShift.shiftNo}</div><div class="muted">بدأت ${fmtDateShort(currentShift.openedAt)} · ${currentShiftSales.length} فاتورة</div></div><strong class="num" style="color:var(--primary);">${money(currentShiftSales.reduce((n,x)=>n+(MatgarUtils.parseArabicNumber(x.total)||0),0))}</strong></div>`
     : `<div class="row between"><div><div class="h2" style="margin:0;">لا توجد وردية مفتوحة</div><div class="muted">افتح وردية من الزر أعلى الصفحة لتتبع النقد والمبيعات.</div></div><button class="btn btn-outline btn-sm" id="openShiftReportBtn">فتح وردية</button></div>`;
   // الزر داخل قالب يُعاد رسمه كل مرة — نربطه بعد الرسم (مثل زر الوردية في الشريط العلوي).
   document.getElementById('openShiftReportBtn')?.addEventListener('click', openShiftManager);
@@ -5907,13 +5907,15 @@ function updateShiftBadge(){
     : (otherCount ? `ورديتك غير مفتوحة · ${otherCount} للغير` : 'وردية غير مفتوحة'))
     + (shiftsRefreshFailed ? ' ⚠' : '');
   badge.title = (shift
-    ? `إدارة الوردية الحالية · مبيعاتها ${money(shiftSales(shift).reduce((n,x)=>n+(Number(x.total)||0),0))}`
+    ? `إدارة الوردية الحالية · مبيعاتها ${money(shiftSales(shift).reduce((n,x)=>n+(MatgarUtils.parseArabicNumber(x.total)||0),0))}`
     : 'فتح وردية جديدة')
     + (duplicateCount ? ` · ${duplicateCount} وردية إضافية مفتوحة باسمك تُغلق بعد الحالية` : '')
     + (otherCount ? ` · ${otherCount} وردية مفتوحة لكاشير آخر — اضغط لإدارتها` : '')
     + (shiftsRefreshFailed ? ' · تعذر تجديد الورديات من السحابة، المعروض قد يكون قديمًا' : '');
 }
-function shiftSales(shift){ return (state.sales||[]).filter(s => s.shiftId === shift.id && !MatgarUtils.isReturned(s.returned)); }
+// دفعة C م-8: نفس مرشح shiftCloseSummary (نشطة، معرّف نصي/رقمي)
+// حتى لا تختلف شاشات الوردية عن ملخص إغلاقها.
+function shiftSales(shift){ return (state.sales||[]).filter(s => s && s.shiftId != null && String(s.shiftId) === String(shift.id) && MatgarUtils.isActiveSale(s)); }
 // م-6: منع إغلاق وردية وفواتيرها في طابور الأوفلاين — النقد
 // المتوقع سيكون ناقصًا، وعند المزامنة تُعاد نسبتها لوردية أخرى.
 // يرجع رسالة المنع أو '' إن كان الإغلاق آمنًا. تعذر قراءة
