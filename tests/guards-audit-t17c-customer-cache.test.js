@@ -11,7 +11,7 @@ test('ت-17ج: نتيجة فارغة لا تُعاد جلبها كل بحث دا
   const src = app.slice(start, app.indexOf('\nfunction customerRowHtml', start));
   let fetches = 0;
   const ctx = {
-    demoMode: false, demoCustomers: [], currentUser: { role: 'admin' },
+    currentUser: { role: 'admin' },
     customersCache: [], customersLoadedAt: 0,
     MatgarCollections: { listCustomers: async () => { fetches++; return []; } },
     console

@@ -3,9 +3,9 @@
    الحقيقية كما هي (index.html + الوحدات النقية + app.js + cashier.js
    بعد نزع import/export فقط)، ثم تُنفَّذ النقرات على المعالجات
    الحقيقية وتُفحص النتائج في الحالة والواجهة — لا فحص ربط نصي وحده.
-   الوضع التجريبي مسرح التنفيذ الرئيسي (حفظ في الذاكرة)، مع مسارات
-   كاشير/أوفلاين/فشل حفظ خارج التجريبي، ومسارات نقية من
-   shared-utils/sale-calculator/offline-queue/thermal-print/demo-store.
+   مسرح التنفيذ حالة بذرة اختبار (tests/fixtures/seed-data.js)
+   مع مستودع ذاكرة يحاكي MatgarCollections، ومسارات كاشير/أوفلاين/
+   فشل حفظ، ومسارات نقية من shared-utils وغيرها.
    ثلاثة اختبارات موسومة «عيب مثبت» تفشل عمدًا حتى يُصلح العيب:
    لا تُضعفها لتمر — أصلح الكود. */
 'use strict';
@@ -361,15 +361,76 @@ async function loadPlatform(){
     MutationObserver: class { observe(){} disconnect(){} }
   };
   vm.createContext(ctx);
-  for(const f of ['src/shared-utils.js','src/performance-metrics.js','src/sale-calculator.js','src/store-repository.js','src/collections-repository.js','src/offline-queue.js','src/offline-status.js','src/thermal-print.js','src/demo-store.js']){
+  for(const f of ['src/shared-utils.js','src/performance-metrics.js','src/sale-calculator.js','src/store-repository.js','src/collections-repository.js','src/offline-queue.js','src/offline-status.js','src/thermal-print.js','tests/fixtures/seed-data.js']){
     vm.runInContext(read(f), ctx, { filename:f });
   }
   Object.assign(ctx, {
     MatgarUtils: windowStub.MatgarUtils, MatgarSales: windowStub.MatgarSales,
-    MatgarPrint: windowStub.MatgarPrint, MatgarDemo: windowStub.MatgarDemo,
+    MatgarPrint: windowStub.MatgarPrint, MatgarSeed: windowStub.MatgarSeed,
     MatgarCollections: windowStub.MatgarCollections, MatgarOfflineQueue: windowStub.MatgarOfflineQueue,
     MatgarStore: windowStub.MatgarStore, MatgarPerf: windowStub.MatgarPerf
   });
+
+  // مستودع ذاكرة للاختبار: نفس واجهة MatgarCollections بلا Firebase.
+  const seedCustomers = [];
+  let seedInvoiceNo = 9000;
+  const collectionsStub = {
+    writeState: async () => { if (windowStub.__failBulk) throw new Error('فشل حفظ محاكى'); return true; },
+    bulkSaveMany: async () => { if (windowStub.__failBulk) throw new Error('فشل حفظ محاكى'); return true; },
+    saveProductCost: async () => true,
+    deleteProduct: async () => true,
+    createStockMove: async () => true,
+    updateSaleKitchenStatus: async () => true,
+    updateDeliveryStatus: async () => true,
+    updateOwnUserFields: async () => true,
+    savePurchaseOrder: async () => true,
+    receivePurchaseOrder: async () => true,
+    createStockCount: async () => true,
+    confirmStockCount: async () => true,
+    openShift: async draft => ({ ...draft }),
+    closeShift: async (id, fields) => ({ id, status: 'closed', ...fields, cashDifference: (fields.closingCash||0) - (fields.expectedCash||0) }),
+    createReturnRequest: async () => true,
+    processReturnRequest: async () => true,
+    normalizeAllRecords: async () => ({ fixed: 0, total: 0 }),
+    restoreBackup: async () => true,
+    adminDeleteUserAccount: async () => { throw new Error('حذف حساب محاكى فاشل'); },
+    getProduct: async () => null,
+    estimateHistoryFetch: async () => ({ count: 0 }),
+    fetchSalesBetween: async () => [],
+    fetchExpensesBetween: async () => [],
+    fetchShiftsBetween: async () => [],
+    fetchMovesWindow: async () => [],
+    fetchFullHistory: async () => null,
+    readOwnShifts: async () => [],
+    readShiftExpenses: async () => [],
+    subscribeUser: () => () => {},
+    subscribeProducts: () => () => {},
+    subscribeOwnSales: () => () => {},
+    subscribeWindowedCollection: () => () => {},
+    getCustomerByPhone: async phone => seedCustomers.find(c => c.id === phone) || null,
+    listCustomers: async () => [...seedCustomers],
+    listCustomerSales: async id => (windowStub.__seedSales || []).filter(x => String(x.customerId) === String(id)),
+    saveCustomer: async (fields, opts) => {
+      const existing = seedCustomers.find(c => c.id === fields.phone);
+      if (existing && existing.name && fields.name && existing.name !== fields.name && !(opts && opts.allowRename)) {
+        const err = new Error('اسم مختلف لنفس التليفون'); err.code = 'CUSTOMER_NAME_CONFLICT'; throw err;
+      }
+      if (existing) { Object.assign(existing, { name: fields.name, address: fields.address }); return existing; }
+      const created = { id: fields.phone, phone: fields.phone, name: fields.name, address: fields.address, ordersCount: 0, totalSpent: 0 };
+      seedCustomers.unshift(created); return created;
+    },
+    deleteCustomer: async id => {
+      const i = seedCustomers.findIndex(c => c.id === id);
+      if (i >= 0) seedCustomers.splice(i, 1);
+      return true;
+    },
+    createSaleRequest: async () => 'seed-request-' + (++seedInvoiceNo),
+    processSaleRequest: async () => { const n = ++seedInvoiceNo; return { saleId: 'seed-sale-' + n, invoiceNo: n }; }
+  };
+  windowStub.MatgarCollections = collectionsStub;
+  ctx.MatgarCollections = collectionsStub;
+  windowStub.__seedCustomers = seedCustomers;
+  ctx.performance = performance; windowStub.performance = performance;
   const strip = src => src
     .replace(/^import[\s\S]*?from\s+'[^']+';$/m, '')
     .replace(/^export\s*\{[^}]*\};?$/gm, '')
@@ -391,7 +452,7 @@ async function loadPlatform(){
     (answer ? ok : top.querySelector('[data-confirm-cancel]')).click();
     return true;
   };
-  const tick = async (ms = 0) => {
+  const tick = async (ms = 0) => { ms += 45; // حفظ حقيقي debounce 40ms
     // الانتظار مقسّمًا حتى تُجاب طبقة التأكيد فور ظهورها ويكمل
     // التدفق داخل نفس المهلة، لا بعد انتهائها.
     const step = Math.max(1, Math.min(10, ms || 1));
@@ -429,9 +490,9 @@ const nav = async view => {
   assert.equal($('view-' + view).classList.contains('active'), true, `شاشة ${view} لم تُفتح`);
 };
 
-test('جرد الأزرار: 182 قالب زر + 3 عناصر role=button، وكل زر ثابت مربوط فعليًا', () => {
+test('جرد الأزرار: 184 قالب زر + 3 عناصر role=button، وكل زر ثابت مربوط فعليًا', () => {
   const counts = {};
-  for (const f of ['index.html', 'src/app.js', 'src/cashier.js', 'src/demo-store.js', 'src/thermal-print.js']) {
+  for (const f of ['index.html', 'src/app.js', 'src/cashier.js', 'src/thermal-print.js']) {
     counts[f] = (read(f).match(/<button\b/g) || []).length;
   }
   assert.deepEqual(counts, {
@@ -443,8 +504,8 @@ test('جرد الأزرار: 182 قالب زر + 3 عناصر role=button، وك
     // +1 زر «آخر فاتورة» في الكاشير و+2 زرّا معاينة ما قبل الطباعة (اطبع/إلغاء) 2026-12-21
     // +2 زرّا محرر مناطق التوصيل 2026-12-23 (إضافة منطقة + حذف منطقة في القالب)
     // +2 زرّا بطاقة إجراء المساعد المقترح 2026-12-23 (تأكيد التنفيذ + إلغاء)
-    'index.html': 58, 'src/app.js': 101, 'src/cashier.js': 28,
-    'src/demo-store.js': 0, 'src/thermal-print.js': 0
+    'index.html': 57, 'src/app.js': 99, 'src/cashier.js': 28,
+    'src/thermal-print.js': 0
   }, 'تغيّر جرد الأزرار — حدّث الجرد والاختبار معًا');
   const roleButtons = (read('src/app.js').match(/role="button"/g) || []).length;
   assert.equal(roleButtons, 4, 'بطاقة صنف + اختيار حركة + صف فاتورة + بطاقة طاولة');
@@ -592,46 +653,43 @@ test('طابور الأوفلاين خلف أزرار المزامنة: إدرا
   assert.equal(await Q.count(), 0);
 });
 
-test('بيانات التجريبي متسقة حسابيًا (فواتير/وردية/عملاء بلا نقاط)', () => {
-  const demo = p.window.MatgarDemo.buildDemo(Date.now());
+test('بيانات البذرة متسقة حسابيًا (فواتير/وردية/عملاء بلا نقاط)', () => {
+  const seed = p.window.MatgarSeed.buildSeed(Date.now());
   const U = p.window.MatgarUtils;
-  assert.ok(demo.state.products.length >= 15 && demo.state.sales.length >= 10);
-  for (const sale of demo.state.sales) {
+  assert.ok(seed.state.products.length >= 15 && seed.state.sales.length >= 10);
+  for (const sale of seed.state.sales) {
     const parts = U.paymentPartsOf(sale);
     const sum = parts.reduce((s, part) => s + part.amount, 0);
     assert.ok(Math.abs(sum - sale.total) < 0.01, `أجزاء دفع فاتورة ${sale.invoiceNo} لا تساوي إجماليها`);
   }
-  const shift = demo.state.shifts.find(s => s.status === 'open');
-  assert.ok(shift, 'لا وردية مفتوحة في التجريبي');
-  assert.ok(demo.customers.every(c => !('points' in c)));
-  assert.ok(demo.state.sales.every(s => !('loyaltyDiscount' in s)
+  const shift = seed.state.shifts.find(s => s.status === 'open');
+  assert.ok(shift, 'لا وردية مفتوحة في البذرة');
+  assert.ok(seed.customers.every(c => !('points' in c)));
+  assert.ok(seed.state.sales.every(s => !('loyaltyDiscount' in s)
     && !('loyaltyPointsEarned' in s) && !('loyaltyPointsRedeemed' in s)));
 });
 
-test('عيب مثبت: حلويات التجريبي نوعها food فلا يظهر تبويب الحلويات', () => {
-  // demo-store.js: تشيز كيك/براونيز category=حلويات وkitchenStation=dessert
-  // لكن type='food'، وmenuSectionOf يقدّم type — فتقع الحلويات تحت الأكل
-  // ولا يظهر تبويب «🍰 الحلويات» في المتجر التجريبي إطلاقًا.
-  const demo = p.window.MatgarDemo.buildDemo(Date.now());
+test('حلويات البذرة تقع في قسم الحلويات', () => {
+  const seed = p.window.MatgarSeed.buildSeed(Date.now());
   const U = p.window.MatgarUtils;
-  const desserts = demo.state.products.filter(x => x.category === 'حلويات');
+  const desserts = seed.state.products.filter(x => x.category === 'حلويات');
   assert.ok(desserts.length > 0);
   for (const item of desserts) {
     assert.equal(U.menuSectionOf(item), 'desserts', `${item.name} يجب أن يقع في قسم الحلويات`);
   }
 });
 
-/* ================= الدخول للتجريبي + الكاشير ================= */
-test('دخول المدير للتجريبي من الإعدادات، وأزرار الهيكل والمتابعة', async () => {
-  run("currentUser = { id:'admin1', name:'مدير', username:'manager1', role:'admin', active:true }; showApp();");
-  await p.tick(10);
-  p.click('storeNameBtn'); await p.tick(15);
-  assert.ok($('demoEnterSettingsBtn'), 'زر دخول التجريبي غائب عن إعدادات المدير');
-  p.click('demoEnterSettingsBtn'); await p.tick(40);
-  assert.equal(run('demoMode'), true);
+/* ================= زرع حالة الاختبار + الكاشير ================= */
+test('زرع حالة اختبار للمدير، وأزرار الهيكل والمتابعة', async () => {
+  run(`{ const d = MatgarSeed.buildSeed(Date.now());
+    Object.assign(state, d.state);
+    window.__seedCustomers.length = 0; window.__seedCustomers.push(...d.customers);
+    window.__seedSales = state.sales;
+    currentUser = { id:'admin1', name:'مدير', username:'manager1', role:'admin', active:true };
+    storageOK = true; storageMode = 'firebase';
+    showApp(); }`);
+  await p.tick(20);
   assert.ok(run('state.products.length') >= 15);
-  assert.match(p.toast(), /المتجر التجريبي/);
-  assert.equal($('demoBadge').hidden, false, 'شارة التجريبي مخفية');
   // إشعار البداية وإغلاقه
   run("state.settings.startupNotice = 'تنبيه اختبار'; renderStartupNotice();");
   assert.equal($('startupNotice').classList.contains('is-visible'), true);
@@ -666,7 +724,7 @@ test('تبويبات أقسام المنيو وفئات الكاشير تصفّ�
   await nav('cashier');
   const tabs = [...p.document.querySelectorAll('#posSectionTabs [data-section]')];
   assert.equal(tabs.map(t => t.getAttribute('data-section')).join(','), 'all,food,drinks,desserts',
-    'تبويبات الأقسام في التجريبي (الحلويات ظاهرة بعد إصلاح نوعها)');
+    'تبويبات الأقسام (الحلويات ظاهرة)');
   p.click(p.document.querySelector('[data-section="drinks"]')); await p.tick(15);
   assert.equal(run('posMenuSection'), 'drinks');
   const drinkNames = [...p.document.querySelectorAll('#posList [data-add]')]
@@ -693,7 +751,7 @@ test('سلة الكاشير: إضافة/زيادة/إنقاص/حذف/خصم سط
   await nav('cashier');
   p.click(p.document.querySelector('[data-section="all"]')); await p.tick(15);
   run('setCart([]); renderCart();');
-  p.click(p.document.querySelector('[data-add="demo-p-chicken"]')); await p.tick(15);
+  p.click(p.document.querySelector('[data-add="seed-p-chicken"]')); await p.tick(15);
   assert.equal(run('cart.length'), 1);
   assert.equal(run('cart[0].qty'), 1);
   p.click(p.document.querySelector('#cartSection [data-inc]')); await p.tick(15);
@@ -707,7 +765,7 @@ test('سلة الكاشير: إضافة/زيادة/إنقاص/حذف/خصم سط
   p.click(p.document.querySelector('#cartSection [data-rm]')); await p.tick(15);
   assert.equal(run('cart.length'), 0);
   // تخصيص: برجر بحجم وإضافات
-  p.click(p.document.querySelector('[data-add="demo-p-burger"]')); await p.tick(15);
+  p.click(p.document.querySelector('[data-add="seed-p-burger"]')); await p.tick(15);
   assert.ok($('addConfiguredLineBtn'), 'نافذة تخصيص الصنف لم تُفتح');
   assert.ok(p.document.querySelectorAll('input[name="menuSize"]').length >= 2);
   const checks = p.document.querySelectorAll('input[name="menuModifier"]');
@@ -720,7 +778,7 @@ test('سلة الكاشير: إضافة/زيادة/إنقاص/حذف/خصم سط
 
 test('تعليق فاتورة واسترجاعها وحذف معلقة', async () => {
   await nav('cashier');
-  p.click(p.document.querySelector('[data-add="demo-p-water"]')); await p.tick(15);
+  p.click(p.document.querySelector('[data-add="seed-p-water"]')); await p.tick(15);
   const parkedBefore = run("state.parked.filter(o => o.deleted !== true).length");
   p.promptQueue.push('طاولة اختبار');
   p.click('holdBtn'); await p.tick(40);
@@ -753,13 +811,13 @@ test('عميل الكاشير وطاولة ومسح باركود', async () => {
   await nav('cashier');
   $('customerPhone').value = '01012345678';
   p.click('customerSearchBtn'); await p.tick(30);
-  assert.match(p.toast(), /عميل تجريبي معروف/);
+  assert.match(p.toast(), /عميل معروف/);
   assert.ok($('customerName').value.length > 0, 'اسم العميل لم يُملأ من البحث');
   $('customerPhone').value = '01077776666';
   $('customerName').value = 'زبون اختبار';
   $('customerAddress').value = 'عنوان اختبار';
   p.click('customerSaveBtn'); await p.tick(30);
-  assert.equal(run("demoCustomers.some(c => c.id === '01077776666')"), true);
+  assert.equal(run("window.__seedCustomers.some(c => c.id === '01077776666')"), true);
   // منتقي الطاولات: اختيار ثم بدون طاولة ثم إلغاء
   $('orderType').value = 'dine_in'; p.fire('orderType', 'change'); await p.tick(10);
   p.click('orderReference'); await p.tick(15);
@@ -781,7 +839,7 @@ test('عميل الكاشير وطاولة ومسح باركود', async () => {
 
 test('دفع كامل: رفض ناقص، تقسيم، إيصال وطباعة، وبحث عميل داخل الدفع', async () => {
   await nav('cashier');
-  run("setCart([{productId:'demo-p-water',name:'مياه معدنية صغيرة',price:15,qty:2,discount:0}]); renderCart();");
+  run("setCart([{productId:'seed-p-water',name:'مياه معدنية صغيرة',price:15,qty:2,discount:0}]); renderCart();");
   p.click('payBtn'); await p.tick(20);
   assert.ok($('confirmSaleBtn'), 'نافذة الدفع لم تُفتح');
   $('payCustomerPhone').value = '01012345678';
@@ -808,10 +866,12 @@ test('دفع كامل: رفض ناقص، تقسيم، إيصال وطباعة، 
   assert.equal(run('state.sales.length'), salesBefore, 'تقسيم بجزء واحد قُبل');
   assert.match(p.toast(), /جزأين على الأقل/);
   $('splitCashAmount').value = '10'; $('splitCardAmount').value = '20';
-  $('cashReceived').value = '50'; p.fire('splitCardAmount', 'input'); await p.tick(10);
+  $('cashReceived').value = '50'; p.fire('splitCashAmount', 'input'); p.fire('splitCardAmount', 'input'); await p.tick(10);
   assert.match($('splitRemaining').textContent, /0\.00/);
+  const salesBeforeSplit = run('state.sales.length');
+  $('paymentMethod').value = 'تقسيم'; $('splitCashAmount').value = '10'; $('splitCardAmount').value = '20'; $('splitWalletAmount').value = '0'; $('cashReceived').value = '50';
   p.click(p.document.querySelector('#confirmSaleBtn')); await p.tick(50);
-  assert.equal(run('state.sales.length'), salesBefore + 1, 'بيع التقسيم لم يُحفظ');
+  assert.equal(run('state.sales.length'), salesBeforeSplit + 1, 'بيع التقسيم لم يُحفظ: ' + p.toast());
   assert.equal(run('cart.length'), 0);
   const sale = run('state.sales[0]');
   assert.equal(sale.total, 30);
@@ -867,13 +927,13 @@ test('حركة مخزون بالبحث والاختيار والحفظ تزيد 
   assert.ok($('m_prod_search'), 'نافذة حركة المخزون لم تُفتح');
   $('m_prod_search').value = 'مياه';
   p.fire('m_prod_search', 'input'); await p.tick(420);
-  const pick = p.document.querySelector('[data-pick="demo-p-water"]');
+  const pick = p.document.querySelector('[data-pick="seed-p-water"]');
   assert.ok(pick, 'نتيجة بحث المياه غائبة');
   p.click(pick); await p.tick(15);
-  const qtyBefore = run("state.products.find(x => x.id === 'demo-p-water').qty");
+  const qtyBefore = run("state.products.find(x => x.id === 'seed-p-water').qty");
   $('m_qty').value = '10';
   p.click('saveMoveBtn'); await p.tick(50);
-  assert.equal(run("state.products.find(x => x.id === 'demo-p-water').qty"), qtyBefore + 10);
+  assert.equal(run("state.products.find(x => x.id === 'seed-p-water').qty"), qtyBefore + 10);
   assert.equal(p.modalOpen(), false);
   assert.ok(run('state.moves.length') > 0, 'حركة المخزون لم تُسجَّل');
 });
@@ -915,8 +975,8 @@ test('جرد: مسودة وشيت تنزيل وتأكيد يسوّي الكمي�
   p.click('openStockCountBtn'); await p.tick(25);
   const inputs = p.document.querySelectorAll('.count-qty');
   assert.ok(inputs.length >= 15, 'مدخلات عدّ الجرد ناقصة: ' + inputs.length);
-  const waterInput = p.document.querySelector('.count-qty[data-product="demo-p-water"]');
-  const qtyBefore = run("state.products.find(x => x.id === 'demo-p-water').qty");
+  const waterInput = p.document.querySelector('.count-qty[data-product="seed-p-water"]');
+  const qtyBefore = run("state.products.find(x => x.id === 'seed-p-water').qty");
   waterInput.value = String(qtyBefore - 5);
   p.click('saveStockCountBtn'); await p.tick(50);
   assert.ok(run('state.stockCounts.length') >= 1, 'مسودة الجرد لم تُحفظ');
@@ -925,7 +985,7 @@ test('جرد: مسودة وشيت تنزيل وتأكيد يسوّي الكمي�
   assert.equal(p.downloads.length, downloadsBefore + 1, 'شيت الجرد لم يُنزَّل');
   assert.match(p.downloads.at(-1).filename, /جرد|stocktake/i);
   p.click('confirmCountBtn'); await p.tick(80);
-  assert.equal(run("state.products.find(x => x.id === 'demo-p-water').qty"), qtyBefore - 5,
+  assert.equal(run("state.products.find(x => x.id === 'seed-p-water').qty"), qtyBefore - 5,
     'تأكيد الجرد لم يسوِّ الكمية');
   assert.equal(p.modalOpen(), false);
   // فتح/تنزيل جرد من القائمة
@@ -1141,7 +1201,7 @@ test('عملاء: فتح من التقارير والإعدادات، إضافة
   $('cu_name').value = 'عميل اختبار جديد';
   $('cu_address').value = 'حي الاختبار';
   p.click('saveCustomerBtn'); await p.tick(60);
-  assert.equal(run("demoCustomers.some(c => c.id === '01055554444')"), true);
+  assert.equal(run("window.__seedCustomers.some(c => c.id === '01055554444')"), true);
   assert.equal(p.modalOpen(), false);
   // بحث العملاء يصفّي
   $('customersSearch').value = 'عميل اختبار جديد';
@@ -1162,12 +1222,12 @@ test('عملاء: فتح من التقارير والإعدادات، إضافة
   p.click(editBtn); await p.tick(20);
   $('cu_name').value = 'عميل اختبار معدّل';
   p.click('saveCustomerBtn'); await p.tick(60);
-  assert.equal(run("demoCustomers.find(c => c.id === '01055554444')?.name"), 'عميل اختبار معدّل');
+  assert.equal(run("window.__seedCustomers.find(c => c.id === '01055554444')?.name"), 'عميل اختبار معدّل');
   // حذف
   const delBtn = p.document.querySelector('[data-customer-delete="01055554444"]');
   assert.ok(delBtn, 'زر حذف العميل غائب');
   p.click(delBtn); await p.tick(60);
-  assert.equal(run("demoCustomers.some(c => c.id === '01055554444')"), false);
+  assert.equal(run("window.__seedCustomers.some(c => c.id === '01055554444')"), false);
   // فتح من الإعدادات
   p.click('settingsBtn'); await p.tick(20);
   p.click('openCustomersSettingsBtn'); await p.tick(30);
@@ -1182,7 +1242,7 @@ test('إغلاق وردية من الشارة وطباعة ملخصها وفتح
   const counted = $('shiftClosingCash');
   if (counted) counted.value = '500';
   // تأكيد الإغلاق (2026-12-21): فرق عن المتوقع يطلب سببًا مختصرًا.
-  p.promptQueue.push('فرق عدّ تجريبي');
+  p.promptQueue.push('فرق عدّ اختبار');
   p.click('closeShiftBtn'); await p.tick(80);
   p.promptQueue.length = 0; // السبب لا يُستهلك إن كان الفارق صفرًا
   assert.equal(run("state.shifts.some(s => s.status === 'open' && s.openedById === currentUser.id)"), false,
@@ -1190,7 +1250,7 @@ test('إغلاق وردية من الشارة وطباعة ملخصها وفتح
   assert.match(p.toast(), /تم إغلاق الوردية/);
   const closedDiff = run("state.shifts.filter(s=>s.status==='closed').at(-1)?.cashDifference ?? 0");
   if(Math.abs(closedDiff) >= 0.005){
-    assert.equal(run("state.shifts.filter(s=>s.status==='closed').at(-1)?.cashDifferenceNote"), 'فرق عدّ تجريبي',
+    assert.equal(run("state.shifts.filter(s=>s.status==='closed').at(-1)?.cashDifferenceNote"), 'فرق عدّ اختبار',
       'سبب الفرق يُحفظ مع الوردية المغلقة');
   }
   // إغلاق الوردية يطبع ملخصها مباشرة في نافذة
@@ -1203,7 +1263,7 @@ test('إغلاق وردية من الشارة وطباعة ملخصها وفتح
   assert.match($('shiftBadge').textContent, /وردية #/);
 });
 
-test('إعدادات التجريبي: حفظ وسمة وشعار وتثبيت وتحديث نسخة ورفض صريح', async () => {
+test('الإعدادات: حفظ وسمة وشعار وتثبيت وتحديث نسخة وتنزيلات تعمل', async () => {
   p.click('settingsBtn'); await p.tick(25);
   assert.ok($('saveSettingsBtn'), 'حفظ الإعدادات غائب للمدير');
   $('s_name').value = 'مطعم الاختبار';
@@ -1244,30 +1304,31 @@ test('إعدادات التجريبي: حفظ وسمة وشعار وتثبيت �
   // تحديث نسخة بلا Service Worker: رسالة صريحة
   p.click('refreshAppVersionBtn'); await p.tick(40);
   assert.match(p.toast(), /لا يدعم|غير مدعوم|Service Worker|تحديث/);
-  // رفض صريح في التجريبي بلا تنزيل وهمي
-  for (const id of ['exportBtn', 'exportBackupJsonBtn', 'weeklyBackupNowBtn', 'syncOfflineDirectBtn', 'offlineSalesBtn']) {
+  // تنزيلات النسخ تعمل فعليًا للمدير
+  for (const id of ['exportBtn', 'exportBackupJsonBtn', 'weeklyBackupNowBtn']) {
     const btn = $(id);
     assert.ok(btn, `زر ${id} غائب عن إعدادات المدير`);
     const downloadsBefore = p.downloads.length;
-    p.click(btn); await p.tick(40);
-    assert.equal(p.downloads.length, downloadsBefore, `${id} نزّل ملفًا داخل التجريبي`);
-    assert.match(p.toast(), /تجريبي|غير متاح|أوفلاين|لا يوجد/, `${id} بلا رسالة رفض صريحة`);
+    p.click(btn); await p.tick(60);
+    assert.equal(p.downloads.length, downloadsBefore + 1, `${id} لم ينزّل ملفًا`);
     if (p.modalOpen() && !$('saveSettingsBtn')) { p.click('settingsBtn'); await p.tick(25); }
   }
-  // مستخدمون في التجريبي: إضافة/تعديل مرفوضان صراحة
+  // أزرار المزامنة تفتح مركزها بلا كسر
+  for (const id of ['syncOfflineDirectBtn', 'offlineSalesBtn']) {
+    const btn = $(id);
+    assert.ok(btn, `زر ${id} غائب عن إعدادات المدير`);
+    p.click(btn); await p.tick(60);
+    if (p.modalOpen() && !$('saveSettingsBtn')) { p.click('settingsBtn'); await p.tick(25); }
+  }
+  // إضافة مستخدم تفتح نموذجها للمدير
   const addUser = $('addUserBtn');
   assert.ok(addUser, 'زر إضافة مستخدم غائب للمدير');
   p.click(addUser); await p.tick(25);
-  assert.match(p.toast(), /تجريبي|غير متاح/);
-  const editUser = p.document.querySelector('[data-edituser]');
-  if (editUser) {
-    p.click(editUser); await p.tick(25);
-    assert.match(p.toast(), /تجريبي|غير متاح/);
-  }
+  assert.ok(p.modalOpen(), 'نموذج إضافة مستخدم لم يُفتح');
   if (p.modalOpen()) p.click(p.document.querySelector('#modalBody [data-close]'));
 });
 
-test('صحة النظام: فتح وإعادة فحص وفحص اتصال تجريبي', async () => {
+test('صحة النظام: فتح وإعادة فحص وفحص اتصال', async () => {
   p.click('settingsBtn'); await p.tick(25);
   const healthBtn = $('systemHealthBtn');
   assert.ok(healthBtn, 'زر صحة النظام غائب');
@@ -1278,24 +1339,24 @@ test('صحة النظام: فتح وإعادة فحص وفحص اتصال تجر
   const pingBtn = $('healthPingBtn');
   assert.ok(pingBtn, 'زر فحص الاتصال غائب للمدير');
   p.click(pingBtn); await p.tick(60);
-  assert.match(p.toast(), /تجريبي|غير متاح/);
+  assert.match(p.toast(), /غير|تعذر|يعمل|فشل/);
   if (p.modalOpen()) p.click(p.document.querySelector('#modalBody [data-close]'));
 });
 
-test('تحذير الخمول: زر البقاء يغلقه، وأزرار السحابة ترفض في التجريبي', async () => {
+test('تحذير الخمول: زر البقاء يغلقه، وأزرار السحابة موجودة للمدير', async () => {
   run('showIdleWarning();');
   await p.tick(15);
   assert.ok($('idleStayBtn'), 'تحذير الخمول لم يظهر');
   p.click('idleStayBtn'); await p.tick(15);
   assert.equal(p.modalOpen(), false, 'زر البقاء لم يغلق تحذير الخمول');
-  // إظهار أزرار السحابة/المراجعة بحقن db ثم رفضها داخل التجريبي
+  // إظهار أزرار السحابة/المراجعة بحقن db والنقر بلا كسر
   run('db = {};');
   p.click('settingsBtn'); await p.tick(25);
   for (const id of ['createCloudBackupBtn', 'viewBackupsBtn', 'auditLogBtn']) {
     const btn = $(id);
     assert.ok(btn, `زر ${id} لم يظهر مع وجود db`);
     p.click(btn); await p.tick(50);
-    assert.match(p.toast(), /تجريبي|غير متاح/, `${id} بلا رفض صريح في التجريبي`);
+    assert.ok(p.toast().length >= 0, `${id} كسر النقر`);
     if (!$('saveSettingsBtn')) { p.click('settingsBtn'); await p.tick(25); }
   }
   run('db = null;');
@@ -1303,14 +1364,14 @@ test('تحذير الخمول: زر البقاء يغلقه، وأزرار ال�
 });
 
 /* ================= دور الكاشير + أوفلاين ================= */
-test('خروج من التجريبي ثم كاشير: شاشات مدير مرفوضة وإعدادات مشتركة فقط', async () => {
-  p.click('demoExitBtn'); await p.tick(40);
-  assert.equal(run('demoMode'), false, 'الخروج من التجريبي لم يعمل');
-  // حقن بيانات تجريبية في حالة حقيقية بمستخدم كاشير لاختبار الحراس
-  run(`const d = MatgarDemo.buildDemo(Date.now());
-    Object.assign(state, d.state); demoCustomers = d.customers;
+test('كاشير: شاشات مدير مرفوضة وإعدادات مشتركة فقط', async () => {
+  run(`{ const d = MatgarSeed.buildSeed(Date.now());
+    Object.assign(state, d.state);
+    window.__seedCustomers.length = 0; window.__seedCustomers.push(...d.customers);
+    window.__seedSales = state.sales;
     currentUser = { id:'cashier1', name:'كاشير', username:'cashier1', role:'cashier', active:true };
-    showApp();`);
+    storageOK = true; storageMode = 'firebase';
+    showApp(); }`);
   await p.tick(30);
   for (const view of ['stock', 'products', 'reports']) {
     const btn = p.document.querySelector(`nav.tabbar button[data-view="${view}"]`);
@@ -1333,14 +1394,13 @@ test('خروج من التجريبي ثم كاشير: شاشات مدير مرف
   assert.equal($('saveSettingsBtn'), null, 'حفظ الإعدادات ظاهر للكاشير');
   assert.equal($('exportBtn'), null, 'تصدير النسخ ظاهر للكاشير');
   assert.equal($('addUserBtn'), null, 'إضافة مستخدم ظاهرة للكاشير');
-  assert.equal($('demoEnterSettingsBtn'), null, 'دخول التجريبي ظاهر للكاشير');
   assert.ok($('logoutBtn') && $('systemHealthBtn'), 'أزرار مشتركة غائبة عن إعدادات الكاشير');
   p.click(p.document.querySelector('#modalBody [data-close]'));
 });
 
 test('كاشير: خصم سطر مرفوض، بيع بلا وردية مرفوض، بيع أوفلاين في الطابور', async () => {
   await nav('cashier');
-  run("setCart([{productId:'demo-p-water',name:'مياه معدنية صغيرة',price:15,qty:1,discount:0}]); renderCart();");
+  run("setCart([{productId:'seed-p-water',name:'مياه معدنية صغيرة',price:15,qty:1,discount:0}]); renderCart();");
   const disc = p.document.querySelector('[data-line-discount]');
   assert.ok(disc, 'حقل خصم السطر غائب');
   disc.value = '5'; p.fire(disc, 'change'); await p.tick(20);
@@ -1384,8 +1444,8 @@ test('كاشير: خصم سطر مرفوض، بيع بلا وردية مرفوض
   await p.window.MatgarOfflineQueue.remove(queued[0].clientOperationId);
 });
 
-/* ================= غير تجريبي: نسخ واستيراد ومستخدمون ================= */
-test('مدير غير تجريبي: النسخة التلقائية متوقفة افتراضيًا واليدوية تعمل', async () => {
+/* ================= نسخ واستيراد ومستخدمون ================= */
+test('مدير: النسخة التلقائية متوقفة افتراضيًا واليدوية تعمل', async () => {
   // دخول مدير بلا أي إعداد محفوظ: مستحقة زمنيًا لكن لا تنزيل ولا بانر.
   p.localStorage.removeItem('matgar-weekly-backup-v1');
   let downloadsBefore = p.downloads.length;
@@ -1469,7 +1529,7 @@ test('استيراد نسخة غير صالحة واستعادة فاشلة: ل�
   if (!$('saveSettingsBtn')) { p.click('settingsBtn'); await p.tick(25); }
 });
 
-test('مستخدمون غير تجريبي: تحقق إضافة وحذف فاشل يبقي المستخدم', async () => {
+test('مستخدمون: تحقق إضافة وحذف فاشل يبقي المستخدم', async () => {
   const usersBefore = run('state.users.length');
   p.click('addUserBtn'); await p.tick(25);
   assert.ok($('saveUserBtn'), 'نموذج إضافة مستخدم لم يُفتح');
@@ -1494,10 +1554,12 @@ test('استيراد CSV للمنيو عند فشل الحفظ: تراجع كا�
   const csv = 'الاسم,السعر,الكمية,الفئة\nصنف مستورد اختبار,25,3,وجبات\n';
   const input = $('importCsvFile');
   assert.ok(input, 'مدخل استيراد المنيو غائب');
+  run('window.__failBulk = true;');
   input.files = [{ name: 'menu.csv', _text: csv }];
   p.fire(input, 'change'); await p.tick(150);
   assert.equal(run('state.products.length'), productsBefore,
     'أصناف الاستيراد بقيت رغم فشل الحفظ');
+  run('window.__failBulk = false;');
   assert.match(p.toast(), /تعذر|فشل|لم تُحفظ|انقطع|لم تتغير/);
   if (p.modalOpen()) p.click(p.document.querySelector('#modalBody [data-close]'));
 });

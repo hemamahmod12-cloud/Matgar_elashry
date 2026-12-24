@@ -5,8 +5,7 @@
    مختلفًا. الإصلاح: const واحد مجمّد DEFAULT_SETTINGS، والمواضع
    الأربعة تنسخ منه. مستثنى عمدًا: bootstrap في
    collections-repository (يكتب 3 حقول فقط في مستند سحابي جديد،
-   والقراءة المحلية تدمج فوق الافتراضي) وإعدادات المتجر التجريبي
-   في demo-store (بيانات عرض مختلفة قصدًا). */
+   والقراءة المحلية تدمج فوق الافتراضي). */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');

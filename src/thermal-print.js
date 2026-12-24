@@ -272,7 +272,6 @@
       : '';
     const body = '<div class="head">' + logo
       + '<div class="store">' + esc(opts.storeName || 'مطعم وكافيه العشري') + '</div>'
-      + (opts.demo ? '<div class="meta"><b>وضع تجريبي — إيصال تجريبي</b></div>' : '')
       + '<div class="meta">فاتورة رقم #' + esc(sale.invoiceNo ?? '—') + '</div>'
       + '<div class="meta">' + esc(dateTimeText(sale.date)) + '</div>'
       + '<div class="meta">الكاشير: ' + esc(sale.cashierName || '—') + '</div></div>'
@@ -314,7 +313,6 @@
       : orderTypeLabel(sale) + (reference ? ' · ' + reference : '');
     const body = '<div class="head">'
       + '<div class="store">تذكرة مطبخ</div>'
-      + (opts.demo ? '<div class="meta"><b>وضع تجريبي</b></div>' : '')
       + '<div class="korder">طلب #' + esc(sale.invoiceNo ?? '—') + '</div>'
       + '<div class="meta">الوقت: ' + esc(timeText(sale.kitchenCreatedAt || sale.date)) + '</div>'
       + '<div class="meta">' + esc(orderLabel) + '</div></div>'

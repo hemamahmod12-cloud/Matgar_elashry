@@ -1,4 +1,4 @@
-const CACHE_NAME = 'matgar-elashry-shell-v75';
+const CACHE_NAME = 'matgar-elashry-shell-v76';
 const CACHE_PREFIX = 'matgar-elashry-shell-';
 // نواة لا تعمل المنصة بدونها: فشل تخزين أيٍّ منها يُفشل التثبيت كله
 // فيبقى الـ SW القديم خادمًا بدل نسخة نصف مخزنة تفتح مكسورة أوفلاين.
@@ -33,7 +33,6 @@ const SAME_ORIGIN_SHELL = [
   './assets/fonts/ibm-plex-sans-arabic-500-arabic.woff2',
   './assets/fonts/ibm-plex-sans-arabic-600-arabic.woff2',
   './assets/fonts/ibm-plex-sans-arabic-700-arabic.woff2',
-  './src/demo-store.min.js',
   // المساعد الذكاء الاصطناعي للمدير: المنصة تعمل بدونه، فتخزينه
   // أفضل جهد هنا لا في النواة — فشله لا يوقف التثبيت.
   './src/ai-assistant.min.js',

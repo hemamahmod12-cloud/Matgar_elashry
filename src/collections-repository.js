@@ -34,16 +34,7 @@
       'انتهت مهلة حفظ البيانات — تحقق من الاتصال وحاول مرة أخرى');
   }
 
-  // حارس الوضع التجريبي: آخر خط دفاع — أي وصول Firestore أثناء
-  // المتجر التجريبي يُرفض هنا قبل لمس Firebase أصلًا، فلا قراءة
-  // ولا كتابة لبيانات المحل الحقيقية مهما كان المسار المنادي.
-  function demoMode() {
-    return global.__MATGAR_DEMO_MODE__ === true;
-  }
   function db() {
-    if (demoMode()) {
-      throw new Error('demo-mode: Firestore غير متاح في الوضع التجريبي');
-    }
     if (!global.firebase || !global.firebase.firestore) {
       throw new Error('Firebase Firestore غير متاح');
     }

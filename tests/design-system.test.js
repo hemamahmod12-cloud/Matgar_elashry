@@ -44,4 +44,4 @@ assert.doesNotMatch(thermal, /font-size:11px/);
 
 // وثيقة نظام التصميم موجودة وكاش الخدمة محدث.
 assert.ok(fs.existsSync('docs/DESIGN.md'));
-assert.match(sw, /matgar-elashry-shell-v75/);
+assert.match(sw, /matgar-elashry-shell-v76/);

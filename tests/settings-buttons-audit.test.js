@@ -23,9 +23,9 @@ const adminEnds = adminStarts.map(start => modal.indexOf('` : ', start));
 const inAnyAdminRegion = pos => adminStarts.some((start, i) =>
   pos > start && (adminEnds[i] === -1 || pos < adminEnds[i]));
 
-// قالب الإعدادات: ثلاث مناطق مدير (بطاقة التجريبي + الكتلة الرئيسية
-// حتى حقول مفتاح المساعد + كتلة المسح) — وبين المنطقة الثانية
-// والثالثة زر فتح المساعد المشترك، وبينهما وبعدهما عناصر مشتركة
+// قالب الإعدادات: ثلاث مناطق مدير (الكتلة الرئيسية حتى حقول
+// مفتاح المساعد + كتلة المسح وغيرها) — وبينها زر فتح المساعد
+// المشترك، وبينها وبعدها عناصر مشتركة
 // (تثبيت/صحة/مظهر/خروج/مزامنة). التقسيم متعمد 2026-12-22 لفتح
 // المساعد للكاشير مع بقاء المفتاح والمسح للمدير فقط.
 test('قالب الإعدادات يحوي ثلاث مناطق مدير', () => {
@@ -34,7 +34,6 @@ test('قالب الإعدادات يحوي ثلاث مناطق مدير', () => 
 
 // أزرار المدير فقط — لا تظهر في القالب إلا داخل منطقة مدير.
 const ADMIN_ONLY_IDS = [
-  'demoEnterSettingsBtn', 'demoExitSettingsBtn',
   's_name', 'saveSettingsBtn', 'saveLogoBtn', 'removeLogoBtn', 'cancelLogoBtn',
   'refreshAppVersionBtn', 'addUserBtn', 'openCustomersSettingsBtn',
   'exportBtn', 'exportBackupJsonBtn', 'weeklyAutoBackupEnabled', 'weeklyBackupNowBtn', 'importFile',
@@ -116,12 +115,11 @@ test('تنزيل النسخة (Excel وJSON) للمدير فقط داخل الد
   }
 });
 
-// حراس صلاحية/تجريبي في بقية مسارات الإعدادات الحساسة.
-test('مسارات الإعدادات الحساسة تحمل حارس مدير أو تجريبي', () => {
+// حراس صلاحية في بقية مسارات الإعدادات الحساسة.
+test('مسارات الإعدادات الحساسة تحمل حارس مدير', () => {
   assert.match(app, /async function createCloudBackup\(\)\{[\s\S]*?if\(!db \|\| !currentUser \|\| currentUser\.role !== 'admin'\)/);
   assert.match(app, /async function downloadWeeklyBackupNow\(\)\{[\s\S]*?if\(!currentUser \|\| currentUser\.role !== 'admin'\) return;/);
   assert.match(app, /async function pingCloudConnection\(\)\{[\s\S]*?if\(!currentUser \|\| currentUser\.role !== 'admin'\) return;/);
-  assert.match(app, /async function enterDemoStore\(\)\{[\s\S]*?if\(!currentUser \|\| currentUser\.role !== 'admin'\)/);
 });
 
 // أزرار الصحة: فحص الاتصال ومسح السجل للمدير فقط، وإعادة الفحص للجميع.

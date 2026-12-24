@@ -139,7 +139,6 @@ test('الواجهة: بطاقة اقتراح بتأكيد وإلغاء، وتن
   assert.match(app, /result\.ok && isAdmin && result\.proposal/);
   assert.match(app, /executeAiProposal\(proposal\)/);
   const fn = app.slice(app.indexOf('async function executeAiProposal'), app.indexOf('// صف منطقة توصيل في الإعدادات'));
-  assert.match(fn, /if\(demoMode\)/);
   assert.match(fn, /currentUser\.role !== 'admin'/);
   assert.match(fn, /validateAction\(proposal\)/);
   assert.match(fn, /findDuplicateProduct/);
@@ -151,7 +150,5 @@ test('الواجهة: بطاقة اقتراح بتأكيد وإلغاء، وتن
   // لا تنفيذ تلقائي: الاستدعاء الوحيد داخل معالج زر التأكيد
   const calls = app.match(/executeAiProposal\(/g) || [];
   assert.equal(calls.length, 2); // التعريف + معالج التأكيد
-  // حراس التجريبي والمفتاح كما هي (ح-10/ح-11)
-  assert.match(app, /if\(demoMode\)\{ toast\('المساعد الذكاء الاصطناعي غير متاح في الوضع التجريبي'\)/);
   assert.match(app, /ensureAiAssistant\(\)\)\) return; \/\/ ح-11/);
 });

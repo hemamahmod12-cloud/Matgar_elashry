@@ -63,7 +63,7 @@ test('الدخول: ختم آخر استخدام أونلاين يحكم بدل 
   assert.match(appSrc, /lastOnlineUseMs\(\)/, 'الاستعادة تقرأ ختم الاستخدام');
   assert.match(appSrc, /Math\.max\(Number\.isFinite\(lastSignIn\) \? lastSignIn : 0, lastOnlineUseMs\(\)\)/,
     'الحكم أحدث نشاط (ختم أو دخول بكلمة مرور)');
-  assert.match(appSrc, /if\(!demoMode && navigator\.onLine\) stampLastOnlineUse\(\);/,
+  assert.match(appSrc, /if\(navigator\.onLine\) stampLastOnlineUse\(\);/,
     'الدخول الناجح أونلاين يُختم في showApp');
 });
 

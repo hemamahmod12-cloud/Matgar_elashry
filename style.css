@@ -707,11 +707,6 @@ label{display:block;margin-bottom:6px;color:var(--muted);font-size:13px;font-wei
 .health-check{padding:12px 2px}
 input::placeholder,textarea::placeholder{color:var(--faint);opacity:1}
 
-/* ===== المتجر التجريبي: شارة ثابتة (الدخول للمدير من الإعدادات فقط) ===== */
-.demo-badge{position:sticky;top:0;z-index:60;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 14px;background:var(--amber-soft);color:var(--warn);border-bottom:2px solid var(--amber);font-weight:800;font-size:14px}
-.demo-badge[hidden]{display:none}
-@media print{.demo-badge{display:none!important}}
-
 /* ===== مسار الواجهات والسلاسة: حالات فارغة بعرض الشبكة وصفوف قابلة
    للتركيز =====
    حالة فارغة داخل شبكة (مطبخ/منيو/كاشير) كانت تنحصر في عمود واحد

@@ -1,10 +1,9 @@
 /* تحميل عند الطلب لتخفيف الفتح البارد (2026-12-23، شكوى «المنصه تقيله»):
    المشكلة المقاسة: كل فتح بارد كان يفسّر 1,062,652 بايت كود محلي في
    12 ملفًا (app.js وحده ~491KB) قبل أي تفاعل، رغم أن 3 ملفات
-   (طباعة 16KB + تجريبي 21KB + مساعد 29KB = 66,906 بايت) لا تُستخدم
-   إلا عند الطباعة/التجريبي/المساعد. الإصلاح: loadScriptOnce في
+   (طباعة + مساعد) لا تُستخدم إلا عند الطباعة/المساعد. الإصلاح: loadScriptOnce في
    MatgarUtils (وعد واحد لكل مسار + مهلة + إعادة محاولة بعد الفشل)،
-   والملفات الثلاثة تُحمَّل عند أول استخدام. ملاحظة صريحة: السلك
+   والملفان يُحمَّلان عند أول استخدام. ملاحظة صريحة: السلك
    مضغوط أصلًا (gzip — app.js 491KB تصبح 128KB)، فالتوفير هنا في
    التحليل والتنفيذ لا في النقل؛ والضغط الكامل (minify ‎-47% مقاسًا
    في /tmp) يحتاج خطوة بناء وتحققًا حيًا من المتصفح ولم يُطبَّق هنا.
@@ -53,9 +52,9 @@ function fakeDocument() {
 test('المحمّل: تحميل ناجح يعيد true ويستخدم وسمًا واحدًا', async () => {
   const U = loadUtils();
   const doc = fakeDocument();
-  const promise = U.loadScriptOnce('src/demo-store.js', doc, 1000);
+  const promise = U.loadScriptOnce('src/ai-assistant.js', doc, 1000);
   assert.equal(doc.scripts.length, 1);
-  assert.equal(doc.scripts[0].src, 'src/demo-store.js');
+  assert.equal(doc.scripts[0].src, 'src/ai-assistant.js');
   doc.scripts[0].onload();
   assert.equal(await promise, true);
 });
@@ -107,10 +106,10 @@ test('المحمّل: بلا مستند يرفض فورًا بلا وسم', asyn
   await assert.rejects(() => U.loadScriptOnce('src/x.js', {}, 1000), /script-load-no-document/);
 });
 
-/* ---------- التوصيل: الملفات الثلاثة عند الطلب فقط ---------- */
+/* ---------- التوصيل: الملفان عند الطلب فقط ---------- */
 
-test('الفتح البارد: لا وسوم script حرصة للملفات الثلاثة في index.html', () => {
-  for (const file of ['src/thermal-print.min.js', 'src/demo-store.min.js', 'src/ai-assistant.min.js']) {
+test('الفتح البارد: لا وسوم script حرصة للملفين المؤجلين في index.html', () => {
+  for (const file of ['src/thermal-print.min.js', 'src/ai-assistant.min.js']) {
     assert.doesNotMatch(indexSrc, new RegExp(`<script[^>]*src="${file.replace(/\//g, '\\/')}"`), `${file} ما زال يُحمَّل عند الفتح`);
   }
   // 8 وسوم محلية مؤجلة + app.js كوحدة = 9 ملفات حرصة بدل 12.
@@ -127,23 +126,17 @@ test('الفتح البارد: الحجم الحريص أقل من قبل الت
   // ينكسر مع أي إصلاح عميل، فالثابت الحقيقي: الحريص تحت سقف ما
   // قبل التخفيف، والمؤجل خارج الفتح البارد فعلًا.
   assert.ok(total < 700000, `الحجم الحريص: ${total} تجاوز سقف ما قبل التخفيف`);
-  const lazy = ['src/thermal-print.js', 'src/demo-store.js', 'src/ai-assistant.js']
+  const lazy = ['src/thermal-print.js', 'src/ai-assistant.js']
     .reduce((n, f) => n + fs.statSync(path.join(root, f)).size, 0);
   assert.ok(lazy > 0, 'الملفات المؤجلة موجودة وخارج الحريص');
   // كل وسم حرص في index.html من القائمة الحرصة فقط.
   for (const file of eager) assert.ok(indexSrc.includes(`src="${file}"`), `${file} غائب من الفتح البارد`);
 });
 
-test('التوصيل: التجريبي والمساعد يُحمَّلان عند الدخول لا عند الفتح', () => {
-  assert.match(appSrc, /async function ensureDemoStore\(\)\{/);
-  assert.match(appSrc, /loadScriptOnce\('src\/demo-store\.js'\)/);
-  assert.match(appSrc, /if\(!\(await ensureDemoStore\(\)\)\) return;/);
+test('التوصيل: المساعد يُحمَّل عند الدخول لا عند الفتح', () => {
   assert.match(appSrc, /async function ensureAiAssistant\(\)\{/);
   assert.match(appSrc, /loadScriptOnce\('src\/ai-assistant\.js'\)/);
   assert.match(appSrc, /if\(!\(await ensureAiAssistant\(\)\)\) return;/);
-  // حارس الصلاحية قبل التحميل: كاشير لا يصل للتجريبي أصلًا.
-  const enter = appSrc.slice(appSrc.indexOf('async function enterDemoStore()'), appSrc.indexOf('function exitDemoStore()'));
-  assert.ok(enter.indexOf("currentUser.role !== 'admin'") < enter.indexOf('ensureDemoStore'), 'رفض الكاشير قبل التحميل');
 });
 
 test('التوصيل: الطباعة تُحمَّل عند أول طباعة، والإعدادات تقرأ بأمان قبلها', () => {
@@ -158,10 +151,10 @@ test('التوصيل: الطباعة تُحمَّل عند أول طباعة، �
   assert.doesNotMatch(appSrc, /MatgarPrint\.normalizeSettings\(\{/);
 });
 
-test('التوصيل: التخزين المسبق في SW ما زال يشمل الملفات الثلاثة (أوفلاين)', () => {
+test('التوصيل: التخزين المسبق في SW ما زال يشمل الملفين المؤجلين (أوفلاين)', () => {
   const sw = read('sw.js');
-  for (const file of ['./src/thermal-print.min.js', './src/demo-store.min.js', './src/ai-assistant.min.js']) {
+  for (const file of ['./src/thermal-print.min.js', './src/ai-assistant.min.js']) {
     assert.ok(sw.includes(`'${file}'`), `${file} غائب من تخزين SW المسبق`);
   }
-  assert.match(sw, /matgar-elashry-shell-v75/);
+  assert.match(sw, /matgar-elashry-shell-v76/);
 });

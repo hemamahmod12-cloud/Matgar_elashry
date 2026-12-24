@@ -1,4 +1,4 @@
-import { state, save, currentUser, isDemoMode, demoCustomers, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, syncDirtyLocalData, dispatchOfflineQueueChanged, markCloudSyncSuccess, recordHealthError, updateShiftBadge, currentOpenShift, refreshOwnShifts, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, availableServingsFor, confirmInApp, promptInApp, setSaleInProgress, setOfflineSyncInProgress, setActiveOfflineOperationId } from './app.js';
+import { state, save, currentUser, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, syncDirtyLocalData, dispatchOfflineQueueChanged, markCloudSyncSuccess, recordHealthError, updateShiftBadge, currentOpenShift, refreshOwnShifts, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, availableServingsFor, confirmInApp, promptInApp, setSaleInProgress, setOfflineSyncInProgress, setActiveOfflineOperationId } from './app.js';
 /* ---------------- cart state (in-memory only) ---------------- */
 let cart = []; // {productId, name, price, qty, discount, size, factor, modifiers} — بلا أي تكلفة: سرية للمدير
 export function setCart(value){ cart = value; }
@@ -287,20 +287,6 @@ const phoneSearchLimiter = MatgarUtils.createSearchRateLimiter({ max: 60, window
 async function searchCustomerByPhone(prefix){
   const fields = readCustomerFields(prefix);
   if(!fields.phone){ toast('اكتب رقم تليفون صحيح للبحث عن العميل'); return null; }
-  if(isDemoMode()){
-    const customer = demoCustomers.find(c => c.id === fields.phone) || null;
-    selectedCustomer = customer;
-    if(customer){
-      fillCustomerFields('', customer);
-      fillCustomerFields('pay', customer);
-      showCustomerInfo(customerInfoText(customer));
-      toast(`عميل تجريبي معروف: ${customer.name || customer.phone}`);
-    } else {
-      showCustomerInfo('عميل تجريبي جديد بهذا الرقم — اكتب الاسم والعنوان وسيُحفظ في ذاكرة التجريبي مع أول طلب.');
-      toast('لا يوجد عميل تجريبي بهذا الرقم بعد');
-    }
-    return customer;
-  }
   if(!navigator.onLine){ toast('البحث عن العميل يحتاج إنترنت — اكتب بياناته وستُحفظ مع البيع عند المزامنة'); return null; }
   if(!phoneSearchLimiter.tryAcquire()){
     toast('بحوث كتير في وقت قصير — استنى دقيقة وحاول تاني، أو اكتب بيانات العميل يدويًا');
@@ -329,15 +315,6 @@ async function saveCustomerFromCashier(){
   const fields = readCustomerFields('');
   if(!fields.phone){ toast('اكتب رقم تليفون صحيح للعميل'); return; }
   if(!fields.name){ toast('اكتب اسم العميل'); return; }
-  if(isDemoMode()){
-    const existing = demoCustomers.find(c => c.id === fields.phone);
-    if(existing) Object.assign(existing, { name: fields.name, address: fields.address });
-    else demoCustomers.unshift({ id: fields.phone, phone: fields.phone, name: fields.name, address: fields.address, ordersCount: 0, totalSpent: 0 });
-    selectedCustomer = demoCustomers.find(c => c.id === fields.phone);
-    showCustomerInfo(customerInfoText(selectedCustomer));
-    toast(existing ? 'تم تحديث بيانات العميل التجريبي' : 'تم حفظ العميل التجريبي الجديد');
-    return;
-  }
   if(!navigator.onLine){ toast('حفظ العميل يحتاج إنترنت — بياناته ستُحفظ مع البيع عند المزامنة'); return; }
   try{
     const saved = await MatgarCollections.saveCustomer(fields);
@@ -1555,90 +1532,6 @@ async function enqueueOfflineSaleSnapshot({ cartLines, payment, orderMeta, custo
   }, { nextAttemptAt: nextAttemptAt || 0 });
 }
 
-/* ===== بيع المتجر التجريبي =====
-   نفس حسابات البيع الحقيقي (تقسيم/توصيل/وصفات) لكن كل شيء
-   في الذاكرة: لا Firestore ولا طابور أوفلاين ولا حفظ محلي. */
-async function confirmDemoSale(orderMeta, saleShiftId, silent){
-  const confirmBtn = document.getElementById('confirmSaleBtn');
-  setSaleInProgress(true);
-  if(confirmBtn){ confirmBtn.disabled = true; confirmBtn.textContent = 'جاري الحفظ...'; }
-  try{
-    const cartLines = cart.map(c => ({...c}));
-    const payment = calculateModalPayment(cartLines);
-    MatgarSales.validatePayment(payment);
-    validateCustomer(orderMeta);
-    const deductions = stockDeductionsForCart(cartLines);
-    const insufficient = [];
-    deductions.forEach((group, productId) => {
-      const product = findProduct(productId);
-      // كمية نصية قديمة ("abc") تمرّ فحص (qty||0) لأنها truthy
-      // ثم تُحفظ NaN — قوّمها رقميًا قبل المقارنة والخصم.
-      const available = product ? (Number(product.qty) || 0) : 0;
-      if(available < group.qty) insufficient.push(`${group.name} (متاح: ${available}، مطلوب: ${group.qty})`);
-    });
-    if(insufficient.length) throw new Error('الكمية المتاحة لا تكفي: ' + insufficient.join('، '));
-    const invoiceNo = state.settings.invoiceCounter || 1000;
-    state.settings.invoiceCounter = invoiceNo + 1;
-    const sale = {
-      id: uid(), invoiceNo, date: Date.now(), clientOperationId: null,
-      items: saleItemsFromCart(cartLines),
-      subtotal: payment.subtotal, discount: payment.discount, tax: payment.tax,
-      total: payment.total, paymentMethod: payment.paymentMethod,
-      paymentParts: payment.paymentParts, cashReceived: payment.cashReceived,
-      received: payment.received, walletBalance: payment.walletBalance,
-      change: payment.change, shiftId: saleShiftId,
-      cashierId: currentUser ? currentUser.id : '',
-      cashierName: currentUser ? currentUser.name : '',
-      restaurantOrder: orderMeta, returned: false,
-      kitchenStatus: 'new', kitchenCreatedAt: Date.now(),
-      ...saleCustomerFields(orderMeta, payment, null)
-    };
-    deductions.forEach((group, productId) => {
-      const product = findProduct(productId);
-      if(product){
-        product.qty = Math.round(Math.max(0, (Number(product.qty) || 0) - group.qty) * 1000000) / 1000000;
-        state.moves.unshift({ id: uid(), date: Date.now(), productId: product.id, productName: product.name, type: 'out', qty: group.qty, reason: 'بيع فاتورة #' + invoiceNo });
-      }
-    });
-    // عميل التجريبي: طلباته تتحدث في الذاكرة فقط.
-    if(sale.customerId){
-      let customer = demoCustomers.find(c => c.id === sale.customerId);
-      if(!customer){
-        customer = { id: sale.customerId, phone: sale.customerPhone, name: sale.customerName, address: sale.customerAddress, ordersCount: 0, totalSpent: 0 };
-        demoCustomers.unshift(customer);
-      }
-      customer.name = sale.customerName || customer.name;
-      customer.address = sale.customerAddress || customer.address;
-      customer.ordersCount = Number(customer.ordersCount || 0) + 1;
-      customer.totalSpent = Math.round((Number(customer.totalSpent || 0) + sale.total) * 100) / 100;
-    }
-    state.sales.unshift(sale);
-    const shift = (state.shifts || []).find(item => item.id === saleShiftId);
-    if(shift){
-      shift.salesCount = Number(shift.salesCount || 0) + 1;
-      shift.totalSales = Number(shift.totalSales || 0) + sale.total;
-      shift.cashSales = Number(shift.cashSales || 0) + MatgarUtils.paymentCashAmount(sale);
-      shift.cardSales = Number(shift.cardSales || 0)
-        + MatgarUtils.paymentAmountOf(sale, 'بطاقة') + MatgarUtils.paymentAmountOf(sale, 'محفظة');
-      shift.walletSales = Number(shift.walletSales || 0) + MatgarUtils.paymentAmountOf(sale, 'محفظة');
-      shift.deliveryFees = Number(shift.deliveryFees || 0) + Number(sale.deliveryFee || 0);
-      updateShiftBadge();
-    }
-    cart = [];
-    clearCustomerAfterSale();
-    scheduleRender();
-    if(!silent) showReceipt(sale);
-    autoPrintAfterSale(sale);
-    return sale;
-  }catch(e){
-    toast(paymentErrorMessage(e) || ('تعذر إتمام البيع التجريبي — ' + (e.message || 'حاول مرة أخرى')));
-    return null;
-  }finally{
-    setSaleInProgress(false);
-    if(confirmBtn){ confirmBtn.disabled = false; confirmBtn.textContent = 'تأكيد البيع وطباعة الفاتورة'; }
-  }
-}
-
 async function confirmSale(options = {}){
   const fromOfflineQueue = options.fromOfflineQueue === true;
   const silent = options.silent === true;
@@ -1646,9 +1539,6 @@ async function confirmSale(options = {}){
   const orderMeta = fromOfflineQueue ? Object.assign({orderType:'dine_in', reference:'', note:''}, options.payload?.restaurantOrder || {}) : readRestaurantOrder();
   restaurantOrder = orderMeta;
   if(cart.length === 0 || saleInProgress) return null;
-  if(isDemoMode() && !fromOfflineQueue){
-    return confirmDemoSale(orderMeta, saleShiftId, silent);
-  }
   if(currentUser?.role !== 'admin' && !saleShiftId){
     toast('افتح وردية أولًا قبل البيع');
     return null;
@@ -1970,7 +1860,7 @@ async function confirmSale(options = {}){
 // تراجع) وإطلاق مبكر يعيد الجدولة من syncOfflineSales نفسها.
 let offlineRetryTimer = null;
 async function scheduleOfflineRetry(){
-  if(isDemoMode() || !window.MatgarOfflineQueue) return;
+  if(!window.MatgarOfflineQueue) return;
   let delay = null;
   try{
     delay = MatgarUtils.nextOfflineRetryDelayMs(
@@ -1986,7 +1876,6 @@ async function scheduleOfflineRetry(){
 }
 
 async function syncOfflineSales(manual = false){
-  if(isDemoMode()) return;
   if(!window.MatgarOfflineQueue || !navigator.onLine || offlineSyncInProgress || !currentUser) return;
   let pending;
   try{
@@ -2137,7 +2026,6 @@ async function syncOfflineSales(manual = false){
 }
 
 async function retryOfflineQueue(){
-  if(isDemoMode()){ toast('المزامنة غير متاحة في الوضع التجريبي — لا بيانات حقيقية هنا'); return; }
   if(!window.MatgarOfflineQueue){ toast('طابور المزامنة غير متاح في هذا المتصفح'); return; }
   if(!navigator.onLine){ toast('لا يوجد اتصال بالإنترنت حاليًا'); return; }
   let failed;
@@ -2155,7 +2043,6 @@ async function retryOfflineQueue(){
 }
 
 async function openOfflineSalesViewer(){
-  if(isDemoMode()){ toast('مركز المزامنة غير متاح في الوضع التجريبي — البيع التجريبي في الذاكرة فقط'); return; }
   if(!window.MatgarOfflineQueue){ toast('طابور المزامنة غير متاح في هذا المتصفح'); return; }
   const items = await window.MatgarOfflineQueue.list();
   openModal(`
@@ -2192,7 +2079,6 @@ window.addEventListener('matgar:manual-sync-request', async () => {
   finally { window.dispatchEvent(new CustomEvent('matgar:manual-sync-done')); }
 });
 window.addEventListener('online', async () => {
-  if(isDemoMode()) return;
   await syncDirtyLocalData();
   await syncOfflineSales(false);
   if(storageMode === 'firebase') toast('تمت مزامنة البيانات المحلية مع السحابة ✅');
@@ -2219,9 +2105,7 @@ function printOptions(){
     settings: state.settings,
     storeName: state.settings.storeName || 'مطعم وكافيه العشري',
     currency: state.settings.currency || 'ج.م',
-    logoSrc: safeLogoSrc() || new URL('icon-192.png', window.location.href).href,
-    demo: isDemoMode()
-  };
+    logoSrc: safeLogoSrc() || new URL('icon-192.png', window.location.href).href  };
 }
 // مكوّن الطباعة يُحمّل عند الطلب لا عند الفتح البارد (16KB):
 // أول طباعة تحمّله، وبعدها يبقى محمّلًا. الفشل برسالة صريحة إلا في
@@ -2311,7 +2195,7 @@ function receiptCardHtml(sale){
 
 function showReceipt(sale){
   openModal(`
-    <div class="modal-title">تمت عملية البيع بنجاح ✅${isDemoMode() ? ' <span class="pill pill-warn">وضع تجريبي</span>' : ''}</div>
+    <div class="modal-title">تمت عملية البيع بنجاح ✅</div>
     ${receiptCardHtml(sale)}
     <div class="row" style="margin-top:12px;flex-wrap:wrap;">
       <button class="btn btn-outline" id="printReceiptBtn" style="flex:1;">🖨️ طباعة الإيصال</button>

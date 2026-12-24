@@ -127,7 +127,7 @@ function stubEl(id) {
   return el;
 }
 
-function statusContext({ online = true, queued = 0, demo = false } = {}) {
+function statusContext({ online = true, queued = 0 } = {}) {
   const listeners = new Map();
   const elements = {
     offlineStatusBar: stubEl('offlineStatusBar'),
@@ -152,7 +152,6 @@ function statusContext({ online = true, queued = 0, demo = false } = {}) {
       return true;
     }
   };
-  if (demo) win.__MATGAR_DEMO_MODE__ = true;
   const context = {
     window: win,
     navigator: win.navigator,
@@ -181,10 +180,9 @@ test('حالة الشريط: متزامن أخضر، معلّق برتقالي �
     assert.equal(got.cls, cls);
     assert.equal(got.text, text);
   };
-  check({ online: true, queued: 0, demo: false }, 'is-online', 'متصل — متزامن');
-  check({ online: true, queued: 3, demo: false }, 'is-pending', 'متصل — 3 عمليات بانتظار المزامنة');
-  check({ online: false, queued: 5, demo: false }, 'is-offline', 'وضع العمل بدون إنترنت');
-  check({ online: true, queued: 0, demo: true }, '', 'وضع تجريبي — بلا اتصال ببيانات المحل');
+  check({ online: true, queued: 0 }, 'is-online', 'متصل — متزامن');
+  check({ online: true, queued: 3 }, 'is-pending', 'متصل — 3 عمليات بانتظار المزامنة');
+  check({ online: false, queued: 5 }, 'is-offline', 'وضع العمل بدون إنترنت');
 });
 
 test('تحديث الشريط: الفئات والنص والعدّاد تتبع الطابور والاتصال', async () => {

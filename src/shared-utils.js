@@ -89,18 +89,6 @@
     return (Array.isArray(list) ? list : [])
       .find(item => item && sameId(item.id, id));
   }
-  // م-26: لقطة عميقة لسلة/طلب قبل التجريبي — تعديلات
-  // التجريبي على نفس الكائنات لا تلوث سلة المدير الحقيقية.
-  function cloneCartSnapshot(cart, order) {
-    const clone = value => {
-      try { return JSON.parse(JSON.stringify(value)); } catch (_e) { return null; }
-    };
-    return {
-      cart: Array.isArray(cart) ? (clone(cart) || []) : [],
-      order: order && typeof order === 'object' && !Array.isArray(order)
-        ? (clone(order) || {}) : {}
-    };
-  }
   // م-27: دمج قيم نموذج الإعدادات فوق الحالية بلا تعديل
   // الأصل — حفظ الشعار كان يكتب state.settings القديمة ثم
   // يعيد فتح النموذج فتضيع تعديلات الاسم/الهاتف غير المحفوظة.
@@ -1767,7 +1755,7 @@
         ...openShift,
         openedAtMs: overviewTimestamp(openShift.openedAt),
         // مبيعات الوردية حيًا من فواتيرها لا من عدّادات مخزنة قديمة
-        // قد تبقى صفرًا في الوضع المحلي/التجريبي أو خاطئة النوع.
+        // قد تبقى صفرًا في الوضع المحلي أو خاطئة النوع.
         salesCount: visibleSales.filter(sale => !isReturned(sale.returned) && sale.shiftId != null
           && String(sale.shiftId) === String(openShift.id ?? '')).length,
         salesTotal: roundMoney(visibleSales
@@ -4309,7 +4297,7 @@
   }
 
   global.MatgarUtils = Object.freeze({
-    escapeHtml, isAdminRole, normalizeRole, internalEmailForUsername, usernameEmailProblem, isAdminUser, sameId, findById, cloneCartSnapshot, mergeSettingsForm, auditTimeMs, expensesInRange, isTrueFlag, isFalseFlag, isReturned, isDeletedFlag, isActiveFlag, normalizeBarcode, barcodeKey, roundMoney, sumMoneyField, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
+    escapeHtml, isAdminRole, normalizeRole, internalEmailForUsername, usernameEmailProblem, isAdminUser, sameId, findById, mergeSettingsForm, auditTimeMs, expensesInRange, isTrueFlag, isFalseFlag, isReturned, isDeletedFlag, isActiveFlag, normalizeBarcode, barcodeKey, roundMoney, sumMoneyField, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
     csvCells, mapCsvHeader, parseCSV, parseCSVWithMeta, prepareMenuImport, importNumber,
     csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary, shiftCloseSummary, expenseBelongsToShift, expenseShiftIdFor, storeOverviewSummary, lowStockProducts, currentStockRows,
     PAYMENT_METHODS, paymentPartsOf, paymentPartsCorrupt, paymentAmountOf, paymentCashAmount, paymentLabel,

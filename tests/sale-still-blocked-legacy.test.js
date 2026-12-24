@@ -176,6 +176,6 @@ assert.match(cashier, /رفضت قاعدة البيانات إنشاء طلب ا
 assert.match(cashier, /رفضت قاعدة البيانات حفظ الفاتورة داخل معاملة البيع/);
 
 // --- كاش SW فوق v50 ---
-assert.match(sw, /matgar-elashry-shell-v75/);
+assert.match(sw, /matgar-elashry-shell-v76/);
 
 console.log('sale-still-blocked-legacy: كل التركيبات القديمة تمر، والصالة بلا اسم/هاتف');

@@ -447,8 +447,7 @@ test('قواعد: حراس الحقل الغائب وحذف ناعم للمدي�
   const app = read('src/app.js');
   assert.ok(app.includes('state.products.find(x => String(x.id) === String(p.id))'),
     'حذف الصنف على الكائن الحالي لا مرجع قديم');
-  assert.ok(app.includes('periodReportCache.clear()'), 'مسح كاش التقارير حول التجريبي');
-  assert.ok(app.includes('pendingSaves.values()'), 'انتظار الحفظ المعلّق قبل التجريبي');
+  assert.ok(app.includes('storePeriodReportCached(periodReportCache'), 'كاش تقارير ببصمة بيانات');
   const indexes = JSON.parse(read('firestore.indexes.json'));
   assert.ok(indexes.indexes.some(index =>
     index.fields.some(f => f.fieldPath === 'customerId')

@@ -17,7 +17,6 @@ const REWRITES = [
   ["from './app.js'", "from './app.min.js'"],
   ["from './cashier.js'", "from './cashier.min.js'"],
   ["'src/thermal-print.js'", "'src/thermal-print.min.js'"],
-  ["'src/demo-store.js'", "'src/demo-store.min.js'"],
   ["'src/ai-assistant.js'", "'src/ai-assistant.min.js'"],
 ];
 

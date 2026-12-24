@@ -33,15 +33,6 @@ let storageMode = 'none'; // 'firebase' | 'claude' | 'browser' | 'none'
 let firebaseReadFailed = false;
 let dataLoadFailed = false; // true عند فشل تحميل بيانات المتجر — لا تُعرض منتجات وهمية أبدًا
 let currentUser = null;
-/* ===== الوضع التجريبي =====
-   demoMode يعزل كل شيء: الحالة تُستبدل ببيانات تجريبية في الذاكرة،
-   والحفظ/المزامنة/الاشتراكات/التدقيق تتوقف، والمستودع نفسه يرفض أي
-   وصول Firestore (window.__MATGAR_DEMO_MODE__). الخروج يسترجع لقطة
-   ما قبل الدخول كما هي — بلا أثر على بيانات المحل الحقيقية. */
-let demoMode = false;
-let demoSnapshot = null;
-let demoCustomers = [];
-function isDemoMode(){ return demoMode; }
 let realtimeUnsubs = [];      // معالجات إيقاف الاستماع اللحظي لكل مستند
 let saleInProgress = false;   // يمنع الضغط المزدوج على زر تأكيد البيع
 let activeOfflineOperationId = null;
@@ -160,7 +151,7 @@ function resetIdleTimer(){
   if(idleWarnTimer) clearTimeout(idleWarnTimer);
   if(!currentUser) return;
   idleWarnTimer = setTimeout(() => { if(currentUser) showIdleWarning(); }, IDLE_WARN_MS);
-  idleTimer = setTimeout(() => { if(currentUser) { if(demoMode) exitDemoStore(); else logout('idle'); } }, IDLE_LIMIT_MS);
+  idleTimer = setTimeout(() => { if(currentUser) logout('idle'); }, IDLE_LIMIT_MS);
 }
 function stopIdleTimer(){
   if(idleTimer){ clearTimeout(idleTimer); idleTimer = null; }
@@ -181,7 +172,6 @@ function showIdleWarning(){
 // المستخدم على نفس الجهاز، حتى لا تضيع سلة مفتوحة بسبب الخمول.
 const STASHED_CART_KEY = 'matgar-stashed-cart-v1';
 function stashCartForIdleLogout(){
-  if(demoMode) return;
   try{
     if(!currentUser || !cart.length) return;
     localStorage.setItem(STASHED_CART_KEY, JSON.stringify({ username: normalizeUsername(currentUser.username), cart, savedAt: Date.now() }));
@@ -324,7 +314,7 @@ function recordLastLogin(user){
   // أس-1: كتابة مصغّرة (lastLoginAt وحده) لا حفظ السجل
   // المطبَّع كاملًا — كاشير قديم role:'كاشير'/active:'1' كان
   // يُرفض من changedOnly في القواعد عند كل دخول.
-  if(!demoMode && COLLECTIONS_BACKEND_ENABLED
+  if(COLLECTIONS_BACKEND_ENABLED
     && window.MatgarCollections && MatgarCollections.updateOwnUserFields){
     MatgarCollections.updateOwnUserFields(
       { lastLoginAt: record.lastLoginAt }, record).catch(() => {});
@@ -597,7 +587,6 @@ async function storageSet(key, value){
 }
 
 async function syncDirtyLocalData(){
-  if(demoMode) return;
   // بعد العمل دون إنترنت تظل storageMode = browser-offline حتى تعود الشبكة؛
   // لا تجعل هذه الحالة المزامنة تخرج مبكرًا، ما دام Firestore والمستخدم متاحين.
   if(!navigator.onLine || !db || !currentUser) return;
@@ -634,7 +623,6 @@ async function syncDirtyLocalData(){
 }
 
 function requireCloudForSensitiveWrite(){
-  if(demoMode) return true; // التجريبي يعمل في الذاكرة فقط
   if(!navigator.onLine) return true;
   // وجود Firestore هو معيار السماح بمحاولة البيع؛ وضع firebase-fallback
   // قد ينتج عن مستند اختياري أو قراءة قديمة، ولا يعني أن معاملة البيع
@@ -669,7 +657,6 @@ function refreshOfflineReservations(){
 }
 
 async function loadAll(){
-  if(demoMode) return;
   perfStart('loadAll');
   dataLoadFailed = false;
   // ح-13: معرّف جلسة التحميل — نتيجة متأخرة بعد دخول مستخدم آخر
@@ -834,7 +821,6 @@ async function confirmLargeHistoryFetch(estimate, actionLabel){
 // جزئية في عنوان التقرير.
 async function ensureSalesHistoryForRange(startMs, label){
   const fromMs = Math.max(0, Number(startMs) || 0);
-  if(demoMode){ reportHistoryIncomplete = false; return true; }
   if(!COLLECTIONS_BACKEND_ENABLED || !db || !currentUser) return true;
   const completeness = () => ({
     sales: salesHistoryCompleteFromMs <= fromMs,
@@ -926,7 +912,6 @@ let lastSaveError = null;
 // انتهاء الأولى، فلا تكتب لقطة أقدم فوق الأحدث عند بطء الشبكة.
 const saveChains = new Map();
 function save(which){
-  if(demoMode){ if(which === 'products') invalidateProductIndex(); return Promise.resolve(true); }
   if(!storageOK){
     recordHealthError(`حفظ البيانات (${which})`, 'التخزين غير متاح — لم يُحفظ التعديل');
     return Promise.resolve(false);
@@ -939,7 +924,6 @@ function save(which){
   const timer = setTimeout(async () => {
     pendingSaves.delete(which);
     lastSaveError = null;
-    if(demoMode){ resolvePromise(true); return; }
     perfStart(`save.${which}`);
     try{
       const previous = saveChains.get(which);
@@ -996,7 +980,7 @@ function mergeWindowedItems(existing, incoming){
   return mergeHistoryItems(keptOlder, incoming);
 }
 function startRealtimeSync(){
-  if(demoMode || !db || !currentUser) return;
+  if(!db || !currentUser) return;
   // اشتراكات هذا المستخدم تعمل أصلًا: إعادة الاشتراك تعيد قراءة اللقطة
   // الأولى كاملة بلا أي فائدة.
   if(realtimeStartedFor === String(currentUser.id) && realtimeUnsubs.length) return;
@@ -1004,7 +988,7 @@ function startRealtimeSync(){
   realtimeStartedFor = String(currentUser.id);
   if(COLLECTIONS_BACKEND_ENABLED){
     const rerender = () => {
-      if(demoMode || !currentUser) return;
+      if(!currentUser) return;
       const modalOpen = document.getElementById('modalBack').classList.contains('open');
       if(!modalOpen) scheduleRender();
     };
@@ -1016,7 +1000,7 @@ function startRealtimeSync(){
     const onSubscriptionError = label => error => recordHealthError(`الاشتراك اللحظي (${label})`, error);
     // إيقاف/حذف الحساب يسري على الجلسة القائمة فورًا، لا عند الدخول التالي.
     realtimeUnsubs.push(MatgarCollections.subscribeUser(currentUser.id, record => {
-      if(demoMode || !currentUser) return;
+      if(!currentUser) return;
       if(!record || !isActiveUser(record)){
         toast('تم إيقاف أو حذف هذا الحساب — سيتم تسجيل الخروج');
         logout();
@@ -1027,19 +1011,16 @@ function startRealtimeSync(){
       if(roleChanged){ applyRolePermissions(); scheduleRender(); }
     }, onSubscriptionError('حسابي')));
     realtimeUnsubs.push(MatgarCollections.subscribeProducts((items, deletedItems) => {
-      if(demoMode) return;
       state.products = items; state.deletedProducts = deletedItems || [];
       if(currentUser?.role !== 'admin') stripLegacyBuyPrice();
       markCloudSyncSuccess(); invalidateProductIndex(); rerender();
     }, onSubscriptionError('المنتجات')));
     if(currentUser.role === 'cashier'){
       realtimeUnsubs.push(MatgarCollections.subscribeOwnSales(currentUser.id, items => {
-        if(demoMode) return;
         state.sales = mergeWindowedItems(state.sales, items); markCloudSyncSuccess(); rerender();
       }, onSubscriptionError('مبيعاتي'), historyWindowStartMs));
     } else {
       realtimeUnsubs.push(MatgarCollections.subscribeWindowedCollection('sales', historyWindowStartMs, items => {
-        if(demoMode) return;
         state.sales = mergeWindowedItems(state.sales, items); markCloudSyncSuccess(); rerender();
       }, onSubscriptionError('المبيعات')));
     }
@@ -1047,7 +1028,7 @@ function startRealtimeSync(){
   }
   Object.entries(KEYS).forEach(([stateKey, docKey]) => {
     const unsub = firestoreRepository.subscribe(docKey, (raw, snapshot) => {
-      if(demoMode || !currentUser) return;
+      if(!currentUser) return;
       if(raw == null) return;
       // ت-10: الحالة استُبدلت بنسخة الاشتراك، فشرط الكتابة التالية
       // هو نسختها هي لا نسخة قراءة أقدم.
@@ -1085,7 +1066,7 @@ function sanitizeAuditValue(value, depth = 0){
   return value;
 }
 async function logAudit(action, targetType, details){
-  if(demoMode || !db) return;
+  if(!db) return;
   try{
     // سجل التدقيق تحت stores/{storeId}/auditLog (القواعد تمنع المجموعة القديمة على مستوى الجذر).
     const coll = (typeof MatgarCollections !== 'undefined' && MatgarCollections.collection)
@@ -1105,7 +1086,7 @@ async function logAudit(action, targetType, details){
     لكنه لا يُبتلع بصمت بعد الآن — يظهر في الكونسول للتشخيص. */ console.warn('تعذر تسجيل قيد المراجعة:', action, e); }
 }
 async function loadAuditLog(limit){
-  if(demoMode || !db) return null;
+  if(!db) return null;
   try{
     // القراءة من نفس مسار الكتابة تحت المتجر — قراءة مجموعة الجذر كانت
     // مرفوضة بالقواعد فظهر السجل فارغًا دائمًا.
@@ -1119,7 +1100,7 @@ async function loadAuditLog(limit){
 // عند دخول المدير: مسح هاشات كلمات المرور القديمة ممن لديهم حساب Auth.
 // فشل التنظيف لا يمنع الدخول؛ يُعاد في الدخول التالي.
 async function cleanupLegacyPasswordHashes(){
-  if(demoMode || !db || !currentUser || currentUser.role !== 'admin') return;
+  if(!db || !currentUser || currentUser.role !== 'admin') return;
   if(typeof MatgarCollections === 'undefined' || !MatgarCollections.cleanupLegacyPasswordHashes) return;
   try{
     const result = await MatgarCollections.cleanupLegacyPasswordHashes(state.users);
@@ -1234,7 +1215,6 @@ function backupsCollection(){
     : db.collection('backups');
 }
 async function createCloudBackup(){
-  if(demoMode){ toast('النسخ السحابية غير متاحة في الوضع التجريبي'); return; }
   if(!db || !currentUser || currentUser.role !== 'admin'){
     toast('النسخة السحابية للمدير فقط');
     return;
@@ -1320,7 +1300,7 @@ async function pruneOldBackups(keep){
   }catch(e){ /* تجاهل أي خطأ هنا، مش عملية حرجة */ }
 }
 async function loadAutoBackups(limit){
-  if(demoMode || !db) return null; // ت-17: لا اتصال ≠ لا نسخ
+  if(!db) return null; // ت-17: لا اتصال ≠ لا نسخ
   try{
     // قائمة النسخ بحقول خفيفة فقط — لا قراءة محتوى كل نسخة (حتى 1MB
     // للواحدة) لمجرد عرض تاريخها؛ المحتوى يُجلب عند التنزيل فقط.
@@ -1422,7 +1402,6 @@ async function runWeeklyBackupDownload(){
   return 'ok';
 }
 async function maybeAutoWeeklyBackup(){
-  if(demoMode) return;
   if(!currentUser || currentUser.role !== 'admin') return;
   if(!weeklyAutoBackupEnabled()) return; // الافتراضي إيقاف — لا تنزيل بلا تفعيل صريح
   if(weeklyBackupAttemptedThisSession) return;
@@ -1446,7 +1425,6 @@ async function maybeAutoWeeklyBackup(){
   }
 }
 async function downloadWeeklyBackupNow(){
-  if(demoMode){ toast('النسخة الاحتياطية غير متاحة في الوضع التجريبي'); return; }
   if(!currentUser || currentUser.role !== 'admin') return;
   if(weeklyBackupInProgress){ toast('جاري تجهيز النسخة الاحتياطية...'); return; }
   weeklyBackupInProgress = true;
@@ -1460,7 +1438,6 @@ async function downloadWeeklyBackupNow(){
   }finally{ weeklyBackupInProgress = false; }
 }
 async function maybeAutoMonthlySheet(){
-  if(demoMode) return;
   // مع أول نسخة أسبوعية في شهر جديد، يُنزَّل شيت الشهر المنتهي إن كانت
   // بياناته محمّلة وكاملة؛ وإلا يُكتفى بنسخة JSON ولا يُنزَّل شيت ناقص.
   const latest = latestMonthlySummary();
@@ -1472,7 +1449,7 @@ async function maybeAutoMonthlySheet(){
   }catch(e){ console.warn('monthly sheet auto download failed', e); recordHealthError('تنزيل شيت الملخص الشهري', e); }
 }
 function weeklyBackupBannerHtml(){
-  if(demoMode || !currentUser || currentUser.role !== 'admin') return '';
+  if(!currentUser || currentUser.role !== 'admin') return '';
   if(!weeklyAutoBackupEnabled()) return ''; // الإيقاف يعني لا تنزيل ولا بانر إلحاح
   const st = weeklyBackupState();
   const last = Number(st.lastSuccessAt) || 0;
@@ -1558,13 +1535,6 @@ function downloadXlsxFile(bytes, filename){
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-async function ensureDemoStore(){
-  if(window.MatgarDemo) return true;
-  try{ await MatgarUtils.loadScriptOnce('src/demo-store.js'); }
-  catch(_e){ toast('المتجر التجريبي غير متاح الآن — تحقق من الاتصال وأعد فتح الصفحة'); return false; }
-  if(!window.MatgarDemo){ toast('المتجر التجريبي غير متاح الآن — أعد فتح الصفحة'); return false; }
-  return true;
-}
 async function ensureAiAssistant(){
   if(window.MatgarAI) return true;
   try{ await MatgarUtils.loadScriptOnce('src/ai-assistant.js'); }
@@ -1635,7 +1605,6 @@ async function exportProductsCsv(){
 }
 async function importProductsCsv(e){
   if(!MatgarUtils.isAdminUser(currentUser)){ toast('استيراد المنيو للمدير فقط'); e.target.value = ''; return; }
-  if(demoMode){ toast('استيراد المنيو غير متاح في الوضع التجريبي — جرّب إضافة صنف يدويًا'); e.target.value = ''; return; }
   const file = e.target.files[0];
   if(!file) return;
   if(file.size > 5 * 1024 * 1024){ toast('حجم الملف كبير، استخدم ملفًا أقل من 5 ميجابايت'); e.target.value = ''; return; }
@@ -3394,7 +3363,7 @@ const MONTHLY_SUMMARY_SEEN_KEY = 'matgar-monthly-summary-seen-v1';
 let periodReportDays = 7;
 let periodReportMonth = null; // { monthsAgo, key } أو null للتقرير الدوري بالأيام
 function isHistoryCompleteFromMs(fromMs) {
-  if (!COLLECTIONS_BACKEND_ENABLED || !db || demoMode) return true;
+  if (!COLLECTIONS_BACKEND_ENABLED || !db) return true;
   // الاكتمال فواتير ومصاريف وورديات معًا: مصروفات أقدم من نافذة
   // الدخول كانت تظهر صفرًا في ملخص شهري «مكتمل».
   if (Number(salesHistoryCompleteFromMs || 0) > Number(fromMs)) return false;
@@ -3454,7 +3423,6 @@ function monthlySummarySeen() {
   try { return JSON.parse(localStorage.getItem(MONTHLY_SUMMARY_SEEN_KEY) || '{}'); } catch (_) { return {}; }
 }
 function markMonthlySummarySeen(key) {
-  if(demoMode) return;
   try {
     const seen = monthlySummarySeen();
     seen[key] = Date.now();
@@ -3815,7 +3783,7 @@ function openSaleDetail(saleId){
       const btn = document.getElementById('returnSaleBtn');
       if(btn){ btn.disabled = true; btn.textContent = 'جاري الاسترجاع...'; }
       try{
-        if(!demoMode && COLLECTIONS_BACKEND_ENABLED){
+        if(COLLECTIONS_BACKEND_ENABLED){
           // مهلة صريحة كما في البيع: وعد عالق كان يجمّد الاسترجاع،
           // وإعادة المحاولة بنفس requestId آمنة لا تكرر الإرجاع.
           const requestId = await MatgarUtils.withTimeout(MatgarCollections.createReturnRequest({
@@ -3852,7 +3820,7 @@ function openSaleDetail(saleId){
         }
         // معاملة الاسترجاع في النموذج الجديد تسجّل القيد بنفسها؛ التسجيل
         // هنا للمسار المحلي فقط حتى لا يتكرر القيد في السجل.
-        if(demoMode || !COLLECTIONS_BACKEND_ENABLED) logAudit('استرجاع فاتورة', 'sales', { invoiceNo: s.invoiceNo, total: s.total });
+        if(!COLLECTIONS_BACKEND_ENABLED) logAudit('استرجاع فاتورة', 'sales', { invoiceNo: s.invoiceNo, total: s.total });
         closeModal();
         renderStockView(); renderPosList(); renderProdMgmt(); renderReports();
       }catch(e){
@@ -3963,10 +3931,10 @@ async function advanceKitchenOrder(saleId){
     for(const stepStatus of plan){
       const stepUpdatedAt = Date.now();
       // النموذج الجديد: تحديث حقول المطبخ فقط (القواعد تمنع أي تعديل آخر على الفاتورة).
-      if(!demoMode && COLLECTIONS_BACKEND_ENABLED && typeof MatgarCollections !== 'undefined' && MatgarCollections.updateSaleKitchenStatus){
+      if(COLLECTIONS_BACKEND_ENABLED && typeof MatgarCollections !== 'undefined' && MatgarCollections.updateSaleKitchenStatus){
         await MatgarCollections.updateSaleKitchenStatus(sale.id, { kitchenStatus: stepStatus, kitchenUpdatedAt: stepUpdatedAt });
       } else {
-        // الحفظ المحلي/التجريبي يكتب الحالة الحالية: ضع خطوة الخطة
+        // الحفظ المحلي يكتب الحالة الحالية: ضع خطوة الخطة
         // قبل كل حفظ حتى تتسلسل الكتابات كما في السحابة.
         sale.kitchenStatus = stepStatus;
         sale.kitchenUpdatedAt = stepUpdatedAt;
@@ -4015,7 +3983,7 @@ async function serveStaleKitchenOrders(){
       sale.kitchenStatus = 'served';
       sale.kitchenUpdatedAt = Date.now();
       try{
-        if(!demoMode && COLLECTIONS_BACKEND_ENABLED && typeof MatgarCollections !== 'undefined' && MatgarCollections.updateSaleKitchenStatus){
+        if(COLLECTIONS_BACKEND_ENABLED && typeof MatgarCollections !== 'undefined' && MatgarCollections.updateSaleKitchenStatus){
           await MatgarCollections.updateSaleKitchenStatus(sale.id, { kitchenStatus: 'served', kitchenUpdatedAt: sale.kitchenUpdatedAt });
         } else if(!await save('sales')){
           throw new Error('تعذر الحفظ المحلي');
@@ -4184,7 +4152,7 @@ async function advanceDeliveryOrder(saleId){
   sale.deliveryStatus = current.next;
   renderDeliveryBoard(); // رد فعل فوري أثناء انتظار الحفظ
   try{
-    if(!demoMode && COLLECTIONS_BACKEND_ENABLED){
+    if(COLLECTIONS_BACKEND_ENABLED){
       await MatgarCollections.updateDeliveryStatus(sale.id, current.next);
     } else if(!await save('sales')){
       throw new Error('تعذر حفظ حالة التوصيل');
@@ -4212,7 +4180,6 @@ document.getElementById('deliveryBoard')?.addEventListener('click', e => {
 let customersCache = [];
 let customersLoadedAt = 0;
 async function loadCustomers(force){
-  if(demoMode) return demoCustomers;
   if(!currentUser || currentUser.role !== 'admin') return [];
   // ت-17: النتيجة الفارغة تُخزَّن بوقتها أيضًا — لا إعادة جلب كل بحث.
   if(!force && customersLoadedAt && Date.now() - customersLoadedAt < 60000){
@@ -4250,7 +4217,7 @@ async function renderCustomers(){
   try{
     let list = await loadCustomers(false);
     // بحث برقم كامل غير موجود في القائمة المسقوفة: قراءة مستند واحد.
-    if(!demoMode && phoneTerm && !list.some(c => MatgarUtils.sameId(c.id, phoneTerm))){
+    if(phoneTerm && !list.some(c => MatgarUtils.sameId(c.id, phoneTerm))){
       const found = await MatgarCollections.getCustomerByPhone(phoneTerm);
       if(found) list = [found, ...list];
     }
@@ -4292,14 +4259,7 @@ function openCustomerForm(customer){
     if(!profile.name){ toast('اكتب اسم العميل'); return; }
     if(!MatgarUtils.normalizeCustomerPhone(profile.phone)){ toast('رقم تليفون العميل غير صالح'); return; }
     try{
-      if(demoMode){
-        const phone = MatgarUtils.normalizeCustomerPhone(profile.phone);
-        const existing = MatgarUtils.findById(demoCustomers, phone);
-        if(existing) Object.assign(existing, { name: profile.name, address: profile.address });
-        else demoCustomers.unshift({ id: phone, phone, name: profile.name, address: profile.address, ordersCount: 0, totalSpent: 0 });
-      } else {
-        await MatgarCollections.saveCustomer(profile);
-      }
+      await MatgarCollections.saveCustomer(profile);
       customersLoadedAt = 0;
       closeModal();
       toast('تم حفظ العميل');
@@ -4324,19 +4284,15 @@ function openCustomerForm(customer){
   });
 }
 async function openCustomerHistory(customerId){
-  const customer = demoMode
-    ? MatgarUtils.findById(demoCustomers, customerId)
-    : MatgarUtils.findById(customersCache, customerId)
-      || await MatgarCollections.getCustomerByPhone(customerId).catch(() => null);
+  const customer = MatgarUtils.findById(customersCache, customerId)
+    || await MatgarCollections.getCustomerByPhone(customerId).catch(() => null);
   openModal(`
     <div class="modal-title">${esc(customer?.name || 'عميل')} · <span class="num">${esc(customer?.phone || customerId)}</span></div>
     <div class="muted" style="margin-bottom:10px;">${esc(customer?.address || 'بلا عنوان')} · الطلبات: ${esc(customer?.ordersCount || 0)} · إجمالي المشتريات: ${money(customer?.totalSpent || 0)}</div>
     <div id="customerHistoryList"><div class="empty">جارٍ تحميل طلبات العميل...</div></div>
   `);
   try{
-    const sales = demoMode
-      ? (state.sales || []).filter(s => MatgarUtils.sameId(s.customerId, customerId)).slice(0, 50)
-      : await MatgarCollections.listCustomerSales(customerId, 50);
+    const sales = await MatgarCollections.listCustomerSales(customerId, 50);
     const wrap = document.getElementById('customerHistoryList');
     if(!wrap) return;
     wrap.innerHTML = sales.length ? sales.map(sale => `
@@ -4387,17 +4343,16 @@ document.getElementById('customersList')?.addEventListener('click', async e => {
   const deleteBtn = e.target.closest('[data-customer-delete]');
   if(openBtn) openCustomerHistory(openBtn.getAttribute('data-customer-open'));
   if(editBtn){
-    const customer = (demoMode ? demoCustomers : customersCache)
+    const customer = customersCache
       .find(c => MatgarUtils.sameId(c.id, editBtn.getAttribute('data-customer-edit')));
     if(customer) openCustomerForm(customer);
   }
   if(deleteBtn){
     const id = deleteBtn.getAttribute('data-customer-delete');
-    const customer = MatgarUtils.findById(demoMode ? demoCustomers : customersCache, id);
+    const customer = MatgarUtils.findById(customersCache, id);
     if(!await confirmInApp('حذف عميل', `حذف العميل ${customer?.name || id} نهائيًا؟ فواتيره القديمة تبقى كما هي.`, 'حذف العميل')) return;
     try{
-      if(demoMode) demoCustomers = demoCustomers.filter(c => !MatgarUtils.sameId(c.id, id));
-      else await MatgarCollections.deleteCustomer(id);
+      await MatgarCollections.deleteCustomer(id);
       customersCache = customersCache.filter(c => !MatgarUtils.sameId(c.id, id));
       logAudit('حذف عميل', 'customers', { phone: id });
       toast('تم حذف العميل');
@@ -4454,7 +4409,7 @@ async function openWhatsappDailySummary(){
     shifts: state.shifts,
     // فواتير الأوفلاين المعلقة تُذكر في الملخص كجزئية حتى المزامنة
     // (عيب 15): قراءة الطابور هنا لا قراءة Firestore إضافية.
-    queueItems: (!demoMode && window.MatgarOfflineQueue)
+    queueItems: (window.MatgarOfflineQueue)
       ? await window.MatgarOfflineQueue.list().catch(() => [])
       : [],
     nowMs: Date.now()
@@ -4639,7 +4594,6 @@ function updatePageContext(view){
 // نافذًا عند فتح شاشة المخزون إن مرت 5 دقائق على آخر جلب، فتصل حركات
 // الأجهزة الأخرى دون دفع ثمن اشتراك دائم.
 async function maybeRefreshMoves(){
-  if(demoMode) return;
   if(!COLLECTIONS_BACKEND_ENABLED || !db || !currentUser || currentUser.role === 'cashier' || !navigator.onLine) return;
   if(Date.now() - lastMovesFetchAt < 5 * 60 * 1000) return;
   try{
@@ -4787,131 +4741,6 @@ document.getElementById('togglePwBtn').addEventListener('click', () => {
   btn.textContent = showing ? '👁' : '🙈';
   btn.setAttribute('aria-label', showing ? 'إظهار كلمة المرور' : 'إخفاء كلمة المرور');
 });
-/* ===== المتجر التجريبي: للمدير فقط =====
-   لا دخول من شاشة الدخول العامة ولا من حساب كاشير؛ المدير الحقيقي
-   وحده يدخله من الإعدادات. الدخول يحفظ لقطة الحالة الحقيقية
-   (مراجع الكائنات نفسها بلا نسخ: التجريبي يستبدل state كاملة ولا
-   يلمس كائناتها) ويوقف الاشتراكات اللحظية. الخروج يرمي بيانات
-   التجريبي ويسترجع لقطة المدير الحقيقي وجلسته كما كانت. */
-function updateDemoBadge(){
-  const badge = document.getElementById('demoBadge');
-  if(badge) badge.hidden = !demoMode;
-  document.body.classList.toggle('demo-mode', demoMode);
-}
-let demoEntering = false;
-async function enterDemoStore(){
-  if(demoMode || demoEntering) return;
-  // حارس صلاحية داخل الدالة نفسها، لا إخفاء زر فقط: مدير حقيقي فقط.
-  if(!currentUser || currentUser.role !== 'admin'){
-    toast('المتجر التجريبي للمدير فقط');
-    return;
-  }
-  if(!(await ensureDemoStore())) return;
-  demoEntering = true;
-  try{
-    // حفظ حقيقي معلّق في نافذة debounce: مؤقته كان يرى demoMode
-    // فيُعلن نجاحًا بلا كتابة ويضيع التعديل. ننتظره قبل التبديل.
-    const pending = [...pendingSaves.values()].map(entry => entry.promise);
-    if(pending.length){
-      toast('جاري حفظ آخر تعديلاتك قبل الدخول للتجريبي...');
-      const results = await Promise.all(pending);
-      if(results.includes(false)){
-        toast('تعذر حفظ آخر تعديلاتك — لم ندخل التجريبي حتى لا تضيع. حاول مرة أخرى');
-        return;
-      }
-    }
-    if(demoMode || !currentUser || currentUser.role !== 'admin') return;
-  } finally { demoEntering = false; }
-  periodReportCache.clear();
-  stopRealtimeSync();
-  demoSnapshot = {
-    state: { ...state }, currentUser, storageMode, storageOK,
-    customersCache, customersLoadedAt, historyWindowStartMs,
-    salesLoadedFromMs, salesHistoryCompleteFromMs, salesHistoryExpanded,
-    expensesHistoryCompleteFromMs, shiftsHistoryTruncated, shiftsLoadedFromMs, shiftsHistoryCompleteFromMs,
-    reportHistoryIncomplete, lastMovesFetchAt, dataLoadFailed,
-    // م-26: سلة المدير وطلبه الحقيقيان يعودان عند الخروج.
-    cartSnapshot: MatgarUtils.cloneCartSnapshot(cart, getRestaurantOrderSnapshot())
-  };
-  const demo = window.MatgarDemo.buildDemo(Date.now());
-  demoMode = true;
-  window.__MATGAR_DEMO_MODE__ = true;
-  Object.assign(state, demo.state);
-  demoCustomers = demo.customers;
-  customersCache = [];
-  customersLoadedAt = 0;
-  currentUser = demo.user;
-  storageMode = 'demo';
-  storageOK = true;
-  dataLoadFailed = false;
-  historyWindowStartMs = 0;
-  salesLoadedFromMs = 0;
-  salesHistoryCompleteFromMs = 0;
-  expensesHistoryCompleteFromMs = 0;
-  shiftsHistoryTruncated = false;
-  shiftsLoadedFromMs = 0;
-  shiftsHistoryCompleteFromMs = 0;
-  salesHistoryExpanded = false;
-  reportHistoryIncomplete = false;
-  setCart([]);
-  restoreRestaurantOrder({});
-  invalidateProductIndex();
-  closeModal();
-  showApp();
-  selectView('overview');
-  toast('أنت في المتجر التجريبي — كل البيانات للعرض فقط ولا تلمس محلّك الحقيقي');
-}
-function exitDemoStore(){
-  if(!demoMode) return;
-  periodReportCache.clear();
-  const snapshot = demoSnapshot;
-  demoMode = false;
-  window.__MATGAR_DEMO_MODE__ = false;
-  demoSnapshot = null;
-  demoCustomers = [];
-  customersCache = snapshot ? snapshot.customersCache : [];
-  customersLoadedAt = snapshot ? snapshot.customersLoadedAt : 0;
-  stopIdleTimer();
-  // م-26: استعادة سلة/طلب ما قبل التجريبي لا تصفيرهما.
-  if(snapshot && snapshot.cartSnapshot){
-    setCart(snapshot.cartSnapshot.cart);
-    restoreRestaurantOrder(snapshot.cartSnapshot.order);
-  } else {
-    setCart([]);
-    restoreRestaurantOrder({});
-  }
-  closeModal();
-  renderCart();
-  if(snapshot){
-    Object.assign(state, snapshot.state);
-    currentUser = snapshot.currentUser;
-    storageMode = snapshot.storageMode;
-    storageOK = snapshot.storageOK;
-    dataLoadFailed = snapshot.dataLoadFailed;
-    historyWindowStartMs = snapshot.historyWindowStartMs;
-    salesLoadedFromMs = snapshot.salesLoadedFromMs;
-    salesHistoryCompleteFromMs = snapshot.salesHistoryCompleteFromMs;
-    expensesHistoryCompleteFromMs = snapshot.expensesHistoryCompleteFromMs ?? 0;
-    shiftsHistoryTruncated = snapshot.shiftsHistoryTruncated === true;
-    shiftsLoadedFromMs = snapshot.shiftsLoadedFromMs || 0;
-    shiftsHistoryCompleteFromMs = snapshot.shiftsHistoryCompleteFromMs ?? (shiftsHistoryTruncated ? shiftsLoadedFromMs + 1 : 0);
-    salesHistoryExpanded = snapshot.salesHistoryExpanded;
-    reportHistoryIncomplete = snapshot.reportHistoryIncomplete;
-    lastMovesFetchAt = snapshot.lastMovesFetchAt;
-  } else {
-    currentUser = null;
-  }
-  invalidateProductIndex();
-  updateDemoBadge();
-  if(currentUser){
-    showApp();
-    toast('خرجت من المتجر التجريبي — رجعت لبيانات محلّك الحقيقية كما هي');
-  } else {
-    showLoginScreen();
-    toast('خرجت من المتجر التجريبي — لم يُحفظ أي تغيير');
-  }
-}
-document.getElementById('demoExitBtn')?.addEventListener('click', exitDemoStore);
 function showLoginScreen(){
   document.getElementById('splash').style.display = 'none';
   renderLoginScreen();
@@ -4933,17 +4762,15 @@ function showApp(){
   updatePageContext(document.querySelector('nav.tabbar button.active')?.getAttribute('data-view') || 'cashier');
   updateShiftBadge();
   startRealtimeSync();
-  updateDemoBadge();
   if(currentUser){
     logAudit('تسجيل دخول', 'session', { username: currentUser.username });
     // دخول ناجح أونلاين: يُختم الآن حتى لا يُطرد المستخدم اليومي
     // بعد 7 أيام من آخر إدخال كلمة مرور.
-    if(!demoMode && navigator.onLine) stampLastOnlineUse();
+    if(navigator.onLine) stampLastOnlineUse();
     resetIdleTimer();
-    if(!demoMode) restoreStashedCart();
+    restoreStashedCart();
   }
   syncAiKeyCloudStore();
-  if(demoMode) return; // لا نسخة أسبوعية ولا مزامنة طابور في التجريبي
   // نسخة أسبوعية على جهاز المدير: التنزيل التلقائي متوقف افتراضيًا،
   // ولا يعمل عند هذا الدخول إلا إن فعّله المدير صراحة من الإعدادات
   // ومرّت 7 أيام منذ آخر نسخة ناجحة. لا بيانات تُرفع للسحابة هنا.
@@ -4952,7 +4779,6 @@ function showApp(){
   window.dispatchEvent(new Event('matgar:sync-offline-queue'));
 }
 function logout(reason){
-  if(demoMode){ exitDemoStore(); return; }
   const auditPromise = currentUser
     ? logAudit(reason === 'idle' ? 'تسجيل خروج تلقائي (عدم نشاط)' : 'تسجيل خروج', 'session', { username: currentUser.username })
     : Promise.resolve();
@@ -5329,7 +5155,7 @@ document.getElementById('forgotPwBtn')?.addEventListener('click', () => {
 // «الوردية ليست مفتوحة» ولا يصل الكاشير لفتح بديل — هذا هو تعليق
 // الكاشير). الفشل صامت (بلا إنترنت/مهلة) فتُستخدم الحالة المحلية.
 async function refreshOwnShifts(){
-  if(demoMode || !db || !currentUser || !COLLECTIONS_BACKEND_ENABLED) return false;
+  if(!db || !currentUser || !COLLECTIONS_BACKEND_ENABLED) return false;
   if(!navigator.onLine) return false;
   try{
     const fresh = await MatgarUtils.withTimeout(MatgarCollections.readOwnShifts(),
@@ -5350,9 +5176,9 @@ async function refreshOwnShifts(){
 
 // م-18: تجديد مصروفات الوردية من الخادم قبل ملخص/إغلاق — مصروف
 // أضافه المدير أثناء الوردية لا يصل كاشيرًا لم يُعد التحميل، فيغلق
-// بمتوقع بلا خصم. الفشل (أوفلاين/تجريبي) يبقي المحلي كما هو.
+// بمتوقع بلا خصم. الفشل (أوفلاين) يبقي المحلي كما هو.
 async function refreshShiftExpenses(shift){
-  if(demoMode || !db || !COLLECTIONS_BACKEND_ENABLED || !shift || !navigator.onLine) return;
+  if(!db || !COLLECTIONS_BACKEND_ENABLED || !shift || !navigator.onLine) return;
   if(typeof MatgarCollections === 'undefined' || !MatgarCollections.readShiftExpenses) return;
   try{
     const fresh = await MatgarUtils.withTimeout(
@@ -5422,7 +5248,7 @@ function shiftSales(shift){ return (state.sales||[]).filter(s => s.shiftId === s
 // يرجع رسالة المنع أو '' إن كان الإغلاق آمنًا. تعذر قراءة
 // الطابور يمنع أيضًا (لا إغلاق أعمى على نقد غير محسوب).
 async function queuedShiftCloseBlock(shiftId){
-  if(demoMode || !window.MatgarOfflineQueue) return '';
+  if(!window.MatgarOfflineQueue) return '';
   let records;
   try{ records = await window.MatgarOfflineQueue.list(); }
   catch(_error){ return 'تعذر فحص فواتير المزامنة المعلقة — حدّث الصفحة وحاول إغلاق الوردية مرة أخرى'; }
@@ -5449,8 +5275,8 @@ async function openShiftManager(){
       if(openShiftBtn.disabled) return;
       openShiftBtn.disabled = true;
       // بلا إنترنت فتح الوردية السحابي ينتظر للأبد — نرفض فورًا برسالة
-      // صريحة (مثل الإغلاق). الوضع التجريبي/المحلي لا يحتاج اتصالًا.
-      if(!demoMode && COLLECTIONS_BACKEND_ENABLED && !navigator.onLine){
+      // صريحة (مثل الإغلاق). الوضع المحلي لا يحتاج اتصالًا.
+      if(COLLECTIONS_BACKEND_ENABLED && !navigator.onLine){
         openShiftBtn.disabled = false;
         toast('لا يوجد اتصال بالإنترنت — افتح الوردية بعد عودة الاتصال');
         return;
@@ -5460,11 +5286,11 @@ async function openShiftManager(){
       const openingCash = Math.max(0, Number(document.getElementById('shiftOpeningCash').value) || 0);
       const draft = { id:uid(), shiftNo: MatgarUtils.nextShiftNo(state.shifts), status:'open', openedAt:Date.now(), openedById:currentUser?.id||'', openedByName:currentUser?.name||'', openingCash, openingNote:document.getElementById('shiftOpeningNote').value.trim(), totalSales:0, cashSales:0, cardSales:0, walletSales:0, salesCount:0 };
       try{
-        const shift = (!demoMode && COLLECTIONS_BACKEND_ENABLED)
+        const shift = (COLLECTIONS_BACKEND_ENABLED)
           ? await MatgarUtils.withTimeout(MatgarCollections.openShift(draft),
               MatgarUtils.OPERATION_TIMEOUT_MS, 'انتهت مهلة فتح الوردية')
           : draft;
-        if(demoMode || !COLLECTIONS_BACKEND_ENABLED){
+        if(!COLLECTIONS_BACKEND_ENABLED){
           const previousShifts = state.shifts;
           state.shifts = [shift, ...(state.shifts||[])];
           if(!await save('shifts')){
@@ -5536,7 +5362,7 @@ async function openShiftManager(){
     closeShiftBtn.disabled = true;
     // بلا إنترنت معاملة الإغلاق تنتظر للأبد — نرفض فورًا برسالة صريحة
     // بدل زر معطل بلا استجابة (هذا ما علّق الإغلاق حيًا).
-    if(!demoMode && COLLECTIONS_BACKEND_ENABLED && !navigator.onLine){
+    if(COLLECTIONS_BACKEND_ENABLED && !navigator.onLine){
       closeShiftBtn.disabled = false;
       toast('لا يوجد اتصال بالإنترنت — أغلق الوردية بعد عودة الاتصال');
       return;
@@ -5575,7 +5401,7 @@ async function openShiftManager(){
       // انتهائها نطلب التحقق قبل إعادة المحاولة؛ وإعادة إغلاق وردية
       // مغلقة أصلًا مرفوضة برسالة صريحة فإعادة المحاولة آمنة.
       const closedShift = await MatgarUtils.withTimeout((async () => {
-        if(!demoMode && COLLECTIONS_BACKEND_ENABLED){
+        if(COLLECTIONS_BACKEND_ENABLED){
           const closed = await MatgarCollections.closeShift(shift.id, {
             closedAt: Date.now(), closingCash, expectedCash: freshExpectedCash,
             ...(cashDifferenceNote ? { cashDifferenceNote } : {})
@@ -5607,7 +5433,7 @@ async function openShiftManager(){
   });
 }
 // إغلاق مدير لوردية كاشير آخر (عيب 11): نفس مسار الإغلاق
-// العادي (مهلة + رفض بلا إنترنت + مسار محلي/تجريبي)، لكن الوردية
+// العادي (مهلة + رفض بلا إنترنت + مسار محلي)، لكن الوردية
 // تُغلق بالنقد المتوقع لأن الكاشير صاحبها لم يعدّ الدرج — الفارق
 // صفر صراحةً. تأكيد قبل التنفيذ، والمدير فقط يصل هنا أصلًا.
 async function closeOtherCashierShift(shiftId, afterClose){
@@ -5625,13 +5451,13 @@ async function closeOtherCashierShift(shiftId, afterClose){
   const otherSummary = MatgarUtils.shiftCloseSummary(shift, state.sales, state.expenses, expectedCash, Date.now(), state.shifts);
   // تأكيد داخل المنصة لا حوار متصفح أصلي (نفس سبب تسليم القديم).
   if(!await confirmInApp('إغلاق وردية كاشير آخر', `إغلاق وردية #${shift.shiftNo} للكاشير ${shift.openedByName || ''}؟\nعدد الفواتير: ${otherSummary.invoiceCount} · إجمالي المبيعات: ${money(otherSummary.salesTotal)}\nنقدي: ${money(otherSummary.cashSales)} · بطاقة: ${money(otherSummary.cardSales)}\nسيُغلق بالنقد المتوقع ${money(expectedCash)} لأن الكاشير لم يعدّ الدرج.`, 'إغلاق الوردية')){ if(typeof afterClose === 'function') afterClose(); else openSystemHealth(); return; }
-  if(!demoMode && COLLECTIONS_BACKEND_ENABLED && !navigator.onLine){
+  if(COLLECTIONS_BACKEND_ENABLED && !navigator.onLine){
     toast('لا يوجد اتصال بالإنترنت — أغلق الوردية بعد عودة الاتصال');
     return;
   }
   try{
     const closedShift = await MatgarUtils.withTimeout((async () => {
-      if(!demoMode && COLLECTIONS_BACKEND_ENABLED){
+      if(COLLECTIONS_BACKEND_ENABLED){
         const closed = await MatgarCollections.closeShift(shift.id, {
           closedAt: Date.now(), closingCash: expectedCash, expectedCash
         });
@@ -5666,13 +5492,12 @@ function printShift(shift){
   const shiftCash = MatgarUtils.shiftCashSummary(shift, sales, state.expenses, Date.now(), state.shifts);
   const cardSales = sales.reduce((n,s)=>n+MatgarUtils.paymentAmountOf(s,'بطاقة'),0);
   const walletSales = sales.reduce((n,s)=>n+MatgarUtils.paymentAmountOf(s,'محفظة'),0);
-  popup.document.write(`<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>ملخص الوردية #${esc(shift.shiftNo)}</title><style>body{font-family:Arial;margin:18px;color:#111}.line{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:8px 0}h2{text-align:center}</style><h2>${esc(state.settings.storeName||'مطعم وكافيه العشري')}</h2><h3>ملخص الوردية #${esc(shift.shiftNo)}${demoMode ? ' — وضع تجريبي' : ''}</h3><div class="line"><span data-i18n>الكاشير</span><b>${esc(shift.openedByName)}</b></div><div class="line"><span>عدد الفواتير</span><b>${sales.length}</b></div><div class="line"><span>إجمالي المبيعات</span><b>${money(total)}</b></div><div class="line"><span>نقدي (في الدرج)</span><b>${money(shiftCash.cashSales)}</b></div><div class="line"><span>بطاقة</span><b>${money(cardSales)}</b></div><div class="line"><span>محفظة</span><b>${money(walletSales)}</b></div><div class="line"><span>رسوم توصيل (ضمن الإجمالي)</span><b>${money(sales.reduce((n,s)=>n+(Number(s.deliveryFee)||0),0))}</b></div><div class="line"><span>الرصيد الافتتاحي</span><b>${money(Number(shift.openingCash)||0)}</b></div><div class="line"><span>مصروفات الوردية</span><b>-${money(shiftCash.shiftExpenses)}</b></div><div class="line"><span>النقد المتوقع</span><b>${money(shiftCash.expectedCash)}</b></div><div class="line"><span>النقد الفعلي</span><b>${money(shift.closingCash)}</b></div><div class="line"><span>الفارق</span><b>${money(shift.cashDifference)}</b></div>${shift.cashDifferenceNote ? `<div class="line"><span>سبب الفارق</span><b>${esc(shift.cashDifferenceNote)}</b></div>` : ''}<script>onload=()=>{print();onafterprint=()=>close()}<\/script>`); popup.document.close();
+  popup.document.write(`<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>ملخص الوردية #${esc(shift.shiftNo)}</title><style>body{font-family:Arial;margin:18px;color:#111}.line{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:8px 0}h2{text-align:center}</style><h2>${esc(state.settings.storeName||'مطعم وكافيه العشري')}</h2><h3>ملخص الوردية #${esc(shift.shiftNo)}</h3><div class="line"><span data-i18n>الكاشير</span><b>${esc(shift.openedByName)}</b></div><div class="line"><span>عدد الفواتير</span><b>${sales.length}</b></div><div class="line"><span>إجمالي المبيعات</span><b>${money(total)}</b></div><div class="line"><span>نقدي (في الدرج)</span><b>${money(shiftCash.cashSales)}</b></div><div class="line"><span>بطاقة</span><b>${money(cardSales)}</b></div><div class="line"><span>محفظة</span><b>${money(walletSales)}</b></div><div class="line"><span>رسوم توصيل (ضمن الإجمالي)</span><b>${money(sales.reduce((n,s)=>n+(Number(s.deliveryFee)||0),0))}</b></div><div class="line"><span>الرصيد الافتتاحي</span><b>${money(Number(shift.openingCash)||0)}</b></div><div class="line"><span>مصروفات الوردية</span><b>-${money(shiftCash.shiftExpenses)}</b></div><div class="line"><span>النقد المتوقع</span><b>${money(shiftCash.expectedCash)}</b></div><div class="line"><span>النقد الفعلي</span><b>${money(shift.closingCash)}</b></div><div class="line"><span>الفارق</span><b>${money(shift.cashDifference)}</b></div>${shift.cashDifferenceNote ? `<div class="line"><span>سبب الفارق</span><b>${esc(shift.cashDifferenceNote)}</b></div>` : ''}<script>onload=()=>{print();onafterprint=()=>close()}<\/script>`); popup.document.close();
 }
 document.getElementById('shiftBadge').addEventListener('click', openShiftManager);
 
 /* ================= SETTINGS ================= */
 function storageModeLabel(){
-  if(demoMode) return { text:'🧪 وضع تجريبي — بيانات للعرض في الذاكرة فقط، لا قراءة ولا كتابة لبيانات المحل الحقيقية', cls:'pill-warn' };
   if(storageMode === 'firebase') return { text:'☁️ متصل بقاعدة بيانات سحابية — نفس البيانات على أي جهاز', cls:'pill-ok' };
   if(storageMode === 'browser-offline') return { text:'📴 وضع العمل دون إنترنت — سيُزامن تلقائيًا عند عودة الشبكة', cls:'pill-warn' };
   if(storageMode === 'firebase-fallback') return { text:'⚠️ تعذر الاتصال بالسحابة — الحفظ المحلي مؤقت فقط', cls:'pill-bad' };
@@ -5780,7 +5605,6 @@ function lastCloudSyncAt(){
 // لا نكتب localStorage مع كل لقطة.
 let lastCloudSyncMarkAt = 0;
 function markCloudSyncSuccess(){
-  if(demoMode) return;
   const now = Date.now();
   if(now - lastCloudSyncMarkAt < 30000) return;
   lastCloudSyncMarkAt = now;
@@ -5891,7 +5715,7 @@ async function getSystemHealthSnapshot(recordPerf = true){
   const isAdmin = currentUser && currentUser.role === 'admin';
   const queue = window.MatgarOfflineQueue;
   let queueReadFailed = false;
-  const queueItems = (!demoMode && queue) ? await queue.list().catch(error => {
+  const queueItems = (queue) ? await queue.list().catch(error => {
     recordHealthError('قراءة طابور المزامنة', error);
     queueReadFailed = true;
     return [];
@@ -5900,13 +5724,13 @@ async function getSystemHealthSnapshot(recordPerf = true){
   const sw = await serviceWorkerHealth();
   if(recordPerf) perfEnd('healthCheck');
   const perf = window.MatgarPerf?.snapshot ? window.MatgarPerf.snapshot() : { durations:{}, counts:{} };
-  const errorLog = demoMode ? [] : readHealthErrorLog();
+  const errorLog = readHealthErrorLog();
   // نجاح كل عملية على حدة لتصنيف أخطائها (عيب 21): آخر حفظ
   // إعدادات موثَّق (writeState يقرأ بعد الكتابة) هو الدليل الوحيد
   // المتاح لعملية بعينها — مزامنة عامة لا تكفي. لا فحص استباقي
   // لكتابة العدّاد: التحقق يتطلب كتابة تستهلك رقم فاتورة وتخاطر
   // بتكراره؛ دليله نجاح البيع نفسه وتقدّم أرقام الفواتير.
-  const lastSettingsSave = (!demoMode && isAdmin) ? readLastSettingsSave() : null;
+  const lastSettingsSave = (isAdmin) ? readLastSettingsSave() : null;
   const lastSuccessBySource = {};
   if (lastSettingsSave && Number(lastSettingsSave.at)) {
     lastSuccessBySource['حفظ البيانات (settings)'] = Number(lastSettingsSave.at);
@@ -5919,12 +5743,12 @@ async function getSystemHealthSnapshot(recordPerf = true){
     cloud: !!db && storageMode === 'firebase',
     storageMode,
     dataLoadFailed,
-    lastSyncAt: demoMode ? 0 : lastCloudSyncAt(),
+    lastSyncAt: lastCloudSyncAt(),
     lastSyncLatencyMs: healthPingLatencyMs,
     lastSuccessBySource,
     queueItems,
     queueReadFailed,
-    backup: (!demoMode && isAdmin) ? weeklyBackupState() : null,
+    backup: (isAdmin) ? weeklyBackupState() : null,
     shifts: state.shifts,
     sales: state.sales,
     products: state.products,
@@ -5934,12 +5758,11 @@ async function getSystemHealthSnapshot(recordPerf = true){
     perfDurations: perf.durations || {},
     errorLog
   });
-  return { isAdmin, health, errorLog, perf, lastSyncAt: demoMode ? 0 : lastCloudSyncAt(), lastSuccessBySource };
+  return { isAdmin, health, errorLog, perf, lastSyncAt: lastCloudSyncAt(), lastSuccessBySource };
 }
 // فحص اتصال حي: قراءة مستند الإعدادات الواحد فقط، بطلب صريح من المدير،
 // لقياس زمن الاستجابة الحقيقي بدل الاكتفاء بحالة الشبكة.
 async function pingCloudConnection(){
-  if(demoMode){ toast('فحص الاتصال بالسحابة غير متاح في الوضع التجريبي — لا اتصال بالبيانات الحقيقية أصلًا'); return; }
   if(!currentUser || currentUser.role !== 'admin') return;
   const started = performance.now();
   try{
@@ -6187,22 +6010,20 @@ const aiKeyCloudStore = {
 };
 function syncAiKeyCloudStore(){
   if(!window.MatgarAI || typeof window.MatgarAI.setCloudKeyStore !== 'function') return;
-  const adminOnline = !demoMode && currentUser && currentUser.role === 'admin';
+  const adminOnline = currentUser && currentUser.role === 'admin';
   window.MatgarAI.setCloudKeyStore(adminOnline ? aiKeyCloudStore : null);
 }
 // قراءة المفتاح للسؤال بمهلة قصيرة: المحلي فوري؛ والسحابة (جهاز
 // جديد بلا نسخة محلية) تُنتظر 8 ثوانٍ فقط ثم يُعرض «لا مفتاح»
 // بدل تعليق الشاشة على شبكة بطيئة.
 async function fetchAiKeyForAssistant(){
-  // ح-10: التجريبي لا يلمس مفتاح المحل الحقيقي قراءةً ولا استهلاكًا.
-  if(demoMode || !window.MatgarAI) return '';
+    if(!window.MatgarAI) return '';
   try{
     const key = await MatgarUtils.withTimeout(window.MatgarAI.getKeyAsync(), 8000, 'مهلة قراءة مفتاح المساعد');
     return String(key || '').trim();
   }catch(_e){ return ''; }
 }
 async function openAiAssistant(){
-  if(demoMode){ toast('المساعد الذكاء الاصطناعي غير متاح في الوضع التجريبي'); return; }
   const isAdmin = currentUser && currentUser.role === 'admin';
   const isCashier = currentUser && currentUser.role === 'cashier';
   if(!currentUser || (!isAdmin && !isCashier)){ toast('المساعد الذكاء الاصطناعي للمدير والكاشير فقط'); return; }
@@ -6286,10 +6107,9 @@ async function openAiAssistant(){
 }
 // تنفيذ إجراء اقترحه المساعد — لا يُستدعى إلا من ضغطة تأكيد
 // المدير على بطاقة الاقتراح. نفس مسارات حفظ النماذج والتراجع
-// عند الفشل (ح-15 للتكلفة)، وسجل تدقيق لكل تنفيذ. التجريبي
-// والكاشير ممنوعان هنا أيضًا لا في الواجهة فقط.
+// عند الفشل (ح-15 للتكلفة)، وسجل تدقيق لكل تنفيذ.
+// الكاشير ممنوع هنا أيضًا لا في الواجهة فقط.
 async function executeAiProposal(proposal){
-  if(demoMode) return { ok:false, message:'المساعد غير متاح في الوضع التجريبي' };
   if(!currentUser || currentUser.role !== 'admin') return { ok:false, message:'تنفيذ إجراءات المساعد للمدير فقط' };
   if(!proposal || !window.MatgarAI || !window.MatgarAI.validateAction(proposal)){
     return { ok:false, message:'اقتراح غير صالح — لم يُنفذ شيء' };
@@ -6422,7 +6242,7 @@ function openSettings(){
             <div class="muted">${isAdmin?'مدير':'كاشير'} · ${esc(currentUser.username)}</div>
           </div>
         </div>
-        <button class="btn btn-ghost btn-sm" id="logoutBtn">${demoMode ? 'الخروج من المتجر التجريبي' : 'تسجيل الخروج'}</button>
+        <button class="btn btn-ghost btn-sm" id="logoutBtn">تسجيل الخروج</button>
       </div>
     </div>
     <div class="pill ${storageModeLabel().cls}" style="margin-bottom:14px;">${storageModeLabel().text}</div>
@@ -6433,11 +6253,6 @@ function openSettings(){
       <button class="btn btn-outline btn-block" id="offlineSalesBtn" data-i18n>فتح مركز المزامنة</button>
     </div>
     ${isAdmin ? `<div class="card" style="margin-bottom:14px;">
-      <div class="row between" style="margin-bottom:6px;"><b>المتجر التجريبي</b><span class="pill ${demoMode ? 'pill-warn' : ''}">${demoMode ? 'وضع تجريبي الآن' : 'للعرض والتدريب — للمدير فقط'}</span></div>
-      <div class="muted" style="margin-bottom:8px;">بيانات تجريبية واقعية (منيو ومبيعات ووردية ومطبخ وعملاء وتقارير) في الذاكرة فقط — لا قراءة ولا كتابة لبيانات محلّك الحقيقية، والخروج يرجعك لحساب المدير الحقيقي ويمسح كل أثر.</div>
-      ${demoMode
-        ? '<button class="btn btn-danger btn-block" id="demoExitSettingsBtn" type="button">الخروج من المتجر التجريبي</button>'
-        : '<button class="btn btn-outline btn-block" id="demoEnterSettingsBtn" type="button">دخول المتجر التجريبي</button>'}
     </div>` : ''}
     ${installCardHtml()}
     <button class="btn btn-ghost btn-block" id="systemHealthBtn" style="margin-bottom:14px;">لوحة صحة النظام <span class="health-entry-badge" id="systemHealthBadge" hidden></span></button>
@@ -6566,8 +6381,6 @@ function openSettings(){
     ` : ''}
   `);
   document.getElementById('logoutBtn').addEventListener('click', () => { closeModal(); logout(); });
-  document.getElementById('demoEnterSettingsBtn')?.addEventListener('click', enterDemoStore);
-  document.getElementById('demoExitSettingsBtn')?.addEventListener('click', exitDemoStore);
   document.getElementById('syncOfflineDirectBtn')?.addEventListener('click', retryOfflineQueue);
   document.getElementById('offlineSalesBtn')?.addEventListener('click', openOfflineSalesViewer);
   document.getElementById('systemHealthBtn')?.addEventListener('click', openSystemHealth);
@@ -6585,10 +6398,7 @@ function openSettings(){
     openSettings();
   });
   updateHealthBadge(true);
-  if(demoMode){
-    const label = document.getElementById('offlineSettingsCount');
-    if(label) label.textContent = 'غير متاحة تجريبيًا';
-  } else if(window.MatgarOfflineQueue){
+  if(window.MatgarOfflineQueue){
     window.MatgarOfflineQueue.count().then(count => {
       // يُحفظ العدد هنا ليستخدمه سياق المساعد بلا قراءة إضافية.
       lastOfflinePendingCount = count;
@@ -6783,7 +6593,7 @@ function openSettings(){
         return;
       }
       logAudit('تعديل الإعدادات', 'settings', { before, after: { ...state.settings } });
-      if(!demoMode) recordLastSettingsSave();
+      recordLastSettingsSave();
       document.querySelector('#storeNameBtn').textContent = state.settings.storeName;
       document.title = state.settings.storeName;
       renderStartupNotice();
@@ -6830,7 +6640,6 @@ function openSettings(){
     const auditBtn = document.getElementById('auditLogBtn');
     if(auditBtn) auditBtn.addEventListener('click', openAuditLogViewer);
     document.getElementById('aiSaveKeyBtn')?.addEventListener('click', async () => {
-      if(demoMode){ toast('حفظ مفتاح Gemini غير متاح في الوضع التجريبي'); return; }
       const input = document.getElementById('aiKeyInput');
       const value = input?.value.trim() || '';
       if(!value){ toast('الصق مفتاح Gemini الأول'); return; }
@@ -6854,7 +6663,6 @@ function openSettings(){
       toast('محفوظ في المنصة للمدير بس — يشتغل على كل أجهزتك ✅');
     });
     document.getElementById('aiClearKeyBtn')?.addEventListener('click', async () => {
-      if(demoMode){ toast('مسح مفتاح Gemini غير متاح في الوضع التجريبي'); return; }
       if(!(await ensureAiAssistant())) return; // ح-11
       syncAiKeyCloudStore();
       const result = await window.MatgarAI.clearKeyAsync();
@@ -6925,7 +6733,6 @@ function renderUsersList(){
   });
   wrap.querySelectorAll('[data-toggleuser]').forEach(btn => {
     btn.addEventListener('click', async () => {
-      if(demoMode){ toast('إدارة المستخدمين غير متاحة في الوضع التجريبي'); return; }
       const targetId = btn.getAttribute('data-toggleuser');
       const u = MatgarUtils.findById(state.users, targetId);
       if(!u) return;
@@ -6951,7 +6758,6 @@ function renderUsersList(){
   });
   wrap.querySelectorAll('[data-deluser]').forEach(btn => {
     btn.addEventListener('click', async () => {
-      if(demoMode){ toast('حذف المستخدمين غير متاح في الوضع التجريبي'); return; }
       if(!await confirmInApp('حذف مستخدم', 'حذف هذا المستخدم؟', 'حذف المستخدم')) return;
       const targetId = btn.getAttribute('data-deluser');
       const u = MatgarUtils.findById(state.users, targetId);
@@ -6984,7 +6790,6 @@ function renderUsersList(){
 // يغيّر بس الاسم والصلاحية — تغيير اسم مستخدم/كلمة مرور حساب غيرك مش ممكن تقنيًا من غير
 // سيرفر خلفي (Firebase Auth بيسمح للمستخدم يغيّر بياناته هو بس، مش حد تاني بالنيابة عنه).
 function openEditUserForm(u){
-  if(demoMode){ toast('إدارة المستخدمين غير متاحة في الوضع التجريبي'); return; }
   const isSelf = MatgarUtils.sameId(u.id, currentUser.id);
   // ت-3: اسم المستخدم مقفل للكاشير في القواعد (لا فحص تكرار ممكن
   // هناك) — يُعطَّل الحقل ويُرفض التغيير قبل لمس Auth حتى لا يتغير
@@ -7183,7 +6988,6 @@ async function resetUserPassword(u){
 }
 
 function openUserForm(){
-  if(demoMode){ toast('إضافة المستخدمين غير متاحة في الوضع التجريبي'); return; }
   openModal(`
     <div class="modal-title">إضافة مستخدم جديد</div>
     <div class="field"><label for="u_name">الاسم</label><input id="u_name"></div>
@@ -7264,7 +7068,6 @@ function fmtDateTime(ts){
 }
 async function openAuditLogViewer(){
   if(!MatgarUtils.isAdminUser(currentUser)){ toast('سجل المراجعة للمدير فقط'); return; }
-  if(demoMode){ toast('سجل المراجعة غير متاح في الوضع التجريبي'); return; }
   openModal(`<div class="modal-title">سجل المراجعة</div><div id="auditLogList" class="stack"><div class="empty">جاري التحميل...</div></div>`);
   const entries = await loadAuditLog(80);
   const wrap = document.getElementById('auditLogList');
@@ -7294,7 +7097,6 @@ async function openAuditLogViewer(){
 }
 async function openAutoBackupsViewer(){
   if(!MatgarUtils.isAdminUser(currentUser)){ toast('النسخ السحابية للمدير فقط'); return; }
-  if(demoMode){ toast('النسخ السحابية غير متاحة في الوضع التجريبي'); return; }
   openModal(`<div class="modal-title">نسخ سحابية سابقة</div><div id="autoBackupsList" class="stack"><div class="empty">جاري التحميل...</div></div>`);
   const backups = await loadAutoBackups(15);
   const wrap = document.getElementById('autoBackupsList');
@@ -7336,7 +7138,6 @@ async function openAutoBackupsViewer(){
 }
 
 async function exportBackup(){
-  if(demoMode){ toast('النسخة الاحتياطية غير متاحة في الوضع التجريبي — البيانات المعروضة تجريبية'); return; }
   // حارس صلاحية داخل الدالة نفسها لا إخفاء زر فقط — نفس نمط
   // createCloudBackup/downloadWeeklyBackupNow: جلب التاريخ الكامل
   // مكلف حصة ولا يخص إلا المدير.
@@ -7369,7 +7170,6 @@ async function exportBackup(){
 async function exportBackupJson(){
   // نسخة الاستعادة (JSON) فقط — لا تُنزَّل تلقائيًا ولا تحل محل ملف
   // Excel المقروء؛ زر صريح في الإعدادات لأن الاستيراد لا يقبل Excel.
-  if(demoMode){ toast('النسخة الاحتياطية غير متاحة في الوضع التجريبي — البيانات المعروضة تجريبية'); return; }
   if(!currentUser || currentUser.role !== 'admin'){ toast('تنزيل نسخة الاستعادة للمدير فقط'); return; }
   let backup;
   try{
@@ -7444,7 +7244,6 @@ function promptInApp(title, message, confirmLabel){
   return confirmOverlay(title, message, confirmLabel || 'تأكيد', true, message);
 }
 async function normalizeRecordsFlow(){
-  if(demoMode){ toast('تنظيف وتطبيع السجلات غير متاح في الوضع التجريبي'); return; }
   // إعادة إيجاد المستخدم الحالي من أحدث قائمة: نسخة جلسة قديمة قد
   // تحمل دورًا ناقصًا فيُرفض المدير الحقيقي خطأً.
   if(currentUser) currentUser = MatgarUtils.findById(state.users, currentUser.id) || currentUser;
@@ -7504,7 +7303,6 @@ async function normalizeRecordsFlow(){
   }
 }
 function importBackup(e){
-  if(demoMode){ toast('استيراد النسخ غير متاح في الوضع التجريبي'); e.target.value = ''; return; }
   const file = e.target.files[0];
   if(!file) return;
   if(file.size > 25 * 1024 * 1024){
@@ -7799,7 +7597,7 @@ function continueAfter(ms){ return new Promise(resolve => setTimeout(resolve, ms
    سجل مفقود أو موقوف → تسجيل خروج وعرض شاشة الدخول؛ تعذّر القراءة
    (بلا إنترنت) → شاشة الدخول كالمعتاد مع مسار الدخول دون إنترنت. */
 async function tryRestoreAuthSession(){
-  if(demoMode || !auth) return false;
+  if(!auth) return false;
   try{
     // أول استدعاء لـ onAuthStateChanged يحمل الحالة الحالية (مستخدم
     // أو لا شيء) — انتظار 2.5 ثانية كاملة لمستخدم غير مسجل كان
@@ -7809,7 +7607,7 @@ async function tryRestoreAuthSession(){
       const unsub = auth.onAuthStateChanged(u => { try{ unsub(); }catch(_e){} resolve(u || null); });
       setTimeout(() => { try{ unsub(); }catch(_e){} resolve(auth.currentUser || null); }, 2500);
     });
-    if(!user || demoMode) return false;
+    if(!user) return false;
     const lastSignIn = Date.parse(user.metadata?.lastSignInTime || '');
     // الحكم: أحدث نشاط أونلاين حقيقي (ختم الدخول الناجح) أو آخر
     // دخول بكلمة مرور — أيهما أحدث. بلا ختم ولا تاريخ صالح نطرد.
@@ -7833,10 +7631,8 @@ async function tryRestoreAuthSession(){
       try{ await auth.signOut(); }catch(_e){}
       return false;
     }
-    if(demoMode) return false;
     currentUser = withNormalizedRole(record);
     await MatgarUtils.withTimeout(loadAll(), 10000, 'انتهت مهلة تحميل بيانات المحل');
-    if(demoMode) return false; // التجريبي بدأ أثناء الاستعادة: لا نقاطعه
     const fresh = MatgarUtils.findById(state.users, record.id);
     if(fresh && !isActiveUser(fresh)){
       currentUser = null;
@@ -7895,4 +7691,4 @@ export function setSaleInProgress(value){ saleInProgress = value; }
 export function setOfflineSyncInProgress(value){ offlineSyncInProgress = value; }
 export function setActiveOfflineOperationId(value){ activeOfflineOperationId = value; }
 
-export { state, save, currentUser, db, isDemoMode, demoCustomers, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemName, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, syncDirtyLocalData, dispatchOfflineQueueChanged, markCloudSyncSuccess, recordHealthError, updateShiftBadge, currentOpenShift, refreshOwnShifts, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, availableServingsFor, confirmInApp, promptInApp };
+export { state, save, currentUser, db, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemName, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, syncDirtyLocalData, dispatchOfflineQueueChanged, markCloudSyncSuccess, recordHealthError, updateShiftBadge, currentOpenShift, refreshOwnShifts, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, availableServingsFor, confirmInApp, promptInApp };

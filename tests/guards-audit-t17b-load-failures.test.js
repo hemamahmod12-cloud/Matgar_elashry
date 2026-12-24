@@ -14,12 +14,12 @@ function extract(name, nextMarker) {
 
 test('ت-17ب: loadAutoBackups يرجع null عند الفشل لا قائمة فارغة', async () => {
   const src = extract('loadAutoBackups', '\n/* ---------------- نسخة احتياطية أسبوعية');
-  const failing = { demoMode: false, db: {}, backupsCollection: () => { throw new Error('down'); }, recordHealthError: () => {}, console };
+  const failing = { db: {}, backupsCollection: () => { throw new Error('down'); }, recordHealthError: () => {}, console };
   vm.createContext(failing);
   vm.runInContext(src + '\nthis.fn = loadAutoBackups;', failing);
   assert.equal(await failing.fn(15), null);
   const empty = {
-    demoMode: false, db: {}, recordHealthError: () => {}, console,
+    db: {}, recordHealthError: () => {}, console,
     backupsCollection: () => ({ orderBy: () => ({ limit: () => ({ get: async () => ({ docs: [] }) }) }) })
   };
   vm.createContext(empty);
@@ -33,7 +33,7 @@ test('ت-17ب: فشل تحديث الحركات يُعلَّم ويُعلَن و
   const src = extract('maybeRefreshMoves', '\nfunction activeView()');
   const toasts = []; const health = [];
   const ctx = {
-    demoMode: false, COLLECTIONS_BACKEND_ENABLED: true, db: {},
+    COLLECTIONS_BACKEND_ENABLED: true, db: {},
     currentUser: { role: 'admin' }, navigator: { onLine: true },
     lastMovesFetchAt: 0, historyWindowStartMs: 0, movesRefreshFailed: false,
     state: { moves: [{ id: 'old' }] },
@@ -58,7 +58,7 @@ test('ت-17ب: فشل تجديد الورديات يُعلَّم على الشا
   const src = extract('refreshOwnShifts', '\n// م-18:');
   const health = []; let badgeUpdates = 0;
   const ctx = {
-    demoMode: false, db: {}, currentUser: { id: 'u1' },
+    db: {}, currentUser: { id: 'u1' },
     COLLECTIONS_BACKEND_ENABLED: true, navigator: { onLine: true },
     shiftsRefreshFailed: false, state: { shifts: [{ id: 's1' }] },
     MatgarUtils: { withTimeout: p => p, mergeOwnShifts: (a, b) => b },

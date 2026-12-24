@@ -74,8 +74,7 @@
   // (برتقالي مع العدد)، وفاشلة (أحمر بعددها — م-8) تتقدم على
   // الأخضر والبرتقالي وتظهر حتى أوفلاين، فلا اطمئنان كاذب.
   // دالة نقية قابلة للاختبار لوحدها.
-  function syncBarState({ online, queued, failed, demo }) {
-    if (demo) return { cls: '', text: 'وضع تجريبي — بلا اتصال ببيانات المحل' };
+  function syncBarState({ online, queued, failed }) {
     const waiting = Math.max(0, Math.floor(Number(queued) || 0));
     const broken = Math.max(0, Math.floor(Number(failed) || 0));
     if (broken > 0) {
@@ -101,15 +100,14 @@
     if (!bar || !text || !count) return;
 
     const online = global.navigator.onLine;
-    const demo = global.__MATGAR_DEMO_MODE__ === true;
-    const queued = (!demo && global.MatgarOfflineQueue)
+    const queued = (global.MatgarOfflineQueue)
       ? await global.MatgarOfflineQueue.count().catch(() => 0)
       : 0;
-    const failed = (!demo && global.MatgarOfflineQueue
+    const failed = (global.MatgarOfflineQueue
       && typeof global.MatgarOfflineQueue.failedCount === 'function')
       ? await global.MatgarOfflineQueue.failedCount().catch(() => 0)
       : 0;
-    const state = syncBarState({ online, queued, failed, demo });
+    const state = syncBarState({ online, queued, failed });
     bar.classList.toggle('is-online', state.cls === 'is-online');
     bar.classList.toggle('is-offline', state.cls === 'is-offline');
     bar.classList.toggle('is-pending', state.cls === 'is-pending');
@@ -119,14 +117,12 @@
     count.textContent = String(total);
     count.setAttribute('aria-label', `${total} طلبات معلقة`);
     if (salesCount) {
-      salesCount.hidden = demo || (queued === 0 && failed === 0);
+      salesCount.hidden = (queued === 0 && failed === 0);
       salesCount.textContent = failed > 0
         ? `مبيعات فاشلة: ${failed}${queued > 0 ? ` · تحتاج مزامنة: ${queued}` : ''}`
         : `مبيعات تحتاج مزامنة: ${queued}`;
     }
-    if (sync && demo) {
-      sync.textContent = 'البيع التجريبي في الذاكرة فقط';
-    } else if (sync) {
+    if (sync) {
       sync.textContent = `آخر فحص: ${new Date().toLocaleTimeString('ar-EG', {
         hour: '2-digit', minute: '2-digit'
       })}`;

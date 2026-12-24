@@ -10,8 +10,7 @@ const root = path.resolve(__dirname, '..');
 const context = { window: {} };
 vm.createContext(context);
 vm.runInContext(fs.readFileSync(path.join(root, 'src/shared-utils.js'), 'utf8'), context);
-vm.runInContext(fs.readFileSync(path.join(root, 'src/demo-store.js'), 'utf8'), context);
-const { MatgarUtils, MatgarDemo } = context.window;
+const { MatgarUtils } = context.window;
 const arr = a => [...a];
 const EXPECTED = ['شوربة', 'سلطات', 'مقبلات', 'ساندويتشات', 'أطباق رئيسية', 'مشويات', 'بيتزا وباستا', 'حلويات', 'مشروبات ساخنة', 'مشروبات باردة'];
 
@@ -58,18 +57,6 @@ test('أقسام المنيو: الفئات الجديدة كلها أكل ما 
   assert.equal(MatgarUtils.menuSectionOf({ name: 'x', category: 'مشروبات باردة' }), 'drinks');
 });
 
-test('المنيو التجريبي: فئات معتمدة، صنف بيع في كل فئة، مرتب بالفئة، بلا «أكل/وجبات»', () => {
-  const demo = MatgarDemo.buildDemo(Date.now());
-  assert.deepEqual(arr(demo.state.categories.slice(0, 10)), EXPECTED);
-  const sellable = demo.state.products.filter(p => p.active !== false);
-  for (const category of EXPECTED) {
-    assert.ok(sellable.some(p => p.category === category), `لا صنف في ${category}`);
-  }
-  assert.equal(sellable.some(p => ['أكل', 'وجبات', 'إضافات', 'عصائر'].includes(p.category)), false);
-  const orders = sellable.map(p => MatgarUtils.menuCategoryOrder(p.category));
-  assert.deepEqual(arr(orders), arr([...orders].sort((a, b) => a - b)));
-  for (const p of sellable) assert.ok(p.sellPrice > 0, p.name);
-});
 
 test('الافتراضيات في app.js والتصدير/النموذج يستخدمون الفئات والترتيب المعتمدين', () => {
   const app = fs.readFileSync(path.join(root, 'src/app.js'), 'utf8');

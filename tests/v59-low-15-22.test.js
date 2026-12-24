@@ -73,7 +73,7 @@ test('15: بلا طابور يذكر الملخص صراحة أنه لا يوج�
   assert.equal(summary.pendingTotal, 0);
   assert.match(summary.message, /فواتير معلقة في طابور الأوفلاين: لا يوجد/);
   // الواجهة تمرر الطابور فعلًا للملخص
-  assert.match(app, /queueItems: \(!demoMode && window\.MatgarOfflineQueue\)/);
+  assert.match(app, /queueItems: \(window\.MatgarOfflineQueue\)/);
   assert.match(app, /MatgarOfflineQueue\.list\(\)\.catch\(\(\) => \[\]\)/);
 });
 

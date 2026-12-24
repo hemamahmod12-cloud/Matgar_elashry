@@ -26,7 +26,7 @@ function stubEl(id) {
   };
 }
 
-function statusContext({ online = true, queued = 0, failed = 0, demo = false } = {}) {
+function statusContext({ online = true, queued = 0, failed = 0 } = {}) {
   const elements = {
     offlineStatusBar: stubEl('offlineStatusBar'),
     connectionText: stubEl('connectionText'),
@@ -46,7 +46,6 @@ function statusContext({ online = true, queued = 0, failed = 0, demo = false } =
     addEventListener: () => {},
     dispatchEvent: () => true
   };
-  if (demo) win.__MATGAR_DEMO_MODE__ = true;
   const context = {
     window: win,
     navigator: win.navigator,
@@ -72,18 +71,16 @@ test('م-8: حالة الشريط حمراء بعدد الفاشل وتتقدم 
     assert.equal(got.cls, cls, JSON.stringify(input));
     assert.equal(got.text, text, JSON.stringify(input));
   };
-  check({ online: true, queued: 0, failed: 2, demo: false },
+  check({ online: true, queued: 0, failed: 2 },
     'is-failed', 'متصل — 2 فاتورة فاشلة تحتاج مراجعة في مركز المزامنة');
-  check({ online: true, queued: 3, failed: 1, demo: false },
+  check({ online: true, queued: 3, failed: 1 },
     'is-failed', 'متصل — 1 فاتورة فاشلة تحتاج مراجعة و3 بانتظار المزامنة');
-  check({ online: false, queued: 0, failed: 4, demo: false },
+  check({ online: false, queued: 0, failed: 4 },
     'is-failed', 'بدون إنترنت — 4 فاتورة فاشلة تحتاج مراجعة في مركز المزامنة');
   // بلا فاشل تبقى الحالات القديمة كما هي، وقيم فاسدة لا تكسرها.
-  check({ online: true, queued: 0, failed: 0, demo: false }, 'is-online', 'متصل — متزامن');
-  check({ online: true, queued: 2, demo: false }, 'is-pending', 'متصل — 2 عمليات بانتظار المزامنة');
-  check({ online: true, queued: 0, failed: 'x', demo: false }, 'is-online', 'متصل — متزامن');
-  check({ online: true, queued: 0, failed: 5, demo: true },
-    '', 'وضع تجريبي — بلا اتصال ببيانات المحل');
+  check({ online: true, queued: 0, failed: 0 }, 'is-online', 'متصل — متزامن');
+  check({ online: true, queued: 2 }, 'is-pending', 'متصل — 2 عمليات بانتظار المزامنة');
+  check({ online: true, queued: 0, failed: 'x' }, 'is-online', 'متصل — متزامن');
 });
 
 test('م-8: تحديث الشريط يقرأ الفاشل من الطابور ويلوّن أحمر', async () => {

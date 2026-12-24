@@ -69,7 +69,6 @@ function createCashier(options = {}) {
       shifts: [], settings: { taxRate: 0 }
     },
     __openShift: options.openShift || null,
-    __demo: options.demo === true,
     __confirmSaleImpl: options.confirmSaleImpl || (async () => ({ id: 'sale-1' })),
     __collections: options.collections || {},
     __collectionsEnabled: options.collectionsEnabled !== false,
@@ -108,8 +107,6 @@ function createCashier(options = {}) {
     const currentUser = globalThis.__currentUser;
     const COLLECTIONS_BACKEND_ENABLED = globalThis.__collectionsEnabled;
     const storageMode = COLLECTIONS_BACKEND_ENABLED ? 'firebase' : 'local';
-    const demoCustomers = [];
-    function isDemoMode() { return globalThis.__demo; }
     function toast(msg) { globalThis.__calls.toasts.push(String(msg)); }
     function recordHealthError(where, error) {
       globalThis.__calls.healthErrors.push([where, String(error && error.message || error)]);

@@ -4,7 +4,7 @@
    من الإعدادات، فتظهر ضغطة واحدة «تم» تُنهي الطلب — لكنها تكتب
    نفس الانتقالات المتتابعة نفسها بالترتيب (قواعد Firestore لا
    تسمح بقفزة new ← served)، فلا تتغير الكتابات ولا التدقيق.
-   إعدادات قديمة بلا الحقل = الوضع المهني. التجريبي لا يحفظ. */
+   إعدادات قديمة بلا الحقل = الوضع المهني. */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -20,7 +20,6 @@ vm.createContext(context);
 vm.runInContext(read('src/shared-utils.js'), context);
 const { MatgarUtils } = context.window;
 const app = read('src/app.js');
-const demoStore = read('src/demo-store.js');
 
 /* ---------- الإعداد: قديم بلا حقل = مهني (مطفأ) ---------- */
 
@@ -157,14 +156,4 @@ test('الإعدادات: «وضع المطبخ المبسط» للمدير، و
   assert.match(app, /applyKitchenSimpleModeSetting\(/);
   assert.match(app, /s_kitchenSimpleMode/);
   assert.match(handler, /collectSettingsForm\(\)/);
-});
-
-test('التجريبي: لا حفظ دائم لتغيير وضع المطبخ المبسط', () => {
-  // save() في التجريبي ذاكرة فقط، وسجل آخر حفظ لا يُكتب تجريبيًا،
-  // وإعدادات التجريبي تبدأ مطفأة (المهني) كالحقيقي.
-  assert.match(app, /function save\(which\)\{\s*\n\s*if\(demoMode\)/);
-  const handlerAt = app.indexOf("document.getElementById('saveSettingsBtn')");
-  const handler = app.slice(handlerAt, app.indexOf('addUserBtn', handlerAt));
-  assert.match(handler, /if\(!demoMode\) recordLastSettingsSave\(\);/);
-  assert.match(demoStore, /kitchenSimpleMode: false/);
 });
