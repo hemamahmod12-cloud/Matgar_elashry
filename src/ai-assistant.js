@@ -265,6 +265,22 @@
     } else {
       lines.push('- لا نواقص مخزون حاليًا.');
     }
+    // أضعف الأصناف ومصروفات وورديات ومتوسط فاتورة — من نفس البيانات.
+    const soldNames = new Set(soldMap.keys());
+    const weak = liveProducts.map(p => String(p.name || '').trim()).filter(n => n && !soldNames.has(n)).slice(0, 5);
+    lines.push(weak.length
+      ? '- أصناف بلا مبيعات آخر 7 أيام: ' + weak.join('، ') + '.'
+      : '- كل أصناف المنيو باعت آخر 7 أيام.');
+    const expenses = (Array.isArray(data.expenses) ? data.expenses : [])
+      .map(e => ({ e, time: saleTime(e) })).filter(x => x.time > 0 && !isDeletedFlag(x.e.deleted));
+    const expSum = list => list.reduce((t, x) => t + num(x.e.amount), 0);
+    lines.push('- مصروفات اليوم: ' + money(expSum(expenses.filter(x => inDays(x, todayStart, todayStart + dayMs)))) + ' ' + currency
+      + '، وآخر 7 أيام: ' + money(expSum(expenses.filter(x => inDays(x, todayStart - 6 * dayMs, todayStart + dayMs)))) + ' ' + currency + '.');
+    const openShifts = (Array.isArray(data.shifts) ? data.shifts : []).filter(sh => sh && sh.status === 'open' && !isDeletedFlag(sh.deleted));
+    lines.push(openShifts.length
+      ? '- ورديات مفتوحة الآن: ' + openShifts.map(sh => '#' + (sh.shiftNo ?? '؟') + ' (' + String(sh.openedByName || '') + '، مبيعات ' + money(sh.totalSales) + ' ' + currency + ')').join('، ') + '.'
+      : '- لا وردية مفتوحة الآن.');
+    if (weekSales.length) lines.push('- متوسط الفاتورة آخر 7 أيام: ' + money(sum(weekSales) / weekSales.length) + ' ' + currency + '.');
     lines.push(...buildMenuSection(data, currency, liveProducts));
     lines.push(...buildErrorsSection(data, now, utils, currency, liveProducts, extra));
     return lines.join('\n');
@@ -452,6 +468,10 @@
     lines.push(topNames.length
       ? '- الأكثر مبيعًا آخر 7 أيام: ' + topNames.join('، ') + '.'
       : '- لا مبيعات مسجلة في آخر 7 أيام.');
+    const lowNames = liveProducts.filter(p => !(Array.isArray(p.recipe) && p.recipe.length)
+      && num(p.qty) > 0 && num(p.qty) <= num(p.minQty)).map(p => String(p.name || '')).filter(Boolean).slice(0, 5);
+    if (lowNames.length) lines.push('- أصناف قربت تخلص: ' + lowNames.join('، ') + ' — بلّغ المدير.');
+    lines.push('- لو ظهر خطأ أثناء البيع: اقرأ رسالته للمدير كما هي، ولا تعيد المحاولة أكثر من مرة بنفس البيانات، وتأكد أن الوردية مفتوحة باسمك وأن الصنف متوفر.');
     lines.push('- كيف تستخدم المنصة: ابحث عن الصنف من خانة البحث في شاشة الكاشير واضغط عليه لإضافته للسلة، ثم اضغط «إتمام الدفع» واختر طريقة الدفع. لتعليق فاتورة اضغط «تعليق» في شريط الدفع، والفواتير المعلقة تظهر في قسم «فواتير معلّقة» في شاشة الكاشير.');
     return lines.join('\n');
   }
@@ -661,10 +681,132 @@
     }
   }
 
+
+  /* ---------- تنبيهات استباقية عند فتح المساعد ---------- */
+  function buildAlerts(state, role, utils, nowMs, extra) {
+    const data = state || {};
+    const now = num(nowMs) || Date.now();
+    const alerts = [];
+    const products = Array.isArray(data.products) ? data.products : [];
+    let low = [];
+    if (utils && typeof utils.lowStockProducts === 'function') {
+      try { low = utils.lowStockProducts(products); } catch (_e) { low = []; }
+    }
+    const out = low.filter(p => p && num(p.servings) <= 0).map(p => String(p.name || '')).filter(Boolean);
+    const near = low.filter(p => p && num(p.servings) > 0).map(p => String(p.name || '')).filter(Boolean);
+    if (out.length) alerts.push('⚠️ أصناف نافدة: ' + out.slice(0, 5).join('، ') + (out.length > 5 ? ' وغيرها' : ''));
+    if (near.length) alerts.push('🔔 أصناف قربت تخلص: ' + near.slice(0, 5).join('، ') + (near.length > 5 ? ' وغيرها' : ''));
+    const lateMs = 15 * 60 * 1000;
+    const late = (Array.isArray(data.sales) ? data.sales : []).filter(sale => sale
+      && !isReturnedFlag(sale.returned) && ['new', 'preparing'].includes(sale.kitchenStatus)
+      && kitchenStartMs(sale) > 0 && now - kitchenStartMs(sale) > lateMs);
+    if (late.length) alerts.push('🍳 طلبات مطبخ متأخرة: ' + late.length);
+    const pending = pendingOfflineCount(data, extra);
+    if (pending !== null && pending > 0) alerts.push('📴 عمليات أوفلاين معلقة بلا مزامنة: ' + pending);
+    const openShifts = (Array.isArray(data.shifts) ? data.shifts : [])
+      .filter(sh => sh && sh.status === 'open' && !isDeletedFlag(sh.deleted));
+    if (!openShifts.length) alerts.push('🕐 لا وردية مفتوحة الآن — افتح وردية قبل البيع.');
+    return alerts;
+  }
+
+  /* ---------- ذاكرة محادثة لكل مستخدم (محلية) ---------- */
+  const CHAT_PREFIX = 'matgar-ai-chat-v1-';
+  const CHAT_MAX = 50;
+  function chatKey(userId) { return CHAT_PREFIX + String(userId || 'guest'); }
+  function loadChat(userId, storage) {
+    const store = storage || defaultStorage();
+    if (!store) return [];
+    try {
+      const parsed = JSON.parse(store.getItem(chatKey(userId)) || '[]');
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter(m => m && (m.role === 'user' || m.role === 'assistant')
+        && typeof m.text === 'string' && m.text.trim())
+        .map(m => ({ role: m.role, text: m.text.slice(0, 4000), at: num(m.at) }))
+        .slice(-CHAT_MAX);
+    } catch (_e) { return []; }
+  }
+  function saveChat(userId, messages, storage) {
+    const store = storage || defaultStorage();
+    if (!store) return false;
+    try {
+      const clean = (Array.isArray(messages) ? messages : [])
+        .filter(m => m && (m.role === 'user' || m.role === 'assistant') && String(m.text || '').trim())
+        .map(m => ({ role: m.role, text: String(m.text).slice(0, 4000), at: num(m.at) || Date.now() }))
+        .slice(-CHAT_MAX);
+      store.setItem(chatKey(userId), JSON.stringify(clean));
+      return true;
+    } catch (_e) { return false; }
+  }
+  function clearChat(userId, storage) {
+    const store = storage || defaultStorage();
+    if (!store) return false;
+    try { store.removeItem(chatKey(userId)); return true; } catch (_e) { return false; }
+  }
+  // تاريخ المحادثة داخل السياق حتى يرد المساعد بذاكرة.
+  function chatHistoryText(messages) {
+    const list = (Array.isArray(messages) ? messages : []).slice(-10);
+    if (!list.length) return '';
+    return '\n\nمحادثتنا السابقة (للذاكرة فقط):\n'
+      + list.map(m => (m.role === 'user' ? 'المستخدم: ' : 'المساعد: ') + m.text).join('\n');
+  }
+
+  /* ---------- تقرير أسبوعي/شهري من بيانات المنصة ---------- */
+  function buildReport(state, days, role, nowMs) {
+    const data = state || {};
+    const currency = String((data.settings || {}).currency || 'ج.م');
+    const now = num(nowMs) || Date.now();
+    const span = days === 30 ? 30 : 7;
+    const from = now - span * 24 * 60 * 60 * 1000;
+    const inRange = t => t >= from && t <= now;
+    const sales = (Array.isArray(data.sales) ? data.sales : [])
+      .filter(sale => sale && !isReturnedFlag(sale.returned) && inRange(saleTime(sale)));
+    const total = sales.reduce((t, sale) => t + num(sale.total), 0);
+    const itemMap = new Map();
+    sales.forEach(sale => (Array.isArray(sale.items) ? sale.items : []).forEach(item => {
+      const name = String((item && (item.name || item.nameSnapshot)) || '').trim();
+      if (!name) return;
+      const entry = itemMap.get(name) || { qty: 0, revenue: 0 };
+      entry.qty += num(item.qty);
+      entry.revenue += num(item.qty) * num(item.price ?? item.unitPrice);
+      itemMap.set(name, entry);
+    }));
+    const topItems = [...itemMap.entries()].map(([name, e]) => ({ name, qty: e.qty, revenue: e.revenue }))
+      .sort((a, b) => b.qty - a.qty).slice(0, 15);
+    const label = span === 30 ? 'شهري (آخر 30 يوم)' : 'أسبوعي (آخر 7 أيام)';
+    const summary = ['تقرير ' + label + ': مبيعات ' + money(total) + ' ' + currency
+      + ' في ' + sales.length + ' فاتورة'
+      + (sales.length ? '، متوسط الفاتورة ' + money(total / sales.length) + ' ' + currency : '')
+      + (topItems.length ? '، الأكثر مبيعًا: ' + topItems[0].name + ' (' + topItems[0].qty + ')' : '') + '.'];
+    const sheets = [];
+    sheets.push({ name: 'ملخص', rows: [['تقرير ' + label], ['إجمالي المبيعات', total], ['عدد الفواتير', sales.length],
+      ['متوسط الفاتورة', sales.length ? Math.round(total / sales.length * 100) / 100 : 0]] });
+    sheets.push({ name: 'أفضل الأصناف', rows: [['الصنف', 'الكمية', 'الإيراد']]
+      .concat(topItems.map(i => [i.name, i.qty, Math.round(i.revenue * 100) / 100])) });
+    sheets.push({ name: 'الفواتير', rows: [['رقم الفاتورة', 'التاريخ', 'الإجمالي', 'طريقة الدفع', 'الكاشير']]
+      .concat(sales.map(sale => [sale.invoiceNo ?? '', new Date(saleTime(sale)).toLocaleString('ar-EG'),
+        num(sale.total), String(sale.paymentMethod || ''), String(sale.cashierName || '')])) });
+    if (role === 'admin') {
+      const expenses = (Array.isArray(data.expenses) ? data.expenses : [])
+        .filter(e => e && !isDeletedFlag(e.deleted) && inRange(saleTime(e)));
+      const expTotal = expenses.reduce((t, e) => t + num(e.amount), 0);
+      summary.push('المصروفات: ' + money(expTotal) + ' ' + currency + ' في ' + expenses.length + ' مصروف.');
+      sheets.push({ name: 'المصروفات', rows: [['التاريخ', 'الفئة', 'المبلغ', 'ملاحظة']]
+        .concat(expenses.map(e => [new Date(saleTime(e)).toLocaleString('ar-EG'),
+          String(e.category || ''), num(e.amount), String(e.note || '')])) });
+      const shifts = (Array.isArray(data.shifts) ? data.shifts : [])
+        .filter(sh => sh && !isDeletedFlag(sh.deleted) && inRange(num(sh.openedAt)));
+      sheets.push({ name: 'الورديات', rows: [['رقم الوردية', 'فتحها', 'الحالة', 'المبيعات', 'عدد الفواتير']]
+        .concat(shifts.map(sh => [sh.shiftNo ?? '', String(sh.openedByName || ''),
+          sh.status === 'open' ? 'مفتوحة' : 'مغلقة', num(sh.totalSales), num(sh.salesCount)])) });
+    }
+    return { label, summary: summary.join('\n'), sheets, total, count: sales.length };
+  }
+
   global.MatgarAI = Object.freeze({
     KEY_STORAGE, CLOUD_KEY_DOC, MODEL, FALLBACK_MODEL, getKey, getKeyAsync,
     saveKey, saveKeyAsync, clearKey, clearKeyAsync, setCloudKeyStore,
     buildStoreContext, buildCashierContext, buildPrompt, askGemini,
-    extractActionProposal, validateAction, describeAction
+    extractActionProposal, validateAction, describeAction,
+    buildAlerts, loadChat, saveChat, clearChat, chatHistoryText, buildReport
   });
 }(window));

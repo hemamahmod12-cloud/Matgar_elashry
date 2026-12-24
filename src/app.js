@@ -6026,48 +6026,109 @@ async function openAiAssistant(){
   const isAdmin = currentUser && currentUser.role === 'admin';
   const isCashier = currentUser && currentUser.role === 'cashier';
   if(!currentUser || (!isAdmin && !isCashier)){ toast('المساعد الذكاء الاصطناعي للمدير والكاشير فقط'); return; }
-  if(!(await ensureAiAssistant())) return;
+  // الشات يفتح دائمًا: حتى لو فشل تحميل الوحدة أو غاب المفتاح،
+  // تظهر نافذة برسالة واضحة بدل رفض الفتح بصمت.
+  if(!(await ensureAiAssistant())){
+    openModal('<div class="modal-title">🤖 المساعد الذكاء الاصطناعي</div>'
+      + '<div class="card" style="line-height:1.8;">المساعد غير متاح الآن — تحقق من الاتصال وأعد فتح الصفحة، وجرّب تاني.</div>');
+    return;
+  }
   syncAiKeyCloudStore();
   const hasKey = !!(await fetchAiKeyForAssistant());
-  const hints = isAdmin
-    ? 'اسأل عن محلك، مثل: «مبيعات اليوم كام؟» أو «اقترح عليا أصناف أضيفها للمنيو» أو «ضيف صنف عصير قصب بسعر 40» — أرقام المحل من بيانات المنصة، والاقتراحات من خبرة عامة، وأي إجراء لا يُنفذ إلا بعد تأكيدك.'
-    : 'اسأل عن شغلك، مثل: «سعر الشاي كام؟» أو «إيه المتوفر في المنيو؟» أو «إزاي أعلّق فاتورة؟» — الرد من بيانات المنصة نفسها.';
+  const role = isAdmin ? 'admin' : 'cashier';
+  let messages = window.MatgarAI.loadChat(currentUser.id);
+  const alerts = window.MatgarAI.buildAlerts(state, role, window.MatgarUtils, Date.now(),
+    { pendingOffline: lastOfflinePendingCount });
+  const quick = isAdmin
+    ? ['مبيعات اليوم كام؟', 'إيه النواقص في المخزون؟', 'اقترح أصناف أضيفها للمنيو', 'اقترح أسعار للأصناف الضعيفة']
+    : ['إيه المتوفر في المنيو؟', 'إيه الأصناف اللي قربت تخلص؟', 'إزاي أعلّق فاتورة؟', 'ظهر لي خطأ في البيع، أعمل إيه؟'];
   const noKeyNote = isAdmin
-    ? 'لسه ما دخلتش مفتاح Gemini — ادخله من الإعدادات الأول عشان المساعد يشتغل. المفتاح مجاني من aistudio.google.com، ومحفوظ في المنصة — يشتغل للكل على كل الأجهزة.'
-    : 'المساعد محتاج مفتاح Gemini — اطلب من المدير يدخله من الإعدادات، المفتاح مجاني من aistudio.google.com ومحفوظ في المنصة للكل.';
+    ? 'لسه ما دخلتش مفتاح Gemini — ادخله مرة واحدة من الإعدادات عشان المساعد يشتغل للكل. المفتاح مجاني من aistudio.google.com ومحفوظ في المنصة.'
+    : 'المساعد محتاج مفتاح Gemini — اطلب من المدير يدخله مرة واحدة من الإعدادات، وبعدها يشتغل للكل.';
   openModal(`
     <div class="modal-title">🤖 المساعد الذكاء الاصطناعي</div>
-    <div class="muted" style="margin-bottom:10px;line-height:1.7;">${hints}</div>
+    ${alerts.length ? '<div class="card" style="margin-bottom:10px;line-height:1.8;">' + alerts.map(a => esc(a)).join('<br>') + '</div>' : ''}
     ${hasKey ? '' : '<div class="card" style="margin-bottom:10px;line-height:1.7;">' + noKeyNote + '</div>'}
-    <div class="field"><label for="aiQuestionInput">سؤالك</label><textarea id="aiQuestionInput" rows="3" placeholder="اكتب سؤالك هنا..."></textarea></div>
-    <button class="btn btn-primary btn-block" id="aiAskBtn" type="button" style="margin-bottom:10px;">اسأل المساعد</button>
-    <div class="card" id="aiAnswerBox" style="display:none;line-height:1.8;white-space:normal;"></div>
-    <div class="card" id="aiProposalBox" style="display:none;line-height:1.8;margin-top:10px;"></div>
+    <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+      ${quick.map(q => '<button class="btn btn-ghost btn-sm" type="button" data-ai-quick="' + esc(q) + '">' + esc(q) + '</button>').join('')}
+    </div>
+    <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:10px;">
+      <button class="btn btn-outline btn-sm" type="button" id="aiReportWeekBtn">📊 تقرير أسبوعي Excel</button>
+      <button class="btn btn-outline btn-sm" type="button" id="aiReportMonthBtn">📊 تقرير شهري Excel</button>
+      <button class="btn btn-ghost btn-sm" type="button" id="aiClearChatBtn">مسح المحادثة</button>
+    </div>
+    <div id="aiChatBox" style="max-height:46vh;overflow:auto;display:flex;flex-direction:column;gap:8px;margin-bottom:10px;"></div>
+    <div class="card" id="aiProposalBox" style="display:none;line-height:1.8;margin-bottom:10px;"></div>
+    <div class="field"><label for="aiQuestionInput">رسالتك</label><textarea id="aiQuestionInput" rows="2" placeholder="اكتب رسالتك هنا..."></textarea></div>
+    <button class="btn btn-primary btn-block" id="aiAskBtn" type="button">إرسال</button>
   `);
+  const chatBox = document.getElementById('aiChatBox');
+  const renderChat = () => {
+    if(!chatBox) return;
+    chatBox.innerHTML = messages.length
+      ? messages.map(m => '<div class="card" style="line-height:1.8;' + (m.role === 'user' ? 'align-self:flex-start;' : 'align-self:flex-end;') + 'max-width:92%;">'
+          + '<div class="muted" style="font-size:12px;">' + (m.role === 'user' ? 'أنت' : 'المساعد') + '</div>'
+          + esc(m.text).replace(/\n/g, '<br>') + '</div>').join('')
+      : '<div class="muted" style="line-height:1.8;">أهلًا بيك 👋 اسألني عن محلك أو شغلك، أو اطلب تقرير أسبوعي/شهري.</div>';
+    chatBox.scrollTop = chatBox.scrollHeight;
+  };
+  renderChat();
+  const pushMessage = (msgRole, text) => {
+    messages.push({ role: msgRole, text, at: Date.now() });
+    window.MatgarAI.saveChat(currentUser.id, messages);
+    renderChat();
+  };
+  const downloadReport = days => {
+    const report = window.MatgarAI.buildReport(state, days, role, Date.now());
+    const sheets = report.sheets.map(sheet => ({
+      name: sheet.name,
+      rows: sheet.rows.map((row, i) => row.map(v => ({ v, style: i === 0 ? 'header' : (typeof v === 'number' ? 'money' : 'text') })))
+    }));
+    downloadXlsxFile(MatgarUtils.buildStyledXlsx(sheets),
+      'تقرير-' + (days === 30 ? 'شهري' : 'أسبوعي') + '.xlsx');
+    pushMessage('assistant', report.summary + '\nنزّلت لك ملف Excel بالتقرير 📊');
+  };
+  document.getElementById('aiReportWeekBtn')?.addEventListener('click', () => downloadReport(7));
+  document.getElementById('aiReportMonthBtn')?.addEventListener('click', () => downloadReport(30));
+  document.getElementById('aiClearChatBtn')?.addEventListener('click', () => {
+    messages = [];
+    window.MatgarAI.clearChat(currentUser.id);
+    renderChat();
+    toast('اتمسحت المحادثة');
+  });
+  document.querySelectorAll('[data-ai-quick]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const input = document.getElementById('aiQuestionInput');
+      if(input) input.value = btn.getAttribute('data-ai-quick') || '';
+      document.getElementById('aiAskBtn')?.click();
+    });
+  });
   document.getElementById('aiAskBtn')?.addEventListener('click', async () => {
     const askBtn = document.getElementById('aiAskBtn');
-    const answerBox = document.getElementById('aiAnswerBox');
     const question = document.getElementById('aiQuestionInput')?.value.trim() || '';
     if(askBtn.disabled) return;
-    if(!question){ toast('اكتب سؤالك الأول'); return; }
+    if(!question){ toast('اكتب رسالتك الأول'); return; }
+    // طلب تقرير بالنص: توليد وتنزيل مباشرة من بيانات المنصة.
+    if(/تقرير/.test(question) && /(أسبوع|اسبوع|شهري|شهر)/.test(question)){
+      pushMessage('user', question);
+      document.getElementById('aiQuestionInput').value = '';
+      downloadReport(/شهر/.test(question) ? 30 : 7);
+      return;
+    }
     askBtn.disabled = true;
     const originalText = askBtn.textContent;
     askBtn.textContent = 'جاري التفكير...';
+    const history = window.MatgarAI.chatHistoryText(messages);
+    pushMessage('user', question);
+    document.getElementById('aiQuestionInput').value = '';
     try{
+      const contextText = (isAdmin
+        ? window.MatgarAI.buildStoreContext(state, Date.now(), window.MatgarUtils, { pendingOffline: lastOfflinePendingCount })
+        : window.MatgarAI.buildCashierContext(state, Date.now(), window.MatgarUtils)) + history;
       const result = await window.MatgarAI.askGemini({
-        key: await fetchAiKeyForAssistant(),
-        question,
-        role: isAdmin ? 'admin' : 'cashier',
-        contextText: isAdmin
-          ? window.MatgarAI.buildStoreContext(state, Date.now(), window.MatgarUtils, { pendingOffline: lastOfflinePendingCount })
-          : window.MatgarAI.buildCashierContext(state, Date.now(), window.MatgarUtils)
+        key: await fetchAiKeyForAssistant(), question, role, contextText
       });
-      if(answerBox){
-        answerBox.style.display = 'block';
-        answerBox.innerHTML = esc(result.ok ? result.answer : result.message).replace(/\n/g, '<br>');
-      }
-      // بطاقة إجراء مقترح (مدير فقط): لا تنفيذ إلا بضغطة تأكيد،
-      // وإلغاء يخفيها بلا أي أثر. اقتراح جديد يستبدل القديم.
+      pushMessage('assistant', result.ok ? result.answer : result.message);
       const proposalBox = document.getElementById('aiProposalBox');
       if(proposalBox){
         proposalBox.style.display = 'none';
