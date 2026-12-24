@@ -522,6 +522,9 @@ test('تحسين/تبويب) resolveTabId: علامة حية = تبويب مكر
   assert.match(cashierSrc, /storageFingerprint\(fingerprint\)/, 'مفتاح العملية المعلقة يشمل معرّف التبويب');
   assert.match(cashierSrc, /matgar-tab-live-/, 'علامة حياة التبويب تُكتب في localStorage');
   assert.match(cashierSrc, /beforeunload/, 'إغلاق التبويب يحذف علامته');
+  // انحدار: نبضة setInterval بلا unref كانت تُبقي كل عملية اختبار
+  // تحمّل cashier.js حيّة للأبد فيُعلَّق الجناح كاملًا.
+  assert.match(cashierSrc, /tabHeartbeat\.unref/, 'نبضة التبويب unref حتى لا تُعلّق الاختبارات');
 });
 
 /* ---------- تحسين: اختصارات لوحة المفاتيح معطّلة على اللمس ---------- */

@@ -1527,9 +1527,13 @@ function storageFingerprint(fingerprint){
   return fingerprint + '\n tab:' + currentTabId();
 }
 try{
-  setInterval(() => {
+  // د-تحسين: نبضة علامة الحياة كل ثانيتين. unref() حتى لا يبقي
+  // النبضة عملية اختبار تحمّل cashier.js في vm حيّة للأبد —
+  // في المتصفح setInterval يرجع رقمًا بلا unref فيُتجاهل.
+  const tabHeartbeat = setInterval(() => {
     try{ if(tabInstanceId) localStorage.setItem('matgar-tab-live-' + tabInstanceId, String(Date.now())); }catch(_e){}
   }, 2000);
+  if(tabHeartbeat && typeof tabHeartbeat.unref === 'function') tabHeartbeat.unref();
   window.addEventListener('beforeunload', () => {
     try{ if(tabInstanceId) localStorage.removeItem('matgar-tab-live-' + tabInstanceId); }catch(_e){}
   });
