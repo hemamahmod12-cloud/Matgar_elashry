@@ -1497,6 +1497,76 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     await ok('3 closing newest repoints to oldest remaining open shift',
       assertSucceeds(dupClose.commit()));
 
+    // ح-1: بيع كاشير كامل من 12 صنفًا في معاملة واحدة (لقطة حية
+    // 235/300) — قبل الإصلاح يُرفض بـ permission-denied لأن كل
+    // صنف مخصوم كان يضيف 4 وصولات getAfter/existsAfter على
+    // الفاتورة (2 في تحديث المنتج + 2 في إنشاء الحركة) فوق أساس
+    // المعاملة 12، فالمجموع 60 > حد 20 وصولًا للمعاملة. بعد
+    // الإصلاح وصولات كل صنف صفر (معرّف حركة حتمي بلا قراءة
+    // مستند) فيبقى الأساس 12. منتجات ووردية وعدّاد خاصة بهذا
+    // الفحص حتى لا تمسّ أرقام الفحوص السابقة.
+    const h1Products = Array.from({ length: 12 }, (_, i) => 'p-h1-' + String(i + 1).padStart(2, '0'));
+    for (const pid of h1Products) {
+      await ok('h1 admin creates product ' + pid,
+        assertSucceeds(setDoc(doc(admin, 'stores/main/products', pid),
+          { name: 'صنف ' + pid, qty: 20, sellPrice: 10, deleted: false })));
+    }
+    await ok('h1 admin creates open shift for 12-item sale',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/shifts', 'shift-h1'), {
+        shiftNo: 90, status: 'open', openedAt: 1700000000000, openedById: CASHIER_UID,
+        openingCash: 0, deleted: false, totalSales: 0, cashSales: 0,
+        cardSales: 0, walletSales: 0, salesCount: 0
+      })));
+    await seed('stores/main/invoiceCounters/main', { nextInvoiceNo: 9000 });
+    const h1Items = h1Products.map(pid => ({ productId: pid, qty: 1 }));
+    await ok('h1 cashier creates pending request with 12 items',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/saleRequests', 'sale-h1-12'), {
+        cashierId: CASHIER_UID, status: 'pending', shiftId: 'shift-h1',
+        items: h1Items, subtotal: 120, discount: 0, tax: 0, total: 120,
+        paymentMethod: 'نقدي'
+      })));
+    const h1Batch = writeBatch(cashier);
+    h1Batch.set(doc(cashier, 'stores/main/saleRequests', 'sale-h1-12'),
+      { status: 'completed', saleId: 'sale-h1-12', invoiceNo: 9000, completedAt: serverTimestamp() },
+      { merge: true });
+    h1Batch.set(doc(cashier, 'stores/main/sales', 'sale-h1-12'), {
+      invoiceNo: 9000, cashierId: CASHIER_UID, cashierName: 'Cashier', saleRequestId: 'sale-h1-12',
+      items: h1Items, subtotal: 120, discount: 0, tax: 0, total: 120,
+      paymentMethod: 'نقدي', received: 120, change: 0, returned: false,
+      shiftId: 'shift-h1', kitchenStatus: 'new', createdAt: serverTimestamp()
+    });
+    h1Batch.set(doc(cashier, 'stores/main/invoiceCounters', 'main'),
+      { nextInvoiceNo: 9001, lastSaleId: 'sale-h1-12', lastCashierId: CASHIER_UID },
+      { merge: true });
+    for (const pid of h1Products) {
+      h1Batch.set(doc(cashier, 'stores/main/products', pid),
+        { qty: 19, updatedAt: serverTimestamp(), updatedBy: CASHIER_UID,
+          lastStockMoveId: 'sale-h1-12_' + pid, lastSaleId: 'sale-h1-12' },
+        { merge: true });
+      h1Batch.set(doc(cashier, 'stores/main/stockMoves', 'sale-h1-12_' + pid), {
+        productId: pid, productName: 'صنف ' + pid, type: 'out', qty: 1, reason: 'بيع',
+        saleId: 'sale-h1-12', source: 'sale', byUserId: CASHIER_UID,
+        createdAt: serverTimestamp()
+      });
+    }
+    h1Batch.set(doc(cashier, 'stores/main/shifts', 'shift-h1'), {
+      totalSales: 120, cashSales: 120, cardSales: 0, walletSales: 0, deliveryFees: 0,
+      salesCount: 1, deleted: false, lastSaleId: 'sale-h1-12',
+      updatedAt: serverTimestamp()
+    }, { merge: true });
+    h1Batch.set(doc(cashier, 'stores/main/auditLog', 'sale-h1-12_sale'), {
+      action: 'بيع فاتورة', targetType: 'sales', targetId: 'sale-h1-12',
+      invoiceNo: 9000, total: 120, byUserId: CASHIER_UID, byUserName: 'Cashier',
+      details: { invoiceNo: 9000, total: 120, shiftId: 'shift-h1' },
+      createdAt: serverTimestamp()
+    });
+    await ok('h1 cashier full 12-item sale transaction succeeds (read limit)',
+      assertSucceeds(h1Batch.commit()));
+    await ok('h1 last product deducted to 19',
+      getDoc(doc(cashier, 'stores/main/products', 'p-h1-12')).then(snap => {
+        assert.equal(snap.data().qty, 19);
+      }));
+
     assert.ok(passed >= 40, `expected at least 40 checks, got ${passed}`);
     console.log(`firestore rules emulator tests: OK (${passed} checks)`);
   } finally {
