@@ -73,7 +73,7 @@
     return part ? part.amount : 0;
   }
 
-  function calculateSale({ lines = [], discount = 0, taxRate = 0, paymentMethod = 'نقدي', received = 0, walletBalance = 0, paymentParts = null, cashReceived = null, deliveryFee = 0 } = {}) {
+  function calculateSale({ lines = [], discount = 0, taxRate = 0, paymentMethod = 'نقدي', received = 0, walletBalance = 0, walletBalanceVerified = false, paymentParts = null, cashReceived = null, deliveryFee = 0 } = {}) {
     const subtotal = (Array.isArray(lines) ? lines : []).reduce((sum, line) => {
       if (!line || typeof line !== 'object') return sum;
       const price = toNonNegativeNumber(line.price);
@@ -91,7 +91,12 @@
     const safeDeliveryFee = roundCents(toNonNegativeNumber(deliveryFee));
     const total = roundCents(taxable + tax + safeDeliveryFee);
     const safeWalletBalance = toNonNegativeNumber(walletBalance);
-    const extras = { deliveryFee: safeDeliveryFee };
+    // دفعة ب (3): لا مصدر حقيقي لرصيد المحفظة في المنصة — الرصيد
+    // يُكتب يدويًا، فلا يُقبل بصمت كأنه موثَّق. التأكيد الصريح
+    // من الكاشير (خانة في النافذة) يُمرَّر هنا ويُخزَّن مع
+    // الفاتورة كمصدر يدوي غير موثَّق؛ بلا تأكيد يرفض التحقق.
+    const walletVerified = walletBalanceVerified === true;
+    const extras = { deliveryFee: safeDeliveryFee, walletBalanceVerified: walletVerified };
 
     if (Array.isArray(paymentParts)) {
       const { parts, invalid } = normalizePaymentParts(paymentParts);
@@ -153,6 +158,16 @@
       throw new Error('invalid-total');
     }
     const total = toNonNegativeNumber(payment.total);
+    // دفعة ب (3): مبلغ أي جزء محفظة (أحادي أو مقسَّم)، أو إجمالي
+    // دفع محفظة بلا أجزاء (قديم) — يُفحص بعد سلامة الأجزاء
+    // لا قبلها: جزء مخالف يُرفض أولًا برمز سلامة الأجزاء
+    // (كما قبل)، ورصيد محفظة سليم البنية بلا تأكيد صريح من
+    // الكاشير أنه تحقق منه يُرفض قبل الحفظ لا بعد قبض الثمن.
+    // كتابة رقم كبير في الخانة وحدها لا تكفي — التأكيد خانة
+    // منفصلة تُسجَّل مع الفاتورة.
+    const walletPartAmount = Array.isArray(payment.paymentParts)
+      ? partAmount(normalizePaymentParts(payment.paymentParts).parts, 'محفظة')
+      : (payment.paymentMethod === 'محفظة' ? total : 0);
     // ت-7: أجزاء متعددة باسم طريقة واحدة تناقض — التقسيم اسمه تقسيم.
     if (Array.isArray(payment.paymentParts) && payment.paymentParts.length > 1
         && payment.paymentMethod !== SPLIT_METHOD) {
@@ -180,6 +195,12 @@
       if (walletPart > 0 && cents(walletBalance) < cents(walletPart)) {
         throw new Error('insufficient-wallet-balance');
       }
+      // دفعة ب (3): رصيد كافٍ بلا تأكيد يُرفض بعد الكفاية —
+      // رصيد ناقص يُبلَّغ أولًا بنقصه (كما قبل)، وكافٍ بلا
+      // تأكيد يُرفض هنا لا يُقبل على رقم مكتوب.
+      if (walletPart > 0 && payment.walletBalanceVerified !== true) {
+        throw new Error('unverified-wallet-balance');
+      }
       return true;
     }
 
@@ -202,6 +223,11 @@
     }
     if (paymentMethod === 'محفظة' && cents(walletBalance) < cents(total)) {
       throw new Error('insufficient-wallet-balance');
+    }
+    // دفعة ب (3): رصيد محفظة سليم البنية وكافٍ (أحادي أو بلا
+    // أجزاء) بلا تأكيد يُرفض هنا — بعد فحصي السلامة والكفاية.
+    if (walletPartAmount > 0 && payment.walletBalanceVerified !== true) {
+      throw new Error('unverified-wallet-balance');
     }
     return true;
   }

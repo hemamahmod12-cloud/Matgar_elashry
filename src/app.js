@@ -4108,8 +4108,11 @@ function renderKitchen(){
   if(!wrap) return;
   // الأحدث أولًا قبل الحد: طلبات اليوم لا تختفي خلف تراكم قديم غير مسلّم
   // (كان أول 40 بترتيب القائمة يخفي طلبات اليوم تمامًا).
+  // دفعة ب (1): طلب التوصيل ليس هنا — له بطاقة واحدة على لوحة
+  // التوصيل بمسار تقديم واحد؛ ظهوره هنا أيضًا كان بطاقة ثانية
+  // بزر تقديم مختلف. isKitchenBoardSale تستبعد التوصيل صراحةً.
   const pendingAll = operationalSalesList()
-    .filter(s => !MatgarUtils.isReturned(s.returned) && ['new','preparing','ready'].includes(s.kitchenStatus) && Array.isArray(s.items))
+    .filter(s => MatgarUtils.isKitchenBoardSale(s))
     .sort((a,b) => Number(b.date || 0) - Number(a.date || 0));
   // تنبيه الطلب المتأخر: الوقت في المرحلة الحالية (من آخر تحديث
   // للحالة) فوق حد المدير (افتراضي 15 دقيقة). المتأخر أولًا قبل حد
@@ -4369,11 +4372,16 @@ function renderTables(){
     const statusClass = table.status === 'busy' ? 'is-busy' : table.status === 'awaiting_payment' ? 'is-awaiting' : '';
     const pillClass = table.status === 'busy' ? 'pill-warn' : table.status === 'awaiting_payment' ? 'pill-bad' : 'pill-ok';
     const sub = table.status === 'busy'
-      ? `طلب #${esc(table.invoiceNo)} · ${esc(KITCHEN_STATUS[table.kitchenStatus||'new']?.label||'جديد')} · ${table.itemCount} صنف · ${esc(MatgarUtils.formatMoney(table.total, state.settings.currency || 'ج.م'))}`
+      ? (table.openCount > 1
+        ? `${table.openCount} طلبات مفتوحة: ${table.openSales.map(s => '#' + (s.invoiceNo ?? '—')).join('، ')} · ${esc(KITCHEN_STATUS[table.kitchenStatus||'new']?.label||'جديد')} · ${table.itemCount} صنف · ${esc(MatgarUtils.formatMoney(table.total, state.settings.currency || 'ج.م'))}`
+        : `طلب #${esc(table.invoiceNo)} · ${esc(KITCHEN_STATUS[table.kitchenStatus||'new']?.label||'جديد')} · ${table.itemCount} صنف · ${esc(MatgarUtils.formatMoney(table.total, state.settings.currency || 'ج.م'))}`)
       : table.status === 'awaiting_payment'
       ? `فاتورة معلّقة · ${table.itemCount} صنف · ${esc(MatgarUtils.formatMoney(table.total, state.settings.currency || 'ج.م'))}`
       : 'متاحة — اضغط لبدء طلب';
-    return `<article class="admin-product-card table-card ${statusClass}" data-table-name="${esc(table.name)}" data-table-status="${esc(table.status)}" data-table-sale="${esc(table.saleId)}" data-table-parked="${esc(table.parkedId)}" tabindex="0" role="button" aria-label="${esc(table.name)} — ${esc(meta.label)}">
+    // دفعة ب (10): بلا data-table-sale — كانت تحمل فاتورة واحدة
+    // (الأقدم) فتخفي الأحدث؛ البطاقة المشغولة تُفتح من
+    // operationalSalesList بالاسم لا من سمة.
+    return `<article class="admin-product-card table-card ${statusClass}" data-table-name="${esc(table.name)}" data-table-status="${esc(table.status)}" data-table-parked="${esc(table.parkedId)}" tabindex="0" role="button" aria-label="${esc(table.name)} — ${esc(meta.label)}">
     <div class="admin-product-top"><span class="product-avatar">🪑</span><div class="admin-product-heading"><h3>${esc(table.name)}</h3><span>${sub}</span></div></div>
     <div class="admin-product-status"><span class="pill ${pillClass}">${esc(meta.label)}</span></div>
     ${currentUser && currentUser.role === 'admin' ? `<div class="row" style="gap:6px;margin-top:8px;">
@@ -4401,13 +4409,40 @@ async function handleTableCard(card){
     return;
   }
   if(status === 'busy'){
-    const sale = operationalSalesList().find(s => String(s.id) === String(card.dataset.tableSale));
-    if(!sale){ toast('طلب الطاولة غير موجود — حدّث الشاشة'); return; }
-    openTableOrderDetail(sale);
+    // دفعة ب (10): كل طلبات الطاولة المفتوحة — طاولة بطلبين
+    // كان الأحدث مخفيًا: البطاقة تعرض الأقدم وتفاصيلها تفتح
+    // الأقدم فقط. طلب واحد يُفتح مباشرة، وأكثر من واحد يُعرض
+    // في نافذة اختيار بأرقام فواتيرها وحالاتها.
+    const tableSales = operationalSalesList()
+      .filter(s => !MatgarUtils.isReturned(s.returned) && s.restaurantOrder
+        && s.restaurantOrder.orderType === 'dine_in'
+        && String(s.restaurantOrder.reference || '').trim() === name)
+      .sort((a,b) => Number(b.date || 0) - Number(a.date || 0));
+    if(!tableSales.length){ toast('طلب الطاولة غير موجود — حدّث الشاشة'); return; }
+    if(tableSales.length === 1){ openTableOrderDetail(tableSales[0]); return; }
+    openTableOrdersChooser(name, tableSales);
     return;
   }
   restoreRestaurantOrder({ orderType: 'dine_in', reference: name });
   selectView('cashier');
+}
+function openTableOrdersChooser(name, sales){
+  openModal(`
+    <div class="modal-title">طلبات ${esc(name)} — ${sales.length} طلبات مفتوحة</div>
+    <div class="muted" style="margin-bottom:10px;">اختر الطلب لعرض تفاصيله — كل طلب على الطاولة ظاهر هنا، لا يختفي الأحدث خلف الأقدم.</div>
+    ${sales.map(sale => {
+      const meta = KITCHEN_STATUS[sale.kitchenStatus || 'new'] || KITCHEN_STATUS.new;
+      const count = Array.isArray(sale.items)
+        ? sale.items.reduce((n, i) => n + Math.max(0, Number(i && i.qty) || 0), 0) : 0;
+      return `<button class="btn btn-outline btn-block" type="button" data-table-choose-sale="${esc(sale.id)}" style="margin-bottom:6px;">فاتورة #${esc(sale.invoiceNo)} · ${esc(meta.label)} · ${count} صنف · ${esc(MatgarUtils.formatMoney(Number(sale.total) || 0, state.settings.currency || 'ج.م'))}</button>`;
+    }).join('')}
+    <button class="btn btn-ghost btn-block" type="button" data-close>إغلاق</button>
+  `);
+  document.getElementById('modalBody')?.querySelectorAll('[data-table-choose-sale]')?.forEach(btn => btn.addEventListener('click', () => {
+    const sale = operationalSalesList().find(s => String(s.id) === String(btn.getAttribute('data-table-choose-sale')));
+    if(!sale){ toast('طلب الطاولة غير موجود — حدّث الشاشة'); return; }
+    openTableOrderDetail(sale);
+  }));
 }
 function openTableOrderDetail(sale){
   const items = (Array.isArray(sale.items) ? sale.items : []).filter(i => i && typeof i === 'object');
@@ -4501,25 +4536,15 @@ const DELIVERY_STATUS = {
   on_way: { label:'في الطريق', next:'delivered', nextLabel:'تم التسليم' },
   delivered: { label:'تم التسليم', next:null, nextLabel:'' }
 };
-function renderDeliveryBoard(){
-  const wrap = document.getElementById('deliveryBoard');
-  if(!wrap) return;
-  // م-24: مفتوحة فقط (لا served/قديم بلا حالة) والأحدث أولًا.
-  const ordersAll = MatgarUtils.openDeliveryOrders(operationalSalesList(), Date.now());
-  const orders = MatgarUtils.openDeliveryOrders(operationalSalesList(), Date.now(), 60);
-  if(!orders.length){
-    wrap.innerHTML = '<div class="empty">لا توجد طلبات توصيل مفتوحة الآن.</div>';
-    return;
-  }
-  wrap.innerHTML = (ordersAll.length > orders.length
-    ? `<div class="muted" style="margin-bottom:8px;">يُعرض أقدم ${orders.length} طلب توصيل من ${ordersAll.length} مفتوحًا.</div>` : '')
-    + orders.map(sale => {
-    const meta = DELIVERY_STATUS[sale.deliveryStatus || 'new'] || DELIVERY_STATUS.new;
-    const customer = MatgarUtils.deliveryCustomerSummary(sale);
-    // وقت الطلب: يوم/شهر + ساعة، وبلا وقت للفواتير القديمة بلا تاريخ.
-    // ح-8: تاريخ ISO يُعرض عبر overviewTimestamp لا Number().
-    const orderTime = MatgarUtils.overviewTimestamp(sale.date || sale.createdAt) > 0 ? fmtDateShort(MatgarUtils.overviewTimestamp(sale.date || sale.createdAt)) : '';
-    return `<div class="card" style="margin-bottom:8px;padding:12px;border-right:4px solid var(--accent);">
+// بطاقة طلب توصيل واحدة تُستخدم لطلبات اليوم وللقسم القديم —
+// بطاقة واحدة لكل طلب في اللوحة كلها، لا نسختان.
+function deliveryOrderCardHtml(sale){
+  const meta = DELIVERY_STATUS[sale.deliveryStatus || 'new'] || DELIVERY_STATUS.new;
+  const customer = MatgarUtils.deliveryCustomerSummary(sale);
+  // وقت الطلب: يوم/شهر + ساعة، وبلا وقت للفواتير القديمة بلا تاريخ.
+  // ح-8: تاريخ ISO يُعرض عبر overviewTimestamp لا Number().
+  const orderTime = MatgarUtils.overviewTimestamp(sale.date || sale.createdAt) > 0 ? fmtDateShort(MatgarUtils.overviewTimestamp(sale.date || sale.createdAt)) : '';
+  return `<div class="card" style="margin-bottom:8px;padding:12px;border-right:4px solid var(--accent);">
       <div class="row between"><b>طلب توصيل #${esc(sale.invoiceNo)}</b><span class="pill ${sale.deliveryStatus === 'on_way' ? 'pill-warn' : 'pill-ok'}">${esc(meta.label)}</span></div>
       ${orderTime ? `<div class="muted" style="font-size:12.5px;">🕐 ${esc(orderTime)}</div>` : ''}
       ${customer.hasCustomer
@@ -4533,7 +4558,28 @@ function renderDeliveryBoard(){
         <button class="btn btn-outline btn-sm" data-delivery-print="${esc(sale.id)}" type="button">🖨️ طباعة إيصال التوصيل</button>
       </div>
     </div>`;
-  }).join('');
+}
+function renderDeliveryBoard(){
+  const wrap = document.getElementById('deliveryBoard');
+  if(!wrap) return;
+  // م-24: مفتوحة فقط (لا served/قديم بلا حالة) والأحدث أولًا.
+  const ordersAll = MatgarUtils.openDeliveryOrders(operationalSalesList(), Date.now());
+  const orders = MatgarUtils.openDeliveryOrders(operationalSalesList(), Date.now(), 60);
+  // دفعة ب (2): قديمة (أقدم من 48 ساعة) أو بلا تاريخ لا
+  // تختفي — قسم منفصل «قديمة / بلا تاريخ» تحت طلبات اليوم
+  // حتى تُراجع وتُغلق من اللوحة نفسها لا أن تُنسى.
+  const staleOrders = MatgarUtils.staleDeliveryOrders(operationalSalesList(), Date.now());
+  if(!orders.length && !staleOrders.length){
+    wrap.innerHTML = '<div class="empty">لا توجد طلبات توصيل مفتوحة الآن.</div>';
+    return;
+  }
+  wrap.innerHTML = (ordersAll.length > orders.length
+    ? `<div class="muted" style="margin-bottom:8px;">يُعرض أقدم ${orders.length} طلب توصيل من ${ordersAll.length} مفتوحًا.</div>` : '')
+    + orders.map(sale => deliveryOrderCardHtml(sale)).join('')
+    + (staleOrders.length
+      ? `<div class="card" style="margin:12px 0 8px;padding:10px;background:var(--amber-soft);border-color:var(--line);"><b>⚠️ طلبات قديمة / بلا تاريخ (${staleOrders.length})</b><div class="muted" style="font-size:12.5px;">أقدم من 48 ساعة أو بلا تاريخ — راجعها قبل التسليم: قد تكون سُلّمت ولم تُغلق، أو فاتورة قديمة لم تصل.</div></div>`
+        + staleOrders.map(sale => deliveryOrderCardHtml(sale)).join('')
+      : '');
 }
 const deliveryAdvancing = new Set();
 async function advanceDeliveryOrder(saleId){
@@ -5710,6 +5756,7 @@ async function openShiftManager(){
   const shift = currentOpenShift();
   if(!shift){
     openModal(`<div class="modal-title">فتح وردية جديدة</div>
+      ${!navigator.onLine ? `<div class="card" style="margin-bottom:12px;background:var(--amber-soft);border-color:var(--line);">⚠️ دون اتصال — ${esc(MatgarUtils.offlineShiftMessage('open'))}</div>` : ''}
       <div class="muted" style="margin-bottom:12px;">سجّل رصيد بداية الدرج حتى يظهر لك النقد المتوقع عند الإغلاق.</div>
       <div class="field"><label for="shiftOpeningCash">الرصيد الافتتاحي</label><input id="shiftOpeningCash" type="number" inputmode="decimal" value="0"></div>
       <div class="field"><label for="shiftOpeningNote">ملاحظة (اختياري)</label><input id="shiftOpeningNote" placeholder="وردية الصباح"></div>
@@ -5724,7 +5771,7 @@ async function openShiftManager(){
       // صريحة (مثل الإغلاق). الوضع المحلي لا يحتاج اتصالًا.
       if(COLLECTIONS_BACKEND_ENABLED && !navigator.onLine){
         openShiftBtn.disabled = false;
-        toast('لا يوجد اتصال بالإنترنت — افتح الوردية بعد عودة الاتصال');
+        toast(MatgarUtils.offlineShiftMessage('open'));
         return;
       }
       const originalOpenText = openShiftBtn.textContent;
@@ -5773,6 +5820,7 @@ async function openShiftManager(){
   const expectedCash = shiftCash.expectedCash;
   const queuedBlock = await queuedShiftCloseBlock(shift.id);
   openModal(`<div class="modal-title">الوردية #${shift.shiftNo}</div>
+    ${!navigator.onLine ? `<div class="card" style="margin-bottom:12px;background:var(--amber-soft);border-color:var(--line);">⚠️ دون اتصال — ${esc(MatgarUtils.offlineShiftMessage('close'))}</div>` : ''}
     <div class="card" style="margin-bottom:12px;">
       <div class="rline"><span>بدأت</span><b>${fmtDateShort(shift.openedAt)}</b></div>
       <div class="rgroup">المبيعات</div>
@@ -5813,7 +5861,7 @@ async function openShiftManager(){
     // بدل زر معطل بلا استجابة (هذا ما علّق الإغلاق حيًا).
     if(COLLECTIONS_BACKEND_ENABLED && !navigator.onLine){
       closeShiftBtn.disabled = false;
-      toast('لا يوجد اتصال بالإنترنت — أغلق الوردية بعد عودة الاتصال');
+      toast(MatgarUtils.offlineShiftMessage('close'));
       return;
     }
     const queuedBlockNow = await queuedShiftCloseBlock(shift.id);
@@ -5916,7 +5964,7 @@ async function closeOtherCashierShift(shiftId, afterClose){
   // تأكيد داخل المنصة لا حوار متصفح أصلي (نفس سبب تسليم القديم).
   if(!await confirmInApp('إغلاق وردية كاشير آخر', `إغلاق وردية #${shift.shiftNo} للكاشير ${shift.openedByName || ''}؟\nعدد الفواتير: ${otherSummary.invoiceCount} · إجمالي المبيعات: ${money(otherSummary.salesTotal)}\nنقدي: ${money(otherSummary.cashSales)} · بطاقة: ${money(otherSummary.cardSales)}\nسيُغلق بالنقد المتوقع ${money(expectedCash)} لأن الكاشير لم يعدّ الدرج.`, 'إغلاق الوردية')){ if(typeof afterClose === 'function') afterClose(); else openSystemHealth(); return; }
   if(COLLECTIONS_BACKEND_ENABLED && !navigator.onLine){
-    toast('لا يوجد اتصال بالإنترنت — أغلق الوردية بعد عودة الاتصال');
+    toast(MatgarUtils.offlineShiftMessage('close'));
     return;
   }
   try{

@@ -892,9 +892,19 @@ service cloud.firestore {
         allow update: if isStaff(storeId) && (
           // مطبخ: صاحب الفاتورة أو المدير، انتقال للأمام فقط. حارس kitchenStatus حتى لا تُبطل فاتورة مستعادة بلا الحالة الشرط كله بخطأ؛ البديل الأخير
           // (بلا حالة ← تحضير) صار قابلًا للوصول فعلًا بعد الحارس.
+          // دفعة ب (6): المالك الأصلي مسمّى صراحةً — فاتورة زامَنها
+          // المدير عن صاحبها (cashierId المدير) كان فرع التقديم
+          // لا يذكر originalCashierId إطلاقًا، فحق صاحبها في
+          // تقديم مطبخها/توصيلها غير مضمون في القاعدة نفسها.
+          // المحطة تشغيلية مشتركة: الطلب المفتوح يقدّمه أي موظف
+          // على المناوبة (operationalSale)، والمالك الأصلي
+          // والمدير مسمّيان معه لا بدلًا منه.
           (changedOnly(['kitchenStatus', 'kitchenUpdatedAt', 'kitchenCreatedAt'])
             && !flagOn(resource.data.get('returned', false))
             && request.resource.data.kitchenStatus in ['preparing', 'ready', 'served']
+            && (isAdmin(storeId) || resource.data.cashierId == request.auth.uid
+              || resource.data.get('originalCashierId', '') == request.auth.uid
+              || operationalSale(resource.data))
             && (
               (('kitchenStatus' in resource.data) && resource.data.kitchenStatus == 'new' && request.resource.data.kitchenStatus == 'preparing')
               || (('kitchenStatus' in resource.data) && resource.data.kitchenStatus == 'preparing' && request.resource.data.kitchenStatus == 'ready')
@@ -906,8 +916,14 @@ service cloud.firestore {
             ))
           // توصيل (م-3): صاحب الفاتورة، للأمام فقط، وطلب توصيل فعلًا وغير مرتجع — صالة (null بلا نوع توصيل) لا تتحول «في الطريق». قديمة بلا حالة/حالة فاسدة ونوعها توصيل تُعامل
           // «جديد» كما في لوحة التوصيل بالعميل حرفيًا.
+          // دفعة ب (6): المالك الأصلي مسمّى صراحةً هنا أيضًا
+          // (انظر فرع المطبخ): فاتورة زامَنها المدير عن صاحبها
+          // يقدّم توصيلها صاحبها الأصلي كما يقدّمه صاحب cashierId.
           || (changedOnly(['deliveryStatus', 'deliveryUpdatedAt'])
             && !flagOn(resource.data.get('returned', false))
+            && (isAdmin(storeId) || resource.data.cashierId == request.auth.uid
+              || resource.data.get('originalCashierId', '') == request.auth.uid
+              || operationalSale(resource.data))
             && (
               (resource.data.get('deliveryStatus', null) == 'new'
                 && request.resource.data.deliveryStatus == 'on_way')

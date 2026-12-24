@@ -2461,6 +2461,18 @@
       .slice(0, 500);
   }
 
+  // دفعة ب (5): وردية واحدة طازجة من الخادم لحظة القرار —
+  // مزامنة المدير اليدوية كانت تقرر من state.shifts المحلية:
+  // وردية مفتوحة فعلًا تظهر مغلقة/غائبة محليًا فتُسقطها
+  // المزامنة بلا وردية. قراءة مستند واحد (بلا استعلام ولا
+  // فهرس)، والقواعد تسمح للمدير بكل الورديات وللكاشير بورديته.
+  async function readShiftById(shiftId) {
+    const id = String(shiftId || '').trim();
+    if (!id) return null;
+    const snap = await collection('shifts').doc(id).get();
+    return snap.exists ? { id: snap.id, ...snap.data() } : null;
+  }
+
   // أس-1 (إعادة مراجعة): تحديث ذاتي مصغّر لسجل المستخدم —
   // lastLoginAt/activeShiftId فقط، لا السجل المطبَّع كاملًا.
   // كاشير قديم role:'كاشير'/active:'1' كان حفظه الكامل يكتب
@@ -3728,8 +3740,14 @@
         for (const requested of saleRequest.items) {
           const productId = String(requested.productId || '');
           if (!productId) throw new Error('معرف المنتج مطلوب');
-          const qty = Number(requested.qty);
-          if (!Number.isInteger(qty) || qty <= 0) throw new Error('كمية المنتج غير صالحة');
+          // دفعة ب (7): كمية كسرية (1.5 مثلًا، أو سطر قديم)
+          // تُطبَّع بقاعدة الكميات نفسها roundQty (6 خانات) لا
+          // تُرفض بشرط العدد الصحيح — القواعد تقبل أي رقم
+          // موجب، والمخزون والمكونات كسرية أصلًا. الصفر/السالب/
+          // غير الرقمي مرفوض كما هو، والكمية المطبَّعة هي التي
+          // تُخصم وتُكتب في الفاتورة.
+          const qty = roundQty(Number(requested.qty));
+          if (!Number.isFinite(qty) || qty <= 0) throw new Error('كمية المنتج غير صالحة');
           if (!requestedByProduct.has(productId)) requestedByProduct.set(productId, { totalQty: 0, lines: [] });
           const group = requestedByProduct.get(productId);
           group.totalQty += qty;
@@ -3781,7 +3799,9 @@
             let factor = priced.factor;
             if (offlineSnapshot) {
               const frozen = snapshotLines.get(index);
-              if (!frozen || String(frozen.productId || '') !== productId || Number(frozen.qty) !== qty) {
+              // دفعة ب (7): مقارنة الكمية بعد التطبيع نفسه —
+              // لقطة بـ 1.5000001 وطلب مطبَّع بـ 1.5 متطابقان.
+              if (!frozen || String(frozen.productId || '') !== productId || roundQty(Number(frozen.qty)) !== qty) {
                 throw new Error('لقطة البيع دون اتصال غير متطابقة مع الطلب');
               }
               // الفاتورة مدفوعة أصلًا: تُحفظ أسعار لحظة البيع حتى لو
@@ -3928,7 +3948,12 @@
         const restaurantOrder = {
           orderType: ['dine_in', 'takeaway', 'delivery', 'pickup'].includes(rawOrder.orderType) ? rawOrder.orderType : 'dine_in',
           reference: String(rawOrder.reference || '').trim().slice(0, 100),
-          note: String(rawOrder.note || '').trim().slice(0, 300)
+          note: String(rawOrder.note || '').trim().slice(0, 300),
+          // دفعة ب (9): انحراف رسوم التوصيل عن سعر المنطقة
+          // يُحفظ مع الطلب حتى يراه المدير في الفاتورة.
+          ...(rawOrder.deliveryFeeDeviatesFromZone === true
+            ? { deliveryFeeDeviatesFromZone: true,
+              deliveryFeeZoneFee: Math.max(0, roundCents(Number(rawOrder.deliveryFeeZoneFee) || 0)) } : {})
         };
         // م-9: مدير زامَن فاتورة غيره يدويًا — cashierId للمزامِن
         // بقيد القواعد (cashierId == auth.uid)، والنسبة الأصلية
@@ -3990,6 +4015,12 @@
           cashReceived: payment.cashReceived,
           received: payment.received,
           change: payment.change,
+          // دفعة ب (3): مصدر رصيد المحفظة كما أرسله الكاشير —
+          // يدوي موثَّق أو يدوي غير موثَّق — حتى تُراجع فواتير
+          // المحفظة في التقارير ولا تُعامل كموثَّقة بصمت.
+          ...(saleRequest.walletBalanceSource === 'manual-verified'
+            || saleRequest.walletBalanceSource === 'manual-unverified'
+            ? { walletBalanceSource: saleRequest.walletBalanceSource } : {}),
           restaurantOrder,
           // كل فاتورة تبدأ بحالة مطبخ new — حتى الأوفلاين: فاتورة
           // صالة كانت تُزامن served فلا تظهر في KDS أبدًا، وتُطبع
@@ -4199,13 +4230,20 @@
         const soldQuantities = new Map();
         for (const soldItem of sale.items || []) {
           const productId = String(soldItem.productId || '');
-          soldQuantities.set(productId, (soldQuantities.get(productId) || 0) + Number(soldItem.qty || 0));
+          // دفعة ب (7): المباع يُطبَّع بالقاعدة نفسها — فاتورة
+          // قديمة بكمية 1.5000001 تُقارن بـ 1.5 لا بغبارها العشري.
+          soldQuantities.set(productId, roundQty((soldQuantities.get(productId) || 0) + Number(soldItem.qty || 0)));
         }
         const requestedQuantities = new Map();
         for (const requestedItem of requestedItems) {
           const productId = String(requestedItem.productId || '');
-          const qty = Number(requestedItem.qty);
-          if (!productId || !Number.isInteger(qty) || qty <= 0) {
+          // دفعة ب (7): كمية الاسترجاع الكسرية تُطبَّع بقاعدة
+          // الكميات نفسها roundQty (6 خانات) كما في البيع —
+          // فاتورة مباعة بـ 1.5 كان استرجاعها يموت بشرط العدد
+          // الصحيح رغم أن البيع نفسه قُبل. الصفر/السالب/غير
+          // الرقمي مرفوض كما هو.
+          const qty = roundQty(Number(requestedItem.qty));
+          if (!productId || !Number.isFinite(qty) || qty <= 0) {
             throw new Error('بيانات الاسترجاع غير صالحة');
           }
           requestedQuantities.set(productId, (requestedQuantities.get(productId) || 0) + qty);
@@ -4618,6 +4656,7 @@
     bootstrapFirstAdmin,
     readOwnShifts,
     readShiftExpenses,
+    readShiftById,
     readShiftSales,
     updateOwnUserFields,
     openShift,

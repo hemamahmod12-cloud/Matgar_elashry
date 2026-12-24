@@ -410,6 +410,24 @@
     return zone ? zone.fee : cfg.deliveryFee;
   }
 
+  // دفعة ب (9): رسوم توصيل يدوية مقابل سعر المنطقة — سالبة
+  // كانت تُصفَّر بصمت فيُباع التوصيل بلا رسوم، ومعدَّلة عن سعر
+  // المنطقة كانت تمر بلا أي علامة فيُحاسَب العميل بسعر والمنطقة
+  // بسعر آخر. الرسوم السالبة مرفوضة برسالة لا تصفيرًا، وأي
+  // اختلاف عن سعر المنطقة يُعلَّم انحرافًا مع سعر المنطقة
+  // الأصلي حتى يراه المدير في الفاتورة.
+  function deliveryFeeCheck(enteredFee, zoneFee) {
+    const raw = Number(enteredFee);
+    const zone = Number(zoneFee);
+    const fee = Number.isFinite(raw) ? Math.round(raw * 100) / 100 : 0;
+    return {
+      fee,
+      negative: Number.isFinite(raw) && raw < 0,
+      deviates: Number.isFinite(zone) && Number.isFinite(raw) && Math.round(raw * 100) !== Math.round(zone * 100),
+      zoneFee: Number.isFinite(zone) ? Math.round(zone * 100) / 100 : 0
+    };
+  }
+
   // طلب توصيل؟ نوع الطلب توصيل أو له حالة توصيل (فواتير قديمة
   // بلا نوع طلب محفوظ).
   function isDeliverySale(sale) {
@@ -432,6 +450,40 @@
     }).sort((a, b) => overviewTimestamp(b.date) - overviewTimestamp(a.date));
     const cap = Number(limit);
     return Number.isFinite(cap) && cap > 0 ? open.slice(0, cap) : open;
+  }
+
+  // دفعة ب: طلب توصيل مفتوح لكنه قديم (أقدم من 48 ساعة) أو بلا
+  // تاريخ صالح — كان يختفي من اللوحة بصمت فيُنسى ويُسلَّم بلا
+  // أثر أو يبقى معلقًا. يُعرض في قسم «قديمة / بلا تاريخ» منفصل
+  // عن طلبات اليوم، لا يُحذف ولا يُغلق تلقائيًا: قرار إغلاقه
+  // للكاشير/المدير من اللوحة نفسها.
+  function staleDeliveryOrders(sales, nowMs) {
+    const now = Number(nowMs) || Date.now();
+    return (Array.isArray(sales) ? sales : []).filter(sale => {
+      if (!sale || isReturned(sale.returned) || !isDeliverySale(sale)) return false;
+      if (sale.deliveryStatus === 'delivered' || sale.kitchenStatus === 'served') return false;
+      const at = overviewTimestamp(sale.date);
+      return !(at > 0 && now - at <= DELIVERY_BOARD_MAX_AGE_MS);
+    }).sort((a, b) => overviewTimestamp(b.date) - overviewTimestamp(a.date));
+  }
+  function deliveryOrderAgeGroup(sale, nowMs) {
+    const now = Number(nowMs) || Date.now();
+    const at = overviewTimestamp(sale && sale.date);
+    if (!(at > 0)) return 'undated';
+    return now - at <= DELIVERY_BOARD_MAX_AGE_MS ? 'fresh' : 'old';
+  }
+
+  // دفعة ب (1): بطاقة مطبخ أم توصيل؟ طلب التوصيل كان يظهر
+  // مرتين في شاشة المطبخ — بطاقة مطبخ بزر تقديم مطبخ وبطاقة
+  // توصيل بزر تقديم توصيل — فيضغط الكاشير أحدهما فيتقدّم
+  // المسار الآخر بصمت. التوصيل يعيش على لوحة التوصيل وحدها
+  // (بطاقتها تعرض أصنافه وبيانات عميله)، والمطبخ للصالة
+  // والسفري والاستلام فقط.
+  function isKitchenBoardSale(sale) {
+    const s = sale || {};
+    if (!s || isReturned(s.returned) || !Array.isArray(s.items)) return false;
+    if (!['new', 'preparing', 'ready'].includes(s.kitchenStatus)) return false;
+    return !isDeliverySale(s);
   }
 
   // ملخص بيانات العميل للعرض مع الطلب في كل شاشة: طلب بلا أي
@@ -819,6 +871,18 @@
       const total = Math.round(items.reduce((s, i) =>
         s + Math.max(0, (Number(i.price ?? i.unitPrice) || 0) * (Number(i.qty) || 0)
           - (Number(i.discount ?? i.lineDiscount) || 0)), 0) * 100) / 100;
+      // دفعة ب (10): كل الطلبات المفتوحة على الطاولة، لا طلب
+      // واحد — طاولة بطلبين كان الأحدث مخفيًا خلف الأقدم: لا
+      // يظهر في البطاقة ولا يُفتح من تفاصيلها. الأحدث أولًا،
+      // وكل طلب ببياناته للاختيار من نافذة الطاولة.
+      const openSales = tableSales.map(s => ({
+        id: s.id ?? '',
+        invoiceNo: s.invoiceNo ?? '',
+        kitchenStatus: s.kitchenStatus || 'new',
+        total: Number(s.total) || 0,
+        itemCount: Array.isArray(s.items)
+          ? s.items.reduce((n, i) => n + Math.max(0, Number(i && i.qty) || 0), 0) : 0
+      }));
       return {
         name,
         status,
@@ -828,7 +892,9 @@
         itemCount,
         total,
         saleId: oldestPending ? (oldestPending.id ?? '') : '',
-        parkedId: parkedOrder ? (parkedOrder.id ?? '') : ''
+        parkedId: parkedOrder ? (parkedOrder.id ?? '') : '',
+        openSales,
+        openCount: openSales.length
       };
     });
   }
@@ -1216,6 +1282,20 @@
       if (Number.isFinite(n) && n > max) max = n;
     });
     return max + 1;
+  }
+  // دفعة ب (4): فتح/إغلاق وردية دون اتصال — القرار الآمن
+  // للخبير: لا وردية أوفلاين في الطابور. رقم الوردية يُحجز من
+  // عدّاد الخادم ففتحٌ محلي يكرر الرقم بين الأجهزة، وإغلاقٌ
+  // محلي يغلق وردية قبل مزامنة مبيعاتها فيرفض الخادم نسبتها
+  // (ح-4) أو يُسجَّل فارق وهمي. الرفض إذن برسالة صريحة تشرح
+  // السبب والمسار الآمن: مبيعات الأوفلاين محفوظة في الطابور،
+  // أعد الاتصال، زامِن أولًا، ثم افتح/أغلق — لا تُفقد فاتورة
+  // ولا تُغلق وردية على نقد ناقص.
+  function offlineShiftMessage(action) {
+    if (action === 'open') {
+      return 'لا يمكن فتح وردية دون اتصال — رقم الوردية يُحجز من الخادم حتى لا يتكرر بين الأجهزة. أعد الاتصال ثم افتح الوردية؛ مبيعاتك المحفوظة دون اتصال آمنة في الطابور وستُزامَن أولًا.';
+    }
+    return 'لا يمكن إغلاق الوردية دون اتصال — الإغلاق يحتاج مبيعات الخادم لحظة الإغلاق حتى لا يُسجَّل فارق وهمي، وفواتيرها المعلّقة يجب أن تُزامَن أولًا. أعد الاتصال، زامِن من مركز المزامنة، ثم أغلق الوردية.';
   }
   // دمج ورديات المستخدم الطازجة من الخادم في الحالة المحلية: وردياته
   // تُستبدل بالنسخة الطازجة (المغلقة في جهاز آخر تختفي من «المفتوحة»)
@@ -4380,8 +4460,12 @@
     for (const line of (Array.isArray(lines) ? lines : [])) {
       const productId = String((line && line.productId) || '');
       if (!productId) return 'معرف المنتج مطلوب';
-      const qty = Number(line && line.qty);
-      if (!Number.isInteger(qty) || qty <= 0) return 'كمية المنتج غير صالحة';
+      // دفعة ب (7): كمية كسرية (1.5 كيلو مثلًا، أو سطر قديم)
+      // تُطبَّع بقاعدة الكميات نفسها roundQty (6 خانات) لا تُرفض
+      // بشرط العدد الصحيح — القواعد تقبل أي رقم موجب، والمخزون
+      // والمكونات كسرية أصلًا. الصفر/السالب/غير الرقمي مرفوض كما هو.
+      const qty = roundQty(Number(line && line.qty));
+      if (!Number.isFinite(qty) || qty <= 0) return 'كمية المنتج غير صالحة';
       const product = byId.get(productId);
       if (!product) return 'أحد المنتجات غير موجود';
       if (isDeletedFlag(product.deleted)) return 'أحد المنتجات محذوف';
@@ -4985,13 +5069,13 @@
     csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary, shiftCloseSummary, expenseBelongsToShift, expenseShiftIdFor, storeOverviewSummary, lowStockProducts, currentStockRows, isAlreadyReturnedError,
     PAYMENT_METHODS, paymentPartsOf, paymentPartsCorrupt, paymentAmountOf, paymentCashAmount, paymentLabel,
     normalizeWhatsappNumber, dailyWhatsappSummary, whatsappDailyLink, whatsappExcelSharePlan,
-    normalizeCustomerPhone, createSearchRateLimiter, deliverySettings, deliveryFeeForZone, isDeliverySale, openDeliveryOrders, deliveryCustomerSummary, ORDER_TYPES, orderTypeMeta,
-    normalizeOrderType, orderLabelForSale, TABLE_STATUS, tablePickerOptions, normalizeTableReference, ownOpenShifts, otherOpenShifts, kitchenOrderAge, staleKitchenOrders, isStuckKitchenSale, stuckTableSales, kitchenStuckReleasePlan, findZeroPriceSaleLines, zeroPriceSaleMessage, kitchenOrderGroups, KITCHEN_WARN_MS, KITCHEN_BULK_SERVE_MS, kitchenLateSettings, kitchenSimpleModeSettings, kitchenAdvancePlan, canChangeKitchenSimpleMode, applyKitchenSimpleModeSetting, kitchenOrderLate, kitchenStageStartMs, KITCHEN_LATE_DEFAULT_MINUTES, userRoleLabel, userLastLoginMs, userLastLoginText, userStatusLabel, defaultMinQtySettings, DEFAULT_MIN_QTY_DEFAULT, nextShiftNo, mergeOwnShifts, mergeSalesById, resolveOfflineShiftId, queuedInvoicesForShift,
+    normalizeCustomerPhone, createSearchRateLimiter, deliverySettings, deliveryFeeForZone, deliveryFeeCheck, isDeliverySale, openDeliveryOrders, staleDeliveryOrders, deliveryOrderAgeGroup, isKitchenBoardSale, deliveryCustomerSummary, ORDER_TYPES, orderTypeMeta,
+    normalizeOrderType, orderLabelForSale, TABLE_STATUS, tablePickerOptions, normalizeTableReference, ownOpenShifts, otherOpenShifts, kitchenOrderAge, staleKitchenOrders, isStuckKitchenSale, stuckTableSales, kitchenStuckReleasePlan, findZeroPriceSaleLines, zeroPriceSaleMessage, kitchenOrderGroups, KITCHEN_WARN_MS, KITCHEN_BULK_SERVE_MS, kitchenLateSettings, kitchenSimpleModeSettings, kitchenAdvancePlan, canChangeKitchenSimpleMode, applyKitchenSimpleModeSetting, kitchenOrderLate, kitchenStageStartMs, KITCHEN_LATE_DEFAULT_MINUTES, userRoleLabel, userLastLoginMs, userLastLoginText, userStatusLabel, defaultMinQtySettings, DEFAULT_MIN_QTY_DEFAULT, nextShiftNo, offlineShiftMessage, mergeOwnShifts, mergeSalesById, resolveOfflineShiftId, queuedInvoicesForShift,
     MENU_SECTIONS, MENU_CATEGORIES, normalizeMenuCategory, menuCategoryOrder, sortProductsByMenuCategory, menuSectionOf, menuTypeOf, menuSectionLabel, groupMenuBySection, rankProductsBySales,
     receiptPreviewData, lastSuccessfulSale,
     describeFirestoreError,
     withTimeout, OPERATION_TIMEOUT_MS, loadScriptOnce, createKeyedHistoryLoader,
-    normalizeRecipe, hasRecipe, validateRecipeLines, recipeDeductions, costMapOf, costValueOf,
+    normalizeRecipe, hasRecipe, validateRecipeLines, recipeDeductions, costMapOf, costValueOf, roundQty,
     recipeUnitCost, productUnitCost, saleItemUnitCost, saleItemLabel,
     checkLocalSaleStock, queuedReservedQuantities, productsWithQueuedReservations,
     isPermanentSyncError, isNetworkSyncError, nextOfflineRetryDelayMs, availableServings,

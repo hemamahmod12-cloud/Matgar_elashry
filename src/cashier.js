@@ -259,6 +259,7 @@ function capturePayDraft(){
     method: document.getElementById('paymentMethod')?.value || 'نقدي',
     cashReceived: document.getElementById('cashReceived')?.value || '',
     walletBalance: document.getElementById('walletBalance')?.value || '',
+    walletBalanceVerified: document.getElementById('walletBalanceVerified')?.checked === true,
     splitCash: document.getElementById('splitCashAmount')?.value || '',
     splitCard: document.getElementById('splitCardAmount')?.value || '',
     splitWallet: document.getElementById('splitWalletAmount')?.value || ''
@@ -277,7 +278,9 @@ function openTablePicker(prefix){
     <div class="stack" id="tablePickerList" style="max-height:46vh;overflow:auto;">
       ${options.map(o => {
         const label = o.status === 'awaiting_payment' ? ' · بتنتظر الحساب (فاتورة معلّقة)'
-          : o.busy ? ` · مشغولة (طلب #${esc(o.invoiceNo)})` : ' · متاحة';
+          : o.busy ? (o.openCount > 1
+            ? ` · مشغولة (${o.openCount} طلبات: ${o.openSales.map(s => '#' + (s.invoiceNo ?? '—')).join('، ')})`
+            : ` · مشغولة (طلب #${esc(o.invoiceNo)})`) : ' · متاحة';
         return `<button class="btn ${o.status === 'free' ? 'btn-primary' : 'btn-outline'} btn-block" type="button" data-table-pick="${esc(o.name)}" style="margin-bottom:6px;">🪑 ${esc(o.name)}${label}</button>`;
       }).join('')}
     </div>
@@ -419,6 +422,15 @@ function saleItemsFromCart(cartLines){
   });
 }
 // خصومات مخزون مجمعة: مكونات الوصفة لصنف بوصفة، وكميته هو لغيره.
+// دفعة ب (7): كميات السلة تُطبَّع بقاعدة الكميات نفسها
+// roundQty (6 خانات) قبل أي حساب/حفظ — سطر معلَّق قديم
+// بكمية 1.5000001 لا يصل الخادم بغباره العشري فيُرفض أو
+// يُخصم خطأً. الصفر/السالب يُكشفان لاحقًا برسالة صريحة.
+function normalizeCartQtys(lines){
+  return (Array.isArray(lines) ? lines : []).map(line => ({
+    ...line, qty: MatgarUtils.roundQty(Number(line && line.qty))
+  }));
+}
 function stockDeductionsForCart(cartLines){
   const totals = new Map();
   const add = (productId, qty, name) => {
@@ -1172,6 +1184,10 @@ function calculateModalPayment(lines){
     discount: document.getElementById('discountInput')?.value || 0,
     taxRate: state.settings.taxRate || 0,
     walletBalance: document.getElementById('walletBalance')?.value,
+    // دفعة ب (3): تأكيد الكاشير أنه تحقق من رصيد المحفظة
+    // بنفسه — بلا مصدر موثَّق في المنصة، والرقم المكتوب وحده
+    // لا يكفي (انظر خانة التأكيد في النافذة).
+    walletBalanceVerified: document.getElementById('walletBalanceVerified')?.checked === true,
     deliveryFee: order.deliveryFee
   };
   if(method === 'تقسيم'){
@@ -1193,6 +1209,7 @@ function paymentErrorMessage(error){
   const code = String(error?.message || '');
   if(code === 'insufficient-payment') return 'النقدي المستلم أقل من جزء النقدي في الفاتورة';
   if(code === 'insufficient-wallet-balance') return 'رصيد المحفظة أقل من جزء المحفظة في الفاتورة';
+  if(code === 'unverified-wallet-balance') return 'رصيد المحفظة غير موثَّق — أكّد أنك تحققت من الرصيد قبل التأكيد (الرصيد يُدخل يدويًا ولا يوجد مصدر موثَّق له في المنصة)';
   if(code === 'payment-parts-mismatch') return 'مجموع أجزاء الدفع لا يساوي إجمالي الفاتورة — عدّل الأجزاء حتى يكتمل المجموع';
   if(code === 'invalid-payment-parts') return 'تقسيم الدفع يحتاج جزأين على الأقل بمبالغ موجبة';
   if(code === 'invalid-payment-method') return 'طريقة الدفع غير صالحة';
@@ -1257,6 +1274,12 @@ function receiptTotalsLines(sale, lineClass){
 let payModalDraft = null;
 function renderPayModal(){
   const subtotal = cartTotal();
+  // دفعة ب (8): خصم الفاتورة للمدير فقط — كان ظاهرًا للكاشير
+  // ويُحسب في الإجمالي ثم يُرفض لحظة التأكيد، فيعيد الكاشير
+  // الحساب كله بعدما رأى إجماليًا مخفَّضًا. لغير المدير الخانة
+  // معطَّلة من أول فتح النافذة لا لحظة التأكيد، وقيمتها صفر.
+  // خصم السطر الفردي محكوم أصلًا في setLineDiscount.
+  const isManagerDiscount = currentUser?.role === 'admin';
   // بيانات الطلب والعميل كما هي في شاشة الكاشير قبل فتح النافذة —
   // قراءتها بعد فتح النافذة كانت تقرأ حقول النافذة الفارغة نفسها.
   const orderBefore = readRestaurantOrder();
@@ -1280,7 +1303,7 @@ function renderPayModal(){
       <div class="muted" style="font-size:12px;">خصومات الأصناف الفردية معمولة من شاشة السلة قبل الدفع، ومحسوبة تلقائيًا في الإجمالي الفرعي هنا.</div>
     </div>
     <div class="field-row">
-      <div class="field"><label for="discountInput">الخصم (مبلغ)</label><input type="number" inputmode="decimal" id="discountInput" value="0"></div>
+      <div class="field"><label for="discountInput">الخصم (مبلغ)${isManagerDiscount ? '' : ' — للمدير فقط'}</label><input type="number" inputmode="decimal" id="discountInput" value="0" ${isManagerDiscount ? '' : 'disabled'}>${isManagerDiscount ? '' : '<div class="muted" style="font-size:12px;">خصم الفاتورة للمدير فقط — الكاشير لا يخصم من الإجمالي.</div>'}</div>
       <div class="field"><label for="paymentMethod">طريقة الدفع</label>
         <select id="paymentMethod">
           <option value="نقدي">نقدي</option>
@@ -1306,7 +1329,7 @@ function renderPayModal(){
       <div class="field" id="payDeliveryZoneField" style="display:none;margin-top:8px;"><label for="payDeliveryZone">منطقة التوصيل</label><select id="payDeliveryZone"></select></div>
       <div class="field-row" style="margin-top:8px;">
         <div class="field"><label for="payCustomerName" id="payCustomerNameLabel">اسم العميل (اختياري)</label><input id="payCustomerName" value="${esc(orderBefore.customerName)}"></div>
-        <div class="field" id="payDeliveryFeeField" style="display:none;"><label for="payDeliveryFee">رسوم التوصيل</label><input id="payDeliveryFee" type="number" inputmode="decimal" min="0" value="${esc(orderBefore.deliveryFee || '')}" placeholder="0.00"></div>
+        <div class="field" id="payDeliveryFeeField" style="display:none;"><label for="payDeliveryFee">رسوم التوصيل</label><input id="payDeliveryFee" type="number" inputmode="decimal" min="0" value="${esc(orderBefore.deliveryFee || '')}" placeholder="0.00"><div class="muted" id="payDeliveryFeeNote" style="font-size:12px;"></div></div>
       </div>
       <div class="field"><label for="payCustomerAddress">عنوان العميل (للتوصيل)</label><input id="payCustomerAddress" value="${esc(orderBefore.customerAddress)}"></div>
       <div class="muted" id="payCustomerInfo" style="font-size:12.5px;">${esc(selectedCustomer ? customerInfoText(selectedCustomer) : 'ابحث بالتليفون لعرض بيانات العميل.')}</div>
@@ -1334,6 +1357,7 @@ function renderPayModal(){
     <div class="field" id="walletBalanceField" style="display:none;">
       <label for="walletBalance">الرصيد المتاح في المحفظة</label>
       <input type="number" inputmode="decimal" id="walletBalance" placeholder="0.00">
+      <label for="walletBalanceVerified" style="display:flex;gap:6px;align-items:flex-start;font-size:12.5px;margin-top:6px;"><input type="checkbox" id="walletBalanceVerified" style="margin-top:2px;"> أكدت رصيد المحفظة بنفسي — الرصيد يُدخل يدويًا ولا يوجد مصدر موثَّق له في المنصة، فتأكد منه قبل التأكيد</label>
     </div>
     <div class="field">
       <label for="changeDue">الباقي للعميل</label>
@@ -1348,9 +1372,14 @@ function renderPayModal(){
     document.getElementById('paymentMethod').value = draft.method;
     document.getElementById('cashReceived').value = draft.cashReceived;
     document.getElementById('walletBalance').value = draft.walletBalance;
+    const walletVerifiedEl = document.getElementById('walletBalanceVerified');
+    if(walletVerifiedEl) walletVerifiedEl.checked = draft.walletBalanceVerified === true;
     document.getElementById('splitCashAmount').value = draft.splitCash;
     document.getElementById('splitCardAmount').value = draft.splitCard;
     document.getElementById('splitWalletAmount').value = draft.splitWallet;
+    // دفعة ب (8): مسودة قديمة بخصم لا تعيد فتحه لكاشير — الخانة
+    // معطَّلة وقيمتها صفر مهما حملت المسودة.
+    if(!isManagerDiscount) document.getElementById('discountInput').value = '0';
     document.getElementById('paymentMethod').dispatchEvent?.(new Event('change'));
   }
   syncDeliveryFeeField('pay');
@@ -1366,6 +1395,23 @@ function renderPayModal(){
         document.getElementById('sumTax').textContent = money(payment.tax);
         document.getElementById('sumTotal').textContent = money(payment.total);
         document.getElementById('changeDue').value = money(payment.change);
+        // دفعة ب (9): رسوم معدَّلة عن سعر المنطقة تُعلَّم لحظيًا
+        // تحت الخانة مع سعر المنطقة الأصلي — لا تمر بصمت.
+        const feeNoteEl = document.getElementById('payDeliveryFeeNote');
+        if(feeNoteEl){
+          const orderNow = readRestaurantOrder();
+          const zoneEl = document.getElementById('payDeliveryZone');
+          const zoneFee = MatgarUtils.deliveryFeeForZone(state.settings, zoneEl?.value || '');
+          const feeCheck = MatgarUtils.deliveryFeeCheck(
+            document.getElementById('payDeliveryFee')?.value, zoneFee);
+          feeNoteEl.textContent = orderNow.orderType === 'delivery' && feeCheck.deviates
+            ? `⚠️ الرسوم مختلفة عن سعر المنطقة (${money(feeCheck.zoneFee)}) — ستُحفظ كرسوم معدَّلة يدويًا`
+            : '';
+        }
+        // دفعة ب (12): إجمالي صفر يُقفل زر التأكيد من النافذة
+        // نفسها — لا يصل الكاشير لنهاية التأكيد ليرفض هناك.
+        const confirmEl = document.getElementById('confirmSaleBtn');
+        if(confirmEl) confirmEl.disabled = !(payment.total > 0);
         const remainingEl = document.getElementById('splitRemaining');
         if(remainingEl){
           remainingEl.textContent = money(payment.partsRemaining);
@@ -1446,6 +1492,12 @@ function onlineSaleOperationId(payment, shiftId){
   // ح-8: بصمة جوهر البيع فقط (مستخدم/وردية/أصناف/إجمالي) —
   // تغيير المستلم أو الملاحظة أو اسم العميل عند إعادة المحاولة
   // بعد نجاح خادمي بلا ردّ كان يصنع عملية جديدة وفاتورة مكررة.
+  // دفعة ب (11): البصمة تشمل أيضًا طريقة الدفع والطاولة
+  // والعميل (تليفونه) — بيعان متطابقا الأصناف والإجمالي لكن
+  // بطريقة دفع أو طاولة أو عميل مختلفين كانا ينهاران في
+  // عملية واحدة فيُفقد أحدهما. الاسم والملاحظة والمستلم
+  // خارج البصمة كما في ح-8: تغييرها عند إعادة المحاولة لا
+  // يصنع فاتورة مكررة.
   const fingerprint = JSON.stringify({
     userId: currentUser?.id || '',
     shiftId: shiftId || null,
@@ -1453,6 +1505,11 @@ function onlineSaleOperationId(payment, shiftId){
     discount: payment.discount,
     total: payment.total,
     deliveryFee: payment.deliveryFee,
+    paymentMethod: payment.paymentMethod,
+    paymentParts: (payment.paymentParts || []).map(part => [part.method, part.amount]),
+    orderType: restaurantOrder.orderType || '',
+    tableReference: restaurantOrder.orderType === 'dine_in' ? (restaurantOrder.reference || '') : '',
+    customerPhone: MatgarUtils.normalizeCustomerPhone(restaurantOrder.customerPhone),
     // مفتاح توافق في البصمة فقط: حذفه يغيّر معرّف عملية بيع بدأ
     // قبل التحديث، فتتكرر فاتورة نجحت ولم يصل ردها. قيمته صفر
     // في البيع الجديد، ولا يعني كسبًا أو استبدالًا.
@@ -1512,6 +1569,11 @@ async function confirmSaleViaCollections(payment, shiftId, payload){
     // مهلة صريحة: وعد Firestore العالق كان يجمّد البيع والمزامنة
     // بلا نهاية. إعادة المحاولة آمنة — نفس operationId يرجع نفس
     // الطلب/الفاتورة بدل بيع مكرر.
+    // دفعة ب (3): مصدر رصيد المحفظة يُرحَّل مع الطلب حتى
+    // يُكتب في الفاتورة — يدوي موثَّق أو يدوي غير موثَّق.
+    const walletBalanceSource = MatgarUtils.paymentAmountOf(payment, 'محفظة') > 0
+      ? (payment.walletBalanceVerified ? 'manual-verified' : 'manual-unverified')
+      : null;
     requestId = await MatgarUtils.withTimeout(MatgarCollections.createSaleRequest({
     // م-9: القواعد تشترط cashierId = المزامِن الحالي، فالنسبة
     // الأصلية تُحفظ صراحة والاسم الظاهر اسم صاحب البيع.
@@ -1542,6 +1604,7 @@ async function confirmSaleViaCollections(payment, shiftId, payload){
     cashReceived: payment.cashReceived,
     received: payment.received,
     walletBalance: payment.walletBalance,
+    ...(walletBalanceSource ? { walletBalanceSource } : {}),
     restaurantOrder: restaurantOrder,
     customer: {
       name: restaurantOrder.customerName || '',
@@ -1658,6 +1721,10 @@ async function enqueueOfflineSaleSnapshot({ cartLines, payment, orderMeta, custo
     cashReceived: payment.cashReceived,
     received: payment.received,
     walletBalance: payment.walletBalance,
+    // دفعة ب (3): تأكيد رصيد المحفظة يُرحَّل مع اللقطة حتى
+    // يُعاد التحقق منه عند المزامنة؛ لقطة قديمة بلا الحقل
+    // تُعامل كغير موثَّقة عند مزامنتها (انظر confirmSale).
+    walletBalanceVerified: payment.walletBalanceVerified === true,
     change: payment.change,
     restaurantOrder: orderMeta,
     // لقطة العميل والتوصيل: تُرحَّل مرة واحدة عند المزامنة
@@ -1699,13 +1766,38 @@ async function confirmSale(options = {}){
     toast(MatgarUtils.zeroPriceSaleMessage(cart, findProduct));
     return null;
   }
+  // دفعة ب (12): إجمالي صفر يُرفض في أول التأكيد برسالة واضحة —
+  // كان يصل لآخر التحقق (أو لقواعد الخادم) بعد انتظار الحفظ.
+  // دفعة ب (9): رسوم توصيل سالبة تُرفض هنا أيضًا — القراءة
+  // كانت تصفّرها بصمت فيُباع التوصيل بلا رسوم.
+  const earlyPayment = fromOfflineQueue
+    ? { total: Number(options.payload?.total ?? NaN) }
+    : (() => { try { return calculateModalPayment(cart); } catch(_e) { return { total: NaN }; } })();
+  if(Number.isFinite(earlyPayment.total) && earlyPayment.total <= 0){
+    toast('إجمالي الفاتورة صفر — لا بيع بلا مبلغ');
+    return null;
+  }
+  if(!fromOfflineQueue && orderMeta.orderType === 'delivery'){
+    const feeRawEl = document.getElementById('payDeliveryFee') || document.getElementById('deliveryFee');
+    const feeRaw = feeRawEl ? parseFloat(feeRawEl.value) : NaN;
+    if(Number.isFinite(feeRaw) && feeRaw < 0){
+      toast('رسوم التوصيل لا يمكن أن تكون سالبة — راجع الرسوم قبل التأكيد');
+      return null;
+    }
+    // دفعة ب (9): انحراف الرسوم عن سعر المنطقة يُعلَّم على
+    // الطلب نفسه فيُحفظ مع الفاتورة ويراه المدير.
+    const zoneFee = MatgarUtils.deliveryFeeForZone(state.settings, orderMeta.deliveryZone || '');
+    const feeCheck = MatgarUtils.deliveryFeeCheck(orderMeta.deliveryFee, zoneFee);
+    orderMeta.deliveryFeeDeviatesFromZone = feeCheck.deviates;
+    if(feeCheck.deviates) orderMeta.deliveryFeeZoneFee = feeCheck.zoneFee;
+  }
   const earlyConfirmBtn = document.getElementById('confirmSaleBtn');
   setSaleInProgress(true);
   if(earlyConfirmBtn){ earlyConfirmBtn.disabled = true; earlyConfirmBtn.textContent = 'جاري الحفظ...'; }
   if(!fromOfflineQueue && !navigator.onLine){
     try{
     if(!window.MatgarOfflineQueue){ toast('التخزين المحلي غير متاح؛ لم يتم حفظ البيع'); return null; }
-    const cartLines = cart.map(c => ({...c}));
+    const cartLines = normalizeCartQtys(cart.map(c => ({...c})));
     const payment = calculateModalPayment(cartLines);
     MatgarSales.validatePayment(payment);
     const offlineCustomer = validateCustomer(orderMeta);
@@ -1760,7 +1852,7 @@ async function confirmSale(options = {}){
   let cartLines = [];
   let payment = null;
   try{
-    cartLines = cart.map(c => ({...c}));
+    cartLines = normalizeCartQtys(cart.map(c => ({...c})));
     if(fromOfflineQueue){
       // فاتورة أوفلاين مدفوعة: أرقام وأجزاء لحظة البيع هي الحقيقة،
       // لا إعادة حساب بأسعار/ضريبة/نافذة يوم المزامنة. لقطة قديمة
@@ -1801,6 +1893,10 @@ async function confirmSale(options = {}){
           : total,
         change: Number(payload.change ?? calculatedPayment.change),
         walletBalance: Number(payload.walletBalance) || 0,
+        // دفعة ب (3): الحقل كما هو في اللقطة — لقطة قديمة بلا
+        // الحقل تبقى false هنا، ويُعامل إرثها عند التحقق
+        // (انظر walletLegacyGrandfathered) لا بتزوير الحقل.
+        walletBalanceVerified: payload.walletBalanceVerified === true,
         deliveryFee: Number(payload.deliveryFee ?? calculatedPayment.deliveryFee) || 0,
         // فاتورة أوفلاين تاريخية مدفوعة بخصم نقاط قبل الإلغاء تبقى
         // بإجماليها وخصمها كما دُفعت؛ كسب نقاط قديم لا يُرحَّل.
@@ -1817,7 +1913,21 @@ async function confirmSale(options = {}){
     }
     const paymentMethod = payment.paymentMethod;
     const received = payment.received;
-    MatgarSales.validatePayment(payment);
+    // دفعة ب (3): لقطة أوفلاين قديمة بلا حقل تأكيد الرصيد (قبل
+    // هذا الإصلاح) تُزامَن كما هي — البيع تم وقُبض ثمنه، فمنع
+    // مزامنتها يفقد فاتورة مدفوعة؛ مصدر رصيدها يُسجَّل
+    // manual-unverified في الفاتورة. لقطة جديدة بلا تأكيد لا
+    // تصل هنا أصلًا (التحقق يرفضها لحظة البيع قبل الإدراج).
+    const walletLegacyGrandfathered = fromOfflineQueue
+      && options.payload?.walletBalanceVerified === undefined
+      && MatgarUtils.paymentAmountOf(payment, 'محفظة') > 0;
+    MatgarSales.validatePayment(walletLegacyGrandfathered
+      ? { ...payment, walletBalanceVerified: true } : payment);
+    // مصدر رصيد المحفظة كما هو فعلًا: يدوي موثَّق بتأكيد
+    // الكاشير، أو يدوي غير موثَّق (ومنها الإرث القديم).
+    const walletBalanceSource = MatgarUtils.paymentAmountOf(payment, 'محفظة') > 0
+      ? (payment.walletBalanceVerified ? 'manual-verified' : 'manual-unverified')
+      : null;
     if(!fromOfflineQueue) validateCustomer(orderMeta);
     if(currentUser?.role !== 'admin' && (payment.discount > 0 || cartLines.some(line => Number(line.discount || 0) > 0))){
       throw new Error('الخصم يحتاج صلاحية المدير');
@@ -1833,7 +1943,7 @@ async function confirmSale(options = {}){
         invoiceNo: result.invoiceNo,
         date: fromOfflineQueue ? Number(options.payload?.soldAtMs || Date.now()) : Date.now(),
         items: saleItemsFromCart(cartLines),
-        subtotal, discount, tax, total, paymentMethod, paymentParts: payment.paymentParts, cashReceived: payment.cashReceived, received, walletBalance: payment.walletBalance, change, shiftId: saleShiftId,
+        subtotal, discount, tax, total, paymentMethod, paymentParts: payment.paymentParts, cashReceived: payment.cashReceived, received, walletBalance: payment.walletBalance, ...(walletBalanceSource ? { walletBalanceSource } : {}), change, shiftId: saleShiftId,
         cashierName: fromOfflineQueue && options.payload && 'originalCashierId' in options.payload
           ? (options.payload.originalCashierName || (currentUser ? currentUser.name : ''))
           : (currentUser ? currentUser.name : ''),
@@ -1882,7 +1992,7 @@ async function confirmSale(options = {}){
         sale = {
           id: uid(), invoiceNo, date: Date.now(), clientOperationId: fromOfflineQueue ? (activeOfflineOperationId || null) : null,
           items: saleItemsFromCart(cartLines),
-          subtotal, discount, tax, total, paymentMethod, paymentParts: payment.paymentParts, cashReceived: payment.cashReceived, received, walletBalance: payment.walletBalance, change, shiftId:saleShiftId,
+          subtotal, discount, tax, total, paymentMethod, paymentParts: payment.paymentParts, cashReceived: payment.cashReceived, received, walletBalance: payment.walletBalance, ...(walletBalanceSource ? { walletBalanceSource } : {}), change, shiftId:saleShiftId,
           cashierName: currentUser ? currentUser.name : '', restaurantOrder: orderMeta, returned:false,
           ...saleCustomerFields(orderMeta, payment, null)
         };
@@ -1998,6 +2108,7 @@ async function confirmSale(options = {}){
         }
         if(paymentErrorMessage(e)){
           toast(paymentErrorMessage(e));
+          return null;
         } else if(e && e.message === 'insufficient-stock' && Array.isArray(e.insufficient)){
       const lines = e.insufficient.map(x => `${x.name} (متاح: ${x.available}، مطلوب: ${x.requested})`);
       openModal(`
@@ -2048,6 +2159,25 @@ async function scheduleOfflineRetry(){
   if(offlineRetryTimer && typeof offlineRetryTimer.unref === 'function') offlineRetryTimer.unref();
 }
 
+// دفعة ب (5): حالة وردية طازجة من الخادم لحظة القرار،
+// وتُزامَن النسخة المحلية بها حتى لا يتكرر القرار القديم.
+// ترجع الحالة ('open'/'closed'/...) أو null عند فشل القراءة
+// أو غياب المستند — عندها يبقى القرار المحلي كما هو.
+async function freshShiftStatus(shiftId){
+  if(!shiftId || typeof MatgarCollections === 'undefined' || !MatgarCollections.readShiftById) return null;
+  try{
+    const fresh = await MatgarCollections.readShiftById(String(shiftId));
+    if(fresh && typeof fresh === 'object' && fresh.id){
+      const list = state.shifts || [];
+      const idx = list.findIndex(item => String(item && item.id || '') === String(fresh.id));
+      if(idx >= 0) list[idx] = { ...list[idx], ...fresh };
+      else state.shifts = [...list, fresh];
+      return fresh.status || null;
+    }
+  }catch(_e){ /* القراءة الفاشلة لا تُسقط وردية — القرار المحلي يبقى */ }
+  return null;
+}
+
 async function syncOfflineSales(manual = false){
   if(!window.MatgarOfflineQueue || !navigator.onLine || offlineSyncInProgress || !currentUser) return;
   if(saleInProgress){
@@ -2088,6 +2218,12 @@ async function syncOfflineSales(manual = false){
   // مستخدم آخر/قديمة بلا cashierId (كاشير ترك العمل فلا تعلق
   // للأبد) مع بقاء النسبة لصاحبها أسفل. التلقائية لا تمسها.
   const adminManualSync = manual && MatgarUtils.isAdminRole(currentUser?.role);
+  // دفعة ب (5): قرارات الوردية في المزامنة تُبنى على حالة
+  // الخادم لا على نسخة state.shifts المحلية — وردية مفتوحة
+  // فعلًا قد تظهر مغلقة/غائبة محليًا فتُسقطها المزامنة.
+  // تجديد وردياتي أولًا (للمسار العادي)، وقراءة وردية كل
+  // فاتورة طازجة قبل قرارها في مسار المدير أسفل.
+  try{ await refreshOwnShifts(); }catch(_e){ /* المحلي يبقى — القرار الحاسم يقرأ ورديته طازجة */ }
   try{
     for(const operation of pending){
       if(!navigator.onLine) break;
@@ -2147,10 +2283,15 @@ async function syncOfflineSales(manual = false){
       // مغلقة/غائبة بلا وردية (لا وردية المدير المفتوحة ولا أي
       // وردية أخرى) مع بقاء النسبة لصاحبها الأصلي أسفل —
       // المدير يبيع بلا وردية أصلًا، والفاتورة لا تعلق.
+      // دفعة ب (5): حالة الوردية تُقرأ طازجة من الخادم قبل
+      // القرار — نسخة محلية قديمة كانت تُسقط وردية مفتوحة
+      // فعلًا. فشل القراءة يبقي القرار المحلي لا يُسقط بصمت.
       if(adminManualSync && payload.shiftId){
+        const freshStatus = await freshShiftStatus(payload.shiftId);
         const foundShift = (state.shifts || [])
           .find(item => String(item && item.id || '') === String(payload.shiftId));
-        if(!foundShift || foundShift.status !== 'open') resolvedShiftId = null;
+        const status = freshStatus || (foundShift ? foundShift.status : null);
+        if(!foundShift && !freshStatus || status !== 'open') resolvedShiftId = null;
       }
       const syncPayload = {
         ...payload,
