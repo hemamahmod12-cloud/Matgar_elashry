@@ -457,6 +457,11 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     await ok('role Cashier minimal lastLoginAt update succeeds',
       assertSucceeds(setDoc(doc(ctx('upper-cashier-uid'), 'stores/main/users', 'upper-cashier-uid'),
         { lastLoginAt: 1700000000000 }, { merge: true })));
+    // فرع المدير كان مرفوضًا بالسبب نفسه: validUserUpdate يفحص
+    // المستند بعد التحديث، فعلم ' 1 ' النصي كان يرفض أي لمس للسجل.
+    await ok('admin updates legacy spaced-flag cashier name succeeds',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/users', 'upper-cashier-uid'),
+        { name: 'UC2' }, { merge: true })));
     // أس-1: كاشير قديم role:' كاشير '/active:'1' — الحفظ
     // الكامل المطبَّع مرفوض من changedOnly، والمصغّر يمرّ.
     await ok('legacy arabic-role cashier full normalized merge is denied',

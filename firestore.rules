@@ -82,6 +82,7 @@ service cloud.firestore {
     // تحديث سجل موجود: سجل قديم ناقص name/username/active يُقبل إن غاب الحقل من المستندين معًا — تحديث مؤشر وردية (فتح/إغلاق) لا يكتبها، فاشتراطها في المستند بعد التحديث
     // كان يرفض فتح وردية شرعيًا بـ permission-denied لمستخدم قديم بلا active حتى للمدير، ولا يشفيه شيء لأن التحديث نفسه لا يكتب active. حذف حقل موجود عمدًا مرفوض (غائب في
     // الجديد وحاضر في القديم)، والدور يبقى إلزاميًا في المستند بعد التحديث فيُشفى بكتابة صريحة. الإنشاء يبقى صارمًا بـ validUser.
+    // ح-3: active قد يكون علمًا نصيًا قديمًا ('1'/' 1 ') — flagOn يقبله كما تقبله القراءة؛ 'yes' مرفوض.
     function validUserUpdate(data) {
       return data.keys().hasAll(['role'])
         && data.role is string && data.role.trim().lower() in
@@ -90,7 +91,7 @@ service cloud.firestore {
             || (!('name' in data) && !('name' in resource.data)))
         && ((data.username is string && data.username.size() > 0 && data.username.size() <= 100)
             || (!('username' in data) && !('username' in resource.data)))
-        && (data.active is bool
+        && (data.active is bool || flagOn(data.active)
             || (!('active' in data) && !('active' in resource.data)))
         && (!('authEmail' in data) || data.authEmail is string)
         && (!('activeShiftId' in data) || data.activeShiftId == null || data.activeShiftId is string);
