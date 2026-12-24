@@ -218,7 +218,10 @@ test('5) currentSaleLinePrice: أساسي + حجم + إضافات من المن�
   assert.equal(U.currentSaleLinePrice({ productId: 'tea', size: 'وسط', modifiers: [] }, product), null, 'حجم حُذف من المنيو لا يُسعَّر');
   assert.equal(U.currentSaleLinePrice({ productId: 'tea', size: '', modifiers: [{ name: 'لبن', price: 3 }] }, product), null, 'إضافة حُذفت لا تُسعَّر');
   assert.equal(U.currentSaleLinePrice({ productId: 'tea' }, null), null, 'منتج غائب لا يُسعَّر');
-  assert.equal(U.currentSaleLinePrice({ productId: 'tea' }, { ...product, needsPrice: true }), null, 'معلَّم بلا سعر لا يُسعَّر');
+  // د-4: علامة needsPrice قديمة لا تسمّم السعر — سعر حي صالح
+  // يُسعَّر، وبلا سعر حي يُرفض.
+  assert.equal(U.currentSaleLinePrice({ productId: 'tea' }, { ...product, needsPrice: true }), 10, 'علامة قديمة مع سعر صالح لا تمنع البيع');
+  assert.equal(U.currentSaleLinePrice({ productId: 'tea' }, { ...product, sellPrice: 0, needsPrice: true }), null, 'علامة قديمة بلا سعر حي تُرفض');
   assert.equal(U.currentSaleLinePrice({ productId: 'tea' }, { ...product, sellPrice: '10' }), null, 'سعر نصي في المنتج لا يُسعَّر');
 });
 
