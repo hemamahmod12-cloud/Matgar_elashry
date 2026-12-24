@@ -692,6 +692,8 @@ async function loadAll(){
       state.expenses = next.expenses || [];
       state.shifts = next.shifts || [];
       state.returnAdjustments = next.returnAdjustments || [];
+      state.returnAdjustmentsTruncated = next.returnAdjustmentsTruncated === true;
+      state.returnAdjustmentsTotalKnown = Number(next.returnAdjustmentsTotalKnown) || 0;
       state.productCosts = next.productCosts || [];
       state.purchaseOrders = next.purchaseOrders || [];
       state.stockCounts = next.stockCounts || [];
@@ -730,6 +732,8 @@ async function loadAll(){
     state.expenses     = ex ? JSON.parse(ex) : [];
     state.shifts       = sh ? JSON.parse(sh) : [];
     state.returnAdjustments = [];
+    state.returnAdjustmentsTruncated = false;
+    state.returnAdjustmentsTotalKnown = 0;
     // الوضع المحلي القديم: التكلفة والشراء والجرد للمدير فقط أيضًا.
     const localAdmin = currentUser?.role === 'admin';
     state.productCosts = localAdmin && pc ? JSON.parse(pc) : [];
@@ -771,6 +775,8 @@ async function loadAll(){
     state.expenses = [];
     state.shifts = [];
     state.returnAdjustments = [];
+    state.returnAdjustmentsTruncated = false;
+    state.returnAdjustmentsTotalKnown = 0;
     state.productCosts = [];
     state.purchaseOrders = [];
     state.stockCounts = [];
@@ -1310,15 +1316,28 @@ async function pruneOldBackups(keep){
       if(snap.docs.length < 100) break;
     }
     // بلا تاريخ = الأقدم: يُحفظ منها فقط ما يكمل الـkeep بعد
-    // المؤرخة المحفوظة، ويُحذف الباقي (ضمن حد الأمان).
+    // المؤرخة المحفوظة، ويُحذف الباقي (ضمن حد الأمان). صفحات
+    // متتالية لا صفحة واحدة — نسخة قديمة بلا تاريخ رقم 101 كانت
+    // تبقى للأبد لأن حد الـ100 يوقف التقليم عند أول صفحة.
     const undatedAllowance = Math.max(0, keep - keptDated);
     try{
-      const undatedSnap = await backupsCollection()
-        .where('exportedAt', '==', null).limit(100).get();
-      const undatedExtra = undatedSnap.docs.slice(undatedAllowance);
-      const batch = undatedExtra.slice(0, Math.max(0, MAX_DELETE_PER_RUN - deleted));
-      await Promise.all(batch.map(d => d.ref.delete()));
-      deleted += batch.length;
+      let undatedLast = null;
+      let undatedSeen = 0;
+      for(let page = 0; page < 10 && deleted < MAX_DELETE_PER_RUN; page += 1){
+        let undatedQuery = backupsCollection()
+          .where('exportedAt', '==', null).limit(100);
+        if(undatedLast && typeof undatedQuery.startAfter === 'function') undatedQuery = undatedQuery.startAfter(undatedLast);
+        else if(undatedLast) break;
+        const undatedSnap = await undatedQuery.get();
+        if(!undatedSnap.docs.length) break;
+        undatedLast = undatedSnap.docs[undatedSnap.docs.length - 1];
+        const undatedExtra = undatedSnap.docs.filter((doc, index) => (undatedSeen + index) >= undatedAllowance);
+        undatedSeen += undatedSnap.docs.length;
+        const batch = undatedExtra.slice(0, Math.max(0, MAX_DELETE_PER_RUN - deleted));
+        await Promise.all(batch.map(d => d.ref.delete()));
+        deleted += batch.length;
+        if(undatedSnap.docs.length < 100) break;
+      }
     }catch(_e){ /* نسخة قديمة بلا دعم where-null: المؤرخة قُلّمت أعلاه */ }
   }catch(e){ /* تجاهل أي خطأ هنا، مش عملية حرجة */ }
 }
@@ -1330,7 +1349,18 @@ async function loadAutoBackups(limit){
     let query = backupsCollection().orderBy('exportedAt','desc').limit(limit||10);
     if(typeof query.select === 'function') query = query.select('exportedAt','schemaVersion','sizeBytes');
     const snap = await query.get();
-    return snap.docs.map(d => ({ id:d.id, ...d.data() }));
+    const dated = snap.docs.map(d => ({ id:d.id, ...d.data() }));
+    // بلا تاريخ: orderBy يستبعدها فلا تظهر في القائمة أبدًا ولا
+    // تُقلم — تُقرأ باستعلام منفصل وتُلحق آخر القائمة بعلامة.
+    let undated = [];
+    try{
+      let undatedQuery = backupsCollection().where('exportedAt','==',null).limit(limit||10);
+      if(typeof undatedQuery.select === 'function') undatedQuery = undatedQuery.select('exportedAt','schemaVersion','sizeBytes');
+      const undatedSnap = await undatedQuery.get();
+      undated = undatedSnap.docs.map(d => ({ id:d.id, ...d.data(), undated: true }));
+    }catch(_e){ /* نسخة قديمة بلا دعم where-null */ }
+    const seen = new Set(dated.map(b => b.id));
+    return [...dated, ...undated.filter(b => !seen.has(b.id))];
   }catch(e){ recordHealthError('auto-backups-load', e); return null; }
 }
 
@@ -1691,12 +1721,18 @@ async function importProductsCsv(e){
       catch(_e2){ text = new TextDecoder().decode(bytes); }
     }
     let rowEntries;
+    // تحذير الورق المتعددة: يُقرأ أول ورقة فقط، والباقي يُتجاهل —
+    // كان يُتجاهل بصمت فيظن المدير أن كل الأصناف استُوردت.
+    let sheetWarning = '';
     const isXlsx = /\.xlsx?$/i.test(file.name || '');
     if(isXlsx){
       toast('جاري تجهيز مكوّن Excel...');
       try{ await ensureXlsx(); }catch(_e){ toast('تعذر تحميل مكوّن Excel؛ استخدم CSV أو جرّب مرة أخرى'); e.target.value = ''; return; }
       try{
         const book = XLSX.read(bytes, { type:'array', cellDates:false });
+        if(book.SheetNames.length > 1){
+          sheetWarning = `الملف فيه ${book.SheetNames.length} ورقات («${book.SheetNames.join('»، «')}») — قُرئت الورقة الأولى فقط («${book.SheetNames[0]}») وتُجاهلت الورقات الأخرى؛ استورد كل ورقة في ملف مستقل إن أردتها`;
+        }
         const firstSheet = book.Sheets[book.SheetNames[0]];
         const rawRows = XLSX.utils.sheet_to_json(firstSheet, { header:1, defval:'' });
         // ملفات المنصة المنزّلة تحمل صف عنوان وتنبيه قبل الترويسة؛ نتخطى
@@ -1737,6 +1773,7 @@ async function importProductsCsv(e){
     // نسخة جديدة تترك الأصلية في السلة.
     const summary = MatgarUtils.prepareMenuImport(
       rowEntries, [...state.products, ...(state.deletedProducts || [])], uid);
+    if(sheetWarning) summary.warnings = [sheetWarning, ...(summary.warnings || [])];
     if(!summary.added && !summary.updated){
       showImportReport(summary, 'لم يُستورد أي صنف');
       e.target.value = '';
@@ -2148,8 +2185,10 @@ function openProductForm(p, overrides){
   const readRecipeRows = () => [...document.querySelectorAll('#recipeRows .recipe-row')]
     .map(row => ({
       productId: row.querySelector('.recipe-ingredient')?.value || '',
-      qty: parseFloat(row.querySelector('.recipe-qty')?.value) || 0
-    })).filter(entry => entry.productId && entry.qty > 0);
+      // قيمة خام (نص) حتى يراها التحقق: parseFloat كان يحوّل
+      // الأرقام العربية/الفاسدة إلى 0 فتُسقط السطور بصمت.
+      qty: row.querySelector('.recipe-qty')?.value ?? ''
+    }));
   const refreshRecipeCost = () => {
     const label = document.getElementById('recipeCostLabel');
     if(label) label.textContent = money(MatgarUtils.recipeUnitCost(readRecipeRows(), state.productCosts));
@@ -2241,7 +2280,10 @@ function openProductForm(p, overrides){
     const buyPrice = Math.max(0, parseFloat(document.getElementById('f_buy').value) || 0);
     const sellPrice = Math.max(0, parseFloat(document.getElementById('f_sell').value) || 0);
     const minQty = Math.max(0, parseFloat(document.getElementById('f_min').value) || 0);
-    const recipe = MatgarUtils.normalizeRecipe(readRecipeRows(), editing ? p.id : null);
+    const rawRecipe = readRecipeRows();
+    const recipeCheck = MatgarUtils.validateRecipeLines(rawRecipe, editing ? p.id : null);
+    if(!recipeCheck.valid){ failSave(recipeCheck.errors[0]); return; }
+    const recipe = MatgarUtils.normalizeRecipe(rawRecipe, editing ? p.id : null);
     const recipeCost = MatgarUtils.recipeUnitCost(recipe, state.productCosts);
     const effectiveCost = recipe.length ? recipeCost : buyPrice;
     if(sellPrice <= 0){
@@ -3243,13 +3285,13 @@ function renderReports(){
   // من الفترة وتُعرض في قسم «بلا تاريخ» بالتقرير الدوري.
   const saleTime = s => MatgarUtils.overviewTimestamp(s.date || s.createdAt);
   const sales = (state.sales || []).filter(s => s && saleTime(s) > 0 && saleTime(s) >= start && saleTime(s) <= Date.now() + 300000);
-  const activeSales = sales.filter(s => !MatgarUtils.isReturned(s.returned));
+  const activeSales = sales.filter(s => s && MatgarUtils.isActiveSale(s));
   const revenue = activeSales.reduce((s,x)=>s+(Number(x.total) || 0),0);
   const profit = activeSales.reduce((s,x)=> {
     const itemsProfit = (Array.isArray(x.items) ? x.items : []).reduce((s2,i)=> s2 + ( (Number(i.price ?? i.unitPrice) || 0)-MatgarUtils.saleItemUnitCost(i, state.productCosts))*(Number(i.qty) || 0) - (Number(i.discount ?? i.lineDiscount) || 0), 0);
     return s + itemsProfit - (Number(x.discount) || 0) - (Number(x.loyaltyDiscount) || 0) + (Number(x.deliveryFee) || 0);
   }, 0);
-  const periodExpenses = (state.expenses||[]).filter(ex => !MatgarUtils.isDeletedFlag(ex.deleted) && MatgarUtils.overviewTimestamp(ex.date) > 0 && MatgarUtils.overviewTimestamp(ex.date) >= start && MatgarUtils.overviewTimestamp(ex.date) <= Date.now() + 300000).reduce((s,e)=>s+(Number(e.amount) || 0),0);
+  const periodExpenses = (state.expenses||[]).filter(ex => !MatgarUtils.isDeletedFlag(ex.deleted) && MatgarUtils.overviewTimestamp(ex.date) > 0 && MatgarUtils.overviewTimestamp(ex.date) >= start && MatgarUtils.overviewTimestamp(ex.date) <= Date.now() + 300000).reduce((s,e)=>{ const amount = MatgarUtils.expenseAmount(e.amount); return s + (amount !== null ? amount : 0); },0);
   const netProfit = profit - periodExpenses;
   document.getElementById('statGrid').innerHTML = `
     <div class="stat-box"><div class="v num">${activeSales.length}</div><div class="l">عدد الفواتير</div></div>
@@ -3368,14 +3410,14 @@ async function exportReportsCsv(){
   // ويُصدَّر في ورقة «بلا تاريخ» أسفل التقرير بدل اختفائه.
   const saleTime = s => MatgarUtils.overviewTimestamp(s.date || s.createdAt);
   const sales = (state.sales || []).filter(s => s && saleTime(s) > 0 && saleTime(s) >= start && saleTime(s) <= Date.now() + 300000);
-  const activeSales = sales.filter(s => !MatgarUtils.isReturned(s.returned));
+  const activeSales = sales.filter(s => s && MatgarUtils.isActiveSale(s));
   const revenue = activeSales.reduce((s,x)=>s+(Number(x.total) || 0),0);
   const profit = activeSales.reduce((s,x)=> {
     const itemsProfit = (Array.isArray(x.items) ? x.items : []).reduce((s2,i)=> s2 + ( (Number(i.price ?? i.unitPrice) || 0)-MatgarUtils.saleItemUnitCost(i, state.productCosts))*(Number(i.qty) || 0) - (Number(i.discount ?? i.lineDiscount) || 0), 0);
     return s + itemsProfit - (Number(x.discount) || 0) - (Number(x.loyaltyDiscount) || 0) + (Number(x.deliveryFee) || 0);
   }, 0);
   const periodExpenses = (state.expenses||[]).filter(ex => !MatgarUtils.isDeletedFlag(ex.deleted) && MatgarUtils.overviewTimestamp(ex.date) > 0 && MatgarUtils.overviewTimestamp(ex.date) >= start && MatgarUtils.overviewTimestamp(ex.date) <= Date.now() + 300000);
-  const expensesTotal = periodExpenses.reduce((s,e)=>s+(Number(e.amount) || 0),0);
+  const expensesTotal = periodExpenses.reduce((s,e)=>{ const amount = MatgarUtils.expenseAmount(e.amount); return s + (amount !== null ? amount : 0); },0);
   const undatedSales = (state.sales || []).filter(s => s && MatgarUtils.overviewTimestamp(s.date || s.createdAt) <= 0);
   const undatedExpenses = (state.expenses || []).filter(ex => ex && !MatgarUtils.isDeletedFlag(ex.deleted) && MatgarUtils.overviewTimestamp(ex.date) <= 0);
   const soldMap = {};
@@ -3524,6 +3566,8 @@ function cachedPeriodReport(startMs, endMs, previousStartMs, previousEndMs) {
     sales: state.sales, expenses: state.expenses, shifts: state.shifts,
     products: state.products, deletedProducts: state.deletedProducts, productCosts: state.productCosts,
     returnAdjustments: state.returnAdjustments,
+    returnAdjustmentsTruncated: state.returnAdjustmentsTruncated === true,
+    returnAdjustmentsTotalKnown: state.returnAdjustmentsTotalKnown || 0,
     startMs, endMs, previousStartMs, previousEndMs
   });
 }
@@ -3588,6 +3632,14 @@ function renderPeriodReport() {
   if (!wrap || !card || !currentUser || currentUser.role !== 'admin') { if (card) card.style.display = 'none'; return; }
   card.style.display = '';
   const { report, range, partial, comparisonPartial, undatedPartial } = periodReportData(periodReportRange());
+  // بطاقة التقرير مطوية افتراضيًا في الصفحة: شارة «بلا تاريخ»/القصّ
+  // داخلها كانت مدفونة لا يراها المدير حتى يفتحها — تُفتح تلقائيًا
+  // عند وجود سجلات بلا تاريخ أو بيانات جزئية أو قيود مقصوصة.
+  const needsAttention = undatedPartial || partial
+    || (report.returnAdjustments && report.returnAdjustments.truncated === true)
+    || (report.invalidExpenses && report.invalidExpenses.count > 0)
+    || (report.deletedSales && report.deletedSales.count > 0);
+  if (needsAttention) card.open = true;
   const totals = report.totals;
   const undated = report.undated || { sales: { count: 0, total: 0, items: [] }, expenses: { count: 0, total: 0, items: [] }, shifts: { count: 0, items: [] }, returnAdjustments: { count: 0, total: 0 }, totalCount: 0 };
   const periodTitle = document.getElementById('periodReportTitle');
@@ -3602,6 +3654,9 @@ function renderPeriodReport() {
     ${partial ? `<div class="partial-banner"><b>⚠️ بيانات جزئية:</b> لم تُجلب كل فواتير هذه الفترة بعد بسبب سقف حماية الحصة.
       <button class="btn btn-outline btn-sm" data-period-fetch="1" type="button">جلب باقي الفترة</button></div>` : ''}
     ${undatedPartial ? `<div class="partial-banner"><b>⚠️ سجلات بلا تاريخ (${undated.totalCount}):</b> فواتير ${undated.sales.count} (${money(undated.sales.total)}) · مصروفات ${undated.expenses.count} (${money(undated.expenses.total)}) · ورديات ${undated.shifts.count} — غير محسوبة في أي رقم أعلاه؛ تفصيلها في قسم «بلا تاريخ» أسفل التقرير.</div>` : ''}
+    ${(report.returnAdjustments && report.returnAdjustments.truncated) ? `<div class="partial-banner"><b>⚠️ قيود المردود مقصوصة عند سقف القراءة (500):</b> المعروض ${report.returnAdjustments.count} قيد فقط من ${report.returnAdjustments.totalKnown} قيد معروف — إجمالي المردود أعلاه ناقص؛ الأقدم غير محمّل.</div>` : ''}
+    ${(report.invalidExpenses && report.invalidExpenses.count) ? `<div class="partial-banner"><b>⚠️ مصروفات مستبعدة (${report.invalidExpenses.count}):</b> سالبة أو بلا مبلغ صالح — لم تدخل المصاريف أعلاه؛ صحّح مبالغها من شاشة المصروفات.</div>` : ''}
+    ${(report.deletedSales && report.deletedSales.count) ? `<div class="partial-banner"><b>فواتير محذوفة مستبعدة (${report.deletedSales.count} · ${money(report.deletedSales.total)}):</b> محذوفة ناعمًا فلا تدخل الإيراد أعلاه.</div>` : ''}
     <div class="muted" style="margin-bottom:10px;">${esc(range.label)} · من ${esc(new Date(range.startMs).toLocaleDateString('ar-EG'))} إلى ${esc(new Date(range.endMs - 1).toLocaleDateString('ar-EG'))}${partial ? ' · بيانات جزئية' : ''}${undatedPartial ? ' · سجلات بلا تاريخ' : ''}</div>
     <div class="stat-grid period-stats">
       <div class="stat-box"><div class="v num">${money(totals.revenue)}</div><div class="l">إجمالي الإيرادات</div></div>
@@ -3859,7 +3914,10 @@ document.getElementById('addExpenseBtn').addEventListener('click', () => {
   `);
   document.getElementById('saveExpenseBtn').addEventListener('click', async () => {
     if(!requireCloudForSensitiveWrite()) return;
-    const amount = MatgarUtils.roundMoney(parseFloat(document.getElementById('ex_amount').value));
+    // أرقام عربية (١٢٥) كانت تُحوَّل NaN فيرفضها النموذج بصمت؛
+    // تُقرأ الآن عبر parseArabicNumber.
+    const rawAmount = MatgarUtils.parseArabicNumber(document.getElementById('ex_amount').value);
+    const amount = rawAmount === null ? 0 : MatgarUtils.roundMoney(rawAmount);
     if(!amount || amount <= 0){ toast('أدخل مبلغ صحيح أكبر من صفر'); return; }
     const category = document.getElementById('ex_category').value;
     const note = document.getElementById('ex_note').value.trim();
@@ -4596,7 +4654,9 @@ function openCustomerForm(customer){
     if(!profile.name){ toast('اكتب اسم العميل'); return; }
     if(!MatgarUtils.normalizeCustomerPhone(profile.phone)){ toast('رقم تليفون العميل غير صالح'); return; }
     try{
-      await MatgarCollections.saveCustomer(profile);
+      // تمرير معرّف المستند الخام: بدونه يكتب التعديل مستندًا
+      // جديدًا بالمفتاح المطبَّع ويبقى القديم فيُظهر العميل مكررًا.
+      await MatgarCollections.saveCustomer(profile, { existingId: customer?.docId || customer?.id });
       customersLoadedAt = 0;
       closeModal();
       toast('تم حفظ العميل');
@@ -4606,7 +4666,7 @@ function openCustomerForm(customer){
         const ok = await confirmInApp('اسم مختلف لنفس التليفون', e.message + '\nعايز تغيّر الاسم المحفوظ؟', 'غيّر الاسم');
         if(!ok){ toast('ما اتغيرش حاجة — الاسم المحفوظ زي ما هو'); return; }
         try{
-          await MatgarCollections.saveCustomer(profile, { allowRename: true });
+          await MatgarCollections.saveCustomer(profile, { allowRename: true, existingId: customer?.docId || customer?.id });
           customersLoadedAt = 0;
           closeModal();
           toast('تم تحديث اسم العميل');
@@ -4689,7 +4749,9 @@ document.getElementById('customersList')?.addEventListener('click', async e => {
     const customer = MatgarUtils.findById(customersCache, id);
     if(!await confirmInApp('حذف عميل', `حذف العميل ${customer?.name || id} نهائيًا؟ فواتيره القديمة تبقى كما هي.`, 'حذف العميل')) return;
     try{
-      await MatgarCollections.deleteCustomer(id);
+      // الحذف بمعرّف المستند الخام: المفتاح المطبَّع وحده كان يحذف
+      // مستندًا غير موجود فيبقى العميل القديم.
+      await MatgarCollections.deleteCustomer(customer?.docId || id);
       customersCache = customersCache.filter(c => !MatgarUtils.sameId(c.id, id));
       logAudit('حذف عميل', 'customers', { phone: id });
       toast('تم حذف العميل');
@@ -6685,9 +6747,13 @@ async function executeAiProposal(proposal){
   }
   // add_expense: نفس مسار نموذج المصروف وتراجعه.
   if(!requireCloudForSensitiveWrite()) return { ok:false, message:'الاتصال السحابي غير متاح — لم يُسجل المصروف' };
+  // المساعد كان يكتب proposal.amount كما هو (نص عربي/سالب يتسرب
+  // إلى السجل) والفئة بلا قصّ فراغات — تُطبَّع كما في النموذج.
+  const assistantAmount = MatgarUtils.expenseAmount(proposal.amount);
+  if(assistantAmount === null) return { ok:false, message:'مبلغ المصروف غير صالح (يجب أن يكون رقمًا أكبر من صفر) — لم يُسجل' };
   const exp = {
-    id: uid(), date: Date.now(), amount: proposal.amount,
-    category: EXPENSE_CATEGORIES.includes(proposal.category) ? proposal.category : 'أخرى',
+    id: uid(), date: Date.now(), amount: assistantAmount,
+    category: EXPENSE_CATEGORIES.includes(MatgarUtils.expenseCategory(proposal.category)) ? MatgarUtils.expenseCategory(proposal.category) : 'أخرى',
     note: proposal.note || '', byUserName: currentUser ? currentUser.name : '',
     byUserId: currentUser ? String(currentUser.id) : '',
     shiftId: MatgarUtils.expenseShiftIdFor(state.shifts, currentUser?.id), deleted: false
@@ -6713,9 +6779,12 @@ function deliveryZoneRowHtml(zone){
   </div>`;
 }
 function readDeliveryZoneRows(){
+  // الرسوم نص خام هنا؛ التحقق (validateSettingsForm) يقرأ النص
+  // الأصلي فيرفض «فاسد» بدل أن يصفّره التحليل، وdeliverySettings
+  // يحوّل الأرقام العربية عند الدمج.
   return [...document.querySelectorAll('#deliveryZonesList .delivery-zone-row')].map(row => ({
     name: row.querySelector('.delivery-zone-name')?.value || '',
-    fee: parseFloat(row.querySelector('.delivery-zone-fee')?.value)
+    fee: row.querySelector('.delivery-zone-fee')?.value ?? ''
   }));
 }
 function openSettings(){
@@ -6821,9 +6890,11 @@ function openSettings(){
     <div id="usersList"></div>
     <hr class="line">
     <div class="h2" style="margin:12px 0 8px;">النسخ الاحتياطي</div>
-    <div class="muted" style="margin-bottom:8px;">نزّل نسخة كاملة من كل بياناتك (منتجات، مبيعات، مستخدمين) — <b>ملف Excel</b> للقراءة والمراجعة ويفتح مباشرة على ويندوز، و<b>ملف JSON</b> للاستعادة فقط (الاستيراد لا يقبل ملف Excel). أو أنشئ نسخة سحابية عند الحاجة — تُجلب البيانات كاملة وقت الإنشاء ويُفحص حجمها قبل الحفظ.</div>
-    <button class="btn btn-outline btn-block" id="exportBtn" style="margin-bottom:8px;">تنزيل نسخة احتياطية (Excel)</button>
-    <button class="btn btn-ghost btn-block" id="exportBackupJsonBtn" style="margin-bottom:8px;">📥 تنزيل نسخة الاستعادة (JSON)</button>
+    <div class="muted" style="margin-bottom:8px;">ثلاثة أزرار مختلفة — اختر حسب حاجتك: <b>ملف Excel</b> للقراءة والمراجعة فقط (يفتح مباشرة على ويندوز ولا يصلح للاستعادة)، و<b>ملف JSON</b> للاستعادة فقط (الاستيراد لا يقبل ملف Excel)، و<b>النسخة الأسبوعية</b> هي نفس ملف Excel لكن تُنزَّل الآن يدويًا بدل انتظار موعدها الأسبوعي. النسخة كاملة فقط إن اكتمل تحميل التاريخ كله؛ إن ظهر وسم «جزئية» فالنسخة آخر 90 يومًا فقط وليست كاملة.</div>
+    <button class="btn btn-outline btn-block" id="exportBtn" style="margin-bottom:4px;">تنزيل نسخة احتياطية (Excel)</button>
+    <div class="muted" style="font-size:12px;margin-bottom:8px;">للقراءة والمراجعة فقط — لا تُستعاد.</div>
+    <button class="btn btn-ghost btn-block" id="exportBackupJsonBtn" style="margin-bottom:4px;">📥 تنزيل نسخة الاستعادة (JSON)</button>
+    <div class="muted" style="font-size:12px;margin-bottom:8px;">للاستعادة فقط — لا تفتحها للقراءة؛ ملف Excel هو المقروء.</div>
     <div class="card" style="margin-bottom:14px;">
       <div class="h2" style="margin:0 0 6px;">تنظيف وتطبيع السجلات</div>
       <div class="muted" style="margin-bottom:8px;line-height:1.7;">سجل بيانات واحد محترف يقود المنصة: يكمل الحقول الناقصة ويظبط الأنواع في كل السجلات (منتجات، عملاء، ورديات، فواتير، مصروفات، موردون، شراء، جرد، مستخدمون، عدّادات) — بلا حذف أي سجل وبلا تغيير مبلغ أو كمية حقيقية. تُنزَّل نسخة استعادة JSON أولًا، ثم يظهر تقرير بعدد السجلات المصلحة في كل مجموعة. آمن لإعادة التشغيل.</div>
@@ -6839,7 +6910,8 @@ function openSettings(){
       <div class="muted" style="font-size:12px;margin-top:4px;">يُحفظ اختيارك فورًا على هذا الجهاز ويُحترم بعد إعادة التحميل والدخول. الإيقاف لا يمنع التنزيل اليدوي بالأزرار.</div>
     </div>
     <div class="muted" style="margin-bottom:8px;" id="weeklyBackupStatus"></div>
-    <button class="btn btn-outline btn-block" id="weeklyBackupNowBtn" style="margin-bottom:8px;">💾 تنزيل نسخة أسبوعية الآن</button>
+    <button class="btn btn-outline btn-block" id="weeklyBackupNowBtn" style="margin-bottom:4px;">💾 تنزيل نسخة أسبوعية الآن</button>
+    <div class="muted" style="font-size:12px;margin-bottom:8px;">نفس ملف Excel للقراءة — تُنزَّل الآن يدويًا بدل انتظار موعدها الأسبوعي.</div>
     <label class="btn btn-ghost btn-block" style="text-align:center; margin-bottom:8px;">
       استيراد نسخة احتياطية
       <input type="file" id="importFile" accept="application/json" style="display:none;">
@@ -6913,6 +6985,15 @@ function openSettings(){
     // الشعار/إزالته وحفظ الإعدادات كلها تمر هنا، فلا تضيع
     // تعديلات غير محفوظة عند إعادة فتح النموذج بعد الشعار.
     function collectSettingsForm(extra){
+      // تحقق الشكل قبل الدمج: ضريبة/رسوم توصيل خارج النطاق أو
+      // غير رقمية تُرفض بخطأ واضح بدل قصّها بصمت في الدمج.
+      const zoneRows = readDeliveryZoneRows();
+      const settingsError = MatgarUtils.validateSettingsForm({
+        taxRate: document.getElementById('s_tax')?.value,
+        deliveryFee: document.getElementById('s_deliveryFee')?.value,
+        deliveryZones: zoneRows
+      });
+      if(settingsError) return { error: settingsError, settings: null };
       const merged = MatgarUtils.mergeSettingsForm(state.settings, {
         storeName: document.getElementById('s_name')?.value,
         contactPhone: document.getElementById('s_phone')?.value,
@@ -6926,8 +7007,8 @@ function openSettings(){
       if(merged.error) return merged;
       let settings = merged.settings;
       Object.assign(settings, MatgarUtils.deliverySettings({
-        deliveryFee: parseFloat(document.getElementById('s_deliveryFee')?.value),
-        deliveryZones: readDeliveryZoneRows()
+        deliveryFee: MatgarUtils.parseArabicNumber(document.getElementById('s_deliveryFee')?.value),
+        deliveryZones: zoneRows
       }));
       Object.assign(settings, MatgarUtils.kitchenLateSettings({
         kitchenLateMinutes: parseInt(document.getElementById('s_kitchenLateMinutes')?.value, 10)
@@ -7203,9 +7284,12 @@ function renderUsersList(){
   if(!wrap) return;
   wrap.innerHTML = state.users.map(u => {
     const active = MatgarUtils.isActiveFlag(u.active) && !MatgarUtils.isDeletedFlag(u.deleted);
+    const deleted = MatgarUtils.isDeletedFlag(u.deleted);
     const status = active
       ? '<span class="pill pill-ok">نشط</span>'
-      : '<span class="pill pill-bad">موقوف</span>';
+      : deleted
+        ? '<span class="pill pill-bad">محذوف</span>'
+        : '<span class="pill pill-bad">موقوف</span>';
     const lastLogin = MatgarUtils.userLastLoginText(u.lastLoginAt);
     return `
     <div class="row between" style="padding:8px 0; border-bottom:1px solid var(--line-soft);">
@@ -7215,7 +7299,7 @@ function renderUsersList(){
       </div>
       <div class="row" style="gap:6px;">
         <button class="btn btn-outline btn-sm" data-edituser="${esc(u.id)}">تعديل</button>
-        ${!MatgarUtils.sameId(u.id, currentUser.id) ? `<button class="btn ${active ? 'btn-danger' : 'btn-outline'} btn-sm" data-toggleuser="${esc(u.id)}">${active ? 'إيقاف' : 'تفعيل'}</button>` : ''}
+        ${!MatgarUtils.sameId(u.id, currentUser.id) && !deleted ? `<button class="btn ${active ? 'btn-danger' : 'btn-outline'} btn-sm" data-toggleuser="${esc(u.id)}">${active ? 'إيقاف' : 'تفعيل'}</button>` : ''}
         ${!MatgarUtils.sameId(u.id, currentUser.id) ? `<button class="btn btn-danger btn-sm" data-deluser="${esc(u.id)}">حذف</button>` : ''}
       </div>
     </div>`;
@@ -7231,6 +7315,13 @@ function renderUsersList(){
       const targetId = btn.getAttribute('data-toggleuser');
       const u = MatgarUtils.findById(state.users, targetId);
       if(!u) return;
+      // محذوف لا يُفعَّل: الزر مخفي أصلًا، لكن حارس هنا يمنع
+      // تفعيلًا كاذبًا (الزر القديم كان يكتب active=true ويبشّر
+      // بالتفعيل بينما السجل محذوف والدخول مرفوض).
+      if(MatgarUtils.isDeletedFlag(u.deleted)){
+        toast('المستخدم محذوف — التفعيل لا يعيده؛ أنشئ حسابًا جديدًا');
+        return;
+      }
       const stopping = MatgarUtils.isActiveFlag(u.active) && !MatgarUtils.isDeletedFlag(u.deleted);
       if(!await confirmInApp(stopping ? 'إيقاف مستخدم' : 'تفعيل مستخدم',
         stopping ? `إيقاف ${u.name}؟ لن يستطيع الدخول حتى تفعّله من جديد.` : `تفعيل ${u.name}؟ سيستطيع الدخول من جديد.`,
@@ -7558,7 +7649,10 @@ function openUserForm(){
 /* ================= BACKUP / RESTORE ================= */
 /* ================= سجل المراجعة والنسخ التلقائية (عرض) ================= */
 function fmtDateTime(ts){
-  const d = new Date(ts);
+  const ms = Number(ts);
+  if (!Number.isFinite(ms) || ms <= 0) return 'بلا تاريخ';
+  const d = new Date(ms);
+  if (!Number.isFinite(d.getTime())) return 'بلا تاريخ';
   return d.toLocaleDateString('ar-EG') + ' ' + d.toLocaleTimeString('ar-EG', { hour:'2-digit', minute:'2-digit' });
 }
 async function openAuditLogViewer(){
@@ -7601,7 +7695,7 @@ async function openAutoBackupsViewer(){
   wrap.innerHTML = backups.map(b => `
     <div class="card row between">
       <div>
-        <div style="font-weight:700; font-size:13.5px;">${fmtDateTime(b.exportedAt)}</div>
+        <div style="font-weight:700; font-size:13.5px;">${(b.undated || !b.exportedAt) ? '<span class="pill pill-bad">بلا تاريخ</span>' : fmtDateTime(b.exportedAt)}</div>
         <div class="muted" style="font-size:12px;">${b.sizeBytes ? (Number(b.sizeBytes)/1024).toFixed(0) + ' كيلوبايت' : ((b.products||[]).length + ' منتج · ' + (b.sales||[]).length + ' فاتورة')}</div>
       </div>
       <button class="btn btn-outline btn-sm" data-dlbackup="${esc(b.id)}">تنزيل</button>
@@ -7618,7 +7712,7 @@ async function openAutoBackupsViewer(){
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `نسخة-سحابية-${b.exportedAt}.json`;
+        a.download = `نسخة-سحابية-${b.exportedAt ? b.exportedAt : 'بلا-تاريخ'}.json`;
         document.body.appendChild(a);
         a.click();
         a.remove();
@@ -7892,15 +7986,23 @@ function importBackup(e){
       state.products = mergeOnly ? mergeBackupArray(state.products, data.products) : data.products;
       state.deletedProducts = state.products.filter(item => MatgarUtils.isDeletedFlag(item.deleted));
       state.sales = mergeOnly ? mergeBackupArray(state.sales, data.sales) : data.sales;
+      // صيغة قديمة: مرتجعة مكتوبة 'true' أو status:'returned' كانت
+      // تُبعث حية بعد الاستعادة — تُطبَّع هنا كما في المستودع.
+      state.sales = (state.sales || []).map(sale => {
+        if(!sale || typeof sale !== 'object') return sale;
+        return { ...sale,
+          returned: MatgarUtils.normalizeReturnedFlag(sale),
+          deleted: MatgarUtils.isDeletedFlag(sale.deleted) };
+      });
       // نسخة قديمة بلا moves/suppliers تحفظ الحالية لا تصفّرها —
       // الغياب لا يعني فارغة، كما يفعل restoreBackup في المستودع.
       state.moves = Array.isArray(data.moves) ? (mergeOnly ? mergeBackupArray(state.moves, data.moves) : data.moves) : state.moves;
       state.categories = Array.isArray(data.categories) ? data.categories : state.categories;
       state.settings = stripLoyaltySettings({ ...state.settings, ...(data.settings || {}) });
       state.suppliers = Array.isArray(data.suppliers) ? data.suppliers : state.suppliers;
-      state.parked = Array.isArray(data.parked) ? (mergeOnly ? mergeBackupArray(state.parked, data.parked) : data.parked) : (mergeOnly ? state.parked : []);
-      state.expenses = Array.isArray(data.expenses) ? (mergeOnly ? mergeBackupArray(state.expenses, data.expenses) : data.expenses) : (mergeOnly ? state.expenses : []);
-      state.shifts = Array.isArray(data.shifts) ? (mergeOnly ? mergeBackupArray(state.shifts, data.shifts) : data.shifts) : (mergeOnly ? state.shifts : []);
+      state.parked = Array.isArray(data.parked) ? (mergeOnly ? mergeBackupArray(state.parked, data.parked) : data.parked) : state.parked;
+      state.expenses = Array.isArray(data.expenses) ? (mergeOnly ? mergeBackupArray(state.expenses, data.expenses) : data.expenses) : state.expenses;
+      state.shifts = Array.isArray(data.shifts) ? (mergeOnly ? mergeBackupArray(state.shifts, data.shifts) : data.shifts) : state.shifts;
       // التكلفة وأوامر الشراء والجرد إن حملتها النسخة؛ نسخة قديمة
       // بتكلفة على الأصناف تُستخرج للمجموعة السرية ولا تعود للمنتج.
       if(Array.isArray(data.productCosts)) state.productCosts = data.productCosts;

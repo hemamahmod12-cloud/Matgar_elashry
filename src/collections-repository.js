@@ -94,6 +94,16 @@
       || (typeof value === 'string' && value.trim().toLowerCase() === 'false');
   }
   function isDeletedFlag(value) { return isTrueFlag(value); }
+  // مرتجعة بصيغها القديمة كلها ('true'/1/حالة 'returned'/
+  // returnedAt) — نسخة محلية من MatgarUtils.normalizeReturnedFlag
+  // حتى يبقى المستودع مكتفيًا بذاته: اختبارات تحمّله بلا
+  // shared-utils، وglobal.MatgarUtils غير مضمون هنا.
+  function isReturnedLegacy(doc) {
+    if (!doc || typeof doc !== 'object') return false;
+    if (isTrueFlag(doc.returned)) return true;
+    if (String(doc.status || '').trim().toLowerCase() === 'returned') return true;
+    return timestampMillis(doc.returnedAt) > 0;
+  }
   function isActiveFlag(value) { return !isFalseFlag(value); }
 
   function withDate(item) {
@@ -907,10 +917,43 @@
           });
     // ح-3: قيود المردود (وردية مغلقة/غائبة): الكاشير قيوده هو
     // فقط (cashierId صاحب الفاتورة)، والمدير أحدث 500.
+    // orderBy('createdAt') يستبعد بصمت أي قيد بلا createdAt من
+    // النتيجة — فيُدمج مع قراءة ثانية بلا ترتيب تلتقط البلا تاريخ،
+    // ويُعلن القصّ (truncated) بدل عرض 500 قيد كأنها الكل.
+    const readReturnAdjustmentsAdmin = async () => {
+      const cap = 500;
+      let ordered = [];
+      try {
+        ordered = await collection('returnAdjustments')
+          .orderBy('createdAt', 'desc').limit(cap + 1).get()
+          .then(docsFromSnapshot);
+      } catch (err) {
+        if (!isIndexError(err)) throw err;
+        ordered = await collection('returnAdjustments').limit(cap + 1).get()
+          .then(docsFromSnapshot);
+      }
+      // القراءة الثانية بلا ترتيب تلتقط البلا تاريخ دائمًا — لا
+      // عند عدم بلوغ السقف فقط: عند بلوغه كانت البلا تاريخ تُفقد
+      // كليًا وtotalKnown ينقصها (501 بدل 502).
+      let extra = [];
+      let extraHitCap = false;
+      try {
+        extra = await collection('returnAdjustments').limit(cap + 1).get()
+          .then(docsFromSnapshot);
+        extraHitCap = extra.length > cap;
+      } catch (_e) { extra = []; }
+      const merged = mergeById(ordered, extra);
+      const sorted = sortByDateDesc(merged);
+      return {
+        items: sorted.slice(0, cap),
+        truncated: ordered.length > cap || extraHitCap || sorted.length > cap,
+        totalKnown: sorted.length
+      };
+    };
     const returnAdjustmentsPromise = isCashier
       ? readFiltered('returnAdjustments', 'cashierId', '==', String(currentUser.id))
-          .then(items => ({ items, truncated: false }))
-      : adminOnly('returnAdjustments', 500);
+          .then(items => ({ items, truncated: false, totalKnown: items.length }))
+      : readReturnAdjustmentsAdmin();
     const [products, categories, settings, users, suppliers, parkedResult, expensesResult, shiftsResult,
       productCosts, purchaseOrdersResult, stockCountsResult, returnAdjustmentsResult] = await Promise.all([
       readCollection('products'),
@@ -1020,7 +1063,10 @@
       purchaseOrders: sortByDateDesc(purchaseOrdersResult.items),
       stockCounts: sortByDateDesc(stockCountsResult.items),
       // ح-3: قيود المردود لورديات مغلقة/غائبة — تظهر في التقرير الدوري.
-      returnAdjustments: sortByDateDesc(returnAdjustmentsResult.items)
+      returnAdjustments: sortByDateDesc(returnAdjustmentsResult.items),
+      returnAdjustmentsTruncated: returnAdjustmentsResult.truncated === true,
+      returnAdjustmentsTotalKnown: Number(returnAdjustmentsResult.totalKnown)
+        || returnAdjustmentsResult.items.length
     };
     // بذر لقطات الحفظ التفاضلي بما هو موجود فعلًا في Firestore الآن.
     // لقطتا sales/moves نافذتان فقط، وهذا آمن: الحفظ لا يحذف ناعمًا منهما
@@ -1972,15 +2018,36 @@
     return patch;
   }
 
+  // معرّف عميل مطبَّع من سجل قديم: مفتاح التليفون من phone أو من
+  // معرّف المستند نفسه، مع الاحتفاظ بالمعرّف الخام (docId) حتى
+  // يصل الحذف/التعديل للمستند الفعلي لا لمفتاح موهوم. سجل قديم
+  // بمعرّف غير مطبَّع («+20…»/مسافات/أرقام عربية) كان تعديله
+  // ينشئ نسخة جديدة (تكرار) وحذفه لا يحذف شيئًا.
+  function normalizeCustomerDoc(item) {
+    if (!item || typeof item !== 'object') return item;
+    const rawId = String(item.id ?? '');
+    const key = customerPhoneKey(item.phone) || customerPhoneKey(rawId);
+    return { ...item, id: key || rawId, docId: rawId };
+  }
+
   async function getCustomerByPhone(phone) {
     const key = customerPhoneKey(phone);
     if (!key) return null;
     const snap = await collection('customers').doc(key).get();
-    return snap.exists ? { id: snap.id, ...snap.data() } : null;
+    if (snap.exists) return normalizeCustomerDoc({ id: snap.id, ...snap.data() });
+    // احتياطي: مستند قديم بمعرّف غير مطبَّع (فراغات/أرقام عربية)
+    // لا يجده الجلب المباشر بالمفتاح — يُمسح بالقراءة الكاملة
+    // مرة واحدة عند الفقد فقط.
+    const all = await collection('customers').limit(500).get().then(docsFromSnapshot);
+    const match = (all || []).find(item => normalizeCustomerDoc(item).id === key);
+    return match ? normalizeCustomerDoc(match) : null;
   }
 
   // إضافة/تعديل ملف عميل في معاملة: موجود يحدّث الاسم/العنوان فقط
   // (عدد الطلبات لا يُمس)، وجديد يبدأ بصفر طلبات وبلا حقل نقاط.
+  // تعديل سجل قديم بمعرّف غير مطبَّع (options.existingId) ينقل
+  // عدّاداته للمستند المطبَّع ويحذف القديم في المعاملة نفسها —
+  // بلا ذلك يبقى القديم فينشئ التعديل نسخة مكررة.
   async function saveCustomer(profile, options = {}) {
     const uid = currentUid();
     if (!uid) throw new Error('يجب تسجيل الدخول أولًا');
@@ -1988,9 +2055,31 @@
     if (!clean.phone) throw new Error('رقم تليفون العميل غير صالح');
     if (!clean.name) throw new Error('اسم العميل مطلوب');
     const ref = collection('customers').doc(clean.phone);
+    const rawExistingId = String(options.existingId || '').trim();
+    const oldRef = rawExistingId && rawExistingId !== clean.phone
+      ? collection('customers').doc(rawExistingId)
+      : null;
     return db().runTransaction(async (tx) => {
       const snap = await tx.get(ref);
       const now = serverTimestamp();
+      // سجل قديم تحت معرّف غير مطبَّع: عدّاداته تنتقل للمطبَّع،
+      // ويُحذف القديم — وإلا بقي سجلان لنفس العميل.
+      let carried = null;
+      if (oldRef) {
+        const oldSnap = await tx.get(oldRef);
+        if (oldSnap.exists) {
+          const old = oldSnap.data() || {};
+          carried = {
+            ordersCount: Math.max(0, Math.floor(numberOrZero(old.ordersCount))),
+            totalSpent: roundCents(Math.max(0, numberOrZero(old.totalSpent))),
+            lastSaleId: String(old.lastSaleId || ''),
+            lastOrderAt: old.lastOrderAt === undefined ? null : old.lastOrderAt,
+            createdAt: old.createdAt === undefined || old.createdAt === null ? now : old.createdAt,
+            createdBy: String(old.createdBy || uid)
+          };
+          tx.delete(oldRef);
+        }
+      }
       if (snap.exists) {
         // حارس الاسم: التليفون مفتاح العميل، فاسم مختلف لنفس
         // التليفون لا يُستبدل بصمت أبدًا — الاستبدال الصامت هو
@@ -2013,7 +2102,7 @@
           updatedBy: uid
         };
         tx.update(ref, patch);
-        return { id: clean.phone, ...snap.data(), ...patch, existed: true };
+        return { id: clean.phone, docId: clean.phone, ...snap.data(), ...patch, existed: true };
       }
       const record = {
         name: clean.name,
@@ -2028,8 +2117,16 @@
         updatedAt: now,
         updatedBy: uid
       };
+      if (carried) {
+        record.ordersCount = carried.ordersCount;
+        record.totalSpent = carried.totalSpent;
+        record.lastSaleId = carried.lastSaleId;
+        record.lastOrderAt = carried.lastOrderAt;
+        record.createdAt = carried.createdAt;
+        record.createdBy = carried.createdBy;
+      }
       tx.set(ref, record);
-      return { id: clean.phone, ...record, existed: false };
+      return { id: clean.phone, docId: clean.phone, ...record, existed: false };
     });
   }
 
@@ -2046,28 +2143,45 @@
     const capped = Math.min(500, Math.max(1, Math.floor(Number(limit) || 200)));
     const byTime = (a, b) => timestampMillis(b.updatedAt || b.createdAt)
       - timestampMillis(a.updatedAt || a.createdAt);
-    const read = docs => docs.map(doc => ({ id: doc.id, ...doc.data() }));
+    const read = docs => docs.map(doc => normalizeCustomerDoc({ id: doc.id, ...doc.data() }));
+    // سجلان قديمان بمفتاح واحد بعد التطبيع يُعرض أحدهما فقط —
+    // التكرار نفسه يُصلح عند التعديل/الحذف لا بعرض مكرر.
+    const dedup = list => {
+      const seen = new Set();
+      return list.filter(item => {
+        const key = String(item.id);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+    };
     try {
       const snapshot = await collection('customers')
         .orderBy('updatedAt', 'desc').limit(capped).get();
       const ordered = read(snapshot.docs);
-      if (ordered.length >= capped) return ordered;
+      if (ordered.length >= capped) return dedup(ordered);
       const rest = read((await collection('customers').limit(capped).get()).docs)
         .filter(doc => !ordered.some(item => item.id === doc.id));
-      return [...ordered, ...rest].sort(byTime).slice(0, capped);
+      return dedup([...ordered, ...rest].sort(byTime).slice(0, capped));
     } catch (err) {
       if (!isIndexError(err)) throw err;
       const snapshot = await collection('customers')
         .limit(capped).get();
-      return read(snapshot.docs).sort(byTime);
+      return dedup(read(snapshot.docs).sort(byTime));
     }
   }
 
   async function deleteCustomer(customerId) {
-    const id = customerPhoneKey(customerId);
-    if (!id) throw new Error('معرّف العميل غير صالح');
-    await withTimeout(collection('customers').doc(id).delete(), 30000,
-      'انتهت مهلة حذف العميل — تحقق من الاتصال وحاول مرة أخرى');
+    const raw = String(customerId || '').trim();
+    const key = customerPhoneKey(raw);
+    // يُحذف المستند المطبَّع والخام معًا: سجل قديم بمعرّف غير
+    // مطبَّع كان الحذف بمفتاحه المطبَّع يمرّ بلا أثر ويبقى السجل.
+    // معرّف مولّد بلا تليفون (مفتاحه فارغ) يُحذف بمعرّفه الخام.
+    const ids = [...new Set([key, raw].filter(Boolean))];
+    if (!ids.length) throw new Error('معرّف العميل غير صالح');
+    await Promise.all(ids.map(id => withTimeout(
+      collection('customers').doc(id).delete(), 30000,
+      'انتهت مهلة حذف العميل — تحقق من الاتصال وحاول مرة أخرى')));
     return true;
   }
 
@@ -2695,7 +2809,11 @@
         doc.invoiceNo = Number(doc.invoiceNo);
         if (!Array.isArray(doc.items)) throw new Error('فاتورة بلا أصناف في النسخة');
         doc.cashierId = String(doc.cashierId || uid);
-        doc.returned = doc.returned === true;
+        // مرتجعة بصيغها القديمة كلها ('true'/1/حالة 'returned'/
+        // returnedAt): المقارنة === true وحدها كانت تعيد فاتورة
+        // مرتجعة قديمة «حية» فتُحسب إيرادًا بعد الاستعادة.
+        doc.returned = isReturnedLegacy(doc);
+        doc.deleted = isDeletedFlag(doc.deleted);
         doc.total = numberOrZero(doc.total);
         doc.subtotal = numberOrZero(doc.subtotal ?? doc.total);
         doc.discount = Math.max(0, numberOrZero(doc.discount));

@@ -190,13 +190,17 @@
 
   function normalizeRecipeList(recipe, selfId, unfixable) {
     const byId = new Map();
+    let droppedInvalid = 0;
     (Array.isArray(recipe) ? recipe : []).forEach(entry => {
       const productId = str(entry && entry.productId).trim();
       const qty = num(entry && entry.qty);
       if (!productId || productId === String(selfId || '')) return;
-      if (qty === null || qty <= 0 || qty > 1000000) return;
+      if (qty === null || qty <= 0 || qty > 1000000) { droppedInvalid += 1; return; }
       byId.set(productId, Math.round(((byId.get(productId) || 0) + qty) * 1000000) / 1000000);
     });
+    if (droppedInvalid > 0 && Array.isArray(unfixable)) {
+      unfixable.push(`وصفة فيها ${droppedInvalid} سطر بلا صنف أو بكمية غير صالحة — أُسقطت، راجعها`);
+    }
     const entries = [...byId.entries()];
     if (entries.length > 50 && Array.isArray(unfixable)) {
       unfixable.push(`وصفة أطول من 50 مكونًا — قُصّت ${entries.length - 50} مكونًا، راجعها`);
@@ -340,10 +344,12 @@
       const name = str(data.name, 100).trim();
       p.ensure('username', username || name || str(id, 100));
       p.ensure('name', name || username || 'مستخدم');
-      // دور غائب/غير معروف: أقل صلاحية (كاشير) ولا يُخمَّن مديرًا
-      // أبدًا — المدير يرفعه من شاشة المستخدمين إن كان مديرًا.
-      // استثناء: صيغ المدير القديمة (manager/مدير/Admin) مدير فعلًا،
-      // فتُطبع «admin» بدل خفضه لكاشير وفقدان صلاحياته.
+      // دور غائب/غير معروف: لا يُخمَّن ولا يُختم «كاشير» بصمت —
+      // الختم الصامت كان يعطي صلاحية بيع لمن لا دور له أصلًا ويخفي
+      // أن سجله ناقص. يُترك بلا دور ويُبلَّغ، والمدير يحدّده صراحةً
+      // من شاشة المستخدمين؛ حتى ذلك الحين يرفضه الدخول برسالة
+      // «بلا دور» (loginRecordDecision). صيغ المدير القديمة
+      // (manager/مدير/Admin) مدير فعلًا فتُطبع «admin».
       const roleRaw = String(data.role || '').trim().toLowerCase();
       if (roleRaw === 'admin' || roleRaw === 'manager' || roleRaw === 'administrator' || roleRaw === 'مدير') {
         p.set('role', 'admin');
@@ -351,8 +357,7 @@
         // 'Cashier' تُكتب cashier صراحة (p.set لا يكتب إن تطابقت).
         p.set('role', 'cashier');
       } else {
-        p.set('role', 'cashier');
-        unfixable.push('دور غير معروف جُعل «كاشير» — ارفعه من شاشة المستخدمين إن كان مديرًا');
+        unfixable.push('دور غير معروف أو غائب — لم يُختم «كاشير»؛ حدّد الدور صراحةً من شاشة المستخدمين');
       }
       p.ensure('active', boolOr(data.active, true, unfixable, 'data.active'));
       p.ensure('deleted', boolOr(data.deleted, false, unfixable, 'data.deleted'));
@@ -509,7 +514,7 @@
       else p.ensure('amount', roundCents(amount));
       p.ensure('deleted', boolOr(data.deleted, false, unfixable, 'data.deleted'));
       if (has(data, 'title')) p.set('title', str(data.title, 200));
-      if (has(data, 'category')) p.set('category', str(data.category, 100));
+      if (has(data, 'category')) p.set('category', str(data.category, 100).trim());
       if (has(data, 'note')) p.set('note', str(data.note, 500));
       const dateMs = tsMillis(data.date) || tsMillis(data.createdAt);
       if (dateMs && typeof data.date !== 'number') p.set('date', dateMs);

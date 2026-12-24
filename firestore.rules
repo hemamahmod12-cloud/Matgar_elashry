@@ -89,6 +89,18 @@ service cloud.firestore {
     function noPasswordFields(data) {
       return !('password' in data) && !('passwordHash' in data);
     }
+    // إعدادات: ضريبة رقم 0–100 ورسوم توصيل رقم >= 0 — قيمة نصية
+    // («١٤»/«14») أو خارج النطاق تُرفض هنا لا تُقصّ/تُصفَّر بصمت
+    // في العميل. الحقلان اختياريان (مستند قديم بلاهما يمرّ).
+    // ملاحظة: سطور الوصفة (قائمة) لا تُفحص سطرًا سطرًا في القواعد
+    // لأن لغة القواعد بلا حلقات — تحققها validateRecipeLines في
+    // العميل وnormalizeRecipeList في data-schema.
+    function validSettings(data) {
+      return (!('taxRate' in data)
+          || (data.taxRate is number && data.taxRate >= 0 && data.taxRate <= 100))
+        && (!('deliveryFee' in data)
+          || (data.deliveryFee is number && data.deliveryFee >= 0));
+    }
     function validUser(data, userId) {
       return data.keys().hasAll(['name', 'username', 'role', 'active'])
         && data.name is string && data.name.size() > 0 && data.name.size() <= 100
@@ -764,14 +776,17 @@ service cloud.firestore {
         allow get: if (isStaff(storeId) && docId == 'main')
           || (isAdmin(storeId) && docId == 'bootstrap'); // ت-5: bootstrap للمدير فقط (العميل لا يقرأه أصلًا)
         allow list: if isAdmin(storeId);
-        allow create: if (isAdmin(storeId) && docId == 'main')
+        allow create: if (isAdmin(storeId) && docId == 'main'
+          && validSettings(request.resource.data))
           || (docId == 'bootstrap' && bootstrapReady(storeId)
             && ('initialized' in request.resource.data)
             && request.resource.data.initialized == true
             && ('adminUid' in request.resource.data)
             && request.resource.data.adminUid == request.auth.uid)
-          || (docId == 'main' && bootstrapReady(storeId));
-        allow update: if isAdmin(storeId) && docId == 'main';
+          || (docId == 'main' && bootstrapReady(storeId)
+            && validSettings(request.resource.data));
+        allow update: if isAdmin(storeId) && docId == 'main'
+          && validSettings(request.resource.data);
         allow delete: if false;
       }
 
