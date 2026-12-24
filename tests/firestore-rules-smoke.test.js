@@ -17,8 +17,9 @@ assert.match(rules, /request\.resource\.data\.saleRequestId == saleId/);
 // الكمية لا تتغير وحدها؛ حركة مقابلة بنفس المقدار والفاعل.
 assert.match(rules, /function productQtyChangeHasMove\(storeId, productId\)/);
 assert.match(rules, /changedOnly\(\['qty', 'updatedAt', 'updatedBy', 'lastStockMoveId', 'lastSaleId', 'deleted'\]\)/);
-assert.match(rules, /d\.source in \['sale', 'return', 'manual', 'purchase', 'stocktake'\]/);
-assert.match(rules, /!\(d\.source in \['manual', 'purchase', 'stocktake'\]\) \|\| isAdmin\(storeId\)/);
+// د-6: مصدر 'import' لحركات الاستيراد — للمدير فقط كغيره.
+assert.match(rules, /d\.source in \['sale', 'return', 'manual', 'purchase', 'stocktake', 'import'\]/);
+assert.match(rules, /!\(d\.source in \['manual', 'purchase', 'stocktake', 'import'\]\) \|\| isAdmin\(storeId\)/);
 // التكلفة السرية وأوامر الشراء والجرد للمدير فقط قراءة وكتابة.
 for (const collection of ['productCosts', 'purchaseOrders', 'stockCounts']) {
   const block = rules.split(`match /${collection}/`)[1].split('match /')[0];

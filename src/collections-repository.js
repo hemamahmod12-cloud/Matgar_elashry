@@ -1472,7 +1472,14 @@
         }
         // د-5: صنف الوصفة لا يُشترى مباشرة — كميته المخزنة لا
         // تُستخدم أبدًا (حصصه من مكوناته). الشراء لمكوناته لا له.
-        if (MatgarUtils.hasRecipe(productSnap.data())) {
+        // الوصول الحذر كنمط المستودع: سياقات بلا shared-utils
+        // (اختبارات تحمّل المستودع وحده) تستخدم الفحص المحلي.
+        const productHasRecipe = (typeof globalThis !== 'undefined'
+          && globalThis.MatgarUtils && typeof globalThis.MatgarUtils.hasRecipe === 'function')
+          ? globalThis.MatgarUtils.hasRecipe(productSnap.data())
+          : Array.isArray(productSnap.data().recipe)
+            && productSnap.data().recipe.some(item => item && item.productId && Number(item.qty) > 0);
+        if (productHasRecipe) {
           throw new Error('لا يمكن شراء صنف الوصفة مباشرة: ' + String(productSnap.data().name || line.name) + ' — اشترِ مكوناته بدلًا منه');
         }
         line.name = String(productSnap.data().name || line.name);

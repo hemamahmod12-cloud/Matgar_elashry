@@ -17,8 +17,16 @@ test('طاولات مهيأة تظهر حتى بلا مبيعات، والافت
 });
 test('أقسام مطوية وزر المزيد وسهم رجوع العملاء', () => {
   const html = read('index.html');
-  for (const id of ['currentStockList','movesList','purchaseOrdersList','stockCountsList','topProducts','salesHistory','expensesList','lowStockList'])
+  for (const id of ['currentStockList','purchaseOrdersList','stockCountsList','topProducts','expensesList','lowStockList'])
     assert.match(html, new RegExp('data-more-for="' + id + '"'), id);
+  // د-10: زرّا «المزيد» الثابتان في index.html (حركات المخزون
+  // وسجل الفواتير) حُذفا — كانا مكررين مع زر ديناميكي؛ التحكم
+  // الواحد الآن ديناميكي في app.js (يظهر فقط عند وجود المزيد).
+  assert.doesNotMatch(html, /data-more-for="movesList"/);
+  assert.doesNotMatch(html, /data-more-for="salesHistory"/);
+  const app = read('src/app.js');
+  assert.match(app, /stockMovesMoreBtn/, 'زر المزيد الديناميكي لحركات المخزون');
+  assert.match(app, /salesHistoryMoreBtn/, 'زر المزيد الديناميكي لسجل الفواتير');
   assert.match(html, /fold-card/);
   assert.match(html, /id="customersBackBtn"/);
   assert.match(html, /id="addTableBtn"/);

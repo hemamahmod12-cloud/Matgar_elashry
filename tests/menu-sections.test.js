@@ -62,8 +62,14 @@ test('غير المصنف يذهب لقسم «أخرى» الظاهر فقط ع�
     ...mixedMenu,
     { id: 'p9', name: 'كاتشب إضافي', category: 'إضافات', type: 'addon', sellPrice: 5 }
   ]);
-  assert.deepEqual(arr(withOther.map(g => g.key)), ['food', 'drinks', 'desserts', 'other']);
+  // د-تحسين: نوع «إضافة» الصريح قسمه «إضافات» لا «أخرى».
+  assert.deepEqual(arr(withOther.map(g => g.key)), ['food', 'drinks', 'desserts', 'addons']);
   assert.deepEqual(arr(withOther[3].items.map(p => p.name)), ['كاتشب إضافي']);
+  const withUnclassified = MatgarUtils.groupMenuBySection([
+    ...mixedMenu,
+    { id: 'p10', name: 'صنف بلا تصنيف', category: 'عام', sellPrice: 5 }
+  ]);
+  assert.deepEqual(arr(withUnclassified.map(g => g.key)), ['food', 'drinks', 'desserts', 'other']);
 });
 
 test('التجميع لا يدمج المكرر ولا يغيّر أي قيمة مخزنة', () => {
@@ -78,7 +84,9 @@ test('تسميات الأقسام ثابتة ومعروفة', () => {
   assert.equal(MatgarUtils.menuSectionLabel('food'), '🍽️ منيو الأكل');
   assert.equal(MatgarUtils.menuSectionLabel('drinks'), '🥤 منيو المشروبات');
   assert.equal(MatgarUtils.menuSectionLabel('desserts'), '🍰 الحلويات');
-  assert.equal(MatgarUtils.MENU_SECTIONS.length, 4);
+  // د-تحسين: قسم «إضافات» مستقل — كان يُعرض تحت «أخرى».
+  assert.equal(MatgarUtils.menuSectionLabel('addons'), '➕ إضافات');
+  assert.equal(MatgarUtils.MENU_SECTIONS.length, 5);
 });
 
 test('الواجهة مربوطة بالتجميع: تبويبات الكاشير وعناوين شاشة المنيو', () => {

@@ -15,8 +15,13 @@ test('ت-3: changedOnly للموظف بلا username وبقية حقوله ال�
   const m = rules.match(/changedOnly\(\['activeShiftId'[^\]]*\]\)/);
   assert.ok(m, 'قائمة حقول الموظف الذاتية موجودة');
   assert.doesNotMatch(m[0], /'username'/);
-  for (const f of ['activeShiftId', 'name', 'authEmail', 'lastLoginAt']) {
+  // د-تحسين: الكاشير لا يغيّر اسمه ولا بريده بنفسه — حُذفا من
+  // القائمة؛ المسموح فقط الوردية النشطة وآخر دخول.
+  for (const f of ['activeShiftId', 'lastLoginAt']) {
     assert.match(m[0], new RegExp(`'${f}'`));
+  }
+  for (const f of ['name', 'authEmail']) {
+    assert.doesNotMatch(m[0], new RegExp(`'${f}'`));
   }
 });
 

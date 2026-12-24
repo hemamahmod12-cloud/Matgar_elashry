@@ -250,11 +250,12 @@ test('ح-6: كشف سطور السعر صفر — needsPrice أو سعر سطر 
   assert.equal(U.findZeroPriceSaleLines([
     { productId: 'p-ok', name: 'قهوة', price: 50, qty: 1 }
   ], findProduct).length, 0);
-  // سطر بسعر صفر لصنف سعره صحيح في المنيو يُرفض أيضًا — المُباع
-  // هو سعر السطر، لا سعر المنيو.
+  // د-4: سطر بسعر مخزّن صفر لصنف سعره صحيح في المنيو لا يُرفض —
+  // الحكم سعر لحظة التأكيد من المنيو الحالية، وإعادة التسعير
+  // تفكّ المعلّقة (كان يُرفض حتى بعد تحديد السعر).
   assert.equal(U.findZeroPriceSaleLines([
     { productId: 'p-ok', name: 'قهوة', price: 0, qty: 1 }
-  ], findProduct).length, 1);
+  ], findProduct).length, 0);
   // الصنف الغائب من المنيو ليس من هذا الفحص (المعاملة ترفضه
   // برسالتها «غير موجود») — لا يمرر صامتًا ولا يرفض هنا.
   assert.equal(U.findZeroPriceSaleLines([
@@ -285,8 +286,9 @@ test('ح-6: واجهة الرفض — الاسترجاع وتأكيد البيع
   // الفحص قبل setSaleInProgress حتى لا يعلق الزر عند الرفض.
   assert.ok(confirmBody.indexOf('findZeroPriceSaleLines') < confirmBody.indexOf('setSaleInProgress(true)'),
     'فحص السعر الصفري قبل بدء الحفظ');
-  // الحارس القديم عند إضافة الصنف ما زال موجودًا.
-  assert.match(cashier, /if\(p\.needsPrice\)/);
+  // الحارس القديم عند إضافة الصنف استُبدل بفحص السعر الحي
+  // (د-4): علم needsPrice القديم كان يمنع إضافة صنف مسعّر.
+  assert.match(cashier, /livePrice === null \|\| livePrice <= 0/);
 });
 
 test('ح-6: المعاملة ترفض بيع صنف بلا سعر — بلا فاتورة وبلا خصم مخزون', async () => {

@@ -145,6 +145,13 @@ function statusContext({ online = true, queued = 0 } = {}) {
     navigator: { onLine: online },
     MatgarAppState: { parked: [] },
     MatgarOfflineQueue: { count: async () => queued },
+    // د-14: ختم آخر مزامنة ناجحة — بلا مفتاح = لم تتم مزامنة بعد.
+    localStorage: {
+      _store: new Map(),
+      getItem(k) { return this._store.has(k) ? this._store.get(k) : null; },
+      setItem(k, v) { this._store.set(k, String(v)); },
+      removeItem(k) { this._store.delete(k); }
+    },
     addEventListener: (type, fn) => {
       if (!listeners.has(type)) listeners.set(type, []);
       listeners.get(type).push(fn);
@@ -198,6 +205,16 @@ test('تحديث الشريط: الفئات والنص والعدّاد تتبع
   assert.equal(elements.offlineSalesCount.textContent, 'مبيعات تحتاج مزامنة: 2');
 
   win.MatgarOfflineQueue.count = async () => 0;
+  await win.refreshOfflineStatus();
+  // د-14: بلا مزامنة ناجحة بعد في الجلسة، الشريط لا يقول «متزامن» —
+  // صادق: معلّق بانتظار أول مزامنة ناجحة.
+  assert.equal(bar.classList.contains('is-pending'), true);
+  assert.equal(bar.classList.contains('is-online'), false);
+  assert.equal(elements.connectionText.textContent, 'متصل — لم تتم مزامنة ناجحة بعد في هذه الجلسة');
+  assert.equal(elements.offlineSalesCount.hidden, true);
+
+  // بعد مزامنة ناجحة مسجلة، يعود «متصل — متزامن».
+  win.localStorage.setItem('matgar-last-cloud-sync-v1', String(Date.now()));
   await win.refreshOfflineStatus();
   assert.equal(bar.classList.contains('is-online'), true);
   assert.equal(bar.classList.contains('is-pending'), false);

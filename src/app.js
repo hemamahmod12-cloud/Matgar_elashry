@@ -4683,15 +4683,6 @@ document.addEventListener('input', e => {
     deliverySearchTerm = e.target.value;
     renderDeliveryBoard();
     refocusSearchInput('deliverySearchInput', deliverySearchTerm);
-  } else if(e.target && e.target.id === 'settingsSearch'){
-    // د-تحسين: بحث الإعدادات يصفّي الحقول ويفتح الأقسام المطوية.
-    const q = e.target.value.trim().toLowerCase();
-    const body = document.getElementById('modalBody');
-    if(!body) return;
-    if(q) body.querySelectorAll('details').forEach(d => { d.open = true; });
-    body.querySelectorAll('.field, .field-row').forEach(el => {
-      el.style.display = !q || el.textContent.toLowerCase().includes(q) ? '' : 'none';
-    });
   }
 });
 function renderDeliveryBoard(){
@@ -7183,6 +7174,17 @@ function openSettings(){
     ` : ''}
   `);
   document.getElementById('logoutBtn').addEventListener('click', () => { closeModal(); logout(); });
+  // د-تحسين: بحث الإعدادات — ربط مباشر في openSettings (النافذة
+  // تُعاد عند كل فتح) يصفّي الحقول ويفتح الأقسام المطوية.
+  document.getElementById('settingsSearch')?.addEventListener('input', e => {
+    const q = e.target.value.trim().toLowerCase();
+    const body = document.getElementById('modalBody');
+    if(!body) return;
+    if(q) body.querySelectorAll('details').forEach(d => { d.open = true; });
+    body.querySelectorAll('.field, .field-row').forEach(el => {
+      el.style.display = !q || el.textContent.toLowerCase().includes(q) ? '' : 'none';
+    });
+  });
   document.getElementById('syncOfflineDirectBtn')?.addEventListener('click', retryOfflineQueue);
   document.getElementById('offlineSalesBtn')?.addEventListener('click', openOfflineSalesViewer);
   document.getElementById('systemHealthBtn')?.addEventListener('click', openSystemHealth);

@@ -36,6 +36,11 @@ const FRESH_SHIFT_SRC = sliceTopFunction('freshShiftStatus');
    تُضمَّن دائمًا حتى لا يرمي الاستخراج ReferenceError في أول
    تأكيد بيع حي/أوفلاين. */
 const NORMALIZE_QTY_SRC = sliceTopFunction('normalizeCartQtys');
+/* د-تحسين (ح-1): معرّف التبويب من المصدر الحقيقي — onlineSaleOperationId
+   يستدعي storageFingerprint/currentTabId، وبلا هما يفشل كل بيع
+   في المحاكاة بـ ReferenceError. النبضة (setInterval) ليست هنا. */
+const TAB_ID_SRC = 'let tabInstanceId = null;\n' + [sliceTopFunction('currentTabId'), sliceTopFunction('storageFingerprint')]
+  .filter(Boolean).join('\n');
 
 function stubElement(id) {
   return {
@@ -225,7 +230,7 @@ function createCashier(options = {}) {
       ${(options.extract || []).map(name => `${name}`).join(', ')}
     };
   `;
-  vm.runInContext(preamble + extracted + '\n' + extraSrc + '\n' + CART_GUARD_SRC + '\n' + FRESH_SHIFT_SRC + '\n' + NORMALIZE_QTY_SRC + epilogue, context);
+  vm.runInContext(preamble + extracted + '\n' + extraSrc + '\n' + CART_GUARD_SRC + '\n' + FRESH_SHIFT_SRC + '\n' + NORMALIZE_QTY_SRC + '\n' + TAB_ID_SRC + epilogue, context);
   return { api: context.__api, calls, context, elements };
 }
 

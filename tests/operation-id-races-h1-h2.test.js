@@ -106,6 +106,11 @@ test('ح-1/ح-8: إعادة المحاولة في التبويب نفسه وبع
   assert.equal(tab.api.onlineSaleOperationId(payment, 'shift-1'), first,
     'إعادة محاولة البيع نفسه في التبويب نفسه تعيد استخدام معرّفه');
   // إعادة تحميل التبويب: ذاكرة جديدة، نفس تخزين التبويب.
+  // د-تحسين (ح-1): المتصفح الحقيقي يطلق beforeunload عند إعادة
+  // التحميل فيزيل علامة حياة التبويب، فيحتفظ بمعرّفه ويستعيد
+  // عمليته — نحاكي ذلك بحذف العلامة قبل إنشاء التبويب الجديد.
+  const tabId = tabStore.getItem('matgar-tab-id');
+  persisted.removeItem('matgar-tab-live-' + tabId);
   const reloaded = makeTab();
   reloaded.api.cart = [{ ...liveLine }];
   assert.equal(reloaded.api.onlineSaleOperationId(payment, 'shift-1'), first,
