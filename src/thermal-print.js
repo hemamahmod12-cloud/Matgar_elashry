@@ -249,7 +249,9 @@
     // العميل والتوصيل، وسطور نقاط فاتورة تاريخية إن وُجدت أصلًا.
     let customer = '';
     if (isDelivery(sale)) customer += textLine('نوع الطلب', 'توصيل');
-    else if (sale.restaurantOrder?.reference) {
+    // المرجع طاولة فقط (صالة): لغيرها لا يُطبع هنا، فاسم
+    // العميل يُطبع مرة واحدة في سطر «العميل» تحته.
+    else if (sale.restaurantOrder?.orderType === 'dine_in' && sale.restaurantOrder?.reference) {
       customer += textLine(orderTypeLabel(sale), sale.restaurantOrder.reference);
     }
     if (sale.customerName) customer += textLine('العميل', sale.customerName);
@@ -310,7 +312,7 @@
     const orderLabel = (global.MatgarUtils
       && typeof global.MatgarUtils.orderLabelForSale === 'function')
       ? global.MatgarUtils.orderLabelForSale(sale)
-      : orderTypeLabel(sale) + (reference ? ' · ' + reference : '');
+      : orderTypeLabel(sale) + (sale.restaurantOrder?.orderType === 'dine_in' && reference ? ' · ' + reference : '');
     const body = '<div class="head">'
       + '<div class="store">تذكرة مطبخ</div>'
       + '<div class="korder">طلب #' + esc(sale.invoiceNo ?? '—') + '</div>'

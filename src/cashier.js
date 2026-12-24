@@ -10,11 +10,19 @@ function readRestaurantOrder(){
   const orderType = MatgarUtils.normalizeOrderType(document.getElementById('payOrderType')?.value || document.getElementById('orderType')?.value || restaurantOrder.orderType || 'dine_in');
   const customer = readOrderCustomer();
   const feeRaw = document.getElementById('payDeliveryFee')?.value ?? document.getElementById('deliveryFee')?.value;
+  // المرجع طاولة فقط: لغير الصالة يُفرغ، واسم قديم كُتب فيه
+  // (قبل الفصل) يُرقّى لاسم العميل مرة واحدة حتى لا يضيع
+  // طلب استلام/توصيل قديم ولا يتكرر الاسم في حقلين.
+  const rawReference = document.getElementById('payOrderReference')?.value.trim() || document.getElementById('orderReference')?.value.trim() || '';
+  const reference = orderType === 'dine_in' ? rawReference : '';
+  const customerName = orderType === 'dine_in'
+    ? customer.name
+    : (customer.name || rawReference);
   return {
     orderType,
-    reference: document.getElementById('payOrderReference')?.value.trim() || document.getElementById('orderReference')?.value.trim() || '',
+    reference,
     note: document.getElementById('payOrderNote')?.value.trim() || document.getElementById('orderNote')?.value.trim() || '',
-    customerName: customer.name,
+    customerName,
     customerPhone: customer.phone,
     customerAddress: customer.address,
     deliveryFee: orderType === 'delivery' ? Math.max(0, parseFloat(feeRaw) || 0) : 0,
@@ -152,31 +160,38 @@ function applyDeliveryZoneFee(prefix){
   if(!zoneEl || !feeEl) return;
   feeEl.value = MatgarUtils.deliveryFeeForZone(state.settings, zoneEl.value);
 }
-// خانة الطاولة/العميل تتبع نوع الطلب: للصالة تُقرأ فقط وتُفتح منها
-// قائمة اختيار طاولة (الضغط عليها)، ولغيرها نص حر (اسم العميل).
-// التلميح تحتها يشرح نوع الطلب المختار وحالة الطاولة صراحة.
+// خانة الطاولة للصالة فقط: تُقرأ وتُفتح منها قائمة اختيار
+// طاولة (الضغط عليها). لغير الصالة تُخفى تمامًا — اسم العميل
+// له حقل واحد في قسم «العميل والتوصيل»، فلا يظهر مرتين.
+// تلميح النوع سطر واحد فقط؛ تلميح الطاولة يظهر للصالة فقط
+// (قبله كان نفس نص النوع يُكتب في السطرين فيتكرر حرفيًا).
 function syncReferenceField(prefix){
   const ids = prefix === 'pay'
-    ? { type: 'payOrderType', ref: 'payOrderReference', typeHint: 'payOrderTypeHint', refHint: 'payReferenceHint' }
-    : { type: 'orderType', ref: 'orderReference', typeHint: 'orderTypeHint', refHint: 'orderReferenceHint' };
+    ? { type: 'payOrderType', ref: 'payOrderReference', typeHint: 'payOrderTypeHint', refHint: 'payReferenceHint', refField: 'payReferenceField', name: 'payCustomerName' }
+    : { type: 'orderType', ref: 'orderReference', typeHint: 'orderTypeHint', refHint: 'orderReferenceHint', refField: 'referenceField', name: 'customerName' };
   const typeEl = document.getElementById(ids.type);
   const refEl = document.getElementById(ids.ref);
   if(!typeEl || !refEl) return;
   const meta = MatgarUtils.orderTypeMeta(typeEl.value);
   const isTable = meta.value === 'dine_in';
+  // اسم قديم كُتب في خانة الطاولة (قبل الفصل) يُنقل لحقل
+  // اسم العميل إن كان فارغًا، ثم تُفرغ الخانة.
+  if(!isTable && refEl.value.trim()){
+    const nameEl = document.getElementById(ids.name);
+    if(nameEl && !nameEl.value.trim()) nameEl.value = refEl.value.trim();
+    refEl.value = '';
+  }
+  const refField = document.getElementById(ids.refField);
+  if(refField) refField.style.display = isTable ? '' : 'none';
   refEl.readOnly = isTable;
-  refEl.placeholder = isTable
-    ? 'اضغط لاختيار طاولة — أو «بدون طاولة»'
-    : meta.value === 'pickup' ? 'اسم العميل المستلم'
-    : meta.value === 'delivery' ? 'اسم العميل (للتوصيل)'
-    : 'اسم العميل (اختياري)';
+  refEl.placeholder = 'اضغط لاختيار طاولة — أو «بدون طاولة»';
   refEl.style.cursor = isTable ? 'pointer' : '';
   const typeHint = document.getElementById(ids.typeHint);
   if(typeHint) typeHint.textContent = meta.hint;
   const refHint = document.getElementById(ids.refHint);
   if(refHint) refHint.textContent = isTable
     ? (refEl.value.trim() ? `الطاولة: ${refEl.value.trim()} — اضغط لتغييرها` : 'بدون طاولة — اضغط لاختيار طاولة')
-    : meta.hint;
+    : '';
   // اسم العميل ورقم هاتفه في الصالة اختياريان تمامًا — التسمية
   // تقول ذلك صراحة حتى لا يظنهما الكاشير شرطًا لحفظ الفاتورة.
   // التوصيل يشترطهما مع العنوان، والاستلام يشترط اسم المستلم.
@@ -1175,7 +1190,7 @@ function renderPayModal(){
     </div>
     <div class="field-row">
       <div class="field"><label for="payOrderType" data-i18n>نوع الطلب</label><select id="payOrderType"><option value="dine_in" data-i18n>صالة</option><option value="takeaway" data-i18n>سفري</option><option value="delivery" data-i18n>توصيل</option><option value="pickup" data-i18n>استلام</option></select></div>
-      <div class="field"><label for="payOrderReference">الطاولة / العميل</label><input id="payOrderReference" value="${esc(orderBefore.reference)}" placeholder="اضغط لاختيار طاولة"></div>
+      <div class="field" id="payReferenceField"><label for="payOrderReference">الطاولة</label><input id="payOrderReference" value="${esc(orderBefore.reference)}" placeholder="اضغط لاختيار طاولة"></div>
     </div>
     <div class="muted" id="payOrderTypeHint" style="font-size:12.5px;margin:-2px 0 2px;"></div>
     <div class="muted" id="payReferenceHint" style="font-size:12.5px;margin:0 0 8px;"></div>
