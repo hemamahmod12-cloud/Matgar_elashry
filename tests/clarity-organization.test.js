@@ -63,7 +63,7 @@ test('نافذة الوردية: تجميع ورصيد افتتاحي وفارق
 });
 
 test('التقارير: الاتجاه آخر 7 أيام دائمًا وقيم فوق الأعمدة وشرح الحصة', () => {
-  assert.match(app, /\(state\.sales \|\| \[\]\)\.filter\(s => !MatgarUtils\.isReturned\(s\.returned\) && Number\(s\.date \|\| 0\) >= day\.getTime\(\)/);
+  assert.match(app, /\(state\.sales \|\| \[\]\)\.filter\(s => !MatgarUtils\.isReturned\(s\.returned\) && MatgarUtils\.overviewTimestamp\(s\.date \|\| s\.createdAt\) >= day\.getTime\(\)/);
   assert.match(app, /<b class="num">\$\{Math\.round\(day\.total\)\}<\/b>/);
   assert.match(css, /\.trend-bar b\{/);
   assert.match(app, /حصة = كمية المكونات تكفي لعمل صنف واحد/);

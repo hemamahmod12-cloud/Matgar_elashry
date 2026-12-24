@@ -71,7 +71,7 @@ test('لوحة التوصيل: وقت الطلب + ملخص العميل + بل�
   const app = read('src/app.js');
   assert.match(app, /function renderDeliveryBoard\(\)/);
   // وقت الطلب من التاريخ، وبلا وقت للفواتير القديمة بلا تاريخ.
-  assert.match(app, /const orderTime = Number\(sale\.date\) > 0 \? fmtDateShort\(sale\.date\) : '';/);
+  assert.match(app, /const orderTime = MatgarUtils\.overviewTimestamp\(sale\.date \|\| sale\.createdAt\) > 0 \? fmtDateShort\(MatgarUtils\.overviewTimestamp\(sale\.date \|\| sale\.createdAt\)\) : '';/);
   assert.match(app, /🕐 \$\{esc\(orderTime\)\}/);
   // بيانات العميل من الدالة النقية لا من الحقول مباشرة.
   assert.match(app, /const customer = MatgarUtils\.deliveryCustomerSummary\(sale\);/);

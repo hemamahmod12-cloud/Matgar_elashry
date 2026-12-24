@@ -181,8 +181,9 @@ test('17: مصروفات اللوحة والتقرير الدوري محصورة
     .map(m => m[0]);
   assert.equal(expenseFilters.length, 2, 'مرشحا مصروفات (لوحة + تصدير)');
   for (const filter of expenseFilters) {
-    assert.match(filter, /Number\(ex\.date \|\| 0\) >= start/);
-    assert.match(filter, /Number\(ex\.date \|\| 0\) <= Date\.now\(\) \+ 300000/,
+    // ح-8: التاريخ عبر overviewTimestamp (يحسب ISO) مع حد أعلى كما كان.
+    assert.match(filter, /MatgarUtils\.overviewTimestamp\(ex\.date\) >= start/);
+    assert.match(filter, /MatgarUtils\.overviewTimestamp\(ex\.date\) <= Date\.now\(\) \+ 300000/,
       `مرشح بلا حد أعلى: ${filter}`);
   }
   // مصروف مستقبلي بعيد (تاريخ خاطئ/قديم مدخل خطأ) لا يدخل في مصروفات اليوم
@@ -200,7 +201,7 @@ test('18: نسخة قديمة بلا moves/suppliers تُقبل وتحفظ ال�
   assert.match(body, /const requiredKeys = \['products','sales'\]/,
     'moves لم تعد مطلوبة');
   assert.doesNotMatch(body, /requiredKeys = \['products','sales','moves'\]/);
-  assert.match(body, /state\.moves = Array\.isArray\(data\.moves\) \? data\.moves : state\.moves/);
+  assert.match(body, /state\.moves = Array\.isArray\(data\.moves\) \? \(mergeOnly \? mergeBackupArray\(state\.moves, data\.moves\) : data\.moves\) : state\.moves/);
   assert.match(body, /state\.suppliers = Array\.isArray\(data\.suppliers\) \? data\.suppliers : state\.suppliers/);
   assert.doesNotMatch(body, /state\.suppliers = Array\.isArray\(data\.suppliers\) \? data\.suppliers : \[\]/);
   // المستودع نفسه: غياب moves لا يمس الحركات الحالية

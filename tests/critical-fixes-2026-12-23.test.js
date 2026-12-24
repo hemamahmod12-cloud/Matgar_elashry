@@ -175,7 +175,7 @@ test('ح-14: لقطة قبل الاستبدال واستعادتها عند فش
   assert.ok(at > 0);
   const body = appSrc.slice(at, at + 3500);
   assert.match(body, /Object\.assign\(state, restoreSnapshot\);/);
-  assert.ok(body.indexOf('restoreSnapshot') < body.indexOf('state.products = data.products'));
+  assert.ok(body.indexOf('restoreSnapshot') < body.indexOf('state.products = mergeOnly ? mergeBackupArray(state.products, data.products) : data.products'));
 });
 
 /* ح-15: تكلفة الصنف تتراجع عند فشل حفظ الصنف */

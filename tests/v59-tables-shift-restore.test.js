@@ -170,6 +170,9 @@ const restoreSeed = () => ({
 
 const backupWithMoves = () => ({
   schemaVersion: 2,
+  // ح-7: فيكسچر استعادة كاملة معلنة — الاستبدال هنا مقصود؛
+  // نسخة بلا وسم اكتمال تُستعاد دمجًا بلا حذف.
+  complete: true,
   products: [{ id: 'p9', name: 'شاي', qty: 3, sellPrice: 15, deleted: false, active: true }],
   sales: [{ id: 's9', invoiceNo: 1500, cashierId: 'admin1', items: [{ productId: 'p9', qty: 1 }], subtotal: 15, discount: 0, tax: 0, total: 15, paymentMethod: 'نقدي', received: 15, returned: false, date: 10 }],
   moves: [{ id: 'm9', productId: 'p9', productName: 'شاي', type: 'out', qty: 1, saleId: 's9', source: 'sale', byUserId: 'admin1', date: 10 }],

@@ -48,7 +48,7 @@ assert.match(app, /تم تنزيل نسخة احتياطية Excel بتاريخ/
 // الفشل لا يحدّث تاريخ النجاح: الإلغاء والفشل يسجّلان lastFailureAt فقط.
 assert.match(app, /saveWeeklyBackupState\(\{ lastFailureAt: Date\.now\(\) \}\)/);
 assert.doesNotMatch(app, /result === 'cancelled'[\s\S]{0,200}lastSuccessAt/);
-assert.match(app, /'ok' \| 'cancelled' \| 'failed' — الإلغاء والفشل لا يُسجَّلان نجاحًا/);
+assert.match(app, /'ok' \| 'cancelled' \| 'failed' \| 'partial' — الإلغاء والفشل لا\n\s*\/\/ يُسجَّلان نجاحًا، والجزئية أيضًا/);
 
 // حالة آخر نسخة محفوظة محليًا فقط، وتظهر في الإعدادات مع زر يدوي.
 assert.match(app, /WEEKLY_BACKUP_KEY = 'matgar-weekly-backup-v1'/);

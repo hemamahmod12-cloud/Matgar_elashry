@@ -233,6 +233,8 @@ test('restoreBackup يتحقق بالعدّ لا بقراءة المجموعات
   const api = loadRepo(mock);
   const backup = {
     schemaVersion: 2,
+    // ح-7: نيّة هذا الاختبار استعادة كاملة تستبدل — وسم صريح.
+    complete: true,
     products: [{ id: 'p1', name: 'قهوة', sellPrice: 50, qty: 5, active: true }],
     sales: [{ id: 's1', invoiceNo: 1001, items: [{ productId: 'p1', qty: 1, unitPrice: 50 }], total: 50, date: Date.now(), cashierId: 'admin-1' }],
     moves: [{ id: 'm1', productId: 'p1', type: 'out', qty: 1, date: Date.now() }],
@@ -255,6 +257,8 @@ test('restoreBackup يرجع للقراءة الكاملة إن غاب count()',
   const mock = createMockDb({ withCount: false });
   const api = loadRepo(mock);
   const backup = {
+    // ح-7: نيّة هذا الاختبار استعادة كاملة تستبدل — وسم صريح.
+    complete: true,
     products: [{ id: 'p1', name: 'قهوة', sellPrice: 50, qty: 5, active: true }],
     sales: [{ id: 's1', invoiceNo: 1001, items: [{ productId: 'p1', qty: 1, unitPrice: 50 }], total: 50, date: Date.now(), cashierId: 'admin-1' }],
     moves: [{ id: 'm1', productId: 'p1', type: 'out', qty: 1, date: Date.now() }]

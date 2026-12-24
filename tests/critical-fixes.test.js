@@ -238,6 +238,8 @@ test('restore is complete, verified, preserves users and never rewinds counter',
   const repo = loadRepository(fake);
   const result = await repo.restoreBackup({
     schemaVersion: 2,
+    // ح-7: نيّة هذا الاختبار استعادة كاملة تستبدل — وسم صريح.
+    complete: true,
     products: [{ id: 'p9', name: 'شاي', qty: 3, buyPrice: 5, sellPrice: 15, deleted: false }],
     sales: [{ id: 's9', invoiceNo: 1500, cashierId: 'cashier1', items: [{ productId: 'p9', qty: 1 }], subtotal: 15, discount: 0, tax: 0, total: 15, paymentMethod: 'نقدي', received: 15, returned: false, date: 10 }],
     moves: [{ id: 'm9', productId: 'p9', productName: 'شاي', type: 'out', qty: 1, saleId: 's9', source: 'sale', byUserId: 'cashier1', date: 10 }],

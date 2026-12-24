@@ -1753,10 +1753,19 @@
     }).sort((a, b) => statusRank[a.status] - statusRank[b.status]
       || a.name.localeCompare(b.name, 'ar'));
   }
+  // ح-8: تاريخ نصي ISO («2026-12-15T10:00:00Z» من سجل قديم) كان
+  // Number() عليه NaN فيرجع 0 فيسقط السجل من كل تقرير بصمت.
+  // الرقمي (رقم أو نص رقمي) كما كان أولًا، ثم Date.parse للنص.
   function overviewTimestamp(value) {
     if (value && typeof value.toMillis === 'function') return Number(value.toMillis()) || 0;
     if (value && Number.isFinite(Number(value.seconds))) return Number(value.seconds) * 1000;
-    return Number(value) || 0;
+    const numeric = Number(value);
+    if (Number.isFinite(numeric)) return numeric || 0;
+    if (typeof value === 'string') {
+      const parsed = Date.parse(value.trim());
+      if (Number.isFinite(parsed)) return parsed;
+    }
+    return 0;
   }
   function storeOverviewSummary(input) {
     const data = input || {};
@@ -1828,8 +1837,26 @@
 
     const lowStock = isAdmin ? lowStockProducts(data.products) : [];
 
+    // ح-8: سجلات بلا تاريخ قابل للتحويل لا تُسقط بصمت من ملخص اليوم —
+    // تُعدّ هنا وتُعلَّم جزئيًا؛ أرقام اليوم نفسها لا تضمّها لأنها بلا يوم.
+    const undatedSales = visibleSales.filter(sale => sale._overviewTime <= 0);
+    const undatedExpenses = (Array.isArray(data.expenses) ? data.expenses : [])
+      .filter(expense => expense && !isDeletedFlag(expense.deleted)
+        && overviewTimestamp(expense.date) <= 0);
+    const undated = {
+      salesCount: undatedSales.length,
+      salesTotal: roundMoney(undatedSales.filter(sale => !isReturned(sale.returned))
+        .reduce((sum, sale) => sum + (Number(sale.total) || 0), 0)),
+      salesReturnsCount: undatedSales.filter(sale => isReturned(sale.returned)).length,
+      expensesCount: undatedExpenses.length,
+      expensesTotal: roundMoney(undatedExpenses.reduce((sum, expense) => sum + (Number(expense.amount) || 0), 0)),
+      totalCount: undatedSales.length + undatedExpenses.length
+    };
+
     return {
       isAdmin,
+      partial: undated.totalCount > 0,
+      undated,
       today: {
         total: todayTotal,
         count: todaySales.length,
@@ -1949,6 +1976,9 @@
       };
       let deliveryFees = 0, deliveryCount = 0, loyaltyDiscountTotal = 0;
       for (const sale of allSales) {
+        // ح-8: بلا تاريخ قابل للتحويل لا ينتمي لأي فترة — يُستبعد من
+        // مجاميع الفترة هنا ويُعرض في قسم «بلا تاريخ» أسفل التقرير.
+        if (sale._reportTime <= 0) continue;
         if (!inPeriod(sale._reportTime, from, to)) continue;
         if (isReturned(sale.returned)) {
           returnsCount += 1;
@@ -1984,6 +2014,7 @@
       }
       let expensesTotal = 0;
       for (const expense of allExpenses) {
+        if (expense._reportTime <= 0) continue; // ح-8: بلا تاريخ — قسمه الخاص لا الفترة
         if (inPeriod(expense._reportTime, from, to)) expensesTotal += Number(expense.amount) || 0;
       }
       // تقريب مالي عند المصدر: الشاشة تنسّق فلا يظهر غبار الفاصلة
@@ -2020,11 +2051,66 @@
       invoiceChangePercent: changePercent(totals.invoiceCount, previous.invoiceCount)
     };
 
-    const periodSales = allSales.filter(sale => inPeriod(sale._reportTime, startMs, endMs));
+    const periodSales = allSales.filter(sale => sale._reportTime > 0 && inPeriod(sale._reportTime, startMs, endMs));
     const activeSales = periodSales.filter(sale => !isReturned(sale.returned));
     const periodExpenses = allExpenses
-      .filter(expense => inPeriod(expense._reportTime, startMs, endMs))
+      .filter(expense => expense._reportTime > 0 && inPeriod(expense._reportTime, startMs, endMs))
       .sort((a, b) => b._reportTime - a._reportTime);
+
+    // ح-8: قسم «بلا تاريخ» — سجلات محمّلة بلا تاريخ قابل للتحويل:
+    // لا تدخل أي رقم في الفترة، لكنها تُعرض بعدّها ومبالغها وقائمتها
+    // بدل اختفائها بصمت. المرتجعة تُعدّ وحدها ولا تدخل إجمالي البيع.
+    const undatedSales = allSales.filter(sale => sale._reportTime <= 0);
+    const undatedExpenses = allExpenses.filter(expense => expense._reportTime <= 0);
+    const undatedReturnAdjustments = (Array.isArray(data.returnAdjustments) ? data.returnAdjustments : [])
+      .filter(adj => adj && overviewTimestamp(adj.createdAt || adj.date) <= 0);
+    const undatedShiftsRaw = (Array.isArray(data.shifts) ? data.shifts : [])
+      .filter(shift => shift && !isDeletedFlag(shift.deleted)
+        && overviewTimestamp(shift.openedAt) <= 0);
+    const undated = {
+      sales: {
+        count: undatedSales.length,
+        total: roundMoney(undatedSales.filter(sale => !isReturned(sale.returned))
+          .reduce((sum, sale) => sum + (Number(sale.total) || 0), 0)),
+        returnsCount: undatedSales.filter(sale => isReturned(sale.returned)).length,
+        returnsTotal: roundMoney(undatedSales.filter(sale => isReturned(sale.returned))
+          .reduce((sum, sale) => sum + (Number(sale.total) || 0), 0)),
+        items: undatedSales.map(sale => ({
+          id: sale.id ?? null,
+          invoiceNo: sale.invoiceNo ?? null,
+          total: roundMoney(Number(sale.total) || 0),
+          returned: isReturned(sale.returned),
+          rawDate: String(sale.date ?? sale.createdAt ?? '')
+        }))
+      },
+      expenses: {
+        count: undatedExpenses.length,
+        total: roundMoney(undatedExpenses.reduce((sum, expense) => sum + (Number(expense.amount) || 0), 0)),
+        items: undatedExpenses.map(expense => ({
+          id: expense.id ?? null,
+          category: String(expense.category || 'أخرى'),
+          note: String(expense.note || ''),
+          amount: roundMoney(Number(expense.amount) || 0),
+          rawDate: String(expense.date ?? '')
+        }))
+      },
+      shifts: {
+        count: undatedShiftsRaw.length,
+        items: undatedShiftsRaw.map(shift => ({
+          id: shift.id ?? null,
+          shiftNo: shift.shiftNo ?? null,
+          status: shift.status === 'open' ? 'open' : 'closed',
+          openedByName: String(shift.openedByName || '')
+        }))
+      },
+      returnAdjustments: {
+        count: undatedReturnAdjustments.length,
+        total: roundMoney(undatedReturnAdjustments.reduce((sum, adj) => sum + (Number(adj.total) || 0), 0))
+      },
+      totalCount: undatedSales.length + undatedExpenses.length
+        + undatedShiftsRaw.length + undatedReturnAdjustments.length
+    };
+    const undatedPartial = undated.totalCount > 0;
 
     // كل جزء يُنسب لطريقته: فاتورة مقسّمة 60 نقدي + 40 بطاقة تظهر
     // في الطريقتين بمبلغيها، وعددها يُحسب في كل طريقة لمستها.
@@ -2111,7 +2197,7 @@
         const closedAt = shift.closedAt ? overviewTimestamp(shift.closedAt) : null;
         return { shift, openedAt, closedAt };
       })
-      .filter(({ openedAt, closedAt }) => openedAt < endMs && (closedAt === null || closedAt >= startMs))
+      .filter(({ openedAt, closedAt }) => openedAt > 0 && openedAt < endMs && (closedAt === null || closedAt >= startMs))
       .sort((a, b) => a.openedAt - b.openedAt)
       .map(({ shift, openedAt, closedAt }) => {
         const ownSales = salesByShift.get(String(shift.id)) || [];
@@ -2169,7 +2255,8 @@
     // للظهور والمطابقة لا للخصم مرة ثانية: إجمالي الفترة + نصيب
     // كل وردية أصلية، حتى لا يختفي المال المُرجع من حساب الورديات.
     const periodAdjustments = (Array.isArray(data.returnAdjustments) ? data.returnAdjustments : [])
-      .filter(adj => adj && inPeriod(overviewTimestamp(adj.createdAt || adj.date), startMs, endMs));
+      .filter(adj => adj && overviewTimestamp(adj.createdAt || adj.date) > 0
+        && inPeriod(overviewTimestamp(adj.createdAt || adj.date), startMs, endMs));
     const adjustmentsByShift = new Map();
     periodAdjustments.forEach(adj => {
       const key = adj.originalShiftId === undefined || adj.originalShiftId === null
@@ -2322,6 +2409,10 @@
       startMs,
       endMs,
       days: daily.length,
+      // ح-8: جزئي عند وجود سجلات محمّلة بلا تاريخ — أرقام الفترة
+      // نفسها لا تضمّها، وقسم undated يبيّنها.
+      partial: undatedPartial,
+      undated,
       totals,
       comparison,
       payments,
@@ -2888,6 +2979,10 @@
   // أوراق تقرير المحل الدوري/الملخص الشهري من نفس كائن حساب الشاشة.
   function periodReportXlsxSheets(report, meta) {
     const info = meta || {};
+    // ح-8: سجلات بلا تاريخ لا تدخل أرقام التقرير — الشيت يعلّم ذلك
+    // ويسردها في ورقة خاصة بدل إخفائها.
+    const undated = report.undated || null;
+    const undatedCount = undated ? (undated.totalCount || 0) : 0;
     const statusLabel = { active: 'ظاهر', hidden: 'مخفي', deleted: 'محذوف', unknown: 'غير موجود في المنيو الحالية' };
     const pct = value => value === null || value === undefined ? '' : Math.round(value * 10) / 10;
     const title = info.title || 'تقرير المحل الدوري';
@@ -2902,10 +2997,12 @@
       [{ v: 'حالة البيانات', style: 'labelBold' },
         { v: info.partial
             ? 'بيانات جزئية — لم تُجلب كل فواتير الفترة'
-            : info.comparisonPartial
-              ? 'بيانات الفترة مكتملة — لكن المقارنة بالفترة السابقة جزئية (لم تُجلب كل فواتيرها)'
-              : 'بيانات مكتملة',
-          style: (info.partial || info.comparisonPartial) ? 'warn' : 'text', span: 3 }],
+            : undatedCount > 0
+              ? 'بيانات جزئية — سجلات بلا تاريخ غير محسوبة في الأرقام (انظر ورقة «بلا تاريخ»)'
+              : info.comparisonPartial
+                ? 'بيانات الفترة مكتملة — لكن المقارنة بالفترة السابقة جزئية (لم تُجلب كل فواتيرها)'
+                : 'بيانات مكتملة',
+          style: (info.partial || info.comparisonPartial || undatedCount > 0) ? 'warn' : 'text', span: 3 }],
       [],
       [{ v: 'الملخص', style: 'section', span: 4 }],
       header(['البند', 'القيمة', '', '']),
@@ -3016,13 +3113,48 @@
         { v: expense.byUserName, style: 'text' }
       ])
     ];
-    return [
+    // ح-8: ورقة «بلا تاريخ» — قائمة السجلات المتأثرة بمبالغها.
+    const undatedRows = undatedCount > 0 ? [
+      [{ v: `${title} — سجلات بلا تاريخ`, style: 'title', span: 5 }],
+      [{ v: 'هذه السجلات محمّلة لكن بلا تاريخ قابل للتحويل، فلم تدخل أي رقم في الفترة ولا في المقارنة — أكمل تواريخها قبل الاعتماد على التقرير', style: 'warn', span: 5 }],
+      [],
+      [{ v: 'فواتير بلا تاريخ', style: 'section', span: 5 }],
+      header(['رقم الفاتورة', 'الإجمالي', 'مرتجعة', 'التاريخ الخام', '']),
+      ...(undated.sales.items.length ? undated.sales.items.map(item => [
+        { v: item.invoiceNo ?? '—', style: 'center' },
+        { v: item.total, style: 'money' },
+        { v: item.returned ? 'نعم' : 'لا', style: 'center' },
+        { v: item.rawDate || 'بلا تاريخ', style: 'text' }
+      ]) : [[{ v: 'لا توجد فواتير بلا تاريخ', style: 'text', span: 5 }]]),
+      [{ v: 'إجمالي فواتير بلا تاريخ (غير المرتجعة)', style: 'labelBold' }, { v: undated.sales.total, style: 'moneyTotal' }],
+      [],
+      [{ v: 'مصروفات بلا تاريخ', style: 'section', span: 5 }],
+      header(['الفئة', 'ملاحظة', 'المبلغ', 'التاريخ الخام', '']),
+      ...(undated.expenses.items.length ? undated.expenses.items.map(item => [
+        { v: item.category, style: 'label' },
+        { v: item.note, style: 'text' },
+        { v: item.amount, style: 'money' },
+        { v: item.rawDate || 'بلا تاريخ', style: 'text' }
+      ]) : [[{ v: 'لا توجد مصروفات بلا تاريخ', style: 'text', span: 5 }]]),
+      [{ v: 'إجمالي مصروفات بلا تاريخ', style: 'labelBold' }, { v: undated.expenses.total, style: 'moneyTotal' }],
+      [],
+      [{ v: 'ورديات بلا تاريخ', style: 'section', span: 5 }],
+      header(['رقم الوردية', 'الحالة', 'فتحها', '', '']),
+      ...(undated.shifts.items.length ? undated.shifts.items.map(item => [
+        { v: item.shiftNo ?? '—', style: 'center' },
+        { v: item.status === 'open' ? 'مفتوحة' : 'مغلقة', style: 'center' },
+        { v: item.openedByName, style: 'text' }
+      ]) : [[{ v: 'لا توجد ورديات بلا تاريخ', style: 'text', span: 5 }]])
+    ] : null;
+    const sheets = [
       { name: 'الملخص', rows: summaryRows, colWidths: [34, 20, 20, 18], freezeRows: 2, printTitleRows: 2 },
       { name: 'التفصيل اليومي', rows: dailyRows, colWidths: [16, 18, 18, 18, 16, 14], freezeRows: 2, printTitleRows: 2 },
       { name: 'الورديات', rows: shiftRows, freezeRows: 2, printTitleRows: 2, landscape: true },
       { name: 'تحليل المنيو', rows: menuRows, colWidths: [30, 20, 16, 16, 18, 16, 16, 16], freezeRows: 2, printTitleRows: 2, landscape: true },
       { name: 'المصاريف', rows: expenseRows, colWidths: [18, 20, 34, 18, 18], freezeRows: 2, printTitleRows: 2 }
     ];
+    if (undatedRows) sheets.push({ name: 'بلا تاريخ', rows: undatedRows, colWidths: [18, 18, 14, 30, 10], freezeRows: 2, printTitleRows: 2 });
+    return sheets;
   }
 
   // أوراق النسخة الاحتياطية المقروءة (Excel): نفس حمولة JSON الكاملة
@@ -3046,6 +3178,9 @@
     const shifts = Array.isArray(data.shifts) ? data.shifts : [];
     const expenses = Array.isArray(data.expenses) ? data.expenses : [];
     const customers = Array.isArray(data.customers) ? data.customers : [];
+    // ح-7: وسم الجزئية في الملف المقروء نفسه — نسخة نافذة بلا هذا
+    // السطر تُقرأ كاملة في Excel فيُظن أن التاريخ كله فيها.
+    const completeness = backupCompleteness(data);
     const totalRevenue = sales.filter(sale => sale && !isReturned(sale.returned))
       .reduce((sum, sale) => sum + num(sale.total), 0);
     const totalExpenses = expenses.reduce((sum, expense) => sum + num(expense.amount), 0);
@@ -3054,6 +3189,7 @@
       [{ v: `${info.storeName || settings.storeName || ''} · ${info.generatedLabel || ''}`, style: 'subtitle', span: 4 }],
       [{ v: 'تاريخ إنشاء النسخة', style: 'labelBold' }, { v: dateVal(data.exportedAt), style: 'datetime' }, { v: 'إصدار المخطط', style: 'labelBold' }, { v: num(data.schemaVersion) || '', style: 'int' }],
       [{ v: 'ملاحظة', style: 'labelBold' }, { v: 'ملف للقراءة والمراجعة فقط — الاستعادة تتم من ملف JSON المنفصل «نسخة الاستعادة»', style: 'warn', span: 3 }],
+      ...(completeness.mergeOnly ? [[{ v: `⚠️ ${completeness.label} — لا تستعدها كأنها كاملة؛ الاستعادة تدمج بلا حذف`, style: 'warn', span: 4 }]] : []),
       [],
       [{ v: 'الملخص', style: 'section', span: 4 }],
       header(['البند', 'القيمة', '', '']),
@@ -3217,6 +3353,26 @@
   // سجلاتها، حتى يعرف المدير ما الذي سيستبدل بياناته قبل الضغط.
   // نسخة قديمة بلا exportedAt = «بلا تاريخ» لا تعطل التأكيد ولا
   // القائمة؛ وحقول غير مصفوفات تُعدّ صفرًا لا تكسر الملخص.
+  // ح-7: اكتمال النسخة معلن صراحة في حمولتها — «كاملة» فقط إن قالت
+  // complete: true؛ جزئية صريحة أو قديمة بلا وسم تُستعاد دمجًا بلا
+  // حذف (mergeOnly)، لأن نسخة نافذة 90 يومًا بلا وسم تبدو كاملة
+  // فتمسح الأقدم عند استعادتها كأنها كاملة.
+  function backupCompleteness(data) {
+    const d = data && typeof data === 'object' ? data : {};
+    const windowStartMs = Number(d.windowStartMs) || 0;
+    if (d.complete === true) {
+      return { status: 'complete', complete: true, partial: false, mergeOnly: false, windowStartMs: 0, label: 'نسخة كاملة — كل التاريخ' };
+    }
+    if (d.partial === true || d.complete === false) {
+      return {
+        status: 'partial', complete: false, partial: true, mergeOnly: true, windowStartMs,
+        label: windowStartMs > 0
+          ? `نسخة جزئية — تغطي من ${new Date(windowStartMs).toLocaleDateString('ar-EG')} فقط؛ بيانات أقدم من ذلك ليست فيها`
+          : 'نسخة جزئية — نافذة محدودة؛ بيانات أقدم من ذلك ليست فيها'
+      };
+    }
+    return { status: 'unknown', complete: false, partial: false, mergeOnly: true, windowStartMs: 0, label: 'اكتمال النسخة غير معلن (نسخة قديمة بلا وسم) — ستُستعاد دمجًا بلا حذف' };
+  }
   function backupRestoreSummary(data, fileName) {
     const name = String(fileName || '').trim() || 'نسخة احتياطية';
     const ms = Number(data && data.exportedAt);
@@ -3233,7 +3389,9 @@
       const count = countOf(key);
       if (count) parts.push(`${count} ${label}`);
     }
-    return { name, dateText, countsText: parts.join('، ') };
+    // ح-7: الملخص يصرّح بالاكتمال والدمج قبل أي تأكيد استعادة.
+    const completeness = backupCompleteness(data);
+    return { name, dateText, countsText: parts.join('، '), completeness, partial: completeness.partial, mergeOnly: completeness.mergeOnly, completenessText: completeness.label };
   }
 
 
@@ -4456,7 +4614,7 @@
     nextCalendarDayMs, storePeriodReport, storePeriodReportCached, periodReportFingerprint,
     periodReportCsvRows, periodReportXlsxSheets, backupXlsxSheets, buildStyledXlsx, monthSummaryRange,
     createPasswordVerifier, verifyPasswordVerifier,
-    estimateJsonBytes, cloudBackupDecision, CLOUD_BACKUP_WARN_BYTES, CLOUD_BACKUP_MAX_BYTES, backupRestoreSummary,
+    estimateJsonBytes, cloudBackupDecision, CLOUD_BACKUP_WARN_BYTES, CLOUD_BACKUP_MAX_BYTES, backupRestoreSummary, backupCompleteness, overviewTimestamp,
     weeklyBackupDue, WEEKLY_BACKUP_INTERVAL_MS,
     sanitizeHealthMessage, addHealthError, healthErrorSummary, healthErrorFreshness, healthAgeLabel,
     systemHealthChecks, HEALTH_ERROR_LOG_MAX,

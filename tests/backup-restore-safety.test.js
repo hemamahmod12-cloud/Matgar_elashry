@@ -228,6 +228,8 @@ test('الاستعادة: نسخة بمنتجات بلا مبيعات ليست �
   const repo = loadRepository(fake);
   const result = await repo.restoreBackup({
     schemaVersion: 2,
+    // ح-7: نيّة هذا الاختبار استعادة كاملة تستبدل — وسم صريح.
+    complete: true,
     products: [{ id: 'p9', name: 'شاي', qty: 3, sellPrice: 15, deleted: false, active: true }],
     sales: []
   }, { id: 'admin1', role: 'admin' });
@@ -254,5 +256,5 @@ test('importBackup: نسخة أمان كاملة قبل التأكيد، وفش�
 
 test('downloadBackupJsonFile يقبل اسم ملف صريحًا لنسخة الأمان', () => {
   assert.match(appSrc, /function downloadBackupJsonFile\(backup, fileName\)\{/);
-  assert.match(appSrc, /a\.download = fileName \|\| \('نسخة-استعادة-' \+ new Date\(\)\.toISOString\(\)\.slice\(0,10\) \+ '\.json'\);/);
+  assert.match(appSrc, /a\.download = fileName \|\| \('نسخة-استعادة-' \+ \(backup\.partial \? 'جزئية-' : ''\) \+ new Date\(\)\.toISOString\(\)\.slice\(0,10\) \+ '\.json'\);/);
 });

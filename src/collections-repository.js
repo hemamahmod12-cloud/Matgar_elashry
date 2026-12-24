@@ -67,7 +67,12 @@
     if (!value) return 0;
     if (typeof value === 'number') return value;
     if (typeof value === 'string') {
-      const parsed = Number(value.trim());
+      // ح-8: تاريخ نصي ISO («2026-12-15T10:00:00Z») من سجل قديم —
+      // Number() عليه NaN فيرجع 0 فيسقط السجل من النافذة والتقارير.
+      const trimmed = value.trim();
+      const numeric = Number(trimmed);
+      if (Number.isFinite(numeric)) return numeric;
+      const parsed = Date.parse(trimmed);
       return Number.isFinite(parsed) ? parsed : 0;
     }
     if (typeof value.toMillis === 'function') return value.toMillis();
@@ -331,10 +336,15 @@
   // التقارير لتعرف إن كانت الفترة المعروضة كاملة أم تحتاج جلبًا إضافيًا.
   function historyResult(items, limit, startMs, queryHitLimit) {
     const sorted = sortByDateDesc(items)
-      .filter(item => Number(item.date || 0) >= startMs);
+      // ح-8: تاريخ نصي ISO أو createdAt فقط — Number() كان يسقطهما
+      // من النافذة رغم وصولهما من الاستعلام.
+      .filter(item => timestampMillis(item.date || item.createdAt) >= startMs);
     const sliced = sorted.slice(0, limit);
     const loadedFromMs = sliced.length
-      ? Number(sliced[sliced.length - 1].date || startMs)
+      // ح-8: Number() على تاريخ نصي يعطي NaN فيتسرب لـ completeFromMs؛
+      // مع withDate قبله لا يصل ISO حيًا، لكن timestampMillis يحمي
+      // أي مسار مستقبلي يمرر مستندات خامًا ويحسب ISO والرقمي معًا.
+      ? timestampMillis(sliced[sliced.length - 1].date || sliced[sliced.length - 1].createdAt) || startMs
       : startMs;
     const truncated = !!queryHitLimit || sorted.length > limit;
     return {
@@ -486,13 +496,13 @@
       // ح-4: فواتير صاحبها الأصلي التي زامَنها المدير عنه.
       const originals = isCashier ? await readOriginalCashierSales(currentUser) : [];
       return sortByDateDesc(mergeById(...snapshots.map(docsFromSnapshot), originals))
-        .filter(item => Number(item.date || 0) >= fromMs && Number(item.date || 0) < untilMs);
+        .filter(item => timestampMillis(item.date || item.createdAt) >= fromMs && timestampMillis(item.date || item.createdAt) < untilMs);
     } catch (err) {
       if (!isCashier || !isIndexError(err)) throw err;
       const own = await readFiltered('sales', 'cashierId', '==', String(currentUser.id));
       const originals = await readOriginalCashierSales(currentUser);
       return sortByDateDesc(mergeById(own, originals))
-        .filter(item => Number(item.date || 0) >= fromMs && Number(item.date || 0) < untilMs);
+        .filter(item => timestampMillis(item.date || item.createdAt) >= fromMs && timestampMillis(item.date || item.createdAt) < untilMs);
     }
   }
 
@@ -505,7 +515,8 @@
     let query = collection('expenses').where('date', '>=', fromMs);
     if (Number.isFinite(untilMs)) query = query.where('date', '<', untilMs);
     const docs = await query.orderBy('date', 'desc').get().then(docsFromSnapshot);
-    return docs.filter(item => Number(item.date || 0) >= fromMs && Number(item.date || 0) < untilMs);
+    // ح-8: تاريخ نصي ISO يُحسب في الفترة بدل سقوطه بـ Number().
+    return docs.filter(item => timestampMillis(item.date || item.createdAt) >= fromMs && timestampMillis(item.date || item.createdAt) < untilMs);
   }
 
   // م-20: ورديات فترة عند الطلب — اكتمال التقرير كان يشترط
@@ -1621,7 +1632,7 @@
       fallbackUnsub = collection('sales').where('cashierId', '==', String(cashierId))
         .onSnapshot(snapshot => {
           const items = snapshot.docs.map(item => withDate({ ...item.data(), id: item.id }))
-            .filter(item => Number(item.date || 0) >= windowStart);
+            .filter(item => timestampMillis(item.date || item.createdAt) >= windowStart);
           onChange(sortByDateDesc(items).slice(0, SALES_HISTORY_LIMIT));
         }, onError);
     };
@@ -2385,7 +2396,7 @@
           delete doc.paymentParts;
           if (!['نقدي', 'بطاقة', 'محفظة'].includes(doc.paymentMethod)) doc.paymentMethod = 'نقدي';
         }
-        if (!doc.createdAt) doc.createdAt = timestampFromMillis(Number(doc.date) || 0);
+        if (!doc.createdAt) doc.createdAt = timestampFromMillis(timestampMillis(doc.date) || 0);
         // معادلة الإجمالي: الفرعي − الخصم − النقاط + الضريبة +
         // التوصيل = الإجمالي. فاتورة مخالفة تُرفض بدل كتابتها فوق
         // فواتير حية وتلويث الإيرادات.
@@ -2395,11 +2406,10 @@
         }
         // فاتورة بلا أي تاريخ لا تُختم بتاريخ اليوم (كان يضخّم
         // إيرادات اليوم والتقارير) — تبقى بلا تاريخ وتُعدّ في
-        // نتيجة الاستعادة.
-        if (!Number(doc.date)) {
-          doc.date = timestampMillis(doc.createdAt) || 0;
-          if (!doc.date) undatedSales++;
-        }
+        // نتيجة الاستعادة. ح-8: تاريخ نصي ISO يُطبَّع رقمًا بدل
+        // سقوطه صفرًا وعدّه بلا تاريخ خطأً.
+        doc.date = timestampMillis(doc.date) || timestampMillis(doc.createdAt) || 0;
+        if (!doc.date) undatedSales++;
       }),
       stockMoves: prepare(data.moves, 'moves', doc => {
         if (!String(doc.productId || '')) throw new Error('حركة مخزون بلا منتج في النسخة');
@@ -2411,7 +2421,7 @@
         doc.productName = String(doc.productName || 'صنف').slice(0, 200);
         doc.reason = String(doc.reason || 'استعادة نسخة احتياطية').slice(0, 300);
         doc.byUserId = String(doc.byUserId || uid);
-        if (!doc.createdAt) doc.createdAt = timestampFromMillis(Number(doc.date) || 0);
+        if (!doc.createdAt) doc.createdAt = timestampFromMillis(timestampMillis(doc.date) || 0);
       }),
       categories: (data.categories || []).map((name, index) => ({
         id: normalizeCategoryId(name, index),
@@ -2430,7 +2440,8 @@
       expenses: prepare(data.expenses, 'expenses', doc => {
         doc.deleted = isDeletedFlag(doc.deleted);
         doc.amount = Math.max(0, numberOrZero(doc.amount));
-        doc.date = Number(doc.date) || timestampMillis(doc.createdAt) || 0;
+        // ح-8: تاريخ نصي ISO يُطبَّع رقمًا.
+        doc.date = timestampMillis(doc.date) || timestampMillis(doc.createdAt) || 0;
       }),
       shifts: prepare(data.shifts, 'shifts', (doc, id) => {
         doc.deleted = isDeletedFlag(doc.deleted);
@@ -2438,7 +2449,8 @@
         doc.openedById = String(doc.openedById || uid);
         // openedAt كـ Timestamp قديم يُقرأ بـ timestampMillis؛
         // وبلا أي تاريخ تبقى 0 بدل ختمها بتاريخ اليوم.
-        doc.openedAt = Number(doc.openedAt) || timestampMillis(doc.openedAt) || 0;
+        // ح-8: تاريخ نصي ISO يُطبَّع رقمًا.
+        doc.openedAt = timestampMillis(doc.openedAt) || 0;
         if (!doc.openedAt) undatedShifts++;
         if (!Number.isInteger(doc.shiftNo) || doc.shiftNo < 1) {
           const fromId = Number(String(id).replace(/\D/g, ''));
@@ -2534,7 +2546,7 @@
         doc.totalCost = roundCents(doc.items.reduce(
           (sum, line) => sum + line.qty * line.unitCost, 0));
         doc.deleted = isDeletedFlag(doc.deleted);
-        if (!doc.createdAt) doc.createdAt = timestampFromMillis(Number(doc.date) || 0);
+        if (!doc.createdAt) doc.createdAt = timestampFromMillis(timestampMillis(doc.date) || 0);
       });
     }
     if (Array.isArray(data.stockCounts)) {
@@ -2552,7 +2564,7 @@
         })).filter(line => line.productId);
         if (!doc.lines.length) throw new Error('جلسة جرد بلا سطور صالحة في النسخة');
         doc.deleted = isDeletedFlag(doc.deleted);
-        if (!doc.createdAt) doc.createdAt = timestampFromMillis(Number(doc.date) || 0);
+        if (!doc.createdAt) doc.createdAt = timestampFromMillis(timestampMillis(doc.date) || 0);
       });
     }
     // أسماء فئات مكررة بعد التطبيع تُدمج بدل رفض النسخة كلها.
@@ -2587,8 +2599,17 @@
       (max, item) => Math.max(max, Math.floor(numberOrZero(item.data.shiftNo))), 0);
     const nextShiftNo = Math.max(1, currentNextShift, maxShiftNo + 1);
 
+    // ح-7: الاستعادة دمج بلا حذف إلا لنسخة معلنة كاملة صراحةً
+    // (complete: true من buildBackupPayload). نسخة جزئية أو قديمة
+    // بلا وسم اكتمال قد تكون نافذة 90 يومًا فقط — حذف الزائد فيها
+    // يمسح بيانات أقدم من النافذة بصمت. الكاملة وحدها تستبدل كما قبل.
+    const backupComplete = data.complete === true;
     const writeOps = [];
     targetNames.forEach(name => prepared[name].forEach(item => {
+      // حركات المخزون تحديثها ممنوع بالقواعد: في الدمج بلا حذف لا
+      // تُكتب حركة موجودة أصلًا فوق نفسها (set يرفضها الخادم)، بل
+      // تُترك كما هي — نفس المعرّف يعني نفس الحركة.
+      if (!backupComplete && name === 'stockMoves' && existingIds.stockMoves.has(item.id)) return;
       writeOps.push({ type: 'set', ref: collection(name).doc(item.id), data: item.data });
     }));
     // لا حذف لزائد إلا لمجموعة أعلنت النسخة وجودها/اكتمالها:
@@ -2596,6 +2617,7 @@
     // الحركات الحالية كلها بصمت. التكلفة المستخرجة من buyPrice
     // دمج لا استبدال، فلا حذف فيها أبدًا.
     const deleteAllowed = name => {
+      if (!backupComplete) return false;
       if (name === 'shifts') return data.shiftsComplete === true;
       if (name === 'parkedOrders') return data.parkedComplete === true;
       if (name === 'categories') return Array.isArray(data.categories);
@@ -2642,8 +2664,12 @@
         { type: 'set', ref: collection('stockMoves').doc(move.id), data: move.data })));
     };
     if (hasMoves) {
-      const moveDeletes = [...existingIds.stockMoves].map(id => (
-        { type: 'delete', ref: collection('stockMoves').doc(id) }));
+      // ح-7: في الدمج بلا حذف لا تُحذف الحركات الحالية أصلًا؛
+      // الكاملة وحدها تحذف ثم تكتب كما قبل.
+      const moveDeletes = backupComplete
+        ? [...existingIds.stockMoves].map(id => (
+          { type: 'delete', ref: collection('stockMoves').doc(id) }))
+        : [];
       await commitOps(moveDeletes);
       try {
         await commitOps(writeOps);
@@ -2677,6 +2703,7 @@
     // (فوق قراءة existingIds قبل الكتابة)، والعدّ قراءة لكل 1000
     // مدخل. إن تعذّر العدّ (SDK قديم) نرجع للقراءة الكاملة.
     const counts = {};
+    let keptOlderCount = 0;
     for (const name of targetNames) {
       const ref = collection(name);
       let size;
@@ -2692,6 +2719,7 @@
       const retained = !deleteAllowed(name)
         ? [...existingIds[name]].filter(id => !prepared[name].some(item => item.id === id)).length
         : 0;
+      keptOlderCount += retained;
       const expected = prepared[name].length + retained;
       if (size !== expected) {
         throw new Error(`فشل التحقق بعد الاستعادة في ${name}: المتوقع ${expected} والموجود ${size}`);
@@ -2705,7 +2733,7 @@
           : prepared[name];
         if (source) seedSnapshot(name, source.map(item => ({ id: item.id, ...item.data })));
       });
-    return { counts, nextInvoiceNo, usersRestored: false, undated: { sales: undatedSales, shifts: undatedShifts } };
+    return { counts, nextInvoiceNo, usersRestored: false, undated: { sales: undatedSales, shifts: undatedShifts }, mergeOnly: !backupComplete, keptOlderCount };
   }
 
 

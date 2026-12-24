@@ -977,7 +977,9 @@ function mergeWindowedItems(existing, incoming){
   const keptOlder = (existing || []).filter(item =>
     !incomingIds.has(String(item.id))
     && (salesHistoryExpanded
-      || Number(item.date || 0) < historyWindowStartMs
+      // ح-8: تاريخ ISO عبر overviewTimestamp لا Number() (كان NaN
+      // فيُحفظ الكل كأقدم)؛ بلا تاريخ يُحفظ كأقدم ولا يُسقط.
+      || MatgarUtils.overviewTimestamp(item.date || item.createdAt) < historyWindowStartMs
       || openShiftIds.has(String(item.shiftId || ''))
       || ['new','preparing','ready'].includes(item.kitchenStatus)));
   return mergeHistoryItems(keptOlder, incoming);
@@ -1360,7 +1362,8 @@ function downloadBackupFile(backup){
     storeName: state.settings.storeName,
     generatedLabel: new Date().toLocaleString('ar-EG')
   }));
-  downloadXlsxFile(bytes, 'نسخة-احتياطية-' + new Date().toISOString().slice(0,10) + '.xlsx');
+  // ح-7: اسم الملف يصرّح بالجزئية كما تفعل حمولته وورقة ملخصه.
+  downloadXlsxFile(bytes, 'نسخة-احتياطية-' + (backup.partial ? 'جزئية-' : '') + new Date().toISOString().slice(0,10) + '.xlsx');
   return bytes.length; // الحجم الفعلي للملف المنزَّل، لا تقدير JSON
 }
 function downloadBackupJsonFile(backup, fileName){
@@ -1372,7 +1375,7 @@ function downloadBackupJsonFile(backup, fileName){
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = fileName || ('نسخة-استعادة-' + new Date().toISOString().slice(0,10) + '.json');
+  a.download = fileName || ('نسخة-استعادة-' + (backup.partial ? 'جزئية-' : '') + new Date().toISOString().slice(0,10) + '.json');
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -1384,12 +1387,15 @@ function recordWeeklyBackupSuccess(backup, sizeBytes){
   return bytes;
 }
 async function runWeeklyBackupDownload(){
-  // 'ok' | 'cancelled' | 'failed' — الإلغاء والفشل لا يُسجَّلان نجاحًا.
+  // 'ok' | 'cancelled' | 'failed' | 'partial' — الإلغاء والفشل لا
+  // يُسجَّلان نجاحًا، والجزئية أيضًا (ح-7): نسخة نافذة لا تُصفّر
+  // عدّاد الأسبوعية.
   let backup;
   try{
     // يقدّر الحجم ويحذّر من استهلاك الحصة قبل جلب التاريخ الكامل.
     backup = await buildFullBackupPayload();
     if(!backup) return 'cancelled';
+    if(backup.partial) return 'partial';
   }catch(e){
     console.error('weekly backup prepare failed', e);
     recordHealthError('تجهيز النسخة الاحتياطية الأسبوعية', e);
@@ -1417,6 +1423,10 @@ async function maybeAutoWeeklyBackup(){
     toast(`تم تنزيل نسخة احتياطية Excel بتاريخ ${new Date().toLocaleDateString('ar-EG')} — ملف يفتح مباشرة، تحقق من مجلد التنزيلات`);
     await maybeAutoMonthlySheet();
     renderAll();
+  }else if(result === 'partial'){
+    saveWeeklyBackupState({ lastFailureAt: Date.now() });
+    toast('النسخة الاحتياطية الأسبوعية جزئية (بلا اتصال كامل) — لم تُسجَّل كنسخة أسبوعية؛ نزّلها كاملة من الإعدادات عند عودة الاتصال');
+    renderAll();
   }else if(result === 'cancelled'){
     saveWeeklyBackupState({ lastFailureAt: Date.now() });
     toast('لم تُنزَّل النسخة الاحتياطية الأسبوعية — نزّلها من الإعدادات أو من بانر المتابعة');
@@ -1435,6 +1445,7 @@ async function downloadWeeklyBackupNow(){
     toast('جاري تجهيز النسخة الاحتياطية الكاملة...');
     const result = await runWeeklyBackupDownload();
     if(result === 'ok') toast(`تم تنزيل النسخة الاحتياطية Excel بتاريخ ${new Date().toLocaleDateString('ar-EG')} — ملف يفتح مباشرة، تحقق من مجلد التنزيلات`);
+    else if(result === 'partial') toast('النسخة الاحتياطية جزئية (بلا اتصال كامل) — لم تُسجَّل كنسخة أسبوعية؛ نزّلها كاملة عند عودة الاتصال');
     else if(result === 'cancelled') toast('أُلغي تنزيل النسخة الاحتياطية');
     else toast('تعذّر تنزيل النسخة الاحتياطية — تحقق من الاتصال وحاول مرة أخرى');
     renderAll();
@@ -3151,13 +3162,18 @@ function renderDailySummaryCard(){
     ? 'بلا بيانات أمس للمقارنة'
     : `${change >= 0 ? 'أعلى' : 'أقل'} من أمس بنسبة ${Math.abs(change).toFixed(1)}٪ · أمس ${money(today.yesterdayTotal)}`;
   const todayStart = new Date(nowMs); todayStart.setHours(0, 0, 0, 0);
-  const partial = !isHistoryCompleteFromMs(todayStart.getTime());
+  // ح-8: سجلات محمّلة بلا تاريخ تجعل الملخص جزئيًا أيضًا — أرقام
+  // اليوم لا تضمّها وهي معدودة في قسم «بلا تاريخ» بالتقرير الدوري.
+  const partial = !isHistoryCompleteFromMs(todayStart.getTime())
+    || (summary.undated && summary.undated.totalCount > 0);
+  const undatedNote = summary.undated && summary.undated.totalCount > 0
+    ? ` · ${summary.undated.totalCount} سجل بلا تاريخ غير محسوب (انظر «بلا تاريخ» في التقرير الدوري)` : '';
   card.innerHTML = `
     <section class="card" style="margin-bottom:12px;border-color:var(--accent);" aria-label="ملخص اليوم">
       <div class="row between" style="gap:10px;flex-wrap:wrap;align-items:center;">
         <div>
           <div class="h2" style="margin:0;">📅 ملخص اليوم ${esc(new Date(nowMs).toLocaleDateString('ar-EG'))}${partial ? ' <span class="pill pill-warn">بيانات جزئية</span>' : ''}</div>
-          <div class="muted" style="font-size:13px;margin-top:3px;">${esc(changeText)}</div>
+          <div class="muted" style="font-size:13px;margin-top:3px;">${esc(changeText)}${esc(undatedNote)}</div>
         </div>
         <div class="row" style="gap:16px;flex-wrap:wrap;">
           <div><strong class="num" style="font-size:20px;">${money(today.total)}</strong><div class="muted" style="font-size:12px;">مبيعات اليوم</div></div>
@@ -3173,14 +3189,18 @@ function renderDailySummaryCard(){
 function renderReports(){
   renderDailySummaryCard();
   const start = rangeStart();
-  const sales = (state.sales || []).filter(s => s && (Number(s.date) || 0) >= start && (Number(s.date) || 0) <= Date.now() + 300000);
+  // ح-8: تاريخ نصي ISO يُحسب عبر overviewTimestamp لا Number()
+  // (كان NaN فيسقط الفاتورة من الفترة بصمت)؛ بلا تاريخ تُستبعد
+  // من الفترة وتُعرض في قسم «بلا تاريخ» بالتقرير الدوري.
+  const saleTime = s => MatgarUtils.overviewTimestamp(s.date || s.createdAt);
+  const sales = (state.sales || []).filter(s => s && saleTime(s) > 0 && saleTime(s) >= start && saleTime(s) <= Date.now() + 300000);
   const activeSales = sales.filter(s => !MatgarUtils.isReturned(s.returned));
   const revenue = activeSales.reduce((s,x)=>s+(Number(x.total) || 0),0);
   const profit = activeSales.reduce((s,x)=> {
     const itemsProfit = (Array.isArray(x.items) ? x.items : []).reduce((s2,i)=> s2 + ( (Number(i.price ?? i.unitPrice) || 0)-MatgarUtils.saleItemUnitCost(i, state.productCosts))*(Number(i.qty) || 0) - (Number(i.discount ?? i.lineDiscount) || 0), 0);
     return s + itemsProfit - (Number(x.discount) || 0) - (Number(x.loyaltyDiscount) || 0) + (Number(x.deliveryFee) || 0);
   }, 0);
-  const periodExpenses = (state.expenses||[]).filter(ex => !MatgarUtils.isDeletedFlag(ex.deleted) && Number(ex.date || 0) >= start && Number(ex.date || 0) <= Date.now() + 300000).reduce((s,e)=>s+(Number(e.amount) || 0),0);
+  const periodExpenses = (state.expenses||[]).filter(ex => !MatgarUtils.isDeletedFlag(ex.deleted) && MatgarUtils.overviewTimestamp(ex.date) > 0 && MatgarUtils.overviewTimestamp(ex.date) >= start && MatgarUtils.overviewTimestamp(ex.date) <= Date.now() + 300000).reduce((s,e)=>s+(Number(e.amount) || 0),0);
   const netProfit = profit - periodExpenses;
   document.getElementById('statGrid').innerHTML = `
     <div class="stat-box"><div class="v num">${activeSales.length}</div><div class="l">عدد الفواتير</div></div>
@@ -3216,7 +3236,7 @@ function renderReports(){
     const next = MatgarUtils.nextCalendarDayMs(day.getTime()); // ت-15: يوم تقويمي لا +24 ساعة (DST)
     // الاتجاه آخر 7 أيام دائمًا من كل المبيعات المحمّلة، لا من شريحة
     // الفترة — وإلا صار عمود اليوم وحده عند اختيار «اليوم».
-    const total = (state.sales || []).filter(s => !MatgarUtils.isReturned(s.returned) && Number(s.date || 0) >= day.getTime() && Number(s.date || 0) < next).reduce((sum, s) => sum + (Number(s.total) || 0), 0);
+    const total = (state.sales || []).filter(s => !MatgarUtils.isReturned(s.returned) && MatgarUtils.overviewTimestamp(s.date || s.createdAt) >= day.getTime() && MatgarUtils.overviewTimestamp(s.date || s.createdAt) < next).reduce((sum, s) => sum + (Number(s.total) || 0), 0);
     return { label: day.toLocaleDateString('ar-EG', { weekday:'short' }), total };
   });
   const maxTrend = Math.max(1, ...trendDays.map(day => day.total));
@@ -3295,15 +3315,20 @@ async function exportReportsCsv(){
     toast('أُلغي تصدير التقرير لأن بيانات الفترة غير مكتملة');
     return;
   }
-  const sales = (state.sales || []).filter(s => s && (Number(s.date) || 0) >= start && (Number(s.date) || 0) <= Date.now() + 300000);
+  // ح-8: تاريخ ISO عبر overviewTimestamp؛ بلا تاريخ خارج الفترة
+  // ويُصدَّر في ورقة «بلا تاريخ» أسفل التقرير بدل اختفائه.
+  const saleTime = s => MatgarUtils.overviewTimestamp(s.date || s.createdAt);
+  const sales = (state.sales || []).filter(s => s && saleTime(s) > 0 && saleTime(s) >= start && saleTime(s) <= Date.now() + 300000);
   const activeSales = sales.filter(s => !MatgarUtils.isReturned(s.returned));
   const revenue = activeSales.reduce((s,x)=>s+(Number(x.total) || 0),0);
   const profit = activeSales.reduce((s,x)=> {
     const itemsProfit = (Array.isArray(x.items) ? x.items : []).reduce((s2,i)=> s2 + ( (Number(i.price ?? i.unitPrice) || 0)-MatgarUtils.saleItemUnitCost(i, state.productCosts))*(Number(i.qty) || 0) - (Number(i.discount ?? i.lineDiscount) || 0), 0);
     return s + itemsProfit - (Number(x.discount) || 0) - (Number(x.loyaltyDiscount) || 0) + (Number(x.deliveryFee) || 0);
   }, 0);
-  const periodExpenses = (state.expenses||[]).filter(ex => !MatgarUtils.isDeletedFlag(ex.deleted) && Number(ex.date || 0) >= start && Number(ex.date || 0) <= Date.now() + 300000);
+  const periodExpenses = (state.expenses||[]).filter(ex => !MatgarUtils.isDeletedFlag(ex.deleted) && MatgarUtils.overviewTimestamp(ex.date) > 0 && MatgarUtils.overviewTimestamp(ex.date) >= start && MatgarUtils.overviewTimestamp(ex.date) <= Date.now() + 300000);
   const expensesTotal = periodExpenses.reduce((s,e)=>s+(Number(e.amount) || 0),0);
+  const undatedSales = (state.sales || []).filter(s => s && MatgarUtils.overviewTimestamp(s.date || s.createdAt) <= 0);
+  const undatedExpenses = (state.expenses || []).filter(ex => ex && !MatgarUtils.isDeletedFlag(ex.deleted) && MatgarUtils.overviewTimestamp(ex.date) <= 0);
   const soldMap = {};
   activeSales.forEach(s => (Array.isArray(s.items) ? s.items : []).forEach(i => { if(i) soldMap[saleItemName(i)] = (soldMap[saleItemName(i)]||0) + (Number(i.qty) || 0); }));
   const top = Object.entries(soldMap).sort((a,b)=>b[1]-a[1]).slice(0, 10);
@@ -3338,7 +3363,7 @@ async function exportReportsCsv(){
         header(['رقم الفاتورة', 'التاريخ', 'الكاشير', 'طريقة الدفع', 'عدد الأصناف', 'الإجمالي', 'مرتجعة']),
         ...sales.map(s => [
           { v: s.invoiceNo ?? '—', style: 'center' },
-          { v: Number(s.date) || 0, style: 'datetime' },
+          { v: MatgarUtils.overviewTimestamp(s.date || s.createdAt) || 0, style: 'datetime' },
           { v: s.cashierName || '', style: 'text' },
           { v: MatgarUtils.paymentLabel(s, amount => MatgarUtils.formatMoney(amount, state.settings.currency || 'ج.م')), style: 'center' },
           { v: (s.items || []).reduce((n,i)=>n+(Number(i && i.qty)||0),0), style: 'qty' },
@@ -3354,17 +3379,39 @@ async function exportReportsCsv(){
         [{ v: `مصروفات ${reportRangeLabel()}`, style: 'title', span: 4 }],
         header(['التاريخ', 'الفئة', 'ملاحظة', 'المبلغ']),
         ...periodExpenses.map(e => [
-          { v: Number(e.date) || 0, style: 'date' },
+          { v: MatgarUtils.overviewTimestamp(e.date) || 0, style: 'date' },
           { v: e.category || '', style: 'text' },
           { v: e.note || '', style: 'text' },
           { v: Number(e.amount) || 0, style: 'money' }
         ]),
         [{ v: 'الإجمالي', style: 'total' }, '', '', { v: expensesTotal, style: 'moneyTotal' }]
       ]
-    }
+    },
+    // ح-8: ورقة «بلا تاريخ» — سجلات محمّلة بلا تاريخ لم تدخل أي رقم.
+    ...((undatedSales.length || undatedExpenses.length) ? [{
+      name: 'بلا تاريخ', freezeRows: 2, printTitleRows: 2,
+      colWidths: [18, 18, 36, 18],
+      rows: [
+        [{ v: `سجلات بلا تاريخ — ${reportRangeLabel()}`, style: 'title', span: 4 }],
+        [{ v: 'سجلات محمّلة بلا تاريخ قابل للتحويل؛ لم تدخل أي رقم في هذا التقرير', style: 'subtitle', span: 4 }],
+        header(['النوع', 'رقم/فئة', 'ملاحظة', 'المبلغ']),
+        ...undatedSales.map(s => [
+          { v: 'فاتورة', style: 'label' },
+          { v: s.invoiceNo ?? '—', style: 'center' },
+          { v: MatgarUtils.isReturned(s.returned) ? 'مرتجعة' : '', style: 'text' },
+          { v: Number(s.total) || 0, style: 'money' }
+        ]),
+        ...undatedExpenses.map(e => [
+          { v: 'مصروف', style: 'label' },
+          { v: e.category || '', style: 'text' },
+          { v: e.note || '', style: 'text' },
+          { v: Number(e.amount) || 0, style: 'money' }
+        ])
+      ]
+    }] : [])
   ]);
   downloadXlsxFile(bytes, `تقرير-العشري-${currentRange}-${new Date().toISOString().slice(0,10)}.xlsx`);
-  toast(`تم تنزيل تقرير ${reportRangeLabel()} (${sales.length} فاتورة)`);
+  toast(`تم تنزيل تقرير ${reportRangeLabel()} (${sales.length} فاتورة)${(undatedSales.length || undatedExpenses.length) ? ` — و${undatedSales.length + undatedExpenses.length} سجل بلا تاريخ في ورقة منفصلة` : ''}`);
 }
 document.getElementById('exportReportBtn')?.addEventListener('click', () => {
   exportReportsCsv().catch(error => {
@@ -3435,7 +3482,10 @@ function periodReportData(range) {
   const report = cachedPeriodReport(range.startMs, range.endMs, range.previousStartMs, range.previousEndMs);
   const partial = !isHistoryCompleteFromMs(range.startMs);
   const comparisonPartial = !isHistoryCompleteFromMs(range.previousStartMs);
-  return { report, range, partial, comparisonPartial };
+  // ح-8: سجلات بلا تاريخ جزئية من نوع آخر — جلب باقي الفترة لا
+  // يصلحها، فتُعلَّم برسالتها الخاصة لا برسالة الجلب.
+  const undatedPartial = (report.undated && report.undated.totalCount > 0) || false;
+  return { report, range, partial, comparisonPartial, undatedPartial };
 }
 function formatChangePercent(value) {
   if (value === null || value === undefined || !Number.isFinite(value)) return 'لا توجد فترة سابقة للمقارنة';
@@ -3457,7 +3507,9 @@ function latestMonthlySummary() {
   const previous = MatgarUtils.monthSummaryRange(Date.now(), 2);
   const report = cachedPeriodReport(range.startMs, range.endMs, previous.startMs, previous.endMs);
   const hasActivity = report.totals.invoiceCount > 0 || report.totals.expenses > 0 || report.shifts.length > 0;
-  return { range, report, key: range.key, hasActivity, partial: !isHistoryCompleteFromMs(range.startMs) };
+  // ح-8: سجلات بلا تاريخ تجعل الملخص جزئيًا أيضًا.
+  const undatedCount = (report.undated && report.undated.totalCount) || 0;
+  return { range, report, key: range.key, hasActivity, partial: !isHistoryCompleteFromMs(range.startMs) || undatedCount > 0, undatedCount };
 }
 function monthlySummaryBannerHtml() {
   if (!currentUser || currentUser.role !== 'admin') return '';
@@ -3467,7 +3519,7 @@ function monthlySummaryBannerHtml() {
     <div class="row between" style="gap:10px;flex-wrap:wrap;align-items:center;">
       <div>
         <div class="h2" style="margin:0;">📅 ملخص شهر ${esc(monthLabel(latest.range.startMs))} جاهز</div>
-        <div class="muted" style="font-size:13px;margin-top:3px;">إيرادات ${money(latest.report.totals.revenue)} · مصاريف ${money(latest.report.totals.expenses)} · صافي ${money(latest.report.totals.net)} · ${latest.report.totals.invoiceCount} فاتورة${latest.partial ? ' · بيانات جزئية' : ''}</div>
+        <div class="muted" style="font-size:13px;margin-top:3px;">إيرادات ${money(latest.report.totals.revenue)} · مصاريف ${money(latest.report.totals.expenses)} · صافي ${money(latest.report.totals.net)} · ${latest.report.totals.invoiceCount} فاتورة${latest.partial ? ' · بيانات جزئية' : ''}${latest.undatedCount ? ` · ${latest.undatedCount} سجل بلا تاريخ` : ''}</div>
       </div>
       <div class="row" style="gap:8px;">
         <button class="btn btn-primary btn-sm" data-monthly-open="1">عرض الملخص</button>
@@ -3486,8 +3538,9 @@ function renderPeriodReport() {
   const card = document.getElementById('periodReportCard');
   if (!wrap || !card || !currentUser || currentUser.role !== 'admin') { if (card) card.style.display = 'none'; return; }
   card.style.display = '';
-  const { report, range, partial, comparisonPartial } = periodReportData(periodReportRange());
+  const { report, range, partial, comparisonPartial, undatedPartial } = periodReportData(periodReportRange());
   const totals = report.totals;
+  const undated = report.undated || { sales: { count: 0, total: 0, items: [] }, expenses: { count: 0, total: 0, items: [] }, shifts: { count: 0, items: [] }, returnAdjustments: { count: 0, total: 0 }, totalCount: 0 };
   const periodTitle = document.getElementById('periodReportTitle');
   if (periodTitle) periodTitle.textContent = periodReportMonth ? `ملخص شهر ${monthLabel(range.startMs)}` : 'تقرير المحل الدوري';
   const itemRow = item => `
@@ -3499,7 +3552,8 @@ function renderPeriodReport() {
   wrap.innerHTML = `
     ${partial ? `<div class="partial-banner"><b>⚠️ بيانات جزئية:</b> لم تُجلب كل فواتير هذه الفترة بعد بسبب سقف حماية الحصة.
       <button class="btn btn-outline btn-sm" data-period-fetch="1" type="button">جلب باقي الفترة</button></div>` : ''}
-    <div class="muted" style="margin-bottom:10px;">${esc(range.label)} · من ${esc(new Date(range.startMs).toLocaleDateString('ar-EG'))} إلى ${esc(new Date(range.endMs - 1).toLocaleDateString('ar-EG'))}${partial ? ' · بيانات جزئية' : ''}</div>
+    ${undatedPartial ? `<div class="partial-banner"><b>⚠️ سجلات بلا تاريخ (${undated.totalCount}):</b> فواتير ${undated.sales.count} (${money(undated.sales.total)}) · مصروفات ${undated.expenses.count} (${money(undated.expenses.total)}) · ورديات ${undated.shifts.count} — غير محسوبة في أي رقم أعلاه؛ تفصيلها في قسم «بلا تاريخ» أسفل التقرير.</div>` : ''}
+    <div class="muted" style="margin-bottom:10px;">${esc(range.label)} · من ${esc(new Date(range.startMs).toLocaleDateString('ar-EG'))} إلى ${esc(new Date(range.endMs - 1).toLocaleDateString('ar-EG'))}${partial ? ' · بيانات جزئية' : ''}${undatedPartial ? ' · سجلات بلا تاريخ' : ''}</div>
     <div class="stat-grid period-stats">
       <div class="stat-box"><div class="v num">${money(totals.revenue)}</div><div class="l">إجمالي الإيرادات</div></div>
       <div class="stat-box"><div class="v num">${money(totals.expenses)}</div><div class="l">المصاريف</div></div>
@@ -3556,7 +3610,19 @@ function renderPeriodReport() {
             <strong class="num">إيراد ${money(day.revenue)} · صافي ${money(day.net)}</strong>
           </div>`).join('')}
       </div>
-    </div>`;
+    </div>
+    ${undatedPartial ? `<div class="card period-panel" style="margin-top:12px;">
+      <div class="h2">بلا تاريخ — سجلات غير محسوبة في أرقام الفترة</div>
+      <div class="muted" style="font-size:13px;margin-bottom:8px;">سجلات محمّلة بلا تاريخ قابل للتحويل. أكمل تواريخها ثم أعد فتح التقرير؛ القائمة الكاملة في ورقة «بلا تاريخ» عند تنزيل الشيت.</div>
+      ${undated.sales.items.length ? `<div class="h2" style="font-size:14px;">فواتير (${undated.sales.count} · ${money(undated.sales.total)}${undated.sales.returnsCount ? ` · مرتجعة ${undated.sales.returnsCount}` : ''})</div>` + undated.sales.items.slice(0, 50).map(item => `
+        <div class="period-list-row"><span>فاتورة #${esc(item.invoiceNo ?? '—')}${item.returned ? ' <span class="pill pill-bad">مرتجعة</span>' : ''}</span><span class="muted">${esc(item.rawDate || 'بلا تاريخ')}</span><strong class="num">${money(item.total)}</strong></div>`).join('') : ''}
+      ${undated.expenses.items.length ? `<div class="h2" style="font-size:14px;margin-top:10px;">مصروفات (${undated.expenses.count} · ${money(undated.expenses.total)})</div>` + undated.expenses.items.slice(0, 50).map(item => `
+        <div class="period-list-row"><span>${esc(item.category)}${item.note ? ` · ${esc(item.note)}` : ''}</span><span class="muted">${esc(item.rawDate || 'بلا تاريخ')}</span><strong class="num">${money(item.amount)}</strong></div>`).join('') : ''}
+      ${undated.shifts.items.length ? `<div class="h2" style="font-size:14px;margin-top:10px;">ورديات (${undated.shifts.count})</div>` + undated.shifts.items.map(item => `
+        <div class="period-list-row"><span>وردية #${esc(item.shiftNo ?? '—')} · ${esc(item.openedByName || '')}</span><span class="muted">${item.status === 'open' ? 'مفتوحة' : 'مغلقة'}</span><strong class="num">بلا تاريخ</strong></div>`).join('') : ''}
+      ${undated.returnAdjustments.count ? `<div class="period-note">قيود مردود بلا تاريخ: ${undated.returnAdjustments.count} قيد · ${money(undated.returnAdjustments.total)}</div>` : ''}
+      ${(undated.sales.items.length > 50 || undated.expenses.items.length > 50) ? '<div class="period-note">القائمة تعرض أول 50 من كل نوع — الكاملة في ورقة الشيت.</div>' : ''}
+    </div>` : ''}`;
 }
 function renderMonthlySummaries() {
   const wrap = document.getElementById('monthlySummaryList');
@@ -3568,12 +3634,14 @@ function renderMonthlySummaries() {
     const previous = MatgarUtils.monthSummaryRange(Date.now(), monthsAgo + 1);
     const report = cachedPeriodReport(range.startMs, range.endMs, previous.startMs, previous.endMs);
     const hasActivity = report.totals.invoiceCount > 0 || report.totals.expenses > 0 || report.shifts.length > 0;
-    return { monthsAgo, range, report, hasActivity, partial: !isHistoryCompleteFromMs(range.startMs) };
+    // ح-8: سجلات بلا تاريخ تجعل الشهر جزئيًا أيضًا.
+    const undatedCount = (report.undated && report.undated.totalCount) || 0;
+    return { monthsAgo, range, report, hasActivity, partial: !isHistoryCompleteFromMs(range.startMs) || undatedCount > 0, undatedCount };
   }).filter(month => month.hasActivity || month.monthsAgo === 1);
   wrap.innerHTML = months.length ? months.map(month => `
     <div class="period-list-row monthly-row">
       <span><b>${esc(monthLabel(month.range.startMs))}</b> ${month.partial ? '<span class="pill pill-warn">بيانات جزئية</span>' : ''}<br>
-      <small class="muted">إيرادات ${money(month.report.totals.revenue)} · مصاريف ${money(month.report.totals.expenses)} · صافي ${money(month.report.totals.net)} · ${month.report.totals.invoiceCount} فاتورة · أفضل صنف ${esc(month.report.topItems[0]?.name || '—')}</small></span>
+      <small class="muted">إيرادات ${money(month.report.totals.revenue)} · مصاريف ${money(month.report.totals.expenses)} · صافي ${money(month.report.totals.net)} · ${month.report.totals.invoiceCount} فاتورة · أفضل صنف ${esc(month.report.topItems[0]?.name || '—')}${month.undatedCount ? ` · ${month.undatedCount} سجل بلا تاريخ` : ''}</small></span>
       <span class="row" style="gap:8px;">
         <button class="btn btn-outline btn-sm" data-monthly-open="${esc(month.monthsAgo)}" type="button">عرض</button>
         <button class="btn btn-ghost btn-sm" data-monthly-download="${esc(month.monthsAgo)}" type="button">⬇ الشيت</button>
@@ -3587,10 +3655,15 @@ function renderMonthlyBanner() {
 async function downloadReportSheet(report, range, label, partial, filenameBase, comparisonPartial = false) {
   // جزئية المقارنة لا تختفي خلف «بيانات مكتملة»: الفترة قد تكتمل
   // والفترة السابقة لا، فيُعلَّم الشيت والملف والتنبيه بذلك صراحة.
-  const anyPartial = partial || comparisonPartial;
+  // ح-8: سجلات بلا تاريخ جزئية أيضًا — جلب الفترة لا يصلحها،
+  // فتُنزَّل مع ورقة «بلا تاريخ» وتُعلَّم في الشيت والتنبيه.
+  const undatedCount = (report.undated && report.undated.totalCount) || 0;
+  const anyPartial = partial || comparisonPartial || undatedCount > 0;
   if (anyPartial && !await confirmInApp('بيانات جزئية', partial
     ? 'بيانات هذه الفترة جزئية — لم تُجلب كل فواتيرها بعد. تنزيل الشيت معلَّمًا جزئيًا بوضوح؟'
-    : 'بيانات الفترة مكتملة، لكن المقارنة بالفترة السابقة جزئية — لم تُجلب كل فواتيرها. تنزيل الشيت معلَّمًا بذلك بوضوح؟', 'تنزيل الشيت')) {
+    : undatedCount > 0
+      ? `يوجد ${undatedCount} سجل بلا تاريخ غير محسوب في أرقام التقرير — سيُنزَّل مع ورقة «بلا تاريخ». تنزيل الشيت معلَّمًا جزئيًا بوضوح؟`
+      : 'بيانات الفترة مكتملة، لكن المقارنة بالفترة السابقة جزئية — لم تُجلب كل فواتيرها. تنزيل الشيت معلَّمًا بذلك بوضوح؟', 'تنزيل الشيت')) {
     toast('أُلغي تنزيل الشيت — البيانات غير مكتملة');
     return false;
   }
@@ -3604,7 +3677,7 @@ async function downloadReportSheet(report, range, label, partial, filenameBase, 
   });
   downloadXlsxFile(MatgarUtils.buildStyledXlsx(sheets),
     `${filenameBase}-${range.key}${anyPartial ? '-جزئي' : ''}-${new Date().toISOString().slice(0, 10)}.xlsx`);
-  toast(`تم تنزيل ${label}${partial ? ' (بيانات جزئية)' : comparisonPartial ? ' (المقارنة جزئية)' : ''}`);
+  toast(`تم تنزيل ${label}${partial ? ' (بيانات جزئية)' : undatedCount > 0 ? ` (بيانات جزئية — ${undatedCount} سجل بلا تاريخ)` : comparisonPartial ? ' (المقارنة جزئية)' : ''}`);
   return true;
 }
 async function downloadPeriodReportSheet() {
@@ -4308,7 +4381,8 @@ function renderDeliveryBoard(){
     const meta = DELIVERY_STATUS[sale.deliveryStatus || 'new'] || DELIVERY_STATUS.new;
     const customer = MatgarUtils.deliveryCustomerSummary(sale);
     // وقت الطلب: يوم/شهر + ساعة، وبلا وقت للفواتير القديمة بلا تاريخ.
-    const orderTime = Number(sale.date) > 0 ? fmtDateShort(sale.date) : '';
+    // ح-8: تاريخ ISO يُعرض عبر overviewTimestamp لا Number().
+    const orderTime = MatgarUtils.overviewTimestamp(sale.date || sale.createdAt) > 0 ? fmtDateShort(MatgarUtils.overviewTimestamp(sale.date || sale.createdAt)) : '';
     return `<div class="card" style="margin-bottom:8px;padding:12px;border-right:4px solid var(--accent);">
       <div class="row between"><b>طلب توصيل #${esc(sale.invoiceNo)}</b><span class="pill ${sale.deliveryStatus === 'on_way' ? 'pill-warn' : 'pill-ok'}">${esc(meta.label)}</span></div>
       ${orderTime ? `<div class="muted" style="font-size:12.5px;">🕐 ${esc(orderTime)}</div>` : ''}
@@ -5738,10 +5812,25 @@ function backupUser(user){
   return { id:user.id, name:user.name, username:user.username, role:user.role, authEmail:user.authEmail || '', active: MatgarUtils.isActiveFlag(user.active) };
 }
 function buildBackupPayload(history){
+  // ح-7: اكتمال النسخة معلن في حمولتها: كاملة فقط من التاريخ الكامل
+  // المجلب؛ الحالة المحلية في وضع السحابة نافذة 90 يومًا فنسختها
+  // جزئية موسومة بنافذتها. الحالة مقصوصة فقط عندما قُرئت بنافذة
+  // فعلًا هذه الجلسة (historyWindowStartMs > 0) أو جاءت من لقطة
+  // محلية بعد فشل قراءة سحابية (firebase-fallback) — اللقطة كُتبت
+  // من حالة مقصوصة غالبًا ولا يُعلم اكتمالها. أما حالة محلية
+  // كاملة (بلا نافذة وبلا فشل، كحالة مزروعة) فنسختها كاملة كما قبل.
+  const fromFullHistory = !!history;
+  const windowed = COLLECTIONS_BACKEND_ENABLED
+    && (historyWindowStartMs > 0 || storageMode === 'firebase-fallback');
+  const windowStartMs = windowed && !fromFullHistory
+    ? (historyWindowStartMs || Date.now() - 90 * 24 * 60 * 60 * 1000) : 0;
   return {
     schemaVersion: 2,
     exportedAt: Date.now(),
     exportedBy: currentUser ? { id:currentUser.id, username:currentUser.username } : null,
+    complete: fromFullHistory || !windowed,
+    partial: windowed && !fromFullHistory,
+    windowStartMs,
     products: [...state.products, ...(state.deletedProducts || [])],
     // التاريخ الكامل يُمرَّر من buildFullBackupPayload؛ الحالة المحلية
     // وحدها نافذة 90 يومًا فلا تصلح نسخة كاملة.
@@ -5769,6 +5858,8 @@ function buildBackupPayload(history){
 // نسخة كاملة فعلًا: يجلب المبيعات والحركات والمصروفات كلها وقت الإنشاء
 // فقط، بدل نسخ حالة النافذة المحلية وادعاء أنها كاملة.
 async function buildFullBackupPayload(){
+  // بلا سحابة/مستخدم يعود لحالة الجهاز — buildBackupPayload يوسمها
+  // جزئية (في وضع السحابة) فلا تُقدَّم كاملة؛ المتصلون يفحصون partial.
   if(!COLLECTIONS_BACKEND_ENABLED || !db || !currentUser) return buildBackupPayload();
   // النسخة الكاملة تقرأ التاريخ كله وتتم مباشرة دون تحذير؛ لا تنبيه إلا
   // عند تقدير حقيقي ضخم مثبت بالأرقام (قرار صاحب المنصة).
@@ -7414,8 +7505,11 @@ async function exportBackup(){
     return;
   }
   toast('تم تنزيل النسخة الاحتياطية كملف Excel — يفتح مباشرة على ويندوز؛ ونسخة JSON للاستعادة من زرها في الإعدادات');
+  // ح-7: جزئية (بلا اتصال كامل) لا تُسجَّل نجاحًا أسبوعيًا — عدّاد
+  // الأسبوعية يصفّر فقط بنسخة كاملة ناجحة.
+  if(backup.partial) toast('⚠️ هذه النسخة جزئية — آخر 90 يومًا فقط؛ ليست نسخة كاملة ولم تُسجَّل كنسخة أسبوعية. نزّل نسخة كاملة عند عودة الاتصال');
   // التنزيل اليدوي نسخة كاملة ناجحة أيضًا — تُصفّر عدّاد الأسبوعية.
-  recordWeeklyBackupSuccess(backup, downloadedBytes);
+  if(!backup.partial) recordWeeklyBackupSuccess(backup, downloadedBytes);
 }
 async function exportBackupJson(){
   // نسخة الاستعادة (JSON) فقط — لا تُنزَّل تلقائيًا ولا تحل محل ملف
@@ -7433,8 +7527,10 @@ async function exportBackupJson(){
     return;
   }
   downloadBackupJsonFile(backup);
-  toast('تم تنزيل نسخة الاستعادة (JSON) — احتفظ بها للاستعادة، ولا تفتحها للقراءة؛ ملف Excel هو المقروء');
-  recordWeeklyBackupSuccess(backup);
+  // ح-7: جزئية لا تُسجَّل نجاحًا أسبوعيًا.
+  if(backup.partial) toast('⚠️ تم تنزيل نسخة استعادة جزئية — آخر 90 يومًا فقط؛ احتفظ بها للاستعادة، ولا تفتحها للقراءة؛ ملف Excel هو المقروء. لم تُسجَّل كنسخة أسبوعية');
+  else toast('تم تنزيل نسخة الاستعادة (JSON) — احتفظ بها للاستعادة، ولا تفتحها للقراءة؛ ملف Excel هو المقروء');
+  if(!backup.partial) recordWeeklyBackupSuccess(backup);
 }
 let normalizeRecordsInProgress = false;
 // تأكيد داخل المنصة نفسها: حوارات المتصفح الأصلية (confirm/prompt)
@@ -7515,7 +7611,8 @@ async function normalizeRecordsFlow(){
     const backup = await buildFullBackupPayload();
     if(!backup){ setStatus('أُلغي التطبيع — لم تُنزَّل النسخة.'); return; }
     downloadBackupJsonFile(backup);
-    recordWeeklyBackupSuccess(backup);
+    // ح-7: نسخة أمان جزئية لا تُسجَّل نجاحًا أسبوعيًا.
+    if(!backup.partial) recordWeeklyBackupSuccess(backup);
     const execute = await confirmInApp('تنفيذ التطبيع',
       'نُزّلت نسخة الاستعادة (JSON). تنفيذ تنظيف وتطبيع السجلات الآن؟',
       'تنفيذ الآن');
@@ -7551,6 +7648,22 @@ async function normalizeRecordsFlow(){
   }finally{
     normalizeRecordsInProgress = false;
   }
+}
+// ح-7: دمج نسخة بلا حذف — سجلات النسخة تدخل أو تُحدَّث بمعرّفها،
+// وسجلات الحالة غير الموجودة فيها تبقى. بلا معرّف يُلحق كما هو.
+function mergeBackupArray(existing, incoming){
+  const byId = new Map();
+  (Array.isArray(existing) ? existing : []).forEach(item => {
+    if(!item) return;
+    if(item.id !== undefined && item.id !== null && String(item.id) !== '') byId.set(String(item.id), item);
+    else byId.set(`__noid-${byId.size}`, item);
+  });
+  (Array.isArray(incoming) ? incoming : []).forEach(item => {
+    if(!item) return;
+    if(item.id !== undefined && item.id !== null && String(item.id) !== '') byId.set(String(item.id), item);
+    else byId.set(`__new-${byId.size}`, item);
+  });
+  return [...byId.values()];
 }
 function importBackup(e){
   const file = e.target.files[0];
@@ -7592,7 +7705,12 @@ function importBackup(e){
       }
       // تأكيد صريح باسم النسخة وتاريخها وعدد سجلاتها، لا رسالة عامة.
       const summary = MatgarUtils.backupRestoreSummary(data, file.name);
-      if(!await confirmInApp('استعادة النسخة الاحتياطية', `النسخة: ${summary.name}\nتاريخها: ${summary.dateText}\nمحتواها: ${summary.countsText}\n\nنُزّلت نسخة أمان من بياناتك الحالية قبل الاستعادة.\n\nسيتم استبدال المنتجات والمبيعات والحركات والمصروفات والورديات والطلبات المعلقة بالنسخة المستوردة، مع التحقق من الأعداد بعدها. حسابات المستخدمين لن تُستبدل وعدّاد الفواتير لن يرجع للخلف. متأكد؟`, 'استعادة النسخة')) return;
+      // ح-7: الجزئية أو القديمة بلا وسم تُستعاد دمجًا بلا حذف؛
+      // الكاملة المعلنة وحدها تستبدل.
+      const restoreModeText = summary.mergeOnly
+        ? 'هذه النسخة ستُستعاد دمجًا بلا حذف: سجلاتها تدخل أو تُحدَّث، وأي سجل حالي غير موجود فيها يبقى كما هو — لا يُمسح شيء أقدم من نافذتها.'
+        : 'سيتم استبدال المنتجات والمبيعات والحركات والمصروفات والورديات والطلبات المعلقة بالنسخة المستوردة، مع التحقق من الأعداد بعدها.';
+      if(!await confirmInApp('استعادة النسخة الاحتياطية', `النسخة: ${summary.name}\nتاريخها: ${summary.dateText}\nمحتواها: ${summary.countsText}\nاكتمالها: ${summary.completenessText}\n\nنُزّلت نسخة أمان من بياناتك الحالية قبل الاستعادة.\n\n${restoreModeText} حسابات المستخدمين لن تُستبدل وعدّاد الفواتير لن يرجع للخلف. متأكد؟`, 'استعادة النسخة')) return;
       toast('جاري استعادة النسخة والتحقق منها...');
       if(COLLECTIONS_BACKEND_ENABLED){
         const result = await MatgarCollections.restoreBackup(data, currentUser);
@@ -7600,7 +7718,7 @@ function importBackup(e){
         invalidateProductIndex();
         closeModal();
         renderAll();
-        toast(`تمت الاستعادة والتحقق: ${result.counts.sales} فاتورة و${result.counts.stockMoves} حركة مخزون. حسابات المستخدمين لم تُستبدل.`);
+        toast(`تمت الاستعادة والتحقق: ${result.counts.sales} فاتورة و${result.counts.stockMoves} حركة مخزون. حسابات المستخدمين لم تُستبدل.${result.mergeOnly ? ` دُمجت النسخة بلا حذف (${result.keptOlderCount || 0} سجل قديم محفوظ).` : ''}`);
         return;
       }
       // الوضع المحلي القديم: لا إعلان نجاح إلا بعد نجاح كل الحفظات.
@@ -7615,18 +7733,20 @@ function importBackup(e){
         stockCounts: state.stockCounts
       }));
       try{
-      state.products = data.products;
-      state.deletedProducts = data.products.filter(item => MatgarUtils.isDeletedFlag(item.deleted));
-      state.sales = data.sales;
+      // ح-7: نسخة كاملة معلنة تستبدل؛ جزئية أو بلا وسم تدمج بلا حذف.
+      const mergeOnly = summary.mergeOnly;
+      state.products = mergeOnly ? mergeBackupArray(state.products, data.products) : data.products;
+      state.deletedProducts = state.products.filter(item => MatgarUtils.isDeletedFlag(item.deleted));
+      state.sales = mergeOnly ? mergeBackupArray(state.sales, data.sales) : data.sales;
       // نسخة قديمة بلا moves/suppliers تحفظ الحالية لا تصفّرها —
       // الغياب لا يعني فارغة، كما يفعل restoreBackup في المستودع.
-      state.moves = Array.isArray(data.moves) ? data.moves : state.moves;
+      state.moves = Array.isArray(data.moves) ? (mergeOnly ? mergeBackupArray(state.moves, data.moves) : data.moves) : state.moves;
       state.categories = Array.isArray(data.categories) ? data.categories : state.categories;
       state.settings = stripLoyaltySettings({ ...state.settings, ...(data.settings || {}) });
       state.suppliers = Array.isArray(data.suppliers) ? data.suppliers : state.suppliers;
-      state.parked = Array.isArray(data.parked) ? data.parked : [];
-      state.expenses = Array.isArray(data.expenses) ? data.expenses : [];
-      state.shifts = Array.isArray(data.shifts) ? data.shifts : [];
+      state.parked = Array.isArray(data.parked) ? (mergeOnly ? mergeBackupArray(state.parked, data.parked) : data.parked) : (mergeOnly ? state.parked : []);
+      state.expenses = Array.isArray(data.expenses) ? (mergeOnly ? mergeBackupArray(state.expenses, data.expenses) : data.expenses) : (mergeOnly ? state.expenses : []);
+      state.shifts = Array.isArray(data.shifts) ? (mergeOnly ? mergeBackupArray(state.shifts, data.shifts) : data.shifts) : (mergeOnly ? state.shifts : []);
       // التكلفة وأوامر الشراء والجرد إن حملتها النسخة؛ نسخة قديمة
       // بتكلفة على الأصناف تُستخرج للمجموعة السرية ولا تعود للمنتج.
       if(Array.isArray(data.productCosts)) state.productCosts = data.productCosts;
@@ -7644,11 +7764,11 @@ function importBackup(e){
         renderAll();
         throw restoreError;
       }
-      state.products = data.products.filter(item => !MatgarUtils.isDeletedFlag(item.deleted));
+      state.products = state.products.filter(item => !MatgarUtils.isDeletedFlag(item.deleted));
       invalidateProductIndex();
       closeModal();
       renderAll();
-      toast('تم استيراد النسخة الاحتياطية والتحقق من الحفظ');
+      toast('تم استيراد النسخة الاحتياطية والتحقق من الحفظ' + (summary.mergeOnly ? ' — دُمجت بلا حذف' : ''));
     }catch(err){
       console.error('restore backup failed', err);
       recordHealthError('استعادة نسخة احتياطية', err);
