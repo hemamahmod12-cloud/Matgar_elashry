@@ -3869,13 +3869,14 @@
     };
     const byId = item => (item.id !== undefined && item.id !== null && String(item.id) !== '')
       ? String(item.id) : '';
-    // مجموعة واحدة: غائبة تبقى، معلنة الاكتمال تُستبدل، غيرها تدمج.
-    const restoreList = (name, replaceAllowed, keyOf, normalize) => {
+    // مجموعة واحدة: غائبة تبقى، معلنة الاكتمال تُستبدل كما هي
+    // (لا إسقاط صامت لمكرر معرّف)، غيرها تدمج. الفئات والعملاء
+    // وحدهم يُدمج مكررهم عند الاستبدال كما تفعل السحابة.
+    const restoreList = (name, replaceAllowed, keyOf, normalize, dedupeOnReplace) => {
       if (!Array.isArray(backup[name])) return Array.isArray(cur[name]) ? cur[name] : [];
       const incoming = normalize ? backup[name].map(normalize).filter(Boolean) : backup[name];
-      return replaceAllowed
-        ? mergeBy([], incoming, keyOf)
-        : mergeBy(cur[name], incoming, keyOf);
+      if (!replaceAllowed) return mergeBy(cur[name], incoming, keyOf);
+      return dedupeOnReplace ? mergeBy([], incoming, keyOf) : [...incoming];
     };
     const products = restoreList('products', complete, byId, item => {
       if (!item || typeof item !== 'object') return item;
@@ -3901,7 +3902,7 @@
       moves: restoreList('moves', complete && Array.isArray(backup.moves), byId),
       categories: restoreList('categories', complete && Array.isArray(backup.categories),
         name => String(name),
-        item => String((item && typeof item === 'object' ? item.name : item) || '').trim() || null),
+        item => String((item && typeof item === 'object' ? item.name : item) || '').trim() || null, true),
       suppliers: restoreList('suppliers', complete && Array.isArray(backup.suppliers),
         item => byId(item) || String(item.name || ''),
         item => (typeof item === 'string' ? { name: item } : item)),
@@ -3913,7 +3914,7 @@
       customers: restoreList('customers', complete && Array.isArray(backup.customers),
         item => String(item.phone || item.id || ''),
         item => (item && typeof item === 'object' && item.phone
-          ? { ...item, id: String(item.phone) } : item)),
+          ? { ...item, id: String(item.phone) } : item), true),
       productCosts,
       purchaseOrders: restoreList('purchaseOrders', complete && Array.isArray(backup.purchaseOrders), byId),
       stockCounts: restoreList('stockCounts', complete && Array.isArray(backup.stockCounts), byId),

@@ -190,3 +190,105 @@ test('ح-3: تكلفة مستخرجة من buyPrice قديمة تدمج ولا �
   assert.equal(result.productCosts.find(c => c.id === 'p1').buyPrice, 11);
   assert.equal(result.products.find(p => p.id === 'p1').buyPrice, undefined);
 });
+
+/* ح-8: معلّقة تُباع أوفلاين ثم تُسترجع بعد إعادة تحميل فتُباع
+   مرتين — الحارس كان ذاكرة فقط والبيع الأوفلاين لا يحذفها. */
+const { createCashier, createQueue } = require('./offline-audit-harness.cjs');
+const parkedOrder = () => ({
+  id: 'park1', name: 'طاولة 3', deleted: false, createdById: 'cashier-1',
+  items: [{ productId: 'p1', name: 'قهوة', price: 30, qty: 1 }],
+  restaurantOrder: { orderType: 'dine_in', reference: '3', note: '' }
+});
+const cashierState = () => ({
+  products: [{ id: 'p1', name: 'قهوة', qty: 10, sellPrice: 30 }],
+  deletedProducts: [], sales: [], moves: [], shifts: [],
+  parked: [parkedOrder()], settings: { taxRate: 0 }
+});
+const resumedAccess = `
+  globalThis.__setResumed = v => { resumedParkedId = v; };
+  globalThis.__getResumed = () => resumedParkedId;
+  async function confirmInApp() { return true; }
+  function cleanMenuOptions(v) { return Array.isArray(v) ? v : []; }
+  function restoreRestaurantOrder(meta) { restaurantOrder = { ...restaurantOrder, ...(meta || {}) }; }
+  function renderParkedSection() {}
+`;
+
+test('ح-8: بيع أوفلاين لمعلّقة يحذفها ويفك ارتباطها فور الإدراج في الطابور', async () => {
+  const queue = createQueue([]);
+  const { api, calls, context } = createCashier({
+    online: false, queue, state: cashierState(),
+    openShift: { id: 'shift1' },
+    extract: ['enqueueOfflineSaleSnapshot', 'clearParkedAfterQueueing', 'confirmSale'],
+    extra: [resumedAccess]
+  });
+  context.__setResumed('park1');
+  api.cart = [{ productId: 'p1', name: 'قهوة', price: 30, qty: 1 }];
+  const result = await api.confirmSale();
+  assert.equal(result.queued, true);
+  const records = await queue.list();
+  assert.equal(records.length, 1);
+  assert.equal(records[0].payload.parkedId, 'park1');
+  assert.deepEqual(calls.deletedParked, ['park1']);
+  assert.equal(context.__getResumed(), null);
+});
+
+test('ح-8: بعد إعادة تحميل، معلّقة بيعها في الطابور لا تُسترجع لبيع ثانٍ', async () => {
+  const queue = createQueue([{
+    clientOperationId: 'op-old', status: 'pending', attempts: 0,
+    payload: { parkedId: 'park1', items: parkedOrder().items, total: 30 }
+  }]);
+  const { api, calls } = createCashier({
+    queue, state: cashierState(),
+    extract: ['resumeParkedInvoice'],
+    extra: [resumedAccess]
+  });
+  // ذاكرة جديدة (resumedParkedId = null) كما بعد إعادة التحميل.
+  const resumed = await api.resumeParkedInvoice('park1');
+  assert.equal(resumed, false);
+  assert.equal(api.cart.length, 0);
+  assert.ok(calls.toasts.some(t => /طابور المزامنة/.test(t)), calls.toasts.join(' | '));
+});
+
+test('ح-8: بصمة البيع تشمل المعلّقة — معلّقتان متطابقتان عمليتان، ونفسها بعد تحميل نفس العملية', () => {
+  const storage = {
+    _map: new Map(),
+    getItem(k) { return this._map.has(k) ? this._map.get(k) : null; },
+    setItem(k, v) { this._map.set(k, String(v)); },
+    removeItem(k) { this._map.delete(k); }
+  };
+  let seq = 0;
+  const make = () => createCashier({
+    state: cashierState(), sessionStorage: storage,
+    createClientOperationId: () => 'op-' + (++seq),
+    extract: ['onlineSaleOperationId'],
+    extra: [resumedAccess]
+  });
+  const payment = {
+    discount: 0, total: 30, deliveryFee: 0, paymentMethod: 'نقدي',
+    paymentParts: [{ method: 'نقدي', amount: 30 }]
+  };
+  const first = make();
+  first.api.cart = [{ productId: 'p1', qty: 1, price: 30 }];
+  first.context.__setResumed('park1');
+  const id1 = first.api.onlineSaleOperationId(payment, 'shift1');
+  // إعادة تحميل نفس التبويب واسترجاع المعلّقة نفسها: نفس العملية.
+  const reloaded = make();
+  reloaded.api.cart = [{ productId: 'p1', qty: 1, price: 30 }];
+  reloaded.context.__setResumed('park1');
+  assert.equal(reloaded.api.onlineSaleOperationId(payment, 'shift1'), id1);
+  // معلّقة أخرى متطابقة الأصناف والإجمالي: عملية مختلفة لا تنهار فيها.
+  const other = make();
+  other.api.cart = [{ productId: 'p1', qty: 1, price: 30 }];
+  other.context.__setResumed('park2');
+  assert.notEqual(other.api.onlineSaleOperationId(payment, 'shift1'), id1);
+});
+
+test('ح-3: استبدال كامل لا يسقط سجلًا مكرر المعرّف بصمت', () => {
+  const result = U.mergeLocalBackupRestore(currentStore(), {
+    complete: true,
+    products: [{ id: 'p1', name: 'قهوة' }, { id: 'p1', name: 'قهوة مكررة' }],
+    sales: [{ id: 's1', invoiceNo: 1001 }, { id: 's1', invoiceNo: 1002 }]
+  });
+  assert.equal(result.products.length, 2);
+  assert.equal(result.sales.length, 2);
+});
