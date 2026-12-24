@@ -11,6 +11,12 @@
    المرسل ملخص أرقام وأسماء أصناف وأسعار بيعها وتكاليفها في
    سياق المدير فقط، بلا بيانات عملاء؛ وسياق الكاشير بلا
    تكاليف ولا إجماليات مالية.
+   حد استخدام محلي (بند 1، إصلاح C): 20 سؤالًا لكل مستخدم في
+   اليوم (حد الخطة المجانية التقريبي) — عند بلوغه رسالة عربية
+   واضحة بلا نداء للنموذج. وبصمة للمفتاح: إن تغيّر مفتاح السحابة
+   (تدوير) يستبدل المحلي على كل جهاز، فلا يبقى مفتاح قديم ملغى
+   يعمل محليًا بعد تدويره. البصمة تجزئة غير عكسية للمقارنة فقط،
+   لا تُرسل ولا تُسجَّل.
    المساعد يقترح وينفذ بموافقة المدير الصريحة فقط (2026-12-23):
    أسئلة الاقتراح من خبرة عامة + بيانات المحل منفصلين، وأسئلة
    الأرقام من البيانات فقط بلا اختراع، وأي إجراء مقترح لا يُنفذ
@@ -22,6 +28,10 @@
   'use strict';
 
   const KEY_STORAGE = 'matgar-gemini-key-v1';
+  const KEY_META_STORAGE = 'matgar-gemini-key-meta-v1';
+  const USAGE_STORAGE = 'matgar-gemini-usage-v1';
+  // حد الخطة المجانية التقريبي: 20 سؤالًا لكل مستخدم في اليوم.
+  const AI_DAILY_LIMIT = 20;
   const CLOUD_KEY_DOC = 'aiKey';
   // أسماء النماذج (2026-12-23، بعد تحقق حي): gemini-2.0-flash أُغلق
   // 2026-06-01، وgemini-2.5-flash مغلق أمام المستخدمين الجدد —
@@ -54,19 +64,98 @@
     try { return String(store.getItem(KEY_STORAGE) || '').trim(); }
     catch (_e) { return ''; }
   }
+  // بصمة المفتاح (FNV-1a 32-bit): مقارنة هوية فقط — تميّز
+  // مفتاحًا مدوَّرًا عن القديم بلا تخزين أي جزء من المفتاح.
+  function keyFingerprint(key) {
+    const text = String(key || '');
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < text.length; i++) {
+      hash ^= text.charCodeAt(i);
+      hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+    return ('0000000' + hash.toString(16)).slice(-8);
+  }
+  function getKeyMeta(storage) {
+    const store = storage || defaultStorage();
+    if (!store) return null;
+    try {
+      const parsed = JSON.parse(store.getItem(KEY_META_STORAGE) || 'null');
+      return parsed && typeof parsed === 'object' && typeof parsed.fp === 'string'
+        ? { fp: parsed.fp } : null;
+    } catch (_e) { return null; }
+  }
+  function saveKeyMeta(storage, fp) {
+    const store = storage || defaultStorage();
+    if (!store) return false;
+    try { store.setItem(KEY_META_STORAGE, JSON.stringify({ fp })); return true; }
+    catch (_e) { return false; }
+  }
+  function clearKeyMeta(storage) {
+    const store = storage || defaultStorage();
+    if (!store) return false;
+    try { store.removeItem(KEY_META_STORAGE); return true; } catch (_e) { return false; }
+  }
+
+  /* ---------- حد الاستخدام اليومي لكل مستخدم ----------
+     عدّاد محلي في localStorage: { userId, day: 'YYYY-MM-DD',
+     count }. سجل فاسد/قديم يُقرأ صفرًا. يُحسب النداء الواحد
+     للنموذج مرة واحدة مهما جرّب النموذج البديل؛ وبلا userId
+     يُحسب على «guest» مشتركًا — المتصل يمرّر معرّف المستخدم. */
+  function dayKey(nowMs) {
+    const date = new Date(num(nowMs) || Date.now());
+    const pad = value => String(value).padStart(2, '0');
+    return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate());
+  }
+  function readUsage(storage) {
+    const store = storage || defaultStorage();
+    if (!store) return null;
+    try {
+      const parsed = JSON.parse(store.getItem(USAGE_STORAGE) || 'null');
+      if (!parsed || typeof parsed !== 'object') return null;
+      const count = Number(parsed.count);
+      return {
+        userId: String(parsed.userId || 'guest'),
+        day: String(parsed.day || ''),
+        count: Number.isFinite(count) && count > 0 ? Math.floor(count) : 0
+      };
+    } catch (_e) { return null; }
+  }
+  function getDailyUsage(userId, nowMs, storage) {
+    const usage = readUsage(storage);
+    if (!usage) return 0;
+    if (usage.userId !== String(userId || 'guest')) return 0;
+    if (usage.day !== dayKey(nowMs)) return 0;
+    return usage.count;
+  }
+  function recordUsage(userId, nowMs, storage) {
+    const store = storage || defaultStorage();
+    if (!store) return 0;
+    const day = dayKey(nowMs);
+    const current = getDailyUsage(userId, nowMs, store);
+    const next = current + 1;
+    try {
+      store.setItem(USAGE_STORAGE, JSON.stringify({ userId: String(userId || 'guest'), day, count: next }));
+    } catch (_e) { /* العدّاد تحسين: فشل حفظه لا يمنع السؤال */ }
+    return next;
+  }
+
   // مفتاح للاستخدام: المحلي أولًا؛ وإن غاب والمخزن السحابي محقون
   // (موظف متصل) يُجلب من السحابة وتُحفظ نسخة محلية للمرات التالية.
+  // بند 1: إن كان للمحلي بصمة وكان مفتاح السحابة مختلفًا عنها
+  // (تدوير من المدير) يستبدل المحلي بالسحابة — المفتاح القديم
+  // الملغى لا يبقى يعمل على الجهاز. سحابة فارغة أو فاشلة تُبقي المحلي.
   async function getKeyAsync(options) {
     const opts = options || {};
     const local = getKey(opts.storage);
-    if (local) return local;
     const cloud = resolveCloud(opts);
-    if (!cloud || typeof cloud.get !== 'function') return '';
+    if (!cloud || typeof cloud.get !== 'function') return local;
     let value = '';
     try { value = String(await cloud.get() || '').trim(); }
-    catch (_e) { return ''; }
-    if (!value) return '';
+    catch (_e) { return local; }
+    if (!value) return local;
+    if (local && keyFingerprint(value) === keyFingerprint(local)) return local;
     try { saveKey(value, opts.storage); } catch (_e) { /* النسخة المحلية تحسين فقط */ }
+    saveKeyMeta(opts.storage, keyFingerprint(value));
     return value;
   }
   function saveKey(key, storage) {
@@ -87,6 +176,7 @@
     const value = String(key || '').trim();
     if (!value) return { ok: false, cloudOk: false };
     if (!saveKey(value, opts.storage)) return { ok: false, cloudOk: false };
+    saveKeyMeta(opts.storage, keyFingerprint(value));
     const cloud = resolveCloud(opts);
     if (!cloud || typeof cloud.set !== 'function') return { ok: true, cloudOk: false };
     try {
@@ -107,6 +197,7 @@
   async function clearKeyAsync(options) {
     const opts = options || {};
     const localOk = clearKey(opts.storage);
+    clearKeyMeta(opts.storage);
     const cloud = resolveCloud(opts);
     if (!cloud || typeof cloud.remove !== 'function') return { ok: localOk, cloudOk: true };
     try {
@@ -634,6 +725,16 @@
     }
     const question = String(opts.question || '').trim();
     if (!question) return { ok: false, message: 'اكتب سؤالك الأول.' };
+    // بند 1: الحد اليومي قبل أي نداء — بلا userId يُحسب على
+    // «guest» المشترك. الرسالة تذكر الحد صراحة.
+    const userId = String(opts.userId || 'guest');
+    const nowMs = num(opts.nowMs) || Date.now();
+    if (getDailyUsage(userId, nowMs, opts.storage) >= AI_DAILY_LIMIT) {
+      return {
+        ok: false, limitReached: true,
+        message: 'وصلت للحد اليومي للمساعد (' + AI_DAILY_LIMIT + ' سؤالًا في اليوم) — جرّب تاني بكرة.'
+      };
+    }
     const fetchImpl = opts.fetchImpl || global.fetch;
     if (typeof fetchImpl !== 'function') {
       return { ok: false, message: 'المتصفح لا يدعم الاتصال بالمساعد — حدّث المتصفح وحاول مرة أخرى.' };
@@ -646,6 +747,7 @@
     const triedModels = [MODEL];
     try {
       let response = await callModel(fetchImpl, MODEL, key, question, opts.contextText, controller, role);
+      if (response) recordUsage(userId, nowMs, opts.storage);
       if (response && !response.ok && response.status === 404) {
         // النموذج الأساسي غير متاح — محاولة واحدة بالنموذج البديل.
         triedModels.push(FALLBACK_MODEL);
@@ -803,7 +905,8 @@
   }
 
   global.MatgarAI = Object.freeze({
-    KEY_STORAGE, CLOUD_KEY_DOC, MODEL, FALLBACK_MODEL, getKey, getKeyAsync,
+    KEY_STORAGE, CLOUD_KEY_DOC, MODEL, FALLBACK_MODEL, AI_DAILY_LIMIT,
+    keyFingerprint, getDailyUsage, getKey, getKeyAsync,
     saveKey, saveKeyAsync, clearKey, clearKeyAsync, setCloudKeyStore,
     buildStoreContext, buildCashierContext, buildPrompt, askGemini,
     extractActionProposal, validateAction, describeAction,

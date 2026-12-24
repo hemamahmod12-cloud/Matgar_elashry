@@ -6666,7 +6666,8 @@ async function openAiAssistant(){
         ? window.MatgarAI.buildStoreContext(state, Date.now(), window.MatgarUtils, { pendingOffline: lastOfflinePendingCount })
         : window.MatgarAI.buildCashierContext(state, Date.now(), window.MatgarUtils)) + history;
       const result = await window.MatgarAI.askGemini({
-        key: await fetchAiKeyForAssistant(), question, role, contextText
+        key: await fetchAiKeyForAssistant(), question, role, contextText,
+        userId: currentUser.id
       });
       pushMessage('assistant', result.ok ? result.answer : result.message);
       const proposalBox = document.getElementById('aiProposalBox');
