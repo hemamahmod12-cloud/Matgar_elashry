@@ -852,7 +852,12 @@
       + list.map(m => (m.role === 'user' ? 'المستخدم: ' : 'المساعد: ') + m.text).join('\n');
   }
 
-  /* ---------- تقرير أسبوعي/شهري من بيانات المنصة ---------- */
+  /* ---------- تقرير أسبوعي/شهري من بيانات المنصة ----------
+     بند 2 (إصلاح C): تقرير الكاشير أعداد وأسماء فقط — بلا أي
+     مبلغ مالي وبلا تكاليف وبلا أرباح (إجمالي، متوسط فاتورة،
+     إيراد أصناف، فواتير بإجمالياتها، مصروفات كلها للمدير فقط).
+     total=null للكاشير حتى لا يسرّب مبلغًا عبر الحقل نفسه،
+     ودور مجهول يُعامل ككاشير (الأضيق). تقرير المدير كما هو. */
   function buildReport(state, days, role, nowMs) {
     const data = state || {};
     const currency = String((data.settings || {}).currency || 'ج.م');
@@ -862,7 +867,6 @@
     const inRange = t => t >= from && t <= now;
     const sales = (Array.isArray(data.sales) ? data.sales : [])
       .filter(sale => sale && !isReturnedFlag(sale.returned) && inRange(saleTime(sale)));
-    const total = sales.reduce((t, sale) => t + num(sale.total), 0);
     const itemMap = new Map();
     sales.forEach(sale => (Array.isArray(sale.items) ? sale.items : []).forEach(item => {
       const name = String((item && (item.name || item.nameSnapshot)) || '').trim();
@@ -875,6 +879,16 @@
     const topItems = [...itemMap.entries()].map(([name, e]) => ({ name, qty: e.qty, revenue: e.revenue }))
       .sort((a, b) => b.qty - a.qty).slice(0, 15);
     const label = span === 30 ? 'شهري (آخر 30 يوم)' : 'أسبوعي (آخر 7 أيام)';
+    if (role !== 'admin') {
+      const summary = ['تقرير ' + label + ': ' + sales.length + ' فاتورة'
+        + (topItems.length ? '، الأكثر مبيعًا: ' + topItems[0].name + ' (' + topItems[0].qty + ')' : '') + '.'];
+      const sheets = [];
+      sheets.push({ name: 'ملخص', rows: [['تقرير ' + label], ['عدد الفواتير', sales.length]] });
+      sheets.push({ name: 'أفضل الأصناف', rows: [['الصنف', 'الكمية']]
+        .concat(topItems.map(i => [i.name, i.qty])) });
+      return { label, summary: summary.join('\n'), sheets, total: null, count: sales.length };
+    }
+    const total = sales.reduce((t, sale) => t + num(sale.total), 0);
     const summary = ['تقرير ' + label + ': مبيعات ' + money(total) + ' ' + currency
       + ' في ' + sales.length + ' فاتورة'
       + (sales.length ? '، متوسط الفاتورة ' + money(total / sales.length) + ' ' + currency : '')
@@ -887,7 +901,8 @@
     sheets.push({ name: 'الفواتير', rows: [['رقم الفاتورة', 'التاريخ', 'الإجمالي', 'طريقة الدفع', 'الكاشير']]
       .concat(sales.map(sale => [sale.invoiceNo ?? '', new Date(saleTime(sale)).toLocaleString('ar-EG'),
         num(sale.total), String(sale.paymentMethod || ''), String(sale.cashierName || '')])) });
-    if (role === 'admin') {
+    // هنا مدير فقط (غير المدير عاد أعلاه): مصروفات وورديات.
+    {
       const expenses = (Array.isArray(data.expenses) ? data.expenses : [])
         .filter(e => e && !isDeletedFlag(e.deleted) && inRange(saleTime(e)));
       const expTotal = expenses.reduce((t, e) => t + num(e.amount), 0);

@@ -6620,9 +6620,12 @@ async function openAiAssistant(){
   };
   const downloadReport = days => {
     const report = window.MatgarAI.buildReport(state, days, role, Date.now());
+    // بند 2 (إصلاح C): تقرير الكاشير أعداد فقط (total=null) —
+    // أرقامه تُنسَّق 'int' لا 'money'، وإلا ظهرت الكميات بعملة.
+    const cashierCounts = report.total === null;
     const sheets = report.sheets.map(sheet => ({
       name: sheet.name,
-      rows: sheet.rows.map((row, i) => row.map(v => ({ v, style: i === 0 ? 'header' : (typeof v === 'number' ? 'money' : 'text') })))
+      rows: sheet.rows.map((row, i) => row.map(v => ({ v, style: i === 0 ? 'header' : (typeof v === 'number' ? (cashierCounts ? 'int' : 'money') : 'text') })))
     }));
     downloadXlsxFile(MatgarUtils.buildStyledXlsx(sheets),
       'تقرير-' + (days === 30 ? 'شهري' : 'أسبوعي') + '.xlsx');
