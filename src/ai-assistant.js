@@ -149,7 +149,12 @@
   // بند 1: إن كان للمحلي بصمة وكان مفتاح السحابة مختلفًا عنها
   // (تدوير من المدير) يستبدل المحلي بالسحابة — المفتاح القديم
   // الملغى لا يبقى يعمل على الجهاز. سحابة فارغة أو فاشلة تُبقي المحلي.
-  async function getKeyAsync(options) {
+  // مزامنة المفتاح من السحابة: تدوير يستبدل المحلي، وإلغاء
+  // (سحابة فارغة بنجاح) يمسح المحلي الذي جاء منها (له بصمة)
+  // فينتشر الإلغاء لكل الأجهزة — دفعة C م-22. فشل الشبكة وحده
+  // يُبقي المحلي. مفتاح محلي قديم بلا بصمة لا يُمسح: لا نعرف
+  // إن كان من السحابة أصلًا.
+  async function refreshKeyFromCloud(options) {
     const opts = options || {};
     const local = getKey(opts.storage);
     const cloud = resolveCloud(opts);
@@ -157,11 +162,30 @@
     let value = '';
     try { value = String(await cloud.get() || '').trim(); }
     catch (_e) { return local; }
-    if (!value) return local;
+    if (!value) {
+      if (local && getKeyMeta(opts.storage)) {
+        clearKey(opts.storage);
+        clearKeyMeta(opts.storage);
+        return '';
+      }
+      return local;
+    }
     if (local && keyFingerprint(value) === keyFingerprint(local)) return local;
     try { saveKey(value, opts.storage); } catch (_e) { /* النسخة المحلية تحسين فقط */ }
     saveKeyMeta(opts.storage, keyFingerprint(value));
     return value;
+  }
+  // مفتاح للاستخدام: محلي صالح يعمل فورًا بلا انتظار شبكة
+  // (دفعة C م-23) والمزامنة تجري خلفيًا للتدوير/الإلغاء؛
+  // بلا محلي يُنتظر جلب السحابة كما كان.
+  async function getKeyAsync(options) {
+    const opts = options || {};
+    const local = getKey(opts.storage);
+    if (local) {
+      refreshKeyFromCloud(opts).catch(() => {});
+      return local;
+    }
+    return refreshKeyFromCloud(opts);
   }
   function saveKey(key, storage) {
     const store = storage || defaultStorage();
@@ -213,7 +237,14 @@
 
   /* ---------- ملخص بيانات المنصة كسياق ---------- */
   function num(value) {
-    const number = Number(value);
+    // دفعة C م-5: مبلغ عربي نصي في سياق المساعد بقيمته لا صفرًا.
+    if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+    if (typeof value !== 'string') return 0;
+    const cleaned = value.trim()
+      .replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+      .replace(/[۰-۹]/g, d => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+      .replace(/٫/g, '.').replace(/٬/g, '');
+    const number = Number(cleaned);
     return Number.isFinite(number) ? number : 0;
   }
   function money(value) { return num(value).toFixed(2); }
@@ -929,7 +960,7 @@
 
   global.MatgarAI = Object.freeze({
     KEY_STORAGE, CLOUD_KEY_DOC, MODEL, FALLBACK_MODEL, AI_DAILY_LIMIT,
-    keyFingerprint, getDailyUsage, getKey, getKeyAsync,
+    keyFingerprint, getDailyUsage, getKey, getKeyAsync, refreshKeyFromCloud,
     saveKey, saveKeyAsync, clearKey, clearKeyAsync, setCloudKeyStore,
     buildStoreContext, buildCashierContext, buildPrompt, askGemini,
     extractActionProposal, validateAction, describeAction,

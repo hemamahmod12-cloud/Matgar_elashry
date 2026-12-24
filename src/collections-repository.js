@@ -1965,21 +1965,43 @@
     let kitchen = null;
     let delivery = null;
     let stopped = false;
+    let fallbackTimer = null;
     const emit = () => {
       if (stopped || kitchen === null || delivery === null) return;
       onChange(sortByDateDesc(mergeById(kitchen, delivery)).slice(0, 400));
+    };
+    // دفعة C م-18: فشل فهرس الاشتراك لا يترك اللوحتين على
+    // بيانات قديمة بصمت — تحديث دوري محافظ عبر readOperationalSales
+    // القائمة (بديلها عند خطأ الفهرس موجود أصلًا)، والخطأ الأصلي
+    // يصل onError كما هو لسجل الصحة. الإلغاء يوقف المؤقت.
+    const startFallback = error => {
+      if (typeof onError === 'function') onError(error);
+      if (stopped || fallbackTimer) return;
+      const poll = async () => {
+        if (stopped) return;
+        try {
+          const items = await readOperationalSales();
+          if (!stopped) onChange(sortByDateDesc(items).slice(0, 400));
+        } catch (_pollError) { /* المحاولة التالية بعد الفاصل */ }
+        if (!stopped) fallbackTimer = setTimeout(poll, 30000);
+      };
+      poll();
     };
     const unsubKitchen = collection('sales')
       .where('returned', '==', false)
       .where('kitchenStatus', 'in', ['new', 'preparing', 'ready'])
       .limit(200)
-      .onSnapshot(snapshot => { kitchen = docsFromSnapshot(snapshot); emit(); }, onError);
+      .onSnapshot(snapshot => { kitchen = docsFromSnapshot(snapshot); emit(); }, startFallback);
     const unsubDelivery = collection('sales')
       .where('returned', '==', false)
       .where('deliveryStatus', 'in', ['new', 'on_way'])
       .limit(200)
-      .onSnapshot(snapshot => { delivery = docsFromSnapshot(snapshot); emit(); }, onError);
-    return () => { stopped = true; unsubKitchen(); unsubDelivery(); };
+      .onSnapshot(snapshot => { delivery = docsFromSnapshot(snapshot); emit(); }, startFallback);
+    return () => {
+      stopped = true;
+      if (fallbackTimer) clearTimeout(fallbackTimer);
+      unsubKitchen(); unsubDelivery();
+    };
   }
 
   // تحديث حالة المطبخ فقط — القواعد تسمح للموظف بتغيير حقول المطبخ فقط على الفاتورة.

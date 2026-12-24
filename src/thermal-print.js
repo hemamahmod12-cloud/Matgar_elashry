@@ -14,9 +14,37 @@
       '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
     }[char]));
   }
+  // دفعة C م-5/م-15: مبلغ/كمية عربية نصية تُطبع بقيمتها.
   function num(value) {
-    const number = Number(value);
+    if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+    if (typeof value !== 'string') return 0;
+    const cleaned = value.trim()
+      .replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+      .replace(/[۰-۹]/g, d => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+      .replace(/٫/g, '.').replace(/٬/g, '');
+    const number = Number(cleaned);
     return Number.isFinite(number) ? number : 0;
+  }
+  // تاريخ بصيغه القديمة: رقم، نص رقمي/عربي، ISO، Timestamp.
+  function dateMs(value) {
+    if (value && typeof value.toMillis === 'function') return num(value.toMillis());
+    if (value && value.seconds !== undefined) return num(value.seconds) * 1000;
+    const numeric = num(value);
+    if (numeric) return numeric;
+    if (typeof value === 'string') {
+      const parsed = Date.parse(value.trim());
+      if (Number.isFinite(parsed)) return parsed;
+    }
+    return 0;
+  }
+  // مرتجعة بصيغها القديمة: 'false' ليست مرتجعة أبدًا.
+  function isReturnedSale(sale) {
+    if (!sale || typeof sale !== 'object') return false;
+    const flag = sale.returned;
+    if (flag === true || flag === 1) return true;
+    if (typeof flag === 'string' && ['true', '1'].includes(flag.trim().toLowerCase())) return true;
+    if (sale.status === 'returned') return true;
+    return dateMs(sale.returnedAt) > 0;
   }
   function money(value, currency) {
     return num(value).toFixed(2) + ' ' + String(currency || 'ج.م');
@@ -24,7 +52,7 @@
   function dateTimeText(ms) {
     // بلا تاريخ لا يُطبع تاريخ اليوم على فاتورة قديمة (رقم مضلل
     // على مستند رسمي) — تُعرض شرطة بدلًا منه.
-    const value = num(ms);
+    const value = dateMs(ms);
     if (!value) return '—';
     const date = new Date(value);
     try {
@@ -37,7 +65,7 @@
     }
   }
   function timeText(ms) {
-    const value = num(ms);
+    const value = dateMs(ms);
     if (!value) return '—';
     const date = new Date(value);
     try {
@@ -355,7 +383,7 @@
         && sale.loyaltyBalanceAfter !== undefined) {
       customer += line('رصيد نقاطك', num(sale.loyaltyBalanceAfter) + ' نقطة');
     }
-    if (sale.returned) customer += textLine('الحالة', 'فاتورة مرتجعة');
+    if (isReturnedSale(sale)) customer += textLine('الحالة', 'فاتورة مرتجعة');
 
     const logo = opts.logoSrc
       ? '<img src="' + esc(opts.logoSrc) + '" alt="شعار المتجر" class="print-logo">'
