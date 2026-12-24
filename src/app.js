@@ -8286,12 +8286,20 @@ function importBackup(e){
       if(Array.isArray(data.purchaseOrders)) state.purchaseOrders = data.purchaseOrders;
       if(Array.isArray(data.stockCounts)) state.stockCounts = data.stockCounts;
       state.products.forEach(item => { if(item) delete item.buyPrice; });
-      const results = await Promise.all(['products','sales','moves','categories','settings','suppliers','parked','expenses','shifts','productCosts','purchaseOrders','stockCounts'].map(save));
+      const saveKeys = ['products','sales','moves','categories','settings','suppliers','parked','expenses','shifts','productCosts','purchaseOrders','stockCounts'];
+      const results = await Promise.all(saveKeys.map(save));
       if(results.some(result => result !== true)) throw new Error('restore-save-failed');
       }catch(restoreError){
+        // دفعة C م-24: التراجع يعيد حفظ اللقطة في التخزين أيضًا —
+        // بعض الحفظات نجحت قبل الفشل، وإعادة الذاكرة وحدها كانت
+        // تترك نصف استعادة تظهر عند إعادة التحميل.
         Object.assign(state, restoreSnapshot);
+        const rollbackResults = await Promise.all(saveKeys.map(save));
         invalidateProductIndex();
         renderAll();
+        if(rollbackResults.some(result => result !== true)){
+          throw new Error('فشلت الاستعادة وفشل التراجع عنها جزئيًا — استعد نسخة الأمان المنزّلة قبل الاستعادة');
+        }
         throw restoreError;
       }
       state.products = state.products.filter(item => !MatgarUtils.isDeletedFlag(item.deleted));

@@ -1384,12 +1384,22 @@
     if (!uid) throw new Error('يجب تسجيل الدخول أولًا');
     const id = String(productId || '');
     if (!id) throw new Error('معرّف الصنف غير موجود');
+    // دفعة C م-20: تكلفة سالبة أو غير مقروءة تُرفض صراحة —
+    // قصّها لصفر بصمت كان يخفي خطأ إدخال ويفسد الربح.
+    const parsedBuy = parseArabicNumber(buyPrice);
+    if (parsedBuy === null || parsedBuy < 0) {
+      throw new Error('تكلفة الشراء غير صحيحة — اكتب رقمًا (0 أو أكثر)');
+    }
     const record = {
-      buyPrice: roundCents(Math.max(0, numberOrZero(buyPrice))),
+      buyPrice: roundCents(parsedBuy),
       updatedAt: serverTimestamp(), updatedBy: uid
     };
     if (recipeCost !== undefined && recipeCost !== null) {
-      record.recipeCost = roundCents(Math.max(0, numberOrZero(recipeCost)));
+      const parsedRecipe = parseArabicNumber(recipeCost);
+      if (parsedRecipe === null || parsedRecipe < 0) {
+        throw new Error('تكلفة الوصفة غير صحيحة — اكتب رقمًا (0 أو أكثر)');
+      }
+      record.recipeCost = roundCents(parsedRecipe);
     }
     await db().runTransaction(async tx => {
       await requireAdminInTx(tx, uid);
@@ -2892,8 +2902,10 @@
         if (doc.recipe !== undefined) doc.recipe = normalizeRecipe(doc.recipe, id);
       }),
       sales: prepare(data.sales, 'sales', doc => {
-        if (!Number.isInteger(Number(doc.invoiceNo)) || Number(doc.invoiceNo) < 1) throw new Error('فاتورة برقم غير صالح في النسخة');
-        doc.invoiceNo = Number(doc.invoiceNo);
+        // دفعة C م-7: 0 رقم تاريخي لفاتورة قديمة بلا ترقيم
+        // (legacyInvoiceNo يكتبه هكذا) — يُقبل، والسالب/الكسري يُرفض.
+        if (!Number.isInteger(parseArabicNumber(doc.invoiceNo)) || parseArabicNumber(doc.invoiceNo) < 0) throw new Error('فاتورة برقم غير صالح في النسخة');
+        doc.invoiceNo = parseArabicNumber(doc.invoiceNo);
         if (!Array.isArray(doc.items)) throw new Error('فاتورة بلا أصناف في النسخة');
         doc.cashierId = String(doc.cashierId || uid);
         // مرتجعة بصيغها القديمة كلها ('true'/1/حالة 'returned'/
@@ -3132,12 +3144,12 @@
       prepared.returnAdjustments = prepare(deduped, 'returnAdjustments', doc => {
         const saleId = String(doc.saleId || '').trim();
         if (!saleId) throw new Error('قيد مردود بلا فاتورة في النسخة');
-        if (!Number.isInteger(Number(doc.invoiceNo)) || Number(doc.invoiceNo) < 1) {
+        if (!Number.isInteger(parseArabicNumber(doc.invoiceNo)) || parseArabicNumber(doc.invoiceNo) < 0) {
           throw new Error('قيد مردود برقم فاتورة غير صالح في النسخة');
         }
         const canonical = {
           saleId,
-          invoiceNo: Number(doc.invoiceNo),
+          invoiceNo: parseArabicNumber(doc.invoiceNo),
           originalShiftId: doc.originalShiftId === null || doc.originalShiftId === undefined
             ? '' : String(doc.originalShiftId),
           shiftNo: Number.isInteger(Number(doc.shiftNo)) && Number(doc.shiftNo) >= 1
@@ -3213,6 +3225,11 @@
     // دمج لا استبدال، فلا حذف فيها أبدًا.
     const deleteAllowed = name => {
       if (!backupComplete) return false;
+      // دفعة C م-21: جانب فارغ في نسخة كاملة (منتجات بلا
+      // مبيعات أو العكس) لا يمسح بيانات مجموعته الحالية —
+      // الفراغ نقص محتمل لا قصد مسح. تُدمج تلك المجموعة فقط.
+      if (prepared[name] && prepared[name].length === 0
+          && existingIds[name] && existingIds[name].size > 0) return false;
       if (name === 'shifts') return data.shiftsComplete === true;
       if (name === 'parkedOrders') return data.parkedComplete === true;
       if (name === 'categories') return Array.isArray(data.categories);
