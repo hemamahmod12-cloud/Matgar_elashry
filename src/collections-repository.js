@@ -172,9 +172,9 @@
     const byId = new Map();
     (Array.isArray(recipe) ? recipe : []).forEach(entry => {
       const productId = String((entry && entry.productId) || '').trim();
-      const qty = Number(entry && entry.qty);
+      const qty = parseArabicNumber(entry && entry.qty);
       if (!productId || productId === String(selfId || '')) return;
-      if (!Number.isFinite(qty) || qty <= 0 || qty > 1000000) return;
+      if (qty === null || qty <= 0 || qty > 1000000) return;
       byId.set(productId, roundQty((byId.get(productId) || 0) + qty));
     });
     return [...byId.entries()].slice(0, 50)
@@ -184,8 +184,8 @@
   function recipeDeductions(lines) {
     const totals = new Map();
     (Array.isArray(lines) ? lines : []).forEach(line => {
-      const soldQty = Number(line && line.qty) || 0;
-      const factor = Number(line && line.factor) > 0 ? Number(line.factor) : 1;
+      const soldQty = numberOrZero(line && line.qty);
+      const factor = numberOrZero(line && line.factor) > 0 ? numberOrZero(line && line.factor) : 1;
       normalizeRecipe(line && line.recipe).forEach(ingredient => {
         const need = roundQty(ingredient.qty * factor * soldQty);
         if (need > 0) {
@@ -3376,9 +3376,29 @@
     return global.firebase.firestore.FieldValue.serverTimestamp();
   }
 
+  // دفعة C م-1/م-5: رقم عربي/نصي قديم يُقرأ بقيمته في كل مسار
+  // مالي/كمية — مرآة MatgarUtils.parseArabicNumber (المستودع
+  // مكتفٍ ذاتيًا). غير المقروء null لا صفر مخترع. لا يمسّ
+  // oldNumValue أسفل: تلك مرآة قواعد Firestore حرفيًا لفروق
+  // مجاميع الوردية، والقواعد لا تقرأ العربية.
+  function parseArabicNumber(value) {
+    if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+    if (typeof value !== 'string') return null;
+    let cleaned = value.trim()
+      .replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+      .replace(/[۰-۹]/g, d => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+      .replace(/٫/g, '.').replace(/٬/g, '');
+    if (!cleaned) return null;
+    if (/^-?\d+,\d{1,2}$/.test(cleaned)) cleaned = cleaned.replace(',', '.');
+    else if (/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(cleaned)) cleaned = cleaned.replace(/,/g, '');
+    else if (cleaned.includes(',')) return null;
+    if (!/^-?(\d+\.?\d*|\.\d+)$/.test(cleaned)) return null;
+    const parsed = Number(cleaned);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
   function numberOrZero(value) {
-    const number = Number(value);
-    return Number.isFinite(number) ? number : 0;
+    const number = parseArabicNumber(value);
+    return number === null ? 0 : number;
   }
 
   // ح-4/ح-5 (إعادة مراجعة): قراءة القواعد oldNum حرفيًا — رقم
@@ -3506,9 +3526,9 @@
       const seen = new Set();
       parts = raw.map(part => {
         const method = part && String(part.method || '');
-        const amount = Number(part && part.amount);
+        const amount = parseArabicNumber(part && part.amount);
         if (!PAYMENT_METHODS.includes(method) || seen.has(method)
-            || !Number.isFinite(amount) || amount < 0
+            || amount === null || amount < 0
             || (raw.length > 1 && amount <= 0)) {
           throw new Error('أجزاء الدفع غير صالحة');
         }
@@ -3589,9 +3609,9 @@
       let valid = true;
       for (const part of raw) {
         const method = part && String(part.method || '');
-        const amount = Number(part && part.amount);
+        const amount = parseArabicNumber(part && part.amount);
         if (!PAYMENT_METHODS.includes(method) || seen.has(method)
-            || !Number.isFinite(amount) || amount < 0
+            || amount === null || amount < 0
             || (raw.length > 1 && amount <= 0)) {
           valid = false;
           break;
@@ -3638,7 +3658,7 @@
     const modifiers = Array.isArray(product.modifiers) ? product.modifiers : [];
     // سعر ناقص لا يُحوَّل إلى صفر صامتًا فيُباع الصنف مجانًا:
     // ارفض السطر برسالة صريحة تحدد الصنف، حتى يصحح المدير سعره.
-    if (typeof product.sellPrice !== 'number' || !Number.isFinite(product.sellPrice)) {
+    if (parseArabicNumber(product.sellPrice) === null) {
       throw new Error('سعر البيع ناقص لهذا الصنف: ' + String(product.name || product.id || ''));
     }
     // ح-6: صنف بلا سعر، أو سعر وحدته النهائي صفر (أساسي
@@ -3654,13 +3674,13 @@
     if (sizeName) {
       const match = sizes.find(s => String(s.name || '').trim() === sizeName);
       if (!match) throw new Error('الحجم المطلوب غير متاح لهذا الصنف: ' + String(product.name || ''));
-      if (typeof match.price !== 'number' || !Number.isFinite(match.price)) {
+      if (parseArabicNumber(match.price) === null) {
         throw new Error('سعر الحجم ناقص لهذا الصنف: ' + String(product.name || ''));
       }
       base = numberOrZero(match.price);
       size = String(match.name);
       // معامل وصفة الحجم (كبير يستهلك مكونات أكثر) إن عرّفه المدير.
-      factor = Number(match.factor) > 0 ? Math.min(100, Number(match.factor)) : 1;
+      factor = numberOrZero(match.factor) > 0 ? Math.min(100, numberOrZero(match.factor)) : 1;
     }
     const requestedModifiers = Array.isArray(requested.modifiers) ? requested.modifiers : [];
     const validatedModifiers = [];
@@ -3672,7 +3692,7 @@
       const key = String(match.name || '').trim().toLowerCase();
       if (seenModifiers.has(key)) throw new Error('إضافة مكررة في نفس السطر: ' + String(match.name || ''));
       seenModifiers.add(key);
-      if (typeof match.price !== 'number' || !Number.isFinite(match.price)) {
+      if (parseArabicNumber(match.price) === null) {
         throw new Error('سعر الإضافة ناقص لهذا الصنف: ' + String(match.name || ''));
       }
       extra += numberOrZero(match.price);
@@ -3821,7 +3841,7 @@
           // موجب، والمخزون والمكونات كسرية أصلًا. الصفر/السالب/
           // غير الرقمي مرفوض كما هو، والكمية المطبَّعة هي التي
           // تُخصم وتُكتب في الفاتورة.
-          const qty = roundQty(Number(requested.qty));
+          const qty = roundQty(parseArabicNumber(requested.qty) ?? NaN);
           if (!Number.isFinite(qty) || qty <= 0) throw new Error('كمية المنتج غير صالحة');
           if (!requestedByProduct.has(productId)) requestedByProduct.set(productId, { totalQty: 0, lines: [] });
           const group = requestedByProduct.get(productId);
@@ -3939,14 +3959,14 @@
           // كمية غير رقمية (مستند قديم بلا qty) كانت تُقرأ صفرًا
           // فيُرفض البيع برسالة «مخزون غير كافٍ» المضللة — حدّد
           // السبب الحقيقي: بيانات ناقصة.
-          if (typeof product.qty !== 'number' || !Number.isFinite(product.qty)) {
+          if (parseArabicNumber(product.qty) === null) {
             throw new Error(entry.isIngredient
               ? `كمية مخزون المكوّن ناقصة (لازم لصنف: ${entry.forName})`
               : 'كمية المخزون ناقصة لهذا الصنف: ' + String(product.name || ''));
           }
-          if (roundQty(product.qty) < entry.totalQty) {
+          if (roundQty(numberOrZero(product.qty)) < entry.totalQty) {
             throw new Error(entry.isIngredient
-              ? `مخزون المكون غير كافٍ: ${String(product.name || '')} (لازم لصنف: ${entry.forName}، المتاح ${roundQty(product.qty)} والمطلوب ${entry.totalQty})`
+              ? `مخزون المكون غير كافٍ: ${String(product.name || '')} (لازم لصنف: ${entry.forName}، المتاح ${roundQty(numberOrZero(product.qty))} والمطلوب ${entry.totalQty})`
               : 'المخزون غير كافٍ للمنتج: ' + String(product.name || ''));
           }
           stockDeductions.push({ ref, product, totalQty: entry.totalQty });

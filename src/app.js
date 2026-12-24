@@ -821,7 +821,7 @@ function mergeHistoryItems(existing, incoming){
   [...(existing || []), ...(incoming || [])].forEach(item => {
     if(item && item.id !== undefined) byId.set(String(item.id), item);
   });
-  return [...byId.values()].sort((a,b) => Number(b.date || 0) - Number(a.date || 0));
+  return [...byId.values()].sort((a,b) => MatgarUtils.overviewTimestamp(b.date) - MatgarUtils.overviewTimestamp(a.date));
 }
 // قرار صاحب المنصة: لا رسالة تحذير في المسار الطبيعي. النسخة الاحتياطية
 // والتقارير تتم مباشرة عندما تكون البيانات صغيرة، وحتى عندما يتعذر
@@ -894,7 +894,7 @@ async function ensureSalesHistoryForRange(startMs, label){
         const knownShifts = new Set((state.shifts || []).map(item => String(item.id)));
         state.shifts = [...(state.shifts || []),
           ...missingShifts.filter(item => !knownShifts.has(String(item.id)))]
-          .sort((a, b) => Number(b.openedAt || 0) - Number(a.openedAt || 0));
+          .sort((a, b) => MatgarUtils.shiftOpenedMs(b) - MatgarUtils.shiftOpenedMs(a));
         shiftsLoadedFromMs = Math.min(shiftsLoadedFromMs || shiftsBeforeMs, fromMs);
         shiftsHistoryCompleteFromMs = fromMs;
         if(fromMs === 0) shiftsHistoryTruncated = false;
@@ -2185,7 +2185,7 @@ function openProductForm(p, overrides){
     </div>
     ${editing?'<div class="muted" style="margin:-4px 0 10px;">لتعديل الكمية استخدم "تسجيل حركة مخزون" من تبويب المخزون.</div>':''}
     <div class="field"><label for="f_unit">وحدة القياس</label>
-      <select id="f_unit">${(v.unit && !unitOptions.includes(v.unit) ? [v.unit, ...unitOptions] : unitOptions).map(u=>`<option ${v.unit===u?'selected':''}>${esc(u)}</option>`).join('')}</select>
+      <select id="f_unit"><option value="" ${!v.unit?'selected':''}>بلا وحدة</option>${(v.unit && !unitOptions.includes(v.unit) ? [v.unit, ...unitOptions] : unitOptions).map(u=>`<option ${v.unit===u?'selected':''}>${esc(u)}</option>`).join('')}</select>
     </div>
     <div class="field-row">
       <div class="field"><label for="f_supplier">المورد / مصدر المكونات (اختياري)</label><input id="f_supplier" list="supplierList" value="${esc(v.supplier)}"></div>
@@ -2326,9 +2326,14 @@ function openProductForm(p, overrides){
     const name = document.getElementById('f_name').value.trim();
     if(!name){ failSave('اكتب اسم الصنف'); return; }
     // تحقق من صحة الأرقام: مفيش أسعار أو كميات سالبة، ومفيش قيم غير رقمية تتسرب
-    const buyPrice = Math.max(0, parseFloat(document.getElementById('f_buy').value) || 0);
-    const sellPrice = Math.max(0, parseFloat(document.getElementById('f_sell').value) || 0);
-    const minQty = Math.max(0, parseFloat(document.getElementById('f_min').value) || 0);
+    // دفعة C م-5/م-20: أرقام عربية تُقرأ بقيمتها، والسالب أو
+    // غير المقروء يُرفض برسالة لا يُقصّ لصفر بصمت.
+    const buyPrice = MatgarUtils.parseArabicNumber(document.getElementById('f_buy').value);
+    const sellPrice = MatgarUtils.parseArabicNumber(document.getElementById('f_sell').value);
+    const minQty = MatgarUtils.parseArabicNumber(document.getElementById('f_min').value);
+    if(buyPrice === null || buyPrice < 0){ failSave('تكلفة الصنف غير صحيحة — اكتب رقمًا (0 أو أكثر)'); return; }
+    if(sellPrice === null || sellPrice < 0){ failSave('سعر البيع غير صحيح — اكتب رقمًا (0 أو أكثر)'); return; }
+    if(minQty === null || minQty < 0){ failSave('حد التنبيه غير صحيح — اكتب رقمًا (0 أو أكثر)'); return; }
     const rawRecipe = readRecipeRows();
     const recipeCheck = MatgarUtils.validateRecipeLines(rawRecipe, editing ? p.id : null);
     if(!recipeCheck.valid){ failSave(recipeCheck.errors[0]); return; }
@@ -2411,7 +2416,7 @@ function openProductForm(p, overrides){
       Object.assign(currentProduct, data);
       logAudit('تعديل منتج', 'products', { name: currentProduct.name, id: currentProduct.id });
     } else {
-      data.openingQty = Math.max(0, parseFloat(document.getElementById('f_qty').value) || 0);
+      data.openingQty = Math.max(0, MatgarUtils.parseArabicNumber(document.getElementById('f_qty').value) || 0);
       // في السحابة حركة الرصيد الافتتاحي هي التي ترفع الكمية؛ حفظها
       // أولًا ثم الحركة كان سيضاعفها. محليًا لا معاملة فتبقى كما هي.
       data.qty = (db && storageMode === 'firebase') ? 0 : data.openingQty;
@@ -2639,7 +2644,7 @@ document.getElementById('openMoveBtn').addEventListener('click', () => {
     const p = findProduct(document.getElementById('m_prod_id').value);
     if(!p){ summaryWrap.style.display='none'; recentWrap.style.display='none'; return; }
     const type = document.getElementById('m_type').value;
-    const value = parseFloat(document.getElementById('m_qty').value) || 0;
+    const value = MatgarUtils.parseArabicNumber(document.getElementById('m_qty').value) || 0;
     // كمية قديمة بلا qty كانت تعرض «الرصيد بعد الحركة: NaN».
     const liveQty = Number(p.qty) || 0;
     const after = type === 'in' ? liveQty + value : type === 'out' ? Math.max(0, liveQty - value) : value;
@@ -2713,7 +2718,7 @@ document.getElementById('openMoveBtn').addEventListener('click', () => {
     if(!requireCloudForSensitiveWrite()) return;
     const productId = document.getElementById('m_prod_id').value;
     const type = typeSel.value;
-    const val = Math.round((parseFloat(document.getElementById('m_qty').value) || 0) * 1000000) / 1000000;
+    const val = Math.round((MatgarUtils.parseArabicNumber(document.getElementById('m_qty').value) || 0) * 1000000) / 1000000;
     const reason = document.getElementById('m_reason').value.trim();
     if(!productId){ toast('اختر منتج من نتائج البحث'); return; }
     if(isNaN(val) || val < 0 || (type !== 'adjust' && val === 0)){ toast('أدخل كمية أكبر من صفر'); return; }
@@ -2933,8 +2938,8 @@ function openPurchaseOrderForm(order){
   // بلا صنف أو بلا كمية فيُحفظ الأمر ناقصًا.
   const readRawRows = () => [...rowsWrap.querySelectorAll('.purchase-row')].map(row => ({
     productId: row.querySelector('.purchase-product')?.value || '',
-    qty: parseFloat(row.querySelector('.purchase-qty')?.value),
-    unitCost: parseFloat(row.querySelector('.purchase-cost')?.value) || 0
+    qty: MatgarUtils.parseArabicNumber(row.querySelector('.purchase-qty')?.value),
+    unitCost: MatgarUtils.parseArabicNumber(row.querySelector('.purchase-cost')?.value) || 0
   }));
   const readRows = () => MatgarUtils.mergePurchaseLines(readRawRows());
   const refreshTotal = () => {
@@ -3024,7 +3029,7 @@ function openReceivePurchaseOrder(order){
   document.getElementById('confirmReceiveBtn').addEventListener('click', async () => {
     const receipts = {};
     document.querySelectorAll('.receive-qty').forEach(input => {
-      const qty = parseFloat(input.value) || 0;
+      const qty = MatgarUtils.parseArabicNumber(input.value) || 0;
       if(qty > 0) receipts[input.getAttribute('data-product')] =
         Math.round(((receipts[input.getAttribute('data-product')] || 0) + qty) * 1000000) / 1000000;
     });
@@ -3172,7 +3177,10 @@ function openStockCountDetail(count){
   });
 }
 function openStockCountForm(){
+  // دفعة C م-14: أصناف الوصفات لا تُعدّ هي — مكوناتها تُجرد —
+  // فلا تزدحم القائمة بصفوف معطلة خردة.
   const products = state.products.slice()
+    .filter(product => !MatgarUtils.hasRecipe(product))
     .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ar'));
   openModal(`
     <div class="modal-title">جلسة جرد جديدة</div>
@@ -3184,9 +3192,9 @@ function openStockCountForm(){
     <div class="stack" id="countRows" style="max-height:44vh;overflow:auto;">
       ${products.map(product => `
         <div class="row count-row" data-name="${esc(String(product.name || '').toLowerCase())}" style="gap:8px;align-items:end;">
-          <div style="flex:2;"><b>${esc(product.name)}</b><div class="muted">نظام ${esc(product.qty)} ${esc(product.unit || '')}${MatgarUtils.hasRecipe(product) ? ' · صنف بوصفة — اجرد مكوناته' : ''}</div></div>
+          <div style="flex:2;"><b>${esc(product.name)}</b><div class="muted">نظام ${esc(product.qty)} ${esc(product.unit || '')}</div></div>
           <div class="field" style="flex:1;margin:0;"><label>العدّ الفعلي</label>
-            <input class="count-qty" data-product="${esc(product.id)}" type="number" inputmode="decimal" min="0" step="any" placeholder="${esc(MatgarUtils.hasRecipe(product) ? 'مكوناته تُجرد' : '—')}" ${MatgarUtils.hasRecipe(product) ? 'disabled' : ''}></div>
+            <input class="count-qty" data-product="${esc(product.id)}" type="number" inputmode="decimal" min="0" step="any" placeholder="—"></div>
         </div>`).join('') || '<div class="empty">لا توجد أصناف للجرد.</div>'}
     </div>
     <div class="field" style="margin-top:10px;"><label for="count_note">ملاحظة (اختياري)</label><input id="count_note" placeholder="مثال: جرد آخر الشهر"></div>
@@ -3208,8 +3216,8 @@ function openStockCountForm(){
       // عيب 31: عدّ غير رقمي ("abc") كان يتصفّر بصمت بـ parseFloat || 0
       // فيُسجَّل countedQty: 0 ويُسوَّى المخزون على صفر؛ يُرفض برسالة
       // تُسمّي الصنف ولا يُحفظ شيء. السالب مرفوض أيضًا.
-      const value = parseFloat(raw);
-      if(!Number.isFinite(value) || value < 0){
+      const value = MatgarUtils.parseArabicNumber(raw);
+      if(value === null || value < 0){
         const product = products.find(p => String(p.id) === input.getAttribute('data-product'));
         invalid.push(product ? product.name : 'صنف');
         return;
@@ -4192,7 +4200,7 @@ function renderKitchen(){
   // بزر تقديم مختلف. isKitchenBoardSale تستبعد التوصيل صراحةً.
   const pendingAll = operationalSalesList()
     .filter(s => MatgarUtils.isKitchenBoardSale(s))
-    .sort((a,b) => Number(b.date || 0) - Number(a.date || 0));
+    .sort((a,b) => MatgarUtils.overviewTimestamp(b.date) - MatgarUtils.overviewTimestamp(a.date));
   // تنبيه الطلب المتأخر: الوقت في المرحلة الحالية (من آخر تحديث
   // للحالة) فوق حد المدير (افتراضي 15 دقيقة). المتأخر أولًا قبل حد
   // الـ 40 حتى لا يختفي طلب متأخر قديم خلف طلبات أحدث.
@@ -4207,7 +4215,7 @@ function renderKitchen(){
   const lateCount = [...lateBySaleId.values()].filter(entry => entry && entry.late).length;
   pendingAll.sort((a,b) => {
     const la = lateBySaleId.get(String(a.id)); const lb = lateBySaleId.get(String(b.id));
-    return ((lb && lb.late ? 1 : 0) - (la && la.late ? 1 : 0)) || (Number(b.date || 0) - Number(a.date || 0));
+    return ((lb && lb.late ? 1 : 0) - (la && la.late ? 1 : 0)) || (MatgarUtils.overviewTimestamp(b.date) - MatgarUtils.overviewTimestamp(a.date));
   });
   // د-تحسين: بحث المطبخ (فاتورة/عميل/طاولة/صنف) فوق سقف الـ 40.
   const kq = kitchenSearchTerm.trim().toLowerCase();
@@ -4510,7 +4518,7 @@ async function handleTableCard(card){
       .filter(s => !MatgarUtils.isReturned(s.returned) && s.restaurantOrder
         && s.restaurantOrder.orderType === 'dine_in'
         && String(s.restaurantOrder.reference || '').trim() === name)
-      .sort((a,b) => Number(b.date || 0) - Number(a.date || 0));
+      .sort((a,b) => MatgarUtils.overviewTimestamp(b.date) - MatgarUtils.overviewTimestamp(a.date));
     if(!tableSales.length){ toast('طلب الطاولة غير موجود — حدّث الشاشة'); return; }
     if(tableSales.length === 1){ openTableOrderDetail(tableSales[0]); return; }
     openTableOrdersChooser(name, tableSales);
@@ -4693,19 +4701,14 @@ function renderDeliveryBoard(){
   // د-تحسين: بحث في طلبات التوصيل (فاتورة/اسم/تليفون/عنوان) — سقف
   // 60 بلا بحث كان يخفي الطلب المطلوب.
   const q = deliverySearchTerm.trim().toLowerCase();
-  const filteredAll = q ? ordersAll.filter(sale => {
-    const customer = MatgarUtils.deliveryCustomerSummary(sale);
-    return String(sale.invoiceNo ?? '').includes(q)
-      || String(customer.name || '').toLowerCase().includes(q)
-      || String(customer.phone || '').includes(q)
-      || String(customer.address || '').toLowerCase().includes(q);
-  }) : ordersAll;
+  const filteredAll = ordersAll.filter(sale => MatgarUtils.deliverySearchMatches(sale, q));
   const orders = filteredAll.slice(0, 60);
   const searchHtml = `<input id="deliverySearchInput" type="search" placeholder="ابحث برقم الفاتورة أو اسم العميل أو التليفون" value="${esc(deliverySearchTerm)}" autocomplete="off" style="width:100%;margin-bottom:8px;">`;
   // دفعة ب (2): قديمة (أقدم من 48 ساعة) أو بلا تاريخ لا
   // تختفي — قسم منفصل «قديمة / بلا تاريخ» تحت طلبات اليوم
   // حتى تُراجع وتُغلق من اللوحة نفسها لا أن تُنسى.
-  const staleOrders = MatgarUtils.staleDeliveryOrders(operationalSalesList(), Date.now());
+  const staleOrders = MatgarUtils.staleDeliveryOrders(operationalSalesList(), Date.now())
+    .filter(sale => MatgarUtils.deliverySearchMatches(sale, q));
   if(!orders.length && !staleOrders.length){
     wrap.innerHTML = searchHtml + `<div class="empty">${q ? 'لا توجد طلبات توصيل مطابقة للبحث.' : 'لا توجد طلبات توصيل مفتوحة الآن.'}</div>`;
     return;
@@ -5952,7 +5955,7 @@ async function openShiftManager(){
       }
       const originalOpenText = openShiftBtn.textContent;
       openShiftBtn.textContent = 'جارٍ فتح الوردية…';
-      const openingCash = Math.max(0, Number(document.getElementById('shiftOpeningCash').value) || 0);
+      const openingCash = Math.max(0, MatgarUtils.parseArabicNumber(document.getElementById('shiftOpeningCash').value) || 0);
       const draft = { id:uid(), shiftNo: MatgarUtils.nextShiftNo(state.shifts), status:'open', openedAt:Date.now(), openedById:currentUser?.id||'', openedByName:currentUser?.name||'', openingCash, openingNote:document.getElementById('shiftOpeningNote').value.trim(), totalSales:0, cashSales:0, cardSales:0, walletSales:0, salesCount:0 };
       try{
         const shift = (COLLECTIONS_BACKEND_ENABLED)
@@ -5984,34 +5987,30 @@ async function openShiftManager(){
   // 6: مبيعات الخادم لحظة فتح المدير (أفضل جهد — الفحص الحاسم
   // عند زر الإغلاق) حتى لا يعرض الملخص متوقعًا قديمًا.
   await refreshShiftSales(shift);
-  const sales = shiftSales(shift);
-  // النقد المتوقع = رصيد الافتتاح + جزء النقدي من المبيعات − مصروفات
-  // الوردية. البطاقة والمحفظة للعرض فقط، لا تدخل الدرج.
-  // تُمرَّر كل المبيعات (لا مبيعات الوردية فقط) حتى يحسب الملخص
-  // الفواتير القديمة بلا وردية ضمن زمن الوردية ويحذّر منها.
-  const shiftCash = MatgarUtils.shiftCashSummary(shift, state.sales, state.expenses, Date.now(), state.shifts);
-  const cashSales = shiftCash.cashSales;
-  const cardSales = sales.reduce((n,s)=>n+MatgarUtils.paymentAmountOf(s,'بطاقة'),0);
-  const walletSales = sales.reduce((n,s)=>n+MatgarUtils.paymentAmountOf(s,'محفظة'),0);
-  const expectedCash = shiftCash.expectedCash;
+  // دفعة C م-8: كل أرقام النافذة من shiftCloseSummary وحده —
+  // نفس مصدر ملخص التأكيد — فلا تختلف الأعداد بين العرض
+  // والتأكيد بمرشحات مختلفة (مرتجع قديم/محذوف/معرّف نصي).
+  const summary = MatgarUtils.shiftCloseSummary(shift, state.sales, state.expenses, 0, Date.now(), state.shifts);
+  const cashSales = summary.cashSales;
+  const expectedCash = summary.expectedCash;
   const queuedBlock = await queuedShiftCloseBlock(shift.id);
   openModal(`<div class="modal-title">الوردية #${shift.shiftNo}</div>
     ${!navigator.onLine ? `<div class="card" style="margin-bottom:12px;background:var(--amber-soft);border-color:var(--line);">⚠️ دون اتصال — ${esc(MatgarUtils.offlineShiftMessage('close'))}</div>` : ''}
     <div class="card" style="margin-bottom:12px;">
       <div class="rline"><span>بدأت</span><b>${fmtDateShort(shift.openedAt)}</b></div>
       <div class="rgroup">المبيعات</div>
-      <div class="rline"><span>عدد الفواتير</span><b>${sales.length}</b></div>
-      <div class="rline"><span>إجمالي المبيعات</span><b>${money(sales.reduce((n,s)=>n+(Number(s.total)||0),0))}</b></div>
+      <div class="rline"><span>عدد الفواتير</span><b>${summary.invoiceCount}</b></div>
+      <div class="rline"><span>إجمالي المبيعات</span><b>${money(summary.salesTotal)}</b></div>
       <div class="rline"><span>نقدي (في الدرج)</span><b>${money(cashSales)}</b></div>
-      <div class="rline"><span>بطاقة</span><b>${money(cardSales)}</b></div>
-      <div class="rline"><span>محفظة</span><b>${money(walletSales)}</b></div>
-      <div class="rline"><span>رسوم توصيل (${sales.filter(s=>s.restaurantOrder?.orderType==='delivery'||s.deliveryStatus).length} طلب · ضمن الإجمالي)</span><b>${money(sales.reduce((n,s)=>n+(Number(s.deliveryFee)||0),0))}</b></div>
+      <div class="rline"><span>بطاقة</span><b>${money(summary.cardSales)}</b></div>
+      <div class="rline"><span>محفظة</span><b>${money(summary.walletSales)}</b></div>
+      <div class="rline"><span>رسوم توصيل (${summary.deliveryCount} طلب · ضمن الإجمالي)</span><b>${money(summary.deliveryFees)}</b></div>
       <div class="rgroup">الدرج</div>
-      <div class="rline"><span>الرصيد الافتتاحي</span><b>${money(Number(shift.openingCash)||0)}</b></div>
+      <div class="rline"><span>الرصيد الافتتاحي</span><b>${money(summary.openingCash)}</b></div>
       <div class="rline"><span>+ نقدي المبيعات</span><b>${money(cashSales)}</b></div>
-      <div class="rline"><span>− مصروفات الوردية</span><b>-${money(shiftCash.shiftExpenses)}</b></div>
+      <div class="rline"><span>− مصروفات الوردية</span><b>-${money(summary.shiftExpenses)}</b></div>
       <div class="rline"><span>النقد المتوقع</span><b>${money(expectedCash)}</b></div>
-      ${shiftCash.unassignedCount ? `<div class="rline" style="color:var(--danger)"><span>فواتير قديمة بلا وردية في نفس الفترة (غير محسوبة هنا)</span><b>${shiftCash.unassignedCount} فاتورة - ${money(shiftCash.unassignedTotal)}</b></div>` : ''}
+      ${summary.unassignedCount ? `<div class="rline" style="color:var(--danger)"><span>فواتير قديمة بلا وردية في نفس الفترة (غير محسوبة هنا)</span><b>${summary.unassignedCount} فاتورة - ${money(summary.unassignedTotal)}</b></div>` : ''}
       ${queuedBlock ? `<div class="rline" style="color:var(--danger)"><span>${esc(queuedBlock)}</span></div>` : ''}
     </div>
     <div class="field"><label for="shiftClosingCash">النقد الفعلي عند الإغلاق</label><input id="shiftClosingCash" type="number" inputmode="decimal" value="${esc(expectedCash)}"></div>
@@ -6023,7 +6022,7 @@ async function openShiftManager(){
   const closingCashInput = document.getElementById('shiftClosingCash');
   const cashDiffEl = document.getElementById('shiftCashDiff');
   const updateCashDiff = () => {
-    const diff = (Number(closingCashInput.value) || 0) - expectedCash;
+    const diff = (MatgarUtils.parseArabicNumber(closingCashInput.value) || 0) - expectedCash;
     cashDiffEl.textContent = money(diff);
     cashDiffEl.style.color = Math.abs(diff) < 0.005 ? 'var(--good)' : 'var(--danger)';
   };
@@ -6048,7 +6047,7 @@ async function openShiftManager(){
     }
     const originalText = closeShiftBtn.textContent;
     closeShiftBtn.textContent = 'جارٍ إغلاق الوردية…';
-    const closingCash = Math.max(0, Number(document.getElementById('shiftClosingCash').value) || 0);
+    const closingCash = Math.max(0, MatgarUtils.parseArabicNumber(document.getElementById('shiftClosingCash').value) || 0);
     // المتوقع يُعاد حسابه لحظة الإغلاق الفعلي لا لحظة فتح النافذة:
     // مبيعات وصلت بعد فتح المدير كانت تُحسب بمتوقع قديم فيُسجَّل
     // فارق وهمي. النقد الفعلي المُدخل لا يتغير — هو عدّ الدرج —
@@ -6173,14 +6172,12 @@ function printShift(shift){
   // المبيعات تُحسب لحظة الطباعة لا لحظة فتح نافذة الإدارة: قائمة
   // لحظة الفتح كانت تُمرَّر هنا، فمبيعات وصلت بين الفتح والإغلاق
   // ظهرت في الملخص المؤكد ولم تظهر في الإيصال المطبوع.
-  const sales = shiftSales(shift);
   const popup = window.open('', '_blank', 'width=420,height=720');
   if(!popup){ toast('اسمح بالنوافذ المنبثقة لطباعة ملخص الوردية'); return; }
-  const total = MatgarUtils.sumMoneyField(sales, 'total');
-  const shiftCash = MatgarUtils.shiftCashSummary(shift, sales, state.expenses, Date.now(), state.shifts);
-  const cardSales = sales.reduce((n,s)=>n+MatgarUtils.paymentAmountOf(s,'بطاقة'),0);
-  const walletSales = sales.reduce((n,s)=>n+MatgarUtils.paymentAmountOf(s,'محفظة'),0);
-  popup.document.write(`<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>ملخص الوردية #${esc(shift.shiftNo)}</title><style>body{font-family:Arial;margin:18px;color:#111}.line{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:8px 0}h2{text-align:center}</style><h2>${esc(state.settings.storeName||'مطعم وكافيه العشري')}</h2><h3>ملخص الوردية #${esc(shift.shiftNo)}</h3><div class="line"><span data-i18n>الكاشير</span><b>${esc(shift.openedByName)}</b></div><div class="line"><span>عدد الفواتير</span><b>${sales.length}</b></div><div class="line"><span>إجمالي المبيعات</span><b>${money(total)}</b></div><div class="line"><span>نقدي (في الدرج)</span><b>${money(shiftCash.cashSales)}</b></div><div class="line"><span>بطاقة</span><b>${money(cardSales)}</b></div><div class="line"><span>محفظة</span><b>${money(walletSales)}</b></div><div class="line"><span>رسوم توصيل (ضمن الإجمالي)</span><b>${money(sales.reduce((n,s)=>n+(Number(s.deliveryFee)||0),0))}</b></div><div class="line"><span>الرصيد الافتتاحي</span><b>${money(Number(shift.openingCash)||0)}</b></div><div class="line"><span>مصروفات الوردية</span><b>-${money(shiftCash.shiftExpenses)}</b></div><div class="line"><span>النقد المتوقع</span><b>${money(shiftCash.expectedCash)}</b></div><div class="line"><span>النقد الفعلي</span><b>${money(shift.closingCash)}</b></div><div class="line"><span>الفارق</span><b>${money(shift.cashDifference)}</b></div>${shift.cashDifferenceNote ? `<div class="line"><span>سبب الفارق</span><b>${esc(shift.cashDifferenceNote)}</b></div>` : ''}<script>onload=()=>{print();onafterprint=()=>close()}<\/script>`); popup.document.close();
+  // دفعة C م-8: الطباعة من shiftCloseSummary نفسه كالنافذة والتأكيد.
+  const summary = MatgarUtils.shiftCloseSummary(shift, state.sales, state.expenses,
+    MatgarUtils.parseArabicNumber(shift.closingCash) || 0, Date.now(), state.shifts);
+  popup.document.write(`<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>ملخص الوردية #${esc(shift.shiftNo)}</title><style>body{font-family:Arial;margin:18px;color:#111}.line{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:8px 0}h2{text-align:center}</style><h2>${esc(state.settings.storeName||'مطعم وكافيه العشري')}</h2><h3>ملخص الوردية #${esc(shift.shiftNo)}</h3><div class="line"><span data-i18n>الكاشير</span><b>${esc(shift.openedByName)}</b></div><div class="line"><span>عدد الفواتير</span><b>${summary.invoiceCount}</b></div><div class="line"><span>إجمالي المبيعات</span><b>${money(summary.salesTotal)}</b></div><div class="line"><span>نقدي (في الدرج)</span><b>${money(summary.cashSales)}</b></div><div class="line"><span>بطاقة</span><b>${money(summary.cardSales)}</b></div><div class="line"><span>محفظة</span><b>${money(summary.walletSales)}</b></div><div class="line"><span>رسوم توصيل (ضمن الإجمالي)</span><b>${money(summary.deliveryFees)}</b></div><div class="line"><span>الرصيد الافتتاحي</span><b>${money(summary.openingCash)}</b></div><div class="line"><span>مصروفات الوردية</span><b>-${money(summary.shiftExpenses)}</b></div><div class="line"><span>النقد المتوقع</span><b>${money(summary.expectedCash)}</b></div><div class="line"><span>النقد الفعلي</span><b>${money(shift.closingCash)}</b></div><div class="line"><span>الفارق</span><b>${money(shift.cashDifference)}</b></div>${shift.cashDifferenceNote ? `<div class="line"><span>سبب الفارق</span><b>${esc(shift.cashDifferenceNote)}</b></div>` : ''}<script>onload=()=>{print();onafterprint=()=>close()}<\/script>`); popup.document.close();
 }
 document.getElementById('shiftBadge').addEventListener('click', openShiftManager);
 
