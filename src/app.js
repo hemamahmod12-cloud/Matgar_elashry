@@ -6,7 +6,7 @@ import { cart, toast, openModal, closeModal, setModalCloseOverride, renderPosChi
 /* ---------------- storage layer ---------------- */
 // توافق كامل مع قاعدة البيانات القديمة — لا تغيّر أسماء هذه المفاتيح أو مساراتها.
 // كل البيانات تظل داخل storeData/{key} كما هي في Firebase الحالي.
-const KEYS = { products:'products', sales:'sales', moves:'moves', categories:'categories', settings:'settings', users:'users', suppliers:'suppliers', parked:'parked', expenses:'expenses', shifts:'shifts', productCosts:'productCosts', purchaseOrders:'purchaseOrders', stockCounts:'stockCounts' };
+const KEYS = { products:'products', sales:'sales', moves:'moves', categories:'categories', settings:'settings', users:'users', suppliers:'suppliers', parked:'parked', expenses:'expenses', shifts:'shifts', productCosts:'productCosts', purchaseOrders:'purchaseOrders', stockCounts:'stockCounts', customers:'customers', returnAdjustments:'returnAdjustments' };
 // productCosts/purchaseOrders/stockCounts للمدير فقط: الكاشير يستلمها
 // فارغة دائمًا ولا يقرأها من Firestore (القواعد تمنعها عنه).
 // القيم الافتراضية للإعدادات — مصدر واحد مجمّد: كانت مكررة حرفيًا في
@@ -16,7 +16,7 @@ const KEYS = { products:'products', sales:'sales', moves:'moves', categories:'ca
 // موضع نسخة الآخر — الكائن مجمّد والنسخ بنشر {...} أو Object.assign
 // على هدف جديد فارغ).
 const DEFAULT_SETTINGS = Object.freeze({ storeName: 'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, kitchenLateMinutes:15, kitchenSimpleMode:false, defaultMinQty:5, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false, assistantIncludeCosts:false });
-let state = { products: [], deletedProducts: [], sales: [], operationalSales: [], moves: [], categories: [], settings: { ...DEFAULT_SETTINGS }, users: [], suppliers: [], parked: [], expenses: [], shifts: [], productCosts: [], purchaseOrders: [], stockCounts: [], purchaseOrdersTruncated: false, stockCountsTruncated: false, parkedOrdersTruncated: false };
+let state = { products: [], deletedProducts: [], sales: [], operationalSales: [], moves: [], categories: [], settings: { ...DEFAULT_SETTINGS }, users: [], suppliers: [], parked: [], expenses: [], shifts: [], customers: [], returnAdjustments: [], productCosts: [], purchaseOrders: [], stockCounts: [], purchaseOrdersTruncated: false, stockCountsTruncated: false, parkedOrdersTruncated: false };
 window.MatgarAppState = state;
 // مفاتيح نقاط الولاء في إعدادات تاريخية لا تدخل حالة التطبيق ولا
 // تُعاد كتابتها؛ حفظ الإعدادات التالي يحذفها من المستند نفسه.
@@ -724,7 +724,7 @@ async function loadAll(){
     firebaseReadFailed = false;
     const results = await Promise.all(Object.values(KEYS).map(k => storageGet(k).catch(() => null)));
     if(loadSessionStale()) return;
-    const [p, s, m, c, st, u, sup, pk, ex, sh, pc, po, sc] = results;
+    const [p, s, m, c, st, u, sup, pk, ex, sh, pc, po, sc, cu, ra] = results;
     const legacyProducts = p ? JSON.parse(p) : [];
     state.products   = legacyProducts.filter(item => !MatgarUtils.isDeletedFlag(item.deleted));
     state.deletedProducts = legacyProducts.filter(item => MatgarUtils.isDeletedFlag(item.deleted));
@@ -738,9 +738,13 @@ async function loadAll(){
     state.parked       = pk ? JSON.parse(pk) : [];
     state.expenses     = ex ? JSON.parse(ex) : [];
     state.shifts       = sh ? JSON.parse(sh) : [];
-    state.returnAdjustments = [];
+    // ح-3: عملاء وقيود مردود محلية تُقرأ كما حُفظت عند الاستعادة.
+    state.customers    = cu ? JSON.parse(cu) : [];
+    customersCache = state.customers;
+    customersLoadedAt = state.customers.length ? Date.now() : 0;
+    state.returnAdjustments = ra ? JSON.parse(ra) : [];
     state.returnAdjustmentsTruncated = false;
-    state.returnAdjustmentsTotalKnown = 0;
+    state.returnAdjustmentsTotalKnown = state.returnAdjustments.length;
     // الوضع المحلي القديم: التكلفة والشراء والجرد للمدير فقط أيضًا.
     const localAdmin = currentUser?.role === 'admin';
     state.productCosts = localAdmin && pc ? JSON.parse(pc) : [];
@@ -3122,32 +3126,15 @@ function openStockCountDetail(count){
       if(db && storageMode === 'firebase'){
         result = await MatgarCollections.confirmStockCount(count.id);
       } else {
-        const lines = (count.lines || [])
-          .filter(line => !MatgarUtils.hasRecipe(findProduct(line.productId)))
-          .map(line => {
-          const product = findProduct(line.productId);
-          const systemQty = Number(product?.qty) || 0;
-          // عدّ سالب قديم في سطر مسودة لا يُصفَّر بصمت (كان يعود
-          // سالبًا محليًا بينما الخادم يصفّره) — يُرفض مسمّيًا السطر.
-          const countedRaw = Number(line.countedQty);
-          if(!Number.isFinite(countedRaw) || countedRaw < 0){
-            throw new Error('عدّ سالب أو غير رقمي في سطر الجرد: ' + String(line.name || line.productId));
-          }
-          const countedQty = Math.round(countedRaw * 1000000) / 1000000;
-          const diff = Math.round((countedQty - systemQty) * 1000000) / 1000000;
-          const healedNegativeQty = diff > 0 ? Math.min(diff, Math.max(0, -systemQty)) : 0;
-          return { ...line, systemQty, countedQty, diff, healedNegativeQty, diffValue: MatgarUtils.roundMoney(diff * line.unitCost) };
-        });
-        result = { count: { ...count, status: 'confirmed', lines }, moves: [] };
-        lines.forEach(line => {
-          if(line.diff === 0) return;
-          const product = findProduct(line.productId);
-          if(product) product.qty = line.countedQty;
-          const move = { id: uid(), date: Date.now(), productId: line.productId,
-            productName: line.name, type: line.diff > 0 ? 'in' : 'out',
-            qty: Math.abs(line.diff),
-            reason: line.healedNegativeQty > 0 ? 'جرد — تصحيح رصيد سالب' : 'جرد',
-            newQty: line.countedQty };
+        // ح-6: نفس حراس تأكيد السحابة عبر دالة نقية مختبَرة —
+        // سطر شبح/مكرر/عدّ غير رقمي لا يُسوّى محليًا بصمت.
+        const settlement = MatgarUtils.prepareStockCountSettlement(
+          count, [...state.products, ...(state.deletedProducts || [])]);
+        result = { count: { ...count, status: 'confirmed', lines: settlement.lines }, moves: [] };
+        settlement.moves.forEach(spec => {
+          const product = findProduct(spec.productId);
+          if(product) product.qty = spec.newQty;
+          const move = { id: uid(), date: Date.now(), ...spec };
           state.moves.unshift(move);
           result.moves.push(move);
         });
@@ -8174,22 +8161,6 @@ async function normalizeRecordsFlow(){
     normalizeRecordsInProgress = false;
   }
 }
-// ح-7: دمج نسخة بلا حذف — سجلات النسخة تدخل أو تُحدَّث بمعرّفها،
-// وسجلات الحالة غير الموجودة فيها تبقى. بلا معرّف يُلحق كما هو.
-function mergeBackupArray(existing, incoming){
-  const byId = new Map();
-  (Array.isArray(existing) ? existing : []).forEach(item => {
-    if(!item) return;
-    if(item.id !== undefined && item.id !== null && String(item.id) !== '') byId.set(String(item.id), item);
-    else byId.set(`__noid-${byId.size}`, item);
-  });
-  (Array.isArray(incoming) ? incoming : []).forEach(item => {
-    if(!item) return;
-    if(item.id !== undefined && item.id !== null && String(item.id) !== '') byId.set(String(item.id), item);
-    else byId.set(`__new-${byId.size}`, item);
-  });
-  return [...byId.values()];
-}
 function importBackup(e){
   const file = e.target.files[0];
   if(!file) return;
@@ -8255,14 +8226,15 @@ function importBackup(e){
         settings: state.settings, suppliers: state.suppliers,
         parked: state.parked, expenses: state.expenses, shifts: state.shifts,
         productCosts: state.productCosts, purchaseOrders: state.purchaseOrders,
-        stockCounts: state.stockCounts
+        stockCounts: state.stockCounts, customers: state.customers || [],
+        returnAdjustments: state.returnAdjustments || []
       }));
       try{
-      // ح-7: نسخة كاملة معلنة تستبدل؛ جزئية أو بلا وسم تدمج بلا حذف.
-      const mergeOnly = summary.mergeOnly;
-      state.products = mergeOnly ? mergeBackupArray(state.products, data.products) : data.products;
+      // ح-3: نفس قواعد الاستعادة السحابية عبر دالة نقية مختبَرة —
+      // جزئية تدمج بلا حذف في كل المجموعات (فئات/مورّدون/تكاليف/
+      // عملاء/قيود مردود ضمنًا)، وكاملة تستبدل المعلن اكتماله فقط.
+      Object.assign(state, MatgarUtils.mergeLocalBackupRestore(state, data));
       state.deletedProducts = state.products.filter(item => MatgarUtils.isDeletedFlag(item.deleted));
-      state.sales = mergeOnly ? mergeBackupArray(state.sales, data.sales) : data.sales;
       // صيغة قديمة: مرتجعة مكتوبة 'true' أو status:'returned' كانت
       // تُبعث حية بعد الاستعادة — تُطبَّع هنا كما في المستودع.
       state.sales = (state.sales || []).map(sale => {
@@ -8271,28 +8243,15 @@ function importBackup(e){
           returned: MatgarUtils.normalizeReturnedFlag(sale),
           deleted: MatgarUtils.isDeletedFlag(sale.deleted) };
       });
-      // نسخة قديمة بلا moves/suppliers تحفظ الحالية لا تصفّرها —
-      // الغياب لا يعني فارغة، كما يفعل restoreBackup في المستودع.
-      state.moves = Array.isArray(data.moves) ? (mergeOnly ? mergeBackupArray(state.moves, data.moves) : data.moves) : state.moves;
-      state.categories = Array.isArray(data.categories) ? data.categories : state.categories;
       state.settings = stripLoyaltySettings({ ...state.settings, ...(data.settings || {}) });
-      state.suppliers = Array.isArray(data.suppliers) ? data.suppliers : state.suppliers;
-      state.parked = Array.isArray(data.parked) ? (mergeOnly ? mergeBackupArray(state.parked, data.parked) : data.parked) : state.parked;
-      state.expenses = Array.isArray(data.expenses) ? (mergeOnly ? mergeBackupArray(state.expenses, data.expenses) : data.expenses) : state.expenses;
-      state.shifts = Array.isArray(data.shifts) ? (mergeOnly ? mergeBackupArray(state.shifts, data.shifts) : data.shifts) : state.shifts;
-      // التكلفة وأوامر الشراء والجرد إن حملتها النسخة؛ نسخة قديمة
-      // بتكلفة على الأصناف تُستخرج للمجموعة السرية ولا تعود للمنتج.
-      if(Array.isArray(data.productCosts)) state.productCosts = data.productCosts;
-      else state.productCosts = data.products
-        .filter(item => item && item.buyPrice !== undefined)
-        .map(item => ({ id: item.id, buyPrice: Math.max(0, Number(item.buyPrice) || 0) }));
-      if(Array.isArray(data.purchaseOrders)) state.purchaseOrders = data.purchaseOrders;
-      if(Array.isArray(data.stockCounts)) state.stockCounts = data.stockCounts;
-      state.products.forEach(item => { if(item) delete item.buyPrice; });
-      const results = await Promise.all(['products','sales','moves','categories','settings','suppliers','parked','expenses','shifts','productCosts','purchaseOrders','stockCounts'].map(save));
+      customersCache = state.customers;
+      customersLoadedAt = Date.now();
+      const results = await Promise.all(['products','sales','moves','categories','settings','suppliers','parked','expenses','shifts','productCosts','purchaseOrders','stockCounts','customers','returnAdjustments'].map(save));
       if(results.some(result => result !== true)) throw new Error('restore-save-failed');
       }catch(restoreError){
         Object.assign(state, restoreSnapshot);
+        customersCache = state.customers || [];
+        customersLoadedAt = 0;
         invalidateProductIndex();
         renderAll();
         throw restoreError;

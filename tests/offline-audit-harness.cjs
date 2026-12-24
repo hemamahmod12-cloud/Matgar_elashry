@@ -138,6 +138,12 @@ function createCashier(options = {}) {
     // بند 5: معلّقة مفتوحة في السلة — تُحذف بعد نجاح بيعها فقط.
     let resumedParkedId = null;
     async function deleteParkedAfterSale(id) { globalThis.__calls.deletedParked.push(id); }
+    // ح-8: مرآة clearParkedAfterQueueing — فك الارتباط وحذف المعلّقة.
+    function clearParkedAfterQueueing(id) {
+      if (!id) return;
+      if (String(resumedParkedId || '') === String(id)) resumedParkedId = null;
+      deleteParkedAfterSale(id);
+    }
     const SPLIT_PART_FIELDS = [['نقدي','splitCashAmount'],['بطاقة','splitCardAmount'],['محفظة','splitWalletAmount']];
     const state = globalThis.__state;
     const currentUser = globalThis.__currentUser;

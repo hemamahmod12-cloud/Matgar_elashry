@@ -1546,7 +1546,10 @@
       });
     }
 
-    function parseMenuOptions(value, label) {
+    // ح-7: الحجم سعره هو سعر البيع، فصفره بيع مجاني — يُرفض هنا
+    // كما يرفضه النموذج اليدوي (parseMenuJson)؛ الإضافة بصفر
+    // مشروعة (سكر زيادة) فلا تُرفض.
+    function parseMenuOptions(value, label, requirePositivePrice) {
       if (isBlank(value)) return [];
       let parsed;
       try { parsed = JSON.parse(String(value).trim()); } catch (_) {
@@ -1558,6 +1561,9 @@
         const price = importNumber(item?.price, NaN);
         if (!name || !Number.isFinite(price) || price < 0) {
           throw new Error(`${label} تحتوي عنصرًا بلا اسم أو بسعر غير صحيح`);
+        }
+        if (requirePositivePrice && !(price > 0)) {
+          throw new Error('سعر الحجم «' + name + '» يجب أن يكون أكبر من صفر');
         }
         // معامل وصفة الحجم يبقى في رحلة التصدير والاستيراد؛ إسقاطه كان
         // يغيّر خصم المكونات بصمت بعد إعادة استيراد المنيو المصدَّر.
@@ -1637,7 +1643,7 @@
         patch.description = description;
       }
       try {
-        if (present.has('sizes') && !isBlank(values.sizes)) patch.sizes = parseMenuOptions(values.sizes, 'الأحجام');
+        if (present.has('sizes') && !isBlank(values.sizes)) patch.sizes = parseMenuOptions(values.sizes, 'الأحجام', true);
         if (present.has('modifiers') && !isBlank(values.modifiers)) patch.modifiers = parseMenuOptions(values.modifiers, 'الإضافات');
       } catch (error) {
         reject(entry, error.message);
@@ -3840,6 +3846,100 @@
     return { name, dateText, countsText: parts.join('، '), completeness, partial: completeness.partial, mergeOnly: completeness.mergeOnly, completenessText: completeness.label };
   }
 
+  // ح-3: استعادة محلية (بلا سحابة) بنفس قواعد restoreBackup
+  // السحابية: جزئية/بلا وسم تدمج بلا حذف في كل المجموعات —
+  // ومنها الفئات والمورّدون والتكاليف والعملاء وقيود المردود،
+  // وكانت تُستبدل أو تُهمل محليًا رغم وسم «دُمجت بلا حذف».
+  // كاملة معلنة تستبدل ما أعلنت اكتماله فقط (معلقة/ورديات/قيود
+  // لها أعلامها)، وحقل غائب لا يمس الحالي أبدًا. دالة نقية:
+  // ترجع المجموعات الجديدة، والحفظ للمستدعي.
+  function mergeLocalBackupRestore(current, data) {
+    const cur = current || {};
+    const backup = data || {};
+    const complete = backup.complete === true;
+    const mergeBy = (existing, incoming, keyOf) => {
+      const byKey = new Map();
+      (Array.isArray(existing) ? existing : []).forEach(item => {
+        if (item) byKey.set(keyOf(item) || `__noid-${byKey.size}`, item);
+      });
+      (Array.isArray(incoming) ? incoming : []).forEach(item => {
+        if (item) byKey.set(keyOf(item) || `__new-${byKey.size}`, item);
+      });
+      return [...byKey.values()];
+    };
+    const byId = item => (item.id !== undefined && item.id !== null && String(item.id) !== '')
+      ? String(item.id) : '';
+    // مجموعة واحدة: غائبة تبقى، معلنة الاكتمال تُستبدل كما هي
+    // (لا إسقاط صامت لمكرر معرّف)، غيرها تدمج. الفئات والعملاء
+    // وحدهم يُدمج مكررهم عند الاستبدال كما تفعل السحابة.
+    const restoreList = (name, replaceAllowed, keyOf, normalize, dedupeOnReplace) => {
+      if (!Array.isArray(backup[name])) return Array.isArray(cur[name]) ? cur[name] : [];
+      const incoming = normalize ? backup[name].map(normalize).filter(Boolean) : backup[name];
+      if (!replaceAllowed) return mergeBy(cur[name], incoming, keyOf);
+      return dedupeOnReplace ? mergeBy([], incoming, keyOf) : [...incoming];
+    };
+    const products = restoreList('products', complete, byId, item => {
+      if (!item || typeof item !== 'object') return item;
+      const { buyPrice: _ignored, ...clean } = item;
+      return clean;
+    });
+    // التكلفة: مصفوفة معلنة تستبدل في الكاملة فقط؛ مستخرجة من
+    // buyPrice قديمة على الأصناف تدمج دائمًا ولا تحذف تكلفة قائمة.
+    let productCosts;
+    if (Array.isArray(backup.productCosts)) {
+      productCosts = restoreList('productCosts', complete, byId);
+    } else {
+      const extracted = (Array.isArray(backup.products) ? backup.products : [])
+        .filter(item => item && item.id !== undefined && item.buyPrice !== undefined)
+        .map(item => ({ id: item.id, buyPrice: Math.max(0, Number(item.buyPrice) || 0) }));
+      productCosts = extracted.length
+        ? mergeBy(cur.productCosts, extracted, byId)
+        : (Array.isArray(cur.productCosts) ? cur.productCosts : []);
+    }
+    return {
+      products,
+      sales: restoreList('sales', complete, byId),
+      moves: restoreList('moves', complete && Array.isArray(backup.moves), byId),
+      categories: restoreList('categories', complete && Array.isArray(backup.categories),
+        name => String(name),
+        item => String((item && typeof item === 'object' ? item.name : item) || '').trim() || null, true),
+      suppliers: restoreList('suppliers', complete && Array.isArray(backup.suppliers),
+        item => byId(item) || String(item.name || ''),
+        item => (typeof item === 'string' ? { name: item } : item)),
+      parked: restoreList('parked', complete && backup.parkedComplete === true, byId),
+      expenses: restoreList('expenses', complete && Array.isArray(backup.expenses), byId),
+      shifts: restoreList('shifts', complete && backup.shiftsComplete === true, byId),
+      // عميل قديم معرّفه لا يساوي تليفونه: المفتاح هو التليفون
+      // كما في السحابة، فلا يتكرر العميل نفسه بمعرّفين.
+      customers: restoreList('customers', complete && Array.isArray(backup.customers),
+        item => String(item.phone || item.id || ''),
+        item => (item && typeof item === 'object' && item.phone
+          ? { ...item, id: String(item.phone) } : item), true),
+      productCosts,
+      purchaseOrders: restoreList('purchaseOrders', complete && Array.isArray(backup.purchaseOrders), byId),
+      stockCounts: restoreList('stockCounts', complete && Array.isArray(backup.stockCounts), byId),
+      // قيد المردود معرّفه حتمي من فاتورته كما تنشئه المعاملة:
+      // مكرر لنفس الفاتورة أوله المعتمد، فلا يتضاعف المردود.
+      returnAdjustments: (() => {
+        if (!Array.isArray(backup.returnAdjustments)) {
+          return Array.isArray(cur.returnAdjustments) ? cur.returnAdjustments : [];
+        }
+        const seen = new Set();
+        const incoming = backup.returnAdjustments.filter(item => {
+          const saleId = item && typeof item === 'object' ? String(item.saleId || '') : '';
+          if (!saleId || seen.has(saleId)) return !saleId;
+          seen.add(saleId);
+          return true;
+        }).map(item => (item && item.saleId
+          ? { ...item, id: `${item.saleId}_return` } : item));
+        const keyOf = item => String(item.saleId || item.id || '');
+        return complete && backup.returnAdjustmentsComplete === true
+          ? mergeBy([], incoming, keyOf)
+          : mergeBy(cur.returnAdjustments, incoming, keyOf);
+      })()
+    };
+  }
+
 
   /* ===== صحة النظام وسجل الأخطاء =====
      أي خطأ في النظام ولو بسيطًا يجب أن يظهر للمدير في لوحة صحة النظام
@@ -4897,6 +4997,56 @@
       netDiffValue: roundMoney(list.reduce((sum, line) => sum + valueOf(line), 0))
     };
   }
+  // ح-6: تحضير تسوية جرد محليًا بنفس حراس تأكيد السحابة
+  // (confirmStockCount) حرفيًا: سطور مكررة آخر عدّ فيها هو
+  // المعتمد، وجلسة بلا سطور تُرفض، وعدّ غير رقمي النوع أو سالب
+  // يُرفض مسمّيًا، وصنف مفقود/محذوف (شبح مسودة قديمة) يُرفض بدل
+  // تسويته على نظام صفر، وسطر الوصفة يُسقط وحده. دالة نقية:
+  // ترجع السطور المسوّاة ومواصفات الحركات، والحفظ للمستدعي.
+  function prepareStockCountSettlement(count, products) {
+    const byId = new Map((Array.isArray(products) ? products : [])
+      .filter(product => product && product.id !== undefined && product.id !== null)
+      .map(product => [String(product.id), product]));
+    const dedupedLines = [...new Map((Array.isArray(count && count.lines) ? count.lines : [])
+      .filter(line => line && line.productId)
+      .map(line => [String(line.productId), line])).values()];
+    if (!dedupedLines.length) throw new Error('جلسة الجرد بلا سطور');
+    const lines = [];
+    for (const line of dedupedLines) {
+      if (typeof line.countedQty !== 'number' || !Number.isFinite(line.countedQty)) {
+        throw new Error('سطر جرد بلا عدّ فعلي: ' + String(line.name || line.productId));
+      }
+      const product = byId.get(String(line.productId));
+      if (!product || isDeletedFlag(product.deleted)) {
+        throw new Error('صنف الجرد غير موجود: ' + String(line.name || line.productId));
+      }
+      if (hasRecipe(product)) continue;
+      if (line.countedQty < 0) {
+        throw new Error('عدّ سالب أو غير رقمي في سطر الجرد: '
+          + String(line.name || line.productId));
+      }
+      const systemQty = roundQty(product.qty);
+      const countedQty = roundQty(line.countedQty);
+      const diff = roundQty(countedQty - systemQty);
+      const healedNegativeQty = diff > 0
+        ? Math.min(diff, Math.max(0, -systemQty)) : 0;
+      const unitCost = roundMoney(Math.max(0, Number(line.unitCost) || 0));
+      lines.push({
+        ...line, name: String(line.name || product.name || ''),
+        unit: String(line.unit || product.unit || ''),
+        systemQty, countedQty, diff, healedNegativeQty,
+        unitCost, diffValue: roundMoney(diff * unitCost)
+      });
+    }
+    const moves = lines.filter(line => line.diff !== 0).map(line => ({
+      productId: line.productId, productName: line.name,
+      type: line.diff > 0 ? 'in' : 'out',
+      qty: Math.abs(line.diff),
+      reason: line.healedNegativeQty > 0 ? 'جرد — تصحيح رصيد سالب' : 'جرد',
+      newQty: line.countedQty
+    }));
+    return { lines, moves };
+  }
   // شيت تقرير فروق الجرد بنفس مولّد الشيتات الاحترافي الحالي.
   function stockCountXlsxSheets(count, meta) {
     const info = meta || {};
@@ -5355,12 +5505,12 @@
     isPermanentSyncError, isNetworkSyncError, nextOfflineRetryDelayMs, availableServings,
     currentSaleLinePrice, parkedPriceDrift, mergeShiftSales,
     PURCHASE_STATUS_LABELS, purchaseOrderTotals,
-    applyPurchaseReceipt, mergePurchaseLines, validatePurchaseLines, stockCountLines, stockCountSkippedRecipes, stockCountTotals, stockCountXlsxSheets,
+    applyPurchaseReceipt, mergePurchaseLines, validatePurchaseLines, stockCountLines, stockCountSkippedRecipes, stockCountTotals, prepareStockCountSettlement, stockCountXlsxSheets,
     nextCalendarDayMs, storePeriodReport, storePeriodReportCached, periodReportFingerprint,
     periodReportCsvRows, periodReportXlsxSheets, backupXlsxSheets, buildStyledXlsx, monthSummaryRange,
     createPasswordVerifier, verifyPasswordVerifier,
     createSessionSignature, verifySessionSignature,
-    estimateJsonBytes, cloudBackupDecision, CLOUD_BACKUP_WARN_BYTES, CLOUD_BACKUP_MAX_BYTES, backupRestoreSummary, backupCompleteness, overviewTimestamp,
+    estimateJsonBytes, cloudBackupDecision, CLOUD_BACKUP_WARN_BYTES, CLOUD_BACKUP_MAX_BYTES, backupRestoreSummary, backupCompleteness, mergeLocalBackupRestore, overviewTimestamp,
     weeklyBackupDue, WEEKLY_BACKUP_INTERVAL_MS,
     sanitizeHealthMessage, addHealthError, healthErrorSummary, healthErrorFreshness, healthAgeLabel,
     systemHealthChecks, HEALTH_ERROR_LOG_MAX,

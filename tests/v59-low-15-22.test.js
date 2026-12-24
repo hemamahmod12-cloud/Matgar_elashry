@@ -201,8 +201,9 @@ test('18: نسخة قديمة بلا moves/suppliers تُقبل وتحفظ ال�
   assert.match(body, /const requiredKeys = \['products','sales'\]/,
     'moves لم تعد مطلوبة');
   assert.doesNotMatch(body, /requiredKeys = \['products','sales','moves'\]/);
-  assert.match(body, /state\.moves = Array\.isArray\(data\.moves\) \? \(mergeOnly \? mergeBackupArray\(state\.moves, data\.moves\) : data\.moves\) : state\.moves/);
-  assert.match(body, /state\.suppliers = Array\.isArray\(data\.suppliers\) \? data\.suppliers : state\.suppliers/);
+  // ح-3: غياب حقل يحفظ الحالي والجزئية تدمج — في دالة نقية
+  // مختبَرة سلوكيًا (plan-b-data-critical)، لا استبدال متفرق.
+  assert.match(body, /mergeLocalBackupRestore\(state, data\)/);
   assert.doesNotMatch(body, /state\.suppliers = Array\.isArray\(data\.suppliers\) \? data\.suppliers : \[\]/);
   // المستودع نفسه: غياب moves لا يمس الحركات الحالية
   assert.match(repoSrc, /if \(name === 'stockMoves'\) return hasMoves;/);

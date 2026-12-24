@@ -547,12 +547,10 @@ test('9ج) قائمة النسخ السحابية تُظهر بلا exportedAt �
 
 test('9د) استعادة محلية بلا مصروفات/ورديات/معلّقات تحفظ الحالية لا تمسحها', () => {
   const local = appSrc.slice(appSrc.indexOf('function importBackup('));
-  assert.match(local, /state\.parked = Array\.isArray\(data\.parked\) \? .* : state\.parked;/,
-    'معلّقات غائبة = الحالية');
-  assert.match(local, /state\.expenses = Array\.isArray\(data\.expenses\) \? .* : state\.expenses;/,
-    'مصروفات غائبة = الحالية');
-  assert.match(local, /state\.shifts = Array\.isArray\(data\.shifts\) \? .* : state\.shifts;/,
-    'ورديات غائبة = الحالية');
+  // ح-3: الغياب يحفظ الحالي والدمج بلا حذف — سلوكيًا في
+  // plan-b-data-critical عبر الدالة النقية نفسها.
+  assert.match(local, /mergeLocalBackupRestore\(state, data\)/,
+    'استعادة محلية بدالة الدمج الموحدة');
   assert.match(local, /returned: MatgarUtils\.normalizeReturnedFlag\(sale\)/,
     'مرتجعة قديمة تُطبَّع في المسار المحلي أيضًا');
 });

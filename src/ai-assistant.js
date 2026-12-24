@@ -14,10 +14,9 @@
    تكاليف ولا إجماليات مالية.
    حد استخدام محلي (بند 1، إصلاح C): 20 سؤالًا لكل مستخدم في
    اليوم (حد الخطة المجانية التقريبي) — عند بلوغه رسالة عربية
-   واضحة بلا نداء للنموذج. وبصمة للمفتاح: إن تغيّر مفتاح السحابة
+   واضحة بلا نداء للنموذج. ومقارنة بصمة المفتاحين: إن تغيّر مفتاح السحابة
    (تدوير) يستبدل المحلي على كل جهاز، فلا يبقى مفتاح قديم ملغى
-   يعمل محليًا بعد تدويره. البصمة تجزئة غير عكسية للمقارنة فقط،
-   لا تُرسل ولا تُسجَّل.
+   يعمل محليًا بعد تدويره. البصمة للمقارنة لحظيًا فقط، لا تُحفظ.
    المساعد يقترح وينفذ بموافقة المدير الصريحة فقط (2026-12-23):
    أسئلة الاقتراح من خبرة عامة + بيانات المحل منفصلين، وأسئلة
    الأرقام من البيانات فقط بلا اختراع، وأي إجراء مقترح لا يُنفذ
@@ -33,7 +32,6 @@
   'use strict';
 
   const KEY_STORAGE = 'matgar-gemini-key-v1';
-  const KEY_META_STORAGE = 'matgar-gemini-key-meta-v1';
   const USAGE_STORAGE = 'matgar-gemini-usage-v1';
   // حد الخطة المجانية التقريبي: 20 سؤالًا لكل مستخدم في اليوم.
   const AI_DAILY_LIMIT = 20;
@@ -79,26 +77,6 @@
       hash = Math.imul(hash, 0x01000193) >>> 0;
     }
     return ('0000000' + hash.toString(16)).slice(-8);
-  }
-  function getKeyMeta(storage) {
-    const store = storage || defaultStorage();
-    if (!store) return null;
-    try {
-      const parsed = JSON.parse(store.getItem(KEY_META_STORAGE) || 'null');
-      return parsed && typeof parsed === 'object' && typeof parsed.fp === 'string'
-        ? { fp: parsed.fp } : null;
-    } catch (_e) { return null; }
-  }
-  function saveKeyMeta(storage, fp) {
-    const store = storage || defaultStorage();
-    if (!store) return false;
-    try { store.setItem(KEY_META_STORAGE, JSON.stringify({ fp })); return true; }
-    catch (_e) { return false; }
-  }
-  function clearKeyMeta(storage) {
-    const store = storage || defaultStorage();
-    if (!store) return false;
-    try { store.removeItem(KEY_META_STORAGE); return true; } catch (_e) { return false; }
   }
 
   /* ---------- حد الاستخدام اليومي لكل مستخدم ----------
@@ -160,7 +138,6 @@
     if (!value) return local;
     if (local && keyFingerprint(value) === keyFingerprint(local)) return local;
     try { saveKey(value, opts.storage); } catch (_e) { /* النسخة المحلية تحسين فقط */ }
-    saveKeyMeta(opts.storage, keyFingerprint(value));
     return value;
   }
   function saveKey(key, storage) {
@@ -181,7 +158,6 @@
     const value = String(key || '').trim();
     if (!value) return { ok: false, cloudOk: false };
     if (!saveKey(value, opts.storage)) return { ok: false, cloudOk: false };
-    saveKeyMeta(opts.storage, keyFingerprint(value));
     const cloud = resolveCloud(opts);
     if (!cloud || typeof cloud.set !== 'function') return { ok: true, cloudOk: false };
     try {
@@ -202,7 +178,6 @@
   async function clearKeyAsync(options) {
     const opts = options || {};
     const localOk = clearKey(opts.storage);
-    clearKeyMeta(opts.storage);
     const cloud = resolveCloud(opts);
     if (!cloud || typeof cloud.remove !== 'function') return { ok: localOk, cloudOk: true };
     try {
