@@ -2,6 +2,7 @@
 <html lang="ar" dir="rtl" data-theme="light-mint">
 <head>
 <meta charset="UTF-8">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>مطعم وكافيه العشري</title>
 <meta name="description" content="نظام إدارة ومبيعات مطعم وكافيه العشري">
@@ -266,6 +267,7 @@
       <div class="page-head"><div><h1>الطلبات والكاشير</h1><p>استقبل طلبات الصالة والسفري والتوصيل والاستلام من شاشة واحدة</p></div><div class="page-mark">🧾</div></div>
       <div class="search-wrap" style="display:flex; gap:8px; align-items:center;">
         <div style="position:relative; flex:1;">
+          <label for="posSearch" class="sr-only" data-i18n>ابحث عن طلب بالاسم أو الباركود</label>
           <input id="posSearch" placeholder="ابحث بالاسم أو الباركود" data-i18n>
           <span class="sic">🔍</span>
         </div>
@@ -344,6 +346,7 @@
     <section class="view" id="view-products">
       <div class="page-head"><div><h1 data-i18n>إدارة المنيو</h1><p data-i18n>أنشئ منيو المطعم والكافيه وأدر الأصناف والأسعار والإضافات</p></div><div class="page-mark">🏷️</div></div>
       <div class="search-wrap">
+        <label for="prodSearch" class="sr-only" data-i18n>ابحث عن صنف في المنيو</label>
         <input id="prodSearch" placeholder="ابحث في المنيو" data-i18n>
         <span class="sic">🔍</span>
       </div>
@@ -383,6 +386,7 @@
       <div class="page-head"><button class="btn btn-outline back-arrow" id="customersBackBtn" type="button" aria-label="رجوع للتحليلات">➜ رجوع</button><div><h1>العملاء</h1><p>ابحث بالتليفون أو الاسم، وراجع طلبات كل عميل</p></div><div class="page-mark">👥</div></div>
       <div class="search-wrap" style="display:flex;gap:8px;align-items:center;">
         <div style="position:relative;flex:1;">
+          <label for="customersSearch" class="sr-only" data-i18n>ابحث عن العميل بالتليفون أو الاسم</label>
           <input id="customersSearch" placeholder="ابحث بالتليفون أو الاسم">
           <span class="sic">🔍</span>
         </div>
@@ -399,6 +403,7 @@
       <div class="card" id="tableAdminCard" style="margin-bottom:12px;display:none;">
         <div class="h2">إضافة طاولة</div>
         <div class="row" style="gap:8px;">
+          <label for="newTableName" class="sr-only" data-i18n>اسم الطاولة الجديدة</label>
           <input id="newTableName" placeholder="مثال: طاولة 4 أو طاولة VIP" maxlength="40" style="flex:1;">
           <button class="btn btn-primary" id="addTableBtn" type="button">+ إضافة طاولة</button>
         </div>
