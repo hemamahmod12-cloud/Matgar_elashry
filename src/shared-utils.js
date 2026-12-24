@@ -4903,6 +4903,56 @@
       netDiffValue: roundMoney(list.reduce((sum, line) => sum + valueOf(line), 0))
     };
   }
+  // ح-6: تحضير تسوية جرد محليًا بنفس حراس تأكيد السحابة
+  // (confirmStockCount) حرفيًا: سطور مكررة آخر عدّ فيها هو
+  // المعتمد، وجلسة بلا سطور تُرفض، وعدّ غير رقمي النوع أو سالب
+  // يُرفض مسمّيًا، وصنف مفقود/محذوف (شبح مسودة قديمة) يُرفض بدل
+  // تسويته على نظام صفر، وسطر الوصفة يُسقط وحده. دالة نقية:
+  // ترجع السطور المسوّاة ومواصفات الحركات، والحفظ للمستدعي.
+  function prepareStockCountSettlement(count, products) {
+    const byId = new Map((Array.isArray(products) ? products : [])
+      .filter(product => product && product.id !== undefined && product.id !== null)
+      .map(product => [String(product.id), product]));
+    const dedupedLines = [...new Map((Array.isArray(count && count.lines) ? count.lines : [])
+      .filter(line => line && line.productId)
+      .map(line => [String(line.productId), line])).values()];
+    if (!dedupedLines.length) throw new Error('جلسة الجرد بلا سطور');
+    const lines = [];
+    for (const line of dedupedLines) {
+      if (typeof line.countedQty !== 'number' || !Number.isFinite(line.countedQty)) {
+        throw new Error('سطر جرد بلا عدّ فعلي: ' + String(line.name || line.productId));
+      }
+      const product = byId.get(String(line.productId));
+      if (!product || isDeletedFlag(product.deleted)) {
+        throw new Error('صنف الجرد غير موجود: ' + String(line.name || line.productId));
+      }
+      if (hasRecipe(product)) continue;
+      if (line.countedQty < 0) {
+        throw new Error('عدّ سالب أو غير رقمي في سطر الجرد: '
+          + String(line.name || line.productId));
+      }
+      const systemQty = roundQty(product.qty);
+      const countedQty = roundQty(line.countedQty);
+      const diff = roundQty(countedQty - systemQty);
+      const healedNegativeQty = diff > 0
+        ? Math.min(diff, Math.max(0, -systemQty)) : 0;
+      const unitCost = roundMoney(Math.max(0, Number(line.unitCost) || 0));
+      lines.push({
+        ...line, name: String(line.name || product.name || ''),
+        unit: String(line.unit || product.unit || ''),
+        systemQty, countedQty, diff, healedNegativeQty,
+        unitCost, diffValue: roundMoney(diff * unitCost)
+      });
+    }
+    const moves = lines.filter(line => line.diff !== 0).map(line => ({
+      productId: line.productId, productName: line.name,
+      type: line.diff > 0 ? 'in' : 'out',
+      qty: Math.abs(line.diff),
+      reason: line.healedNegativeQty > 0 ? 'جرد — تصحيح رصيد سالب' : 'جرد',
+      newQty: line.countedQty
+    }));
+    return { lines, moves };
+  }
   // شيت تقرير فروق الجرد بنفس مولّد الشيتات الاحترافي الحالي.
   function stockCountXlsxSheets(count, meta) {
     const info = meta || {};
@@ -5361,7 +5411,7 @@
     isPermanentSyncError, isNetworkSyncError, nextOfflineRetryDelayMs, availableServings,
     currentSaleLinePrice, parkedPriceDrift, mergeShiftSales,
     PURCHASE_STATUS_LABELS, purchaseOrderTotals,
-    applyPurchaseReceipt, mergePurchaseLines, validatePurchaseLines, stockCountLines, stockCountSkippedRecipes, stockCountTotals, stockCountXlsxSheets,
+    applyPurchaseReceipt, mergePurchaseLines, validatePurchaseLines, stockCountLines, stockCountSkippedRecipes, stockCountTotals, prepareStockCountSettlement, stockCountXlsxSheets,
     nextCalendarDayMs, storePeriodReport, storePeriodReportCached, periodReportFingerprint,
     periodReportCsvRows, periodReportXlsxSheets, backupXlsxSheets, buildStyledXlsx, monthSummaryRange,
     createPasswordVerifier, verifyPasswordVerifier,

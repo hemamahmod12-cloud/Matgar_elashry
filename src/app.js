@@ -3122,32 +3122,15 @@ function openStockCountDetail(count){
       if(db && storageMode === 'firebase'){
         result = await MatgarCollections.confirmStockCount(count.id);
       } else {
-        const lines = (count.lines || [])
-          .filter(line => !MatgarUtils.hasRecipe(findProduct(line.productId)))
-          .map(line => {
-          const product = findProduct(line.productId);
-          const systemQty = Number(product?.qty) || 0;
-          // عدّ سالب قديم في سطر مسودة لا يُصفَّر بصمت (كان يعود
-          // سالبًا محليًا بينما الخادم يصفّره) — يُرفض مسمّيًا السطر.
-          const countedRaw = Number(line.countedQty);
-          if(!Number.isFinite(countedRaw) || countedRaw < 0){
-            throw new Error('عدّ سالب أو غير رقمي في سطر الجرد: ' + String(line.name || line.productId));
-          }
-          const countedQty = Math.round(countedRaw * 1000000) / 1000000;
-          const diff = Math.round((countedQty - systemQty) * 1000000) / 1000000;
-          const healedNegativeQty = diff > 0 ? Math.min(diff, Math.max(0, -systemQty)) : 0;
-          return { ...line, systemQty, countedQty, diff, healedNegativeQty, diffValue: MatgarUtils.roundMoney(diff * line.unitCost) };
-        });
-        result = { count: { ...count, status: 'confirmed', lines }, moves: [] };
-        lines.forEach(line => {
-          if(line.diff === 0) return;
-          const product = findProduct(line.productId);
-          if(product) product.qty = line.countedQty;
-          const move = { id: uid(), date: Date.now(), productId: line.productId,
-            productName: line.name, type: line.diff > 0 ? 'in' : 'out',
-            qty: Math.abs(line.diff),
-            reason: line.healedNegativeQty > 0 ? 'جرد — تصحيح رصيد سالب' : 'جرد',
-            newQty: line.countedQty };
+        // ح-6: نفس حراس تأكيد السحابة عبر دالة نقية مختبَرة —
+        // سطر شبح/مكرر/عدّ غير رقمي لا يُسوّى محليًا بصمت.
+        const settlement = MatgarUtils.prepareStockCountSettlement(
+          count, [...state.products, ...(state.deletedProducts || [])]);
+        result = { count: { ...count, status: 'confirmed', lines: settlement.lines }, moves: [] };
+        settlement.moves.forEach(spec => {
+          const product = findProduct(spec.productId);
+          if(product) product.qty = spec.newQty;
+          const move = { id: uid(), date: Date.now(), ...spec };
           state.moves.unshift(move);
           result.moves.push(move);
         });
