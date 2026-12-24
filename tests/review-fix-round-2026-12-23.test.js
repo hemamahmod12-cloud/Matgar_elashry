@@ -78,15 +78,18 @@ function loadRepo() {
   return ctx.window.MatgarCollections;
 }
 
-test('ح-4/ح-5: oldNumValue — نص رقمي خالص بقيمته وما عداه صفر بلا قصّ', () => {
+test('ح-4: oldNumValue — نص رقمي بقيمته بعد قصّ وتحويل عربي (دفعة A) وما عداه صفر', () => {
   const repo = loadRepo();
   assert.equal(repo.oldNumValue(800), 800);
   assert.equal(repo.oldNumValue('800'), 800);
   assert.equal(repo.oldNumValue('125.50'), 125.5);
   assert.equal(repo.oldNumValue('-30'), -30);
   assert.equal(repo.oldNumValue('0'), 0);
-  // نفس رفض regex القواعد: مسافات/أسّي/زائد/عملة/فاصلة آلاف.
-  for (const v of [' 800 ', '1e3', '+800', '800 ج.م', '1,000', '.5', '5.', '', 'abc', null, undefined, true, {}]) {
+  // دفعة A ح-4: مسافات وأرقام عربية بقيمتها عند الطرفين.
+  assert.equal(repo.oldNumValue(' 800 '), 800);
+  assert.equal(repo.oldNumValue('٨٠٠'), 800);
+  // نفس رفض regex القواعد: أسّي/زائد/عملة/فاصلة آلاف.
+  for (const v of ['1e3', '+800', '800 ج.م', '1,000', '.5', '5.', '', 'abc', null, undefined, true, {}]) {
     assert.equal(repo.oldNumValue(v), 0, JSON.stringify(v));
   }
 });

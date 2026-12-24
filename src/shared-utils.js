@@ -1983,7 +1983,7 @@
       cashSales: roundMoney(cashSales),
       shiftExpenses: roundMoney(shiftExpenses),
       // السالب يظهر كما هو: قصّه لصفر كان يخفي عجز الدرج.
-      expectedCash: roundMoney((Number(shift.openingCash) || 0) + cashSales - shiftExpenses),
+      expectedCash: roundMoney((parseArabicNumber(shift.openingCash) ?? 0) + cashSales - shiftExpenses),
       unassignedCount: unassigned.length,
       unassignedTotal: roundMoney(unassigned.reduce((sum, sale) => sum + (Number(sale.total) || 0), 0)),
       unassignedCash: roundMoney(unassigned.reduce((sum, sale) => sum + paymentCashAmount(sale), 0)),
@@ -2014,7 +2014,7 @@
       walletSales: roundMoney(walletSales),
       deliveryFees: cash.deliveryFees,
       deliveryCount: cash.deliveryCount,
-      openingCash: roundMoney(Number(shift.openingCash) || 0),
+      openingCash: roundMoney(parseArabicNumber(shift.openingCash) ?? 0),
       shiftExpenses: cash.shiftExpenses,
       expectedCash: cash.expectedCash,
       actualCash: roundMoney(actualCash),
@@ -2598,7 +2598,7 @@
           salesTotal: roundMoney(ownSales.reduce((sum, sale) => sum + (Number(sale.total) || 0), 0)),
           cashSales: cash.cashSales,
           shiftExpenses: cash.shiftExpenses,
-          openingCash: roundMoney(Number(shift.openingCash) || 0),
+          openingCash: roundMoney(parseArabicNumber(shift.openingCash) ?? 0),
           expectedCash: roundMoney(expectedCash),
           actualCash: actualCash === null ? null : roundMoney(actualCash),
           cashDifference: cashDifference === null ? null : roundMoney(cashDifference)

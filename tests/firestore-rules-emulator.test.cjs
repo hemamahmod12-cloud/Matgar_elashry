@@ -82,6 +82,15 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
         shiftNo: 9, status: 'open', openedAt: 1700000000000, openedById: CASHIER_UID,
         openingCash: '200', cashSales: '800', deleted: false
       });
+      // ح-4 (دفعة A): مجاميع نصية بمسافات وبأرقام عربية.
+      await setDoc(doc(db, 'stores/main/shifts', 'shift-legacy-spaces'), {
+        shiftNo: 13, status: 'open', openedAt: 1700000000000, openedById: CASHIER_UID,
+        openingCash: ' 200 ', cashSales: ' 800 ', deleted: false
+      });
+      await setDoc(doc(db, 'stores/main/shifts', 'shift-legacy-arabic'), {
+        shiftNo: 14, status: 'open', openedAt: 1700000000000, openedById: CASHIER_UID,
+        openingCash: '٢٠٠', cashSales: '٨٠٠', deleted: false
+      });
       await setDoc(doc(db, 'stores/main/shifts', 'shift-text-sale'), {
         shiftNo: 11, status: 'open', openedAt: 1700000000000, openedById: CASHIER_UID,
         openingCash: 500, deleted: false, totalSales: '1000', cashSales: '800',
@@ -542,6 +551,19 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
       { activeShiftId: null }, { merge: true });
     await ok('cashier closes legacy text-totals shift at true expected',
       assertSucceeds(legacyClose.commit()));
+    // ح-4 (دفعة A): نفس الإغلاق بمجاميع بمسافات وبأرقام عربية —
+    // oldNum يقصّ ويحوّل كما العميل فلا يتجاوز المتوقع سقفه.
+    for (const legacyId of ['shift-legacy-spaces', 'shift-legacy-arabic']) {
+      const batch = writeBatch(cashier);
+      batch.set(doc(cashier, 'stores/main/shifts', legacyId), {
+        status: 'closed', closedAt: serverTimestamp(), closingCash: 1000,
+        expectedCash: 1000, cashDifference: 0, updatedAt: serverTimestamp()
+      }, { merge: true });
+      batch.set(doc(cashier, 'stores/main/users', CASHIER_UID),
+        { activeShiftId: null }, { merge: true });
+      await ok('h4 cashier closes ' + legacyId + ' at true expected',
+        assertSucceeds(batch.commit()));
+    }
     await ok('admin creates negative-expected shift',
       assertSucceeds(setDoc(doc(admin, 'stores/main/shifts', 'shift-neg'), {
         shiftNo: 10, status: 'open', openedAt: 1700000000000, openedById: CASHIER_UID,
