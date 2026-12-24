@@ -565,10 +565,10 @@ service cloud.firestore {
     // م-3: منشأ العميل ثابت بيد الموظف — يُكتب فقط شفاءً لغائب/فارغ كما يفعل customerBackfill حرفيًا، ولا تُستبدل قيمة قائمة.
     function customerOriginKept() {
       return (!(resource.data.get('createdBy', '') is string
-            && resource.data.createdBy.size() > 0)
-          || request.resource.data.createdBy == resource.data.createdBy)
+            && resource.data.get('createdBy', '').size() > 0)
+          || request.resource.data.get('createdBy', '') == resource.data.get('createdBy', ''))
         && (resource.data.get('createdAt', null) == null
-          || request.resource.data.createdAt == resource.data.createdAt);
+          || request.resource.data.get('createdAt', null) == resource.data.get('createdAt', null));
     }
     // م-3: قيد تدقيق بيع/استرجاع الكاشير مربوط بفاتورة حقيقية له بعد المعاملة (targetId كما يكتبه العميل) وحالتها ورقمها.
     function auditSaleBound(storeId) {

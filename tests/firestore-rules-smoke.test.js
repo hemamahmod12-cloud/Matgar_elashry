@@ -62,6 +62,14 @@ assert.match(rules, /request\.resource\.data\.cashDifferenceNote is string/);
 assert.match(rules, /request\.resource\.data\.cashDifferenceNote\.size\(\) <= 200/);
 assert.match(rules, /request\.resource\.data\.cashDifference == 0/);
 assert.match(rules, /cashDifferenceNote/);
+// م-3 (إصلاح 2026-12-24): customerOriginKept يقرأ منشأ العميل عبر .get()
+// فقط — وصول نقطي لحقل غائب (createdBy/createdAt) يرمي خطأ ويرفض
+// شفاء عميل legacy بلا منشأ؛ والمساواة نفسها عبر .get() أيضًا.
+const originFn = rules.split('function customerOriginKept()')[1].split('function ')[0];
+assert.doesNotMatch(originFn, /resource\.data\.createdBy(?!\w)/);
+assert.doesNotMatch(originFn, /resource\.data\.createdAt(?!\w)/);
+assert.match(originFn, /resource\.data\.get\('createdBy', ''\)\.size\(\) > 0/);
+assert.match(originFn, /request\.resource\.data\.get\('createdBy', ''\) == resource\.data\.get\('createdBy', ''\)/);
 assert.ok(fs.existsSync('firestore.rules.legacy'));
 assert.ok(!fs.existsSync('firestore.rules.next'));
 assert.match(fs.readFileSync('tests/firestore-rules-emulator.test.cjs', 'utf8'), /initializeTestEnvironment/);
