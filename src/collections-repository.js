@@ -543,8 +543,8 @@
   // لم يُسلَّم يجب أن يظهر في مطبخ الكاشير وطاولته مشغولة، لا
   // يختفي لأنه ليس طلبه ولا لخروجه من النافذة. returned == false
   // شرط القواعد للرؤية التشغيلية (المرتجع لا يعود للوحة)؛
-  // فاتورة قديمة بلا returned/kitchenStatus لا تصل بهذا الاستعلام
-  // (غياب الحقل لا يطابق where) وتبقى مسار المدير العالق (ح-5).
+  // والقديم بلا returned/kitchenStatus يصله readLegacyOperational
+  // أدناه (ح-2: غياب الحقل لا يطابق where أبدًا).
   // الأحدث أولًا وبحد 200 حتى لا يبتلع تراكم قديم ضخم الحصة.
   async function readKitchenPending() {
     try {
@@ -583,15 +583,66 @@
     return sortByDateDesc(docsFromSnapshot(snapshot));
   }
 
+  // ح-2: طلب تشغيلي مفتوح كما تعرّفه القواعد operationalSale
+  // حرفيًا، مع مرتجع بصيغه القديمة كلها (isReturnedLegacy) حتى
+  // لا يعود مرتجع status/returnedAt للوحة. الحالة الغائبة/الغريبة
+  // لصالة/توصيل تُطبَّع محليًا إلى 'new' (لا تُكتب) فتظهر على
+  // اللوحتين، وأول تقديم حالة يكتبها صريحة فيشفى المستند.
+  function operationalOnly(sales) {
+    return (Array.isArray(sales) ? sales : []).filter(sale => {
+      if (!sale || isReturnedLegacy(sale)) return false;
+      const type = sale.restaurantOrder && sale.restaurantOrder.orderType;
+      return ['new', 'preparing', 'ready'].includes(sale.kitchenStatus)
+        || ['new', 'on_way'].includes(sale.deliveryStatus)
+        || (type === 'dine_in'
+          && !['new', 'preparing', 'ready', 'served'].includes(sale.kitchenStatus))
+        || (type === 'delivery'
+          && !['new', 'on_way', 'delivered'].includes(sale.deliveryStatus));
+    }).map(sale => {
+      const type = sale.restaurantOrder && sale.restaurantOrder.orderType;
+      const patch = {};
+      if (type === 'dine_in'
+        && !['new', 'preparing', 'ready', 'served'].includes(sale.kitchenStatus)) {
+        patch.kitchenStatus = 'new';
+      }
+      if (type === 'delivery'
+        && !['new', 'on_way', 'delivered'].includes(sale.deliveryStatus)) {
+        patch.deliveryStatus = 'new';
+      }
+      return Object.keys(patch).length ? { ...sale, ...patch } : sale;
+    });
+  }
+
+  // ح-2: القديم بلا حقول حالة لا يطابقه أي where على الحالة أو
+  // returned (الغائب خارج الفهرس)، فالحقل الوحيد المضمون هو نوع
+  // الطلب نفسه: صالة/توصيل بحد 200 لكل نوع، والتصفية المحلية
+  // operationalOnly تُبقي المفتوح فقط (المسلّم/المرتجع/المنتهي
+  // يسقط محليًا). إن رفضت القواعد قائمة نوع الطلب حيًا (القواعد
+  // ليست مرشحًا — تحتاج إثباتًا من قيود الاستعلام، يُحسم في
+  // محاكي CI/حيًا بعد الرفع) يرجع فارغًا ولا يكسر التحميل ولا
+  // المسار الرئيسي المثبت أعلاه.
+  function legacyOperationalQuery(orderType) {
+    return collection('sales')
+      .where('restaurantOrder.orderType', '==', orderType)
+      .limit(200);
+  }
+  async function readLegacyOperational() {
+    const lists = await Promise.all(['dine_in', 'delivery'].map(orderType =>
+      legacyOperationalQuery(orderType).get()
+        .then(docsFromSnapshot)
+        .catch(() => [])));
+    return mergeById(...lists);
+  }
+
   // الرؤية التشغيلية الكاملة للكاشير: مطبخ + توصيل مفتوحان من
   // كل الموظفين، في قائمة منفصلة عن مبيعاته حتى لا تدخل طلبات
   // الزملاء تقاريره/ورديته. بلا تكاليف (productCosts مقفلة
   // بالقواعد) وبلا تاريخ منتهٍ (القواعد تقصرها على المفتوح).
   async function readOperationalSales() {
-    const [kitchen, delivery] = await Promise.all([
-      readKitchenPending(), readDeliveryOpen()
+    const [kitchen, delivery, legacy] = await Promise.all([
+      readKitchenPending(), readDeliveryOpen(), readLegacyOperational()
     ]);
-    return mergeById(kitchen, delivery);
+    return operationalOnly(mergeById(kitchen, delivery, legacy));
   }
 
   // جلب فترة محددة عند الطلب فقط (تقرير أسبوع/شهر/الكل عند حجم كبير، أو
@@ -1951,13 +2002,17 @@
   // الموظفين (نفس فلاتر readOperationalSales وقواعدها)، بلا
   // ترتيب خادمي حتى لا يحتاج فهرسًا مركبًا جديدًا للاشتراك.
   // طلب يُسلَّم/يُرجع يخرج من اللقطة فتتحرر طاولته لحظيًا.
+  // ح-2: اشتراكا نوع الطلب للقديم بلا حقول حالة، وخطؤهما
+  // (رفض قواعد محتمل حيًا) لا يكسر الاشتراك الرئيسي.
   function subscribeOperationalSales(onChange, onError) {
     let kitchen = null;
     let delivery = null;
+    const legacy = { dine_in: [], delivery: [] };
     let stopped = false;
     const emit = () => {
       if (stopped || kitchen === null || delivery === null) return;
-      onChange(sortByDateDesc(mergeById(kitchen, delivery)).slice(0, 400));
+      onChange(sortByDateDesc(operationalOnly(
+        mergeById(kitchen, delivery, legacy.dine_in, legacy.delivery))).slice(0, 400));
     };
     const unsubKitchen = collection('sales')
       .where('returned', '==', false)
@@ -1969,7 +2024,15 @@
       .where('deliveryStatus', 'in', ['new', 'on_way'])
       .limit(200)
       .onSnapshot(snapshot => { delivery = docsFromSnapshot(snapshot); emit(); }, onError);
-    return () => { stopped = true; unsubKitchen(); unsubDelivery(); };
+    const unsubLegacy = ['dine_in', 'delivery'].map(orderType =>
+      legacyOperationalQuery(orderType).onSnapshot(
+        snapshot => { legacy[orderType] = docsFromSnapshot(snapshot); emit(); },
+        () => { legacy[orderType] = []; emit(); }));
+    return () => {
+      stopped = true;
+      unsubKitchen(); unsubDelivery();
+      unsubLegacy.forEach(unsub => unsub());
+    };
   }
 
   // تحديث حالة المطبخ فقط — القواعد تسمح للموظف بتغيير حقول المطبخ فقط على الفاتورة.

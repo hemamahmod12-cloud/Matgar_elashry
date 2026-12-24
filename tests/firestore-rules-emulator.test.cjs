@@ -1273,6 +1273,29 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
       assertSucceeds(getDocs(query(collection(cashier, 'stores/main/sales'),
         where('returned', '==', false),
         where('deliveryStatus', 'in', ['new', 'on_way'])))));
+    // ح-2: قديم زميل بلا returned/kitchenStatus (صالة) وبلا
+    // deliveryStatus (توصيل) — العميل يجلب بنوع الطلب ويصفّي
+    // محليًا. هذا الاختبار يحسم في CI إن كانت القواعد تقبل قائمة
+    // نوع الطلب (القواعد ليست مرشحًا)؛ فشله يعني قرار توسيع
+    // قائمة في القواعد أو شفاء بيانات، لا ترقيع عميل.
+    await seed('stores/main/sales/sale-op-legacy-table', {
+      invoiceNo: 813, cashierId: OTHER_CASHIER_UID, items: [{ productId: 'p1', qty: 1 }],
+      subtotal: 10, discount: 0, tax: 0, total: 10, paymentMethod: 'نقدي',
+      received: 10, change: 0,
+      restaurantOrder: { orderType: 'dine_in', reference: 'طاولة 1', note: '' }
+    });
+    await seed('stores/main/sales/sale-op-legacy-delivery', {
+      invoiceNo: 814, cashierId: OTHER_CASHIER_UID, items: [{ productId: 'p1', qty: 1 }],
+      subtotal: 10, discount: 0, tax: 0, total: 10, paymentMethod: 'نقدي',
+      received: 10, change: 0, kitchenStatus: 'ready',
+      restaurantOrder: { orderType: 'delivery', reference: '', note: '' }
+    });
+    await ok('h2 cashier lists legacy dine-in sales by order type',
+      assertSucceeds(getDocs(query(collection(cashier, 'stores/main/sales'),
+        where('restaurantOrder.orderType', '==', 'dine_in')))));
+    await ok('h2 cashier lists legacy delivery sales by order type',
+      assertSucceeds(getDocs(query(collection(cashier, 'stores/main/sales'),
+        where('restaurantOrder.orderType', '==', 'delivery')))));
     await ok('1 colleague advances kitchen status',
       assertSucceeds(setDoc(doc(cashier, 'stores/main/sales', 'sale-op-kitchen'),
         { kitchenStatus: 'preparing' }, { merge: true })));
