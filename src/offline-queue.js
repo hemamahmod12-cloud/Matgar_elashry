@@ -1,4 +1,9 @@
-/* طابور المبيعات Offline: idempotent، قابل لإعادة المحاولة؛ كمياته المعلّقة محجوزة محليًا من المتاح (ح-6). */
+/* طابور المبيعات Offline: idempotent، قابل لإعادة المحاولة؛ كمياته المعلّقة محجوزة محليًا من المتاح (ح-6).
+   الترتيب (بند 7، إصلاح C): برقم تسلسل محلي متزايد (seq) يُسند
+   عند الإدراج — لا بساعة الجهاز؛ سجلات قديمة بلا seq تُرتَّب
+   بتاريخ إنشائها ثم معرّف العملية. تاريخ البيع المعروض يبقى
+   وقت جهاز الكاشير (يُقصّ بساعة الخادم عند المزامنة)، والفاتورة
+   تحمل createdAt من الخادم للتدقيق — الحدود في docs/OFFLINE-SYNC.md. */
 (function (global) {
   'use strict';
 
@@ -101,6 +106,8 @@
     return Object.assign({}, record, {
       status,
       attempts,
+      // بند 7: seq فاسد/غائب = 0 (سجل قديم يُرتَّب بتاريخه).
+      seq: cleanCount(record.seq),
       nextAttemptAt: exhausted ? 0 : cleanTime(record.nextAttemptAt),
       createdAt: cleanTime(record.createdAt),
       lastError: record.lastError
@@ -162,14 +169,24 @@
   const api = {
     async enqueue(payload, options) {
       if (!payload || !payload.clientOperationId) throw new Error('invalid-payload');
-      // get() يستخدم مفتاح objectStore مباشرة؛ لا نقرأ الطابور كله لكل فاتورة.
-      const existing = await getRecord(payload.clientOperationId);
+      // قراءة واحدة للطابور: فحص المكرر + أساس التسلسل.
+      // بند 7: seq = الأعلى الموجود (seq أو تاريخ إنشاء قديم) + 1،
+      // وبحد أدنى وقت الإدراج — فيبقى فوق كل سجل قديم حتى مع
+      // ساعة جهاز متأخرة، وترتيب الإدراج ثابت مهما قُلبت الساعة
+      // بعدها. تبويبان يدرجان في اللحظة نفسها قد يتساوى seq
+      // فيكسر التعادلَ التاريخُ ثم المعرّف (حد موثّق).
+      const records = await allRecords();
+      const existing = records.find(item => item.clientOperationId === payload.clientOperationId);
       if (existing) return { ...existing, duplicate: true };
+      const base = records.reduce((max, item) => Math.max(max,
+        Number(item.seq || 0) || 0, Number(item.createdAt || 0) || 0), 0);
+      const seq = Math.max(base + 1, Date.now());
       return put({
         clientOperationId: payload.clientOperationId,
         type: 'SALE',
         status: 'pending',
         createdAt: Date.now(),
+        seq,
         attempts: 0,
         lastError: null,
         // م-5: بيع أُدرج بعد فشل شبكي يستحق بعد مهلة قصيرة لا
@@ -183,7 +200,11 @@
       const now = Date.now();
       return allRecords().then(items => items
         .filter(item => (item.status === 'pending' || !item.status) && Number(item.attempts || 0) < MAX_ATTEMPTS && Number(item.nextAttemptAt || 0) <= now)
-        .sort((a, b) => Number(a.createdAt || 0) - Number(b.createdAt || 0)));
+        // بند 7: الترتيب بتسلسل الإدراج (seq) لا بساعة الجهاز؛
+        // بلا seq (سجل قديم) بتاريخ الإنشاء، ثم معرّف العملية.
+        .sort((a, b) => (Number(a.seq || a.createdAt || 0) - Number(b.seq || b.createdAt || 0))
+          || (Number(a.createdAt || 0) - Number(b.createdAt || 0))
+          || String(a.clientOperationId).localeCompare(String(b.clientOperationId))));
     },
     // عيب 34: العدّاد كان يحسب كل سجلات الطابور بما فيها failed
     // (فشل نهائي يحتاج تدخلًا يدويًا، لا مزامنة)؛ يُحسب الآن المنتظر
