@@ -324,12 +324,12 @@ test('10) المستودع: فاتورة مرتجعة أصلًا ترفض بكو
     items: [{ productId: 'cake', qty: 2 }]
   }, 'return_sale1');
   await repo.processReturnRequest(requestId);
-  // طلب جديد لنفس الفاتورة بعد إتمام الأول (طلب قديم أعيد إنشاؤه).
-  const secondId = await repo.createReturnRequest({
+  // طلب جديد لنفس الفاتورة بعد إتمام الأول: ح-5 يرفضه عند
+  // الإنشاء نفسه بنفس الكود الموحّد، قبل أي كتابة.
+  await assert.rejects(() => repo.createReturnRequest({
     cashierId: 'cashier1', saleId: 'sale1',
     items: [{ productId: 'cake', qty: 2 }]
-  }, 'return_sale1_retry');
-  await assert.rejects(() => repo.processReturnRequest(secondId), err => {
+  }, 'return_sale1_retry'), err => {
     assert.equal(err.code, 'already-returned', 'الكود موحّد مع الواجهة');
     assert.match(err.message, /مرتجعة بالفعل/);
     return true;

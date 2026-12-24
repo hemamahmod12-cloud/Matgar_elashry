@@ -1318,6 +1318,32 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     await ok('h2 cashier lists legacy delivery sales by order type',
       assertSucceeds(getDocs(query(collection(cashier, 'stores/main/sales'),
         where('restaurantOrder.orderType', '==', 'delivery')))));
+    // ح-5: استرجاع ثانٍ لفاتورة مرتجعة بصيغة قديمة (status أو
+    // returnedAt بلا علم) مرفوض في القواعد نفسها — لا مضاعفة
+    // مخزون حتى لو تجاوز عميلٌ فحص الواجهة والمستودع.
+    for (const [saleId, extra] of [
+      ['sale-h5-status', { status: 'returned' }],
+      ['sale-h5-returnedat', { returnedAt: 1700000000000 }]
+    ]) {
+      await seed('stores/main/sales/' + saleId, {
+        invoiceNo: 815, cashierId: CASHIER_UID, items: [{ productId: 'p1', qty: 1 }],
+        subtotal: 10, discount: 0, tax: 0, total: 10, paymentMethod: 'نقدي',
+        received: 10, change: 0, createdAt: serverTimestamp(), ...extra
+      });
+      await seed('stores/main/returnRequests/ret-' + saleId, {
+        cashierId: CASHIER_UID, status: 'pending', saleId,
+        items: [{ productId: 'p1', qty: 1 }]
+      });
+      const batch = writeBatch(cashier);
+      batch.set(doc(cashier, 'stores/main/returnRequests', 'ret-' + saleId),
+        { status: 'completed', completedAt: serverTimestamp() }, { merge: true });
+      batch.set(doc(cashier, 'stores/main/sales', saleId), {
+        returned: true, returnedAt: serverTimestamp(), returnedBy: CASHIER_UID,
+        returnRequestId: 'ret-' + saleId
+      }, { merge: true });
+      await ok('h5 second return of legacy-returned ' + saleId + ' is denied',
+        assertFails(batch.commit()));
+    }
     await ok('1 colleague advances kitchen status',
       assertSucceeds(setDoc(doc(cashier, 'stores/main/sales', 'sale-op-kitchen'),
         { kitchenStatus: 'preparing' }, { merge: true })));

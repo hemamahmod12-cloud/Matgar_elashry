@@ -29,6 +29,20 @@ service cloud.firestore {
     function flagOn(v) {
       return v == true || v == 1 || (v is string && v.trim().lower() in ['true', '1']);
     }
+    // ح-5: مرتجعة بصيغها القديمة كلها كما في العميل
+    // normalizeReturnedFlag/isReturnedLegacy: علم returned، أو
+    // status نصية 'returned'، أو returnedAt موجود (رقم موجب/
+    // timestamp/نص غير فارغ). فحص العلم وحده كان يسمح باسترجاع
+    // ثانٍ يضاعف المخزون.
+    function returnedLegacy(data) {
+      let at = data.get('returnedAt', null);
+      return flagOn(data.get('returned', false))
+        || (data.get('status', '') is string
+            && data.status.trim().lower() == 'returned')
+        || at is timestamp
+        || (at is number && at > 0)
+        || (at is string && at.trim().size() > 0 && at.trim() != '0');
+    }
     function staffRole(d) {
       return d.get('role', '') is string ? d.get('role', '').trim().lower() : '';
     }
@@ -52,6 +66,11 @@ service cloud.firestore {
         && (!('syncedById' in data) || data.syncedById == request.auth.uid);
     }
     // 1: طلب تشغيلي مفتوح يُقرأ لكل موظف (مطبخ/طاولة/توصيل زميل)؛ المنتهي/المرتجع تاريخٌ لصاحبه والمدير فقط، والتكلفة مقفلة أصلًا.
+    // علم returned وحده هنا عمدًا لا returnedLegacy: هذه الدالة
+    // تُثبت استعلام القائمة (returned == false + حالة مفتوحة)،
+    // وحقلا status/returnedAt مجهولان للاستعلام فيكسران إثباته.
+    // المرتجعة بصيغة قديمة تُستبعد من اللوحة بتصفية العميل
+    // operationalOnly، واسترجاعها الثاني ممنوع بحرّاس التحديث.
     function operationalSale(data) {
       let ro = data.get('restaurantOrder', {});
       return !flagOn(data.get('returned', false))
@@ -626,7 +645,7 @@ service cloud.firestore {
       // (المفتوحة تُعكس مجاميعها فالقيد معها ازدواج محاسبي).
       return adjustmentId == saleId + '_return'
         && sale.get('returned', false) == true
-        && !flagOn(before.get('returned', false))
+        && !returnedLegacy(before)
         && sale.get('returnedBy', '') == request.auth.uid
         && d.returnedBy == request.auth.uid
         && reqBefore.get('status', '') == 'pending'
@@ -943,7 +962,7 @@ service cloud.firestore {
           // على المناوبة (operationalSale)، والمالك الأصلي
           // والمدير مسمّيان معه لا بدلًا منه.
           (changedOnly(['kitchenStatus', 'kitchenUpdatedAt', 'kitchenCreatedAt'])
-            && !flagOn(resource.data.get('returned', false))
+            && !returnedLegacy(resource.data)
             && request.resource.data.kitchenStatus in ['preparing', 'ready', 'served']
             && (isAdmin(storeId) || resource.data.cashierId == request.auth.uid
               || resource.data.get('originalCashierId', '') == request.auth.uid
@@ -963,7 +982,7 @@ service cloud.firestore {
           // (انظر فرع المطبخ): فاتورة زامَنها المدير عن صاحبها
           // يقدّم توصيلها صاحبها الأصلي كما يقدّمه صاحب cashierId.
           || (changedOnly(['deliveryStatus', 'deliveryUpdatedAt'])
-            && !flagOn(resource.data.get('returned', false))
+            && !returnedLegacy(resource.data)
             && (isAdmin(storeId) || resource.data.cashierId == request.auth.uid
               || resource.data.get('originalCashierId', '') == request.auth.uid
               || operationalSale(resource.data))
@@ -983,7 +1002,7 @@ service cloud.firestore {
           // 8: returned نصي قديم ('false') غير مرتجعة أيضًا — == false الصارمة كانت ترفضه فيقتل الاسترجاع كله.
           || (changedOnly(['returned', 'returnedAt', 'returnedBy', 'returnRequestId',
                 'loyaltyBalanceAfterReturn', 'loyaltyReversalShortfall'])
-            && !flagOn(resource.data.get('returned', false))
+            && !returnedLegacy(resource.data)
             && request.resource.data.returned == true
             && request.resource.data.returnedBy == request.auth.uid
             // ح-4: صاحب الفاتورة الأصلي (زامَنها المدير عنه) يرجعها

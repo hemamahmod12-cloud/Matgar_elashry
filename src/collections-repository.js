@@ -4312,6 +4312,14 @@
         return requestId;
       }
     }
+    // ح-5: لا طلب استرجاع لفاتورة مرتجعة بصيغة قديمة أصلًا —
+    // الرفض هنا قبل أي كتابة، وprocessReturnRequest خط الدفاع
+    // الثاني داخل المعاملة نفسها.
+    if (payload && payload.saleId) {
+      const saleSnap = await collection('sales').doc(String(payload.saleId)).get();
+      if (saleSnap.exists && isReturnedLegacy(saleSnap.data())) throw Object.assign(
+        new Error('الفاتورة مرتجعة بالفعل'), { code: 'already-returned' });
+    }
     await ref.set({
       ...payload,
       status: 'pending',
@@ -4348,7 +4356,10 @@
         // كود موحّد مع الواجهة: 'already-returned' — قبل التوحيد
         // كانت الرسالة العربية وحدها فمات فرع الواجهة الذي يفحص
         // الكود، ووصل الاسترجاع لرسالة فشل عامة.
-        if (isTrueFlag(sale.returned)) throw Object.assign(
+        // ح-5: مرتجعة بصيغها القديمة كلها (status/returnedAt بلا
+        // علم) كـ normalizeReturnedFlag — فحص العلم وحده كان
+        // يعيدها للمخزون مرة ثانية فيضاعفه.
+        if (isReturnedLegacy(sale)) throw Object.assign(
           new Error('الفاتورة مرتجعة بالفعل'), { code: 'already-returned' });
         const userSnap = await tx.get(collection('users').doc(uid));
         if (!userSnap.exists || !accountActive(userSnap.data())) throw accountInactiveError(userSnap.exists ? userSnap.data() : null);

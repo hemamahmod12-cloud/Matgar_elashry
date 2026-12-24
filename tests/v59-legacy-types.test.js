@@ -285,7 +285,7 @@ test('5) اللوحة تستعمل الفحص الصارم نفسه (مصدر ap
   // حارس الاسترجاع المزدوج يعيش في المسار الحي لا في فرع storeData
   // المحذوف: processReturnRequest يرفض فاتورة مرتجعة أصلًا.
   // الكود موحّد 'already-returned' (بند 10) مع الرسالة العربية نفسها.
-  assert.match(repoSrc, /if \(isTrueFlag\(sale\.returned\)\) throw Object\.assign\(\s*new Error\('الفاتورة مرتجعة بالفعل'\), \{ code: 'already-returned' \}\)/);
+  assert.match(repoSrc, /if \(isReturnedLegacy\(sale\)\) throw Object\.assign\(\s*new Error\('الفاتورة مرتجعة بالفعل'\), \{ code: 'already-returned' \}\)/);
 });
 
 /* ---------- 6) deleted/active النصيان ---------- */
