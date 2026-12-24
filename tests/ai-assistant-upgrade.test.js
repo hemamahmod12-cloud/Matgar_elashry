@@ -45,7 +45,10 @@ test('سياق المدير: منيو كاملة بأسعار وتكاليف م�
   const ai = loadAssistant();
   const now = new Date(2026, 11, 23, 12, 0, 0).getTime();
   const state = {
-    settings: { storeName: 'العشري', currency: 'ج.م' },
+    // بند 3 (إصلاح C): التكاليف تُضمَّن فقط بتفعيل صريح من المدير —
+    // هذا الاختبار يغطي مسار التفعيل؛ الافتراضي (بلا العلامة)
+    // بلا تكاليف ويغطيه tests/fix-c-item3-assistant-costs.test.js.
+    settings: { storeName: 'العشري', currency: 'ج.م', assistantIncludeCosts: true },
     products: [
       { id: 'p1', name: 'برجر لحم', category: 'وجبات', sellPrice: '110', qty: '5', unit: 'قطعة' },
       { id: 'p2', name: 'شاي', category: 'مشروبات', sellPrice: 15, qty: 0, buyPrice: 4 }, // تكلفة قديمة على المنتج

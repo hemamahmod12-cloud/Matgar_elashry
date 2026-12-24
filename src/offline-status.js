@@ -149,7 +149,8 @@
     // النهائي للمدير بسبب وتدقيق؛ بلا وحدة كاشير محمّلة لا شيء.
     const salesCountEl = document.getElementById('offlineSalesCount');
     if (salesCountEl) {
-      salesCountEl.style.cursor = 'pointer';
+      // style قد تغيب في محاكاة اختبار بعنصر أدنى — الحارس يمنع كسر init كله.
+      if (salesCountEl.style) salesCountEl.style.cursor = 'pointer';
       salesCountEl.setAttribute('role', 'button');
       salesCountEl.setAttribute('title', 'فتح مركز المزامنة — مراجعة الفواتير الفاشلة أو المعلقة');
       salesCountEl.addEventListener('click', () => {

@@ -14,6 +14,14 @@
   const STALE_SYNCING_MS = 5 * 60 * 1000;
   let dbPromise = null;
 
+  // بند 7: أعلى seq شوهد في هذه الجلسة — ذاكرة فقط. قراءة كاملة
+  // واحدة عند أول إدراج (لفحص المكرر + أساس التسلسل)، وبعدها
+  // get واحد للمكرر + put؛ قراءة كاملة عند كل إدراج كانت ترفع
+  // p95 الإدراج فوق 25ms مع نمو الطابور (اختبار الضغط).
+  // تبويب آخر قد يدرج seq أعلى دون علمنا — التعادل يُكسر
+  // بالتاريخ ثم المعرّف (حد موثّق في docs/OFFLINE-SYNC.md).
+  let maxSeqSeen = null;
+
   // إصدار موحد 2 لكل فاتحي storeSystemDB_v1 (الشعار، التطبيق،
   // الطابور، شريط الاتصال) بترقية محروسة بـ objectStoreNames.contains:
   // اختلاف الإصدارات كان يغلق الاتصالات (connection closing ×13).
@@ -146,6 +154,14 @@
 
   function putMany(records) {
     if (!records.length) return Promise.resolve(0);
+    // كتابة جماعية قد تحمل seq أعلى — حدّث الذاكرة وإلا أعاد
+    // الإدراج التالي seqًا أقل من موجود (انظر maxSeqSeen).
+    if (maxSeqSeen !== null) {
+      for (const record of records) {
+        maxSeqSeen = Math.max(maxSeqSeen,
+          Number(record.seq || 0) || 0, Number(record.createdAt || 0) || 0);
+      }
+    }
     return withDb(db => new Promise((resolve, reject) => {
       const tx = db.transaction(OUTBOX, 'readwrite');
       const store = tx.objectStore(OUTBOX);
@@ -169,19 +185,27 @@
   const api = {
     async enqueue(payload, options) {
       if (!payload || !payload.clientOperationId) throw new Error('invalid-payload');
-      // قراءة واحدة للطابور: فحص المكرر + أساس التسلسل.
       // بند 7: seq = الأعلى الموجود (seq أو تاريخ إنشاء قديم) + 1،
       // وبحد أدنى وقت الإدراج — فيبقى فوق كل سجل قديم حتى مع
       // ساعة جهاز متأخرة، وترتيب الإدراج ثابت مهما قُلبت الساعة
       // بعدها. تبويبان يدرجان في اللحظة نفسها قد يتساوى seq
       // فيكسر التعادلَ التاريخُ ثم المعرّف (حد موثّق).
-      const records = await allRecords();
-      const existing = records.find(item => item.clientOperationId === payload.clientOperationId);
+      // الأساس من الذاكرة بعد أول إدراج (انظر maxSeqSeen أعلاه).
+      let existing = null;
+      let base = 0;
+      if (maxSeqSeen === null) {
+        const records = await allRecords();
+        existing = records.find(item => item.clientOperationId === payload.clientOperationId);
+        base = records.reduce((max, item) => Math.max(max,
+          Number(item.seq || 0) || 0, Number(item.createdAt || 0) || 0), 0);
+        maxSeqSeen = base;
+      } else {
+        existing = await getRecord(payload.clientOperationId);
+        base = maxSeqSeen;
+      }
       if (existing) return { ...existing, duplicate: true };
-      const base = records.reduce((max, item) => Math.max(max,
-        Number(item.seq || 0) || 0, Number(item.createdAt || 0) || 0), 0);
       const seq = Math.max(base + 1, Date.now());
-      return put({
+      const saved = await put({
         clientOperationId: payload.clientOperationId,
         type: 'SALE',
         status: 'pending',
@@ -194,6 +218,8 @@
         nextAttemptAt: cleanTime(options && options.nextAttemptAt),
         payload
       });
+      maxSeqSeen = Math.max(maxSeqSeen, seq);
+      return saved;
     },
     list() { return allRecords(); },
     pending() {

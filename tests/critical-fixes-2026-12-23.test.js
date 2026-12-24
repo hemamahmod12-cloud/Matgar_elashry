@@ -123,10 +123,15 @@ test('ح-5: لا حساب مباشر على sale.total أو amount في القو
   assert.match(rules, /oldNum\(sale, 'total'\)/);
 });
 
-/* ح-7: إعادة المحاولة اليدوية تُحيي المستنفدة */
+/* ح-7: إعادة المحاولة اليدوية تُحيي المستنفدة — عبر المسار الموحد
+   (بند 6، إصلاح C): retryOfflineQueue مندوب لـ syncAllOfflineQueues،
+   والإحياء (pending + تصفير attempts) في reviveFailedOfflineSales. */
 test('ح-7: retryOfflineQueue يصفّر attempts', () => {
   const at = cashierSrc.indexOf('async function retryOfflineQueue()');
-  assert.match(cashierSrc.slice(at, at + 1600), /status:'pending', attempts:0/);
+  assert.match(cashierSrc.slice(at, at + 400), /await syncAllOfflineQueues\(true\)/);
+  const reviveAt = cashierSrc.indexOf('async function reviveFailedOfflineSales()');
+  assert.ok(reviveAt > 0, 'reviveFailedOfflineSales غائبة من الكاشير');
+  assert.match(cashierSrc.slice(reviveAt, reviveAt + 1600), /status:'pending', attempts:0/);
 });
 
 /* ح-8: بصمة جوهر البيع وخانة لكل عملية */

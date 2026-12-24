@@ -199,6 +199,11 @@ function createCashier(options = {}) {
     function uid() { return 'uid-1'; }
     async function save() { return true; }
     function logAudit() {}
+    // بند 8 (إصلاح C): إعادة تحقق الدور عند المزامنة — من app.js
+    // في الإنتاج؛ هنا مسار الكاشير العادي (ليس جلسة أوفلاين)
+    // فيُعطَّل التحقق، واختبار بند 8 نفسه له محاكاته الخاصة.
+    function isOfflineSessionUser() { return false; }
+    async function revalidateOfflineSessionRole() { return true; }
     ${options.extract && options.extract.includes('confirmSale') ? '' : `
     async function confirmSale(opts) {
       globalThis.__calls.confirmSale.push(opts);

@@ -72,18 +72,29 @@ test('مفتاح مفقود محليًا يُجلب من السحابة وتُح
   assert.equal(value, 'cloud-key-abc');
   assert.equal(cloud.getCalls, 1);
   assert.equal(store.get(ai.KEY_STORAGE), 'cloud-key-abc');
-  // المرة التالية محلية بلا نداء سحابة.
+  // بند 1 (إصلاح C): كل قراءة تتحقق من السحابة للتدوير —
+  // المرة التالية تقرأ السحابة أيضًا (getCalls=1) لا المحلي فقط.
   cloud.getCalls = 0;
   assert.equal(await ai.getKeyAsync({ cloud }), 'cloud-key-abc');
-  assert.equal(cloud.getCalls, 0);
+  assert.equal(cloud.getCalls, 1);
 });
 
-test('مفتاح محلي موجود لا يقرأ السحابة أصلًا', async () => {
-  const { ai } = loadAssistant();
+test('مفتاح محلي موجود والسحابة بمفتاح مختلف: التدوير يستبدل المحلي', async () => {
+  const { ai, store } = loadAssistant();
   ai.saveKey('local-key');
   const cloud = fakeCloud('cloud-key-abc');
-  assert.equal(await ai.getKeyAsync({ cloud }), 'local-key');
-  assert.equal(cloud.getCalls, 0);
+  assert.equal(await ai.getKeyAsync({ cloud }), 'cloud-key-abc');
+  assert.equal(cloud.getCalls, 1);
+  assert.equal(store.get(ai.KEY_STORAGE), 'cloud-key-abc');
+});
+
+test('مفتاح محلي موجود والسحابة بنفس المفتاح: يبقى المحلي بلا كتابة', async () => {
+  const { ai, store } = loadAssistant();
+  ai.saveKey('same-key');
+  const cloud = fakeCloud('same-key');
+  assert.equal(await ai.getKeyAsync({ cloud }), 'same-key');
+  assert.equal(cloud.getCalls, 1);
+  assert.equal(store.get(ai.KEY_STORAGE), 'same-key');
 });
 
 test('بلا اتصال (السحابة ترمي) يفشل بهدوء بلا تعليق وبلا رمي', async () => {

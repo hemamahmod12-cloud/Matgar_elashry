@@ -23,7 +23,10 @@ const shifts = [
 
 function setup(queue, currentUser) {
   return createCashier({
-    extract: ['syncOfflineSales', 'scheduleOfflineRetry', 'retryOfflineQueue'],
+    extract: ['syncOfflineSales', 'scheduleOfflineRetry', 'retryOfflineQueue',
+      // بند 6 (إصلاح C): retryOfflineQueue مندوب للمسار الموحد —
+      // يستدعي syncAllOfflineQueues + reviveFailedOfflineSales.
+      'syncAllOfflineQueues', 'reviveFailedOfflineSales'],
     queue,
     currentUser,
     openShift: { id: 'shift-admin', status: 'open' },
