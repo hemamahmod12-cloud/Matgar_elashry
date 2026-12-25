@@ -108,44 +108,62 @@
   }
 
   /* ---------- حد الاستخدام اليومي لكل مستخدم ----------
-     عدّاد محلي في localStorage: { userId, day: 'YYYY-MM-DD',
-     count }. سجل فاسد/قديم يُقرأ صفرًا. يُحسب النداء الواحد
-     للنموذج مرة واحدة مهما جرّب النموذج البديل؛ وبلا userId
-     يُحسب على «guest» مشتركًا — المتصل يمرّر معرّف المستخدم. */
+     عدّاد محلي في localStorage: { day: 'YYYY-MM-DD',
+     users: { u1: 20, u2: 1 } } — عدّاد مستقل لكل مستخدم في
+     اليوم نفسه، فتبديل المستخدم على جهاز مشترك لا يستبدل
+     عدّاد غيره (بند 2). سجل قديم بصيغة المستخدم الواحد
+     {userId, day, count} يُهاجَر كما هو عند قراءته؛ وسجل
+     فاسد/قديم يُقرأ صفرًا. يُحسب النداء الواحد للنموذج مرة
+     واحدة مهما جرّب النموذج البديل؛ وبلا userId يُحسب على
+     «guest» مشتركًا — المتصل يمرّر معرّف المستخدم. */
   function dayKey(nowMs) {
     const date = new Date(num(nowMs) || Date.now());
     const pad = value => String(value).padStart(2, '0');
     return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate());
   }
+  function cleanUsageCount(value) {
+    const count = Number(value);
+    return Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
+  }
   function readUsage(storage) {
     const store = storage || defaultStorage();
     if (!store) return null;
-    try {
-      const parsed = JSON.parse(store.getItem(USAGE_STORAGE) || 'null');
-      if (!parsed || typeof parsed !== 'object') return null;
-      const count = Number(parsed.count);
-      return {
-        userId: String(parsed.userId || 'guest'),
-        day: String(parsed.day || ''),
-        count: Number.isFinite(count) && count > 0 ? Math.floor(count) : 0
-      };
-    } catch (_e) { return null; }
+    let parsed;
+    try { parsed = JSON.parse(store.getItem(USAGE_STORAGE) || 'null'); }
+    catch (_e) { return null; }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const day = String(parsed.day || '');
+    if (parsed.users && typeof parsed.users === 'object' && !Array.isArray(parsed.users)) {
+      const users = {};
+      for (const [userId, count] of Object.entries(parsed.users)) {
+        const clean = cleanUsageCount(count);
+        if (clean > 0) users[String(userId)] = clean;
+      }
+      return { day, users };
+    }
+    // سجل قديم بصيغة المستخدم الواحد: يُهاجَر لمستخدمه كما هو.
+    const legacy = cleanUsageCount(parsed.count);
+    const legacyId = String(parsed.userId || 'guest');
+    return { day, users: legacy > 0 ? { [legacyId]: legacy } : {} };
   }
   function getDailyUsage(userId, nowMs, storage) {
     const usage = readUsage(storage);
     if (!usage) return 0;
-    if (usage.userId !== String(userId || 'guest')) return 0;
     if (usage.day !== dayKey(nowMs)) return 0;
-    return usage.count;
+    return usage.users[String(userId || 'guest')] || 0;
   }
   function recordUsage(userId, nowMs, storage) {
     const store = storage || defaultStorage();
     if (!store) return 0;
     const day = dayKey(nowMs);
-    const current = getDailyUsage(userId, nowMs, store);
-    const next = current + 1;
+    const id = String(userId || 'guest');
+    const next = getDailyUsage(id, nowMs, store) + 1;
+    // عدّادات اليوم نفسه لغيره من المستخدمين تبقى كما هي.
+    const usage = readUsage(store);
+    const users = (usage && usage.day === day) ? { ...usage.users } : {};
+    users[id] = next;
     try {
-      store.setItem(USAGE_STORAGE, JSON.stringify({ userId: String(userId || 'guest'), day, count: next }));
+      store.setItem(USAGE_STORAGE, JSON.stringify({ day, users }));
     } catch (_e) { /* العدّاد تحسين: فشل حفظه لا يمنع السؤال */ }
     return next;
   }
