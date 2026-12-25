@@ -48,6 +48,13 @@
   const FALLBACK_MODEL = 'gemini-3.6-flash';
   const ENDPOINT_BASE = 'https://generativelanguage.googleapis.com/v1beta/models/';
   const TIMEOUT_MS = 30000;
+  // مهلة انتظار السحابة عند وجود مفتاح محلي (م-23، بند 3):
+  // 750ms تغطي رحلة شبكة بطيئة (~500ms) فيُحترم التدوير/
+  // الإلغاء في أول سؤال بدل تسليم الملغى ثم مسحه، وتبقى دون
+  // ثانية فيقرأ المفتاح الصالح سريعًا رغم سحابة بطيئة جدًا.
+  // إلغاء أبطأ من المهلة يسلَّم مرة ثم يُمسح بالخلفية —
+  // انتظار السحابة دائمًا كان سيكسر القراءة السريعة.
+  const CLOUD_GRACE_MS = 750;
 
   /* ---------- المفتاح: محلي أولًا، وسحابة المدير عند غيابه ----------
      المخزن السحابي يُحقن من app.js عند دخول أي موظف، ويُسحب عند الخروج؛ بلا حقن يعمل المساعد محليًا
@@ -204,18 +211,18 @@
     saveKeyMeta(opts.storage, keyFingerprint(value));
     return value;
   }
-  // مفتاح للاستخدام: محلي صالح يعمل فورًا بلا انتظار شبكة
-  // (دفعة C م-23) والمزامنة تجري خلفيًا للتدوير/الإلغاء؛
-  // بلا محلي يُنتظر جلب السحابة كما كان.
+  // مفتاح للاستخدام: محلي صالح يعمل بعد مهلة قصيرة تنتظر
+  // حكم السحابة (تدوير/إلغاء) بلا تعليق على شبكة بطيئة جدًا
+  // (دفعة C م-23، بند 3)؛ وبلا محلي يُنتظر جلب السحابة كما كان.
   async function getKeyAsync(options) {
     const opts = options || {};
     const local = getKey(opts.storage);
     if (local) {
-      // مهلة قصيرة للتدوير/الإلغاء إن ردّت الشبكة فورًا،
-      // وإلا المحلي يعمل بلا تعليق على شبكة بطيئة.
+      // مهلة للتدوير/الإلغاء تغطي رحلة شبكة بطيئة، وإلا
+      // المحلي يعمل بلا تعليق على شبكة بطيئة جدًا.
       const refreshed = refreshKeyFromCloud(opts).catch(() => local);
       if (typeof setTimeout !== 'function') return local;
-      const grace = new Promise(resolve => setTimeout(() => resolve(local), 150));
+      const grace = new Promise(resolve => setTimeout(() => resolve(local), CLOUD_GRACE_MS));
       return Promise.race([refreshed, grace]);
     }
     return refreshKeyFromCloud(opts);
