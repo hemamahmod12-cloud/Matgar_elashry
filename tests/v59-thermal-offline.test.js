@@ -203,6 +203,40 @@ test('عيب 4: بيانات قديمة ناقصة تُرفض برسالة تح�
     [{ productId: 'p1', qty: 0 }], products), 'كمية المنتج غير صالحة');
 });
 
+test('عيب 4: كمية نصية قديمة (عربية/لاتينية) تُقبل أوفلاين كما يقبلها البيع الحي، والفاسدة تُرفض', () => {
+  // البيع الحي يطبّع الكمية بـ parseArabicNumber (collections-repository.js):
+  // «٢» و«٢٫٥» و«2» صالحة — الأوفلاين كان يرفضها (Number على العربية
+  // NaN، وtypeof على مخزون نصي).
+  assert.equal(MatgarUtils.checkLocalSaleStock(
+    [{ productId: 'p1', qty: '٢' }], products), null);
+  assert.equal(MatgarUtils.checkLocalSaleStock(
+    [{ productId: 'p1', qty: '٢٫٥' }], products), null);
+  assert.equal(MatgarUtils.checkLocalSaleStock(
+    [{ productId: 'p1', qty: '2' }], products), null);
+  // مخزون نصي قديم («١٠» عربية و'10' لاتينية) يُقرأ بقيمته لا يُرفض.
+  const textStock = [
+    { id: 'p1', name: 'كابتشينو', qty: '١٠' },
+    { id: 'p2', name: 'لاتيه', qty: '10' }
+  ];
+  assert.equal(MatgarUtils.checkLocalSaleStock(
+    [{ productId: 'p1', qty: 2 }], textStock), null);
+  assert.equal(MatgarUtils.checkLocalSaleStock(
+    [{ productId: 'p2', qty: 11 }], textStock), 'المخزون غير كافٍ للمنتج: لاتيه');
+  // الفاسد فعلًا يُرفض كما قبل: نص غير رقمي، وصفر/سالب عربيين.
+  assert.equal(MatgarUtils.checkLocalSaleStock(
+    [{ productId: 'p1', qty: 'abc' }], products), 'كمية المنتج غير صالحة');
+  assert.equal(MatgarUtils.checkLocalSaleStock(
+    [{ productId: 'p1', qty: '٢x' }], products), 'كمية المنتج غير صالحة');
+  assert.equal(MatgarUtils.checkLocalSaleStock(
+    [{ productId: 'p1', qty: '٠' }], products), 'كمية المنتج غير صالحة');
+  assert.equal(MatgarUtils.checkLocalSaleStock(
+    [{ productId: 'p1', qty: '-٢' }], products), 'كمية المنتج غير صالحة');
+  assert.equal(MatgarUtils.checkLocalSaleStock(
+    [{ productId: 'p1', qty: 1 }],
+    [{ id: 'p1', name: 'كابتشينو', qty: 'abc' }]),
+    'كمية المخزون ناقصة لهذا الصنف: كابتشينو');
+});
+
 test('عيب 4: مسار الأوفلاين في confirmSale يفحص المخزون قبل إدراج الطابور', () => {
   const offlineBranch = cashierSrc.slice(
     cashierSrc.indexOf("if(!fromOfflineQueue && !navigator.onLine){"),

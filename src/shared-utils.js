@@ -4697,7 +4697,9 @@
       // تُطبَّع بقاعدة الكميات نفسها roundQty (6 خانات) لا تُرفض
       // بشرط العدد الصحيح — القواعد تقبل أي رقم موجب، والمخزون
       // والمكونات كسرية أصلًا. الصفر/السالب/غير الرقمي مرفوض كما هو.
-      const qty = roundQty(Number(line && line.qty));
+      // الكمية النصية/العربية («٢»، «٢٫٥») تُقرأ هنا بنفس دالة
+      // البيع الحي parseArabicNumber لا بـ Number (يعطي NaN عليها).
+      const qty = roundQty(parseArabicNumber(line && line.qty) ?? NaN);
       if (!Number.isFinite(qty) || qty <= 0) return 'كمية المنتج غير صالحة';
       const product = byId.get(productId);
       if (!product) return 'أحد المنتجات غير موجود';
@@ -4725,14 +4727,17 @@
           ? `مكون الوصفة غير موجود أو محذوف (لازم لصنف: ${entry.forName})`
           : 'أحد المنتجات محذوف';
       }
-      if (typeof product.qty !== 'number' || !Number.isFinite(product.qty)) {
+      // مخزون نصي/عربي قديم («١٠») يُقرأ بقيمته بنفس دالة البيع
+      // الحي parseArabicNumber — typeof number كان يرفضه برسالة
+      // «ناقصة» المضللة؛ الفاسد فعلًا (null) يُرفض كما هو.
+      if (parseArabicNumber(product.qty) === null) {
         return entry.isIngredient
           ? `كمية مخزون المكوّن ناقصة (لازم لصنف: ${entry.forName})`
           : 'كمية المخزون ناقصة لهذا الصنف: ' + String(product.name || '');
       }
-      if (roundQty(product.qty) < entry.totalQty) {
+      if (roundQty(parseArabicNumber(product.qty)) < entry.totalQty) {
         return entry.isIngredient
-          ? `مخزون المكون غير كافٍ: ${String(product.name || '')} (لازم لصنف: ${entry.forName}، المتاح ${roundQty(product.qty)} والمطلوب ${entry.totalQty})`
+          ? `مخزون المكون غير كافٍ: ${String(product.name || '')} (لازم لصنف: ${entry.forName}، المتاح ${roundQty(parseArabicNumber(product.qty))} والمطلوب ${entry.totalQty})`
           : 'المخزون غير كافٍ للمنتج: ' + String(product.name || '');
       }
     }
