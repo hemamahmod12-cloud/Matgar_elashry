@@ -18,7 +18,9 @@
    (تدوير) يستبدل المحلي على كل جهاز، فلا يبقى مفتاح قديم ملغى
    يعمل محليًا بعد تدويره، وإلغاؤه سحابيًا يمسح النسخة المحلية
    التي جاءت منه. علامة البصمة المحفوظة تثبت أن النسخة المحلية
-   من السحابة (م-22) — بلا أي جزء من المفتاح نفسه.
+   من السحابة (م-22) — بلا أي جزء من المفتاح نفسه — ولا تُثبت
+   إلا بعد تأكيد الحفظ السحابي؛ فشل الحفظ يترك المفتاح محليًا
+   فقط بلا علامة فلا يمسحه فراغ السحابة (بند 1).
    المساعد يقترح وينفذ بموافقة المدير الصريحة فقط (2026-12-23):
    أسئلة الاقتراح من خبرة عامة + بيانات المحل منفصلين، وأسئلة
    الأرقام من البيانات فقط بلا اختراع، وأي إجراء مقترح لا يُنفذ
@@ -174,7 +176,12 @@
       }
       return local;
     }
-    if (local && keyFingerprint(value) === keyFingerprint(local)) return local;
+    if (local && keyFingerprint(value) === keyFingerprint(local)) {
+      // السحابة تؤكد المفتاح نفسه: أعد تثبيت البصمة إن فُقدت
+      // (حفظ دون اتصال مثلًا) فيبقى انتشار الإلغاء صحيحًا.
+      saveKeyMeta(opts.storage, keyFingerprint(value));
+      return local;
+    }
     try { saveKey(value, opts.storage); } catch (_e) { /* النسخة المحلية تحسين فقط */ }
     saveKeyMeta(opts.storage, keyFingerprint(value));
     return value;
@@ -208,20 +215,30 @@
   // حفظ في الاثنين: المحلي أولًا (يعمل دون اتصال)، ثم السحابة مع
   // قراءة تحقق. ok=false تعني فشل المحلي نفسه؛ cloudOk=false مع
   // ok=true تعني «محلي فقط — أعد الحفظ عند الاتصال».
+  // البصمة لا تُثبت إلا بعد تأكيد السحابة أنها تحفظ المفتاح
+  // نفسه: حفظ فاشل سحابيًا يترك المفتاح محليًا فقط بلا بصمة،
+  // فلا يمسحه فراغ السحابة لاحقًا (بند 1). وبصمة قديمة تطابق
+  // المفتاح نفسه تبقى: إعادة حفظ المفتاح السحابي دون اتصال
+  // لا تفقد انتشاره عند الإلغاء.
   async function saveKeyAsync(key, options) {
     const opts = options || {};
     const value = String(key || '').trim();
     if (!value) return { ok: false, cloudOk: false };
     if (!saveKey(value, opts.storage)) return { ok: false, cloudOk: false };
-    saveKeyMeta(opts.storage, keyFingerprint(value));
+    const previousMeta = getKeyMeta(opts.storage);
+    const markLocalOnly = () => {
+      if (!previousMeta || previousMeta.fp !== keyFingerprint(value)) clearKeyMeta(opts.storage);
+    };
     const cloud = resolveCloud(opts);
-    if (!cloud || typeof cloud.set !== 'function') return { ok: true, cloudOk: false };
+    if (!cloud || typeof cloud.set !== 'function') { markLocalOnly(); return { ok: true, cloudOk: false }; }
     try {
       const written = await cloud.set(value);
-      if (written === false) return { ok: true, cloudOk: false };
+      if (written === false) { markLocalOnly(); return { ok: true, cloudOk: false }; }
       const back = String(await cloud.get() || '').trim();
-      return { ok: true, cloudOk: back === value };
-    } catch (_e) { return { ok: true, cloudOk: false }; }
+      if (back !== value) { markLocalOnly(); return { ok: true, cloudOk: false }; }
+      saveKeyMeta(opts.storage, keyFingerprint(value));
+      return { ok: true, cloudOk: true };
+    } catch (_e) { markLocalOnly(); return { ok: true, cloudOk: false }; }
   }
   function clearKey(storage) {
     const store = storage || defaultStorage();
