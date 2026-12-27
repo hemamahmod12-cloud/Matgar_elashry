@@ -2796,6 +2796,13 @@
       const shiftNo = counterSnap.exists
         ? Math.max(1, Math.floor(numberOrZero(counterSnap.data().nextShiftNo) || 1))
         : Math.max(1, Math.floor(numberOrZero(shift.shiftNo) || 1));
+      // رصيد افتتاحي غير رقمي يُرفض صراحة بدل تصفيره بصمت؛
+      // الفارغ/الغائب صفر شرعي (وردية بلا نقد افتتاحي).
+      if (shift.openingCash !== undefined && shift.openingCash !== null
+          && String(shift.openingCash).trim() !== ''
+          && parseArabicNumber(shift.openingCash) === null) {
+        throw new Error('رصيد الافتتاح غير رقمي — اكتب رقمًا (0 أو أكثر) أو اتركه فارغًا');
+      }
       const now = serverTimestamp();
       const record = {
         ...shift,
@@ -2868,6 +2875,18 @@
       if (!isAdmin && !isOrphanShift(shift)
         && shiftOwnerId(shift) !== uid) throw new Error('لا يمكنك إغلاق وردية مستخدم آخر');
       if (shift.status !== 'open') throw new Error('الوردية مغلقة بالفعل');
+      // عدّ/متوقع غير رقمي يُرفض صراحة بدل تصفيره بصمت فيُسجَّل
+      // فارق وهمي؛ الواجهة ترفضهما قبلًا، وهذا حارس أخير.
+      if (patch && patch.closingCash !== undefined && patch.closingCash !== null
+          && String(patch.closingCash).trim() !== ''
+          && parseArabicNumber(patch.closingCash) === null) {
+        throw new Error('النقد الفعلي غير رقمي — أعد عدّ الدرج واكتب المبلغ');
+      }
+      if (patch && patch.expectedCash !== undefined && patch.expectedCash !== null
+          && String(patch.expectedCash).trim() !== ''
+          && parseArabicNumber(patch.expectedCash) === null) {
+        throw new Error('النقد المتوقع غير رقمي — أعد حساب ملخص الوردية');
+      }
       const closingCash = Math.max(0, numberOrZero(patch && patch.closingCash));
       const expectedCash = numberOrZero(patch && patch.expectedCash);
       // سبب الفارق (patch.cashDifferenceNote): يُكتب هنا منذ 2026-12-21
@@ -4131,6 +4150,13 @@
         // (إن وُجد في طلب مدفوع قبل الإلغاء) = الخاضع للضريبة،
         // + الضريبة + رسوم التوصيل = الإجمالي. الرسوم لا تخضع
         // للضريبة ولا للخصم.
+        // رسوم غير رقمية تُرفض صراحة بدل تصفيرها بصمت فيُباع
+        // التوصيل بلا رسوم؛ الفارغة صفر شرعي.
+        if (saleRequest.deliveryFee !== undefined && saleRequest.deliveryFee !== null
+            && String(saleRequest.deliveryFee).trim() !== ''
+            && parseArabicNumber(saleRequest.deliveryFee) === null) {
+          throw new Error('رسوم التوصيل غير رقمية');
+        }
         if (numberOrZero(saleRequest.deliveryFee) < 0) {
           throw new Error('رسوم التوصيل غير صالحة');
         }

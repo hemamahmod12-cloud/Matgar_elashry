@@ -1869,6 +1869,12 @@ async function confirmSale(options = {}){
   if(!fromOfflineQueue && orderMeta.orderType === 'delivery'){
     const feeRawEl = document.getElementById('payDeliveryFee') || document.getElementById('deliveryFee');
     const feeRaw = feeRawEl ? MatgarUtils.parseArabicNumber(feeRawEl.value) : null;
+    // رسوم غير رقمية تُرفض صراحة بدل تصفيرها بصمت فيُباع
+    // التوصيل بلا رسوم؛ الفارغة صفر شرعي.
+    if(feeRawEl && String(feeRawEl.value ?? '').trim() !== '' && feeRaw === null){
+      toast('رسوم التوصيل غير رقمية — اكتب رقمًا أو اتركها فارغة');
+      return null;
+    }
     if(feeRaw !== null && feeRaw < 0){
       toast('رسوم التوصيل لا يمكن أن تكون سالبة — راجع الرسوم قبل التأكيد');
       return null;

@@ -2345,9 +2345,11 @@ function openProductForm(p, overrides){
     const buyPrice = formNumber('f_buy');
     const sellPrice = formNumber('f_sell');
     const minQty = formNumber('f_min');
+    const qty = formNumber('f_qty');
     if(buyPrice === null || buyPrice < 0){ failSave('تكلفة الصنف غير صحيحة — اكتب رقمًا (0 أو أكثر)'); return; }
     if(sellPrice === null || sellPrice < 0){ failSave('سعر البيع غير صحيح — اكتب رقمًا (0 أو أكثر)'); return; }
     if(minQty === null || minQty < 0){ failSave('حد التنبيه غير صحيح — اكتب رقمًا (0 أو أكثر)'); return; }
+    if(qty === null || qty < 0){ failSave('الكمية الافتتاحية غير صحيحة — اكتب رقمًا (0 أو أكثر)'); return; }
     const rawRecipe = readRecipeRows();
     const recipeCheck = MatgarUtils.validateRecipeLines(rawRecipe, editing ? p.id : null);
     if(!recipeCheck.valid){ failSave(recipeCheck.errors[0]); return; }
@@ -2430,7 +2432,7 @@ function openProductForm(p, overrides){
       Object.assign(currentProduct, data);
       logAudit('تعديل منتج', 'products', { name: currentProduct.name, id: currentProduct.id });
     } else {
-      data.openingQty = Math.max(0, MatgarUtils.parseArabicNumber(document.getElementById('f_qty').value) || 0);
+      data.openingQty = Math.max(0, qty);
       // في السحابة حركة الرصيد الافتتاحي هي التي ترفع الكمية؛ حفظها
       // أولًا ثم الحركة كان سيضاعفها. محليًا لا معاملة فتبقى كما هي.
       data.qty = (db && storageMode === 'firebase') ? 0 : data.openingQty;
@@ -5970,7 +5972,17 @@ async function openShiftManager(){
       }
       const originalOpenText = openShiftBtn.textContent;
       openShiftBtn.textContent = 'جارٍ فتح الوردية…';
-      const openingCash = Math.max(0, MatgarUtils.parseArabicNumber(document.getElementById('shiftOpeningCash').value) || 0);
+      // رصيد افتتاحي غير رقمي يُرفض صراحة بدل تصفيره بصمت؛
+      // الفارغ صفر شرعي (وردية بلا نقد افتتاحي).
+      const openingRaw = document.getElementById('shiftOpeningCash').value;
+      const openingParsed = MatgarUtils.parseArabicNumber(openingRaw);
+      if(String(openingRaw ?? '').trim() !== '' && (openingParsed === null || openingParsed < 0)){
+        openShiftBtn.disabled = false;
+        openShiftBtn.textContent = originalOpenText;
+        toast('الرصيد الافتتاحي غير رقمي — اكتب رقمًا (0 أو أكثر) أو اتركه فارغًا');
+        return;
+      }
+      const openingCash = Math.max(0, openingParsed ?? 0);
       const draft = { id:uid(), shiftNo: MatgarUtils.nextShiftNo(state.shifts), status:'open', openedAt:Date.now(), openedById:currentUser?.id||'', openedByName:currentUser?.name||'', openingCash, openingNote:document.getElementById('shiftOpeningNote').value.trim(), totalSales:0, cashSales:0, cardSales:0, walletSales:0, salesCount:0 };
       try{
         const shift = (COLLECTIONS_BACKEND_ENABLED)
@@ -6020,6 +6032,7 @@ async function openShiftManager(){
       <div class="rline"><span>بطاقة</span><b>${money(summary.cardSales)}</b></div>
       <div class="rline"><span>محفظة</span><b>${money(summary.walletSales)}</b></div>
       <div class="rline"><span>رسوم توصيل (${summary.deliveryCount} طلب · ضمن الإجمالي)</span><b>${money(summary.deliveryFees)}</b></div>
+      ${summary.invalidAmounts.length ? `<div class="rline" style="color:var(--danger)"><span>قيم قديمة غير مقروءة لم تدخل الملخص (${summary.invalidAmounts.length}) — راجعها المدير</span><b>${summary.invalidAmounts.map(item => item.invoiceNo ? `فاتورة ${item.invoiceNo}` : item.field).join('، ')}</b></div>` : ''}
       ${summary.unassignedCount ? `<div class="rline" style="color:var(--danger)"><span>فواتير قديمة بلا وردية في نفس الفترة (غير محسوبة هنا)</span><b>${summary.unassignedCount} فاتورة - ${money(summary.unassignedTotal)}</b></div>` : ''}
       ${queuedBlock ? `<div class="rline" style="color:var(--danger)"><span>${esc(queuedBlock)}</span></div>` : ''}
     </div>
@@ -6047,7 +6060,29 @@ async function openShiftManager(){
     }
     const originalText = closeShiftBtn.textContent;
     closeShiftBtn.textContent = 'جارٍ إغلاق الوردية…';
-    const closingCash = Math.max(0, MatgarUtils.parseArabicNumber(document.getElementById('shiftClosingCash').value) || 0);
+    // عدّ إغلاق غير رقمي أو فارغ يُرفض صراحة بدل تصفيره بصمت —
+    // صفر صامت هنا كان يسجّل فارقًا كاملًا بقيمة المتوقع.
+    const closingRaw = document.getElementById('shiftClosingCash').value;
+    if(String(closingRaw ?? '').trim() === ''){
+      closeShiftBtn.disabled = false;
+      closeShiftBtn.textContent = originalText;
+      toast('اكتب النقد الفعلي بعد عدّ الدرج أولًا');
+      return;
+    }
+    const closingParsed = MatgarUtils.parseArabicNumber(closingRaw);
+    if(closingParsed === null){
+      closeShiftBtn.disabled = false;
+      closeShiftBtn.textContent = originalText;
+      toast('النقد الفعلي غير رقمي — اكتب المبلغ بعد عدّ الدرج');
+      return;
+    }
+    if(closingParsed < 0){
+      closeShiftBtn.disabled = false;
+      closeShiftBtn.textContent = originalText;
+      toast('النقد الفعلي لا يمكن أن يكون سالبًا');
+      return;
+    }
+    const closingCash = closingParsed;
     // المتوقع يُعاد حسابه لحظة الإغلاق الفعلي لا لحظة فتح النافذة:
     // مبيعات وصلت بعد فتح المدير كانت تُحسب بمتوقع قديم فيُسجَّل
     // فارق وهمي. النقد الفعلي المُدخل لا يتغير — هو عدّ الدرج —

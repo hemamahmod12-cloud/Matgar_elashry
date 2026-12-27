@@ -2011,6 +2011,16 @@
   function shiftCashSummary(shift, sales, expenses, nowMs, allShifts) {
     const openedAt = shiftOpenedMs(shift);
     const closedAt = shift.closedAt ? overviewTimestamp(shift.closedAt) : (Number(nowMs) || Date.now());
+    // قيم قديمة غير مقروءة تُعلَن في invalidAmounts بدل تصفيرها
+    // بصمت: المجموع يحسب المقروء فقط كما قبل، لكن الإغلاق
+    // والتقارير ترى ما سقط ولماذا (البند 6 — القديم يُعلَن،
+    // والجديد المُدخل الآن يُرفض عند الإدخال).
+    const invalidAmounts = [];
+    const openingParsed = parseArabicNumber(shift.openingCash);
+    if (shift.openingCash !== undefined && shift.openingCash !== null
+        && String(shift.openingCash).trim() !== '' && openingParsed === null) {
+      invalidAmounts.push({ field: 'openingCash', raw: shift.openingCash ?? null });
+    }
     // النقد الفعلي في الدرج: جزء النقدي فقط من كل فاتورة (المقسّمة
     // لا تدخل بكامل إجماليها)، والقديمة الأحادية كما كانت.
     const cashSales = (Array.isArray(sales) ? sales : [])
@@ -2020,6 +2030,9 @@
       .filter(e => expenseBelongsToShift(e, shift, allShifts, closedAt))
       .reduce((sum, e) => {
         const amount = expenseAmount(e.amount);
+        if (amount === null) {
+          invalidAmounts.push({ id: e.id ?? null, field: 'expenseAmount', raw: e.amount ?? null });
+        }
         return sum + (amount !== null ? amount : 0);
       }, 0);
     // رسوم التوصيل في الوردية: من فواتيرها غير المرتجعة،
@@ -2027,6 +2040,17 @@
     // والرسوم داخلة في الإجمالي فلا تُضاف للنقد مرة ثانية).
     const ownSales = (Array.isArray(sales) ? sales : [])
       .filter(sale => sale && isActiveSale(sale) && sale.shiftId != null && String(sale.shiftId) === String(shift.id ?? ''));
+    ownSales.forEach(sale => {
+      const label = sale.invoiceNo ?? sale.id ?? null;
+      if (sale.total !== undefined && sale.total !== null
+          && String(sale.total).trim() !== '' && parseArabicNumber(sale.total) === null) {
+        invalidAmounts.push({ invoiceNo: label, field: 'total', raw: sale.total });
+      }
+      if (sale.deliveryFee !== undefined && sale.deliveryFee !== null
+          && String(sale.deliveryFee).trim() !== '' && parseArabicNumber(sale.deliveryFee) === null) {
+        invalidAmounts.push({ invoiceNo: label, field: 'deliveryFee', raw: sale.deliveryFee });
+      }
+    });
     // فواتير قديمة بلا shiftId ضمن زمن الوردية: لا تُنسب لها، لكن
     // تُحسب وتُعرض كتحذير عند الإغلاق بدل إسقاطها بصمت من النقد
     // المتوقع (تظهر كفارق موجب في الدرج بلا تفسير).
@@ -2042,7 +2066,8 @@
       unassignedTotal: roundMoney(unassigned.reduce((sum, sale) => sum + (parseArabicNumber(sale.total) || 0), 0)),
       unassignedCash: roundMoney(unassigned.reduce((sum, sale) => sum + paymentCashAmount(sale), 0)),
       deliveryFees: roundMoney(ownSales.reduce((sum, sale) => sum + (parseArabicNumber(sale.deliveryFee) || 0), 0)),
-      deliveryCount: ownSales.filter(sale => sale.restaurantOrder?.orderType === 'delivery' || sale.deliveryStatus).length
+      deliveryCount: ownSales.filter(sale => sale.restaurantOrder?.orderType === 'delivery' || sale.deliveryStatus).length,
+      invalidAmounts
     };
   }
 
@@ -2060,6 +2085,11 @@
     const salesTotal = ownSales.reduce((sum, s) => sum + (parseArabicNumber(s.total) || 0), 0);
     const actualCash = Math.max(0, parseArabicNumber(closingCash) || 0);
     const cashDifference = roundMoney(actualCash - cash.expectedCash);
+    const invalidAmounts = [...(cash.invalidAmounts || [])];
+    if (closingCash !== undefined && closingCash !== null
+        && String(closingCash).trim() !== '' && parseArabicNumber(closingCash) === null) {
+      invalidAmounts.push({ field: 'closingCash', raw: closingCash });
+    }
     return {
       invoiceCount: ownSales.length,
       salesTotal: roundMoney(salesTotal),
@@ -2075,7 +2105,8 @@
       cashDifference,
       hasDifference: Math.abs(cashDifference) >= 0.005,
       unassignedCount: cash.unassignedCount,
-      unassignedTotal: cash.unassignedTotal
+      unassignedTotal: cash.unassignedTotal,
+      invalidAmounts
     };
   }
 
