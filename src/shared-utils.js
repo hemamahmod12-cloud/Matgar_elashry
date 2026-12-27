@@ -44,6 +44,14 @@
     return Number.isFinite(parsed) ? parsed : null;
   }
 
+  // رقم قديم بقيمته للتقارير والمخزون: عربي/نص رقمي يُقرأ،
+  // وغير المقروء صفر كما كان Number(...) || 0 — لا يُستخدم
+  // لمدخلات جديدة (هناك الرفض الصريح، البند 6).
+  function legacyNum(value) {
+    const parsed = parseArabicNumber(value);
+    return parsed === null ? 0 : parsed;
+  }
+
   // مبلغ مصروف صالح: أرقام عربية تُقرأ بقيمتها، والسالب/غير
   // المقروء مرفوض (null) لا صفرًا ولا سالبًا يسمّم مجاميع التقارير.
   function expenseAmount(value) {
@@ -2104,8 +2112,8 @@
       const recipe = hasRecipe(product);
       const qty = recipe
         ? availableServings(product, list)
-        : roundQty(Number(product.qty) || 0);
-      const minQty = Math.max(0, Number(product.minQty) || 0);
+        : roundQty(product.qty);
+      const minQty = Math.max(0, legacyNum(product.minQty));
       const category = String(product.category || '').replace(/[-_]+/g, ' ');
       const usedByCount = usedBy.get(String(product.id)) || 0;
       return {
@@ -2347,7 +2355,7 @@
       .filter(sale => sale && isDeletedFlag(sale.deleted));
     const deletedSalesInfo = {
       count: deletedSales.length,
-      total: roundMoney(deletedSales.reduce((sum, sale) => sum + (Number(sale.total) || 0), 0))
+      total: roundMoney(deletedSales.reduce((sum, sale) => sum + (legacyNum(sale.total)), 0))
     };
     const allSales = (Array.isArray(data.sales) ? data.sales : [])
       .filter(sale => sale && !isDeletedFlag(sale.deleted))
@@ -2392,22 +2400,22 @@
         if (!inPeriod(sale._reportTime, from, to)) continue;
         if (normalizeReturnedFlag(sale)) {
           returnsCount += 1;
-          returnsTotal += Number(sale.total) || 0;
+          returnsTotal += legacyNum(sale.total);
           continue;
         }
         invoiceCount += 1;
-        revenue += Number(sale.total) || 0;
-        taxTotal += Number(sale.tax) || 0;
+        revenue += legacyNum(sale.total);
+        taxTotal += legacyNum(sale.tax);
         let itemsMargin = 0, itemsDiscount = 0;
         for (const item of (Array.isArray(sale.items) ? sale.items : [])) {
           if (!item || typeof item !== 'object') continue;
-          const lineDiscount = Number(item.discount ?? item.lineDiscount) || 0;
+          const lineDiscount = legacyNum(item.discount ?? item.lineDiscount);
           // التكلفة: لقطة قديمة إن وُجدت، وإلا من مجموعة المدير
           // السرية (وصفة السطر أو buyPrice) — فاتورة الكاشير
           // الجديدة لا تحمل أي تكلفة أصلًا.
-          itemsMargin += ((Number(item.price ?? item.unitPrice) || 0)
+          itemsMargin += ((legacyNum(item.price ?? item.unitPrice))
             - saleItemUnitCost(item, data.productCosts))
-            * (Number(item.qty) || 0) - lineDiscount;
+            * (legacyNum(item.qty)) - lineDiscount;
           itemsDiscount += lineDiscount;
           // هامش بلا تكلفة معروفة مضخّم بصمت؛ يُعدّ ويُعلَّم في
           // الشاشة والشيت بدل تقديمه كرقم مؤكد.
@@ -2415,12 +2423,12 @@
         }
         // الهامش: خصم نقاط تاريخي تكلفة على المحل، ورسوم التوصيل إيراد بلا
         // تكلفة صنف (أجر التوصيل مصروف منفصل إن وُجد).
-        margin += itemsMargin - (Number(sale.discount) || 0)
-          - (Number(sale.loyaltyDiscount) || 0) + (Number(sale.deliveryFee) || 0);
-        discountTotal += (Number(sale.discount) || 0) + itemsDiscount;
-        deliveryFees += Number(sale.deliveryFee) || 0;
+        margin += itemsMargin - (legacyNum(sale.discount))
+          - (legacyNum(sale.loyaltyDiscount)) + (legacyNum(sale.deliveryFee));
+        discountTotal += (legacyNum(sale.discount)) + itemsDiscount;
+        deliveryFees += legacyNum(sale.deliveryFee);
         if (sale.restaurantOrder?.orderType === 'delivery' || sale.deliveryStatus) deliveryCount += 1;
-        loyaltyDiscountTotal += Number(sale.loyaltyDiscount) || 0;
+        loyaltyDiscountTotal += legacyNum(sale.loyaltyDiscount);
       }
       let expensesTotal = 0;
       for (const expense of allExpenses) {
@@ -2485,26 +2493,26 @@
       sales: {
         count: undatedSales.length,
         total: roundMoney(undatedSales.filter(sale => !normalizeReturnedFlag(sale))
-          .reduce((sum, sale) => sum + (Number(sale.total) || 0), 0)),
+          .reduce((sum, sale) => sum + (legacyNum(sale.total)), 0)),
         returnsCount: undatedSales.filter(sale => normalizeReturnedFlag(sale)).length,
         returnsTotal: roundMoney(undatedSales.filter(sale => normalizeReturnedFlag(sale))
-          .reduce((sum, sale) => sum + (Number(sale.total) || 0), 0)),
+          .reduce((sum, sale) => sum + (legacyNum(sale.total)), 0)),
         items: undatedSales.map(sale => ({
           id: sale.id ?? null,
           invoiceNo: sale.invoiceNo ?? null,
-          total: roundMoney(Number(sale.total) || 0),
+          total: roundMoney(legacyNum(sale.total)),
           returned: normalizeReturnedFlag(sale),
           rawDate: String(sale.date ?? sale.createdAt ?? '')
         }))
       },
       expenses: {
         count: undatedExpenses.length,
-        total: roundMoney(undatedExpenses.reduce((sum, expense) => sum + (Number(expense.amount) || 0), 0)),
+        total: roundMoney(undatedExpenses.reduce((sum, expense) => sum + (legacyNum(expense.amount)), 0)),
         items: undatedExpenses.map(expense => ({
           id: expense.id ?? null,
           category: String(expense.category || 'أخرى'),
           note: String(expense.note || ''),
-          amount: roundMoney(Number(expense.amount) || 0),
+          amount: roundMoney(legacyNum(expense.amount)),
           rawDate: String(expense.date ?? '')
         }))
       },
@@ -2519,7 +2527,7 @@
       },
       returnAdjustments: {
         count: undatedReturnAdjustments.length,
-        total: roundMoney(undatedReturnAdjustments.reduce((sum, adj) => sum + (Number(adj.total) || 0), 0))
+        total: roundMoney(undatedReturnAdjustments.reduce((sum, adj) => sum + (legacyNum(adj.total)), 0))
       },
       totalCount: undatedSales.length + undatedExpenses.length
         + undatedShiftsRaw.length + undatedReturnAdjustments.length
@@ -2570,10 +2578,10 @@
     for (const sale of periodSales) {
       const bucket = bucketFor(sale._reportTime);
       if (normalizeReturnedFlag(sale)) bucket.returnsCount += 1;
-      else { bucket.revenue += Number(sale.total) || 0; bucket.invoiceCount += 1; }
+      else { bucket.revenue += legacyNum(sale.total); bucket.invoiceCount += 1; }
     }
     for (const expense of periodExpenses) {
-      bucketFor(expense._reportTime).expenses += Number(expense.amount) || 0;
+      bucketFor(expense._reportTime).expenses += legacyNum(expense.amount);
     }
     const daily = [];
     for (let dayMs = reportDayStart(startMs); dayMs < endMs;) {
@@ -2616,16 +2624,21 @@
       .map(({ shift, openedAt, closedAt }) => {
         const ownSales = salesByShift.get(String(shift.id)) || [];
         const cash = shiftCashSummary(shift, ownSales, allExpenses, endMs, data.shifts);
-        const expectedCash = closedAt !== null && Number.isFinite(Number(shift.expectedCash)) && shift.expectedCash !== undefined && shift.expectedCash !== null
-          ? Number(shift.expectedCash)
+        // قيمة مخزّنة عربية («٨٠٠») تُقرأ بقيمتها: Number عليها
+        // NaN فيتجاهلها الاحتياطي المحسوب.
+        const storedExpected = parseArabicNumber(shift.expectedCash);
+        const expectedCash = closedAt !== null && storedExpected !== null
+          ? storedExpected
           : cash.expectedCash;
+        const storedActual = parseArabicNumber(shift.closingCash);
         const actualCash = closedAt !== null && shift.closingCash !== undefined && shift.closingCash !== null
-          ? Number(shift.closingCash) || 0
+          ? (storedActual ?? 0)
           : null;
+        const storedDifference = parseArabicNumber(shift.cashDifference);
         const cashDifference = actualCash === null
           ? null
-          : (Number.isFinite(Number(shift.cashDifference)) && shift.cashDifference !== undefined && shift.cashDifference !== null
-            ? Number(shift.cashDifference)
+          : (storedDifference !== null
+            ? storedDifference
             : actualCash - expectedCash);
         return {
           id: shift.id,
@@ -2635,7 +2648,7 @@
           closedAt,
           openedByName: String(shift.openedByName || ''),
           invoiceCount: ownSales.length,
-          salesTotal: roundMoney(ownSales.reduce((sum, sale) => sum + (Number(sale.total) || 0), 0)),
+          salesTotal: roundMoney(ownSales.reduce((sum, sale) => sum + (legacyNum(sale.total)), 0)),
           cashSales: cash.cashSales,
           shiftExpenses: cash.shiftExpenses,
           openingCash: roundMoney(parseArabicNumber(shift.openingCash) ?? 0),
@@ -2646,7 +2659,7 @@
       });
     const closedShifts = shifts.filter(shift => shift.status === 'closed');
     const openShifts = shifts.filter(shift => shift.status === 'open');
-    const sumShiftField = (list, field) => roundMoney(list.reduce((sum, shift) => sum + (shift[field] || 0), 0));
+    const sumShiftField = (list, field) => roundMoney(list.reduce((sum, shift) => sum + legacyNum(shift[field]), 0));
     const shiftTotals = {
       count: shifts.length,
       closedCount: closedShifts.length,
@@ -2654,14 +2667,14 @@
       // مجموع مبيعات/فواتير الورديات المعروضة (كل مبيعاتها المحمّلة،
       // لا فترة التقرير فقط) حتى لا يُقارن نقد المغلقة بإيراد الفترة.
       salesTotal: sumShiftField(shifts, 'salesTotal'),
-      invoiceCount: shifts.reduce((sum, shift) => sum + shift.invoiceCount, 0),
+      invoiceCount: shifts.reduce((sum, shift) => sum + legacyNum(shift.invoiceCount), 0),
       closedSalesTotal: sumShiftField(closedShifts, 'salesTotal'),
-      closedInvoiceCount: closedShifts.reduce((sum, shift) => sum + shift.invoiceCount, 0),
+      closedInvoiceCount: closedShifts.reduce((sum, shift) => sum + legacyNum(shift.invoiceCount), 0),
       openSalesTotal: sumShiftField(openShifts, 'salesTotal'),
-      openInvoiceCount: openShifts.reduce((sum, shift) => sum + shift.invoiceCount, 0),
-      expectedCash: roundMoney(closedShifts.reduce((sum, shift) => sum + shift.expectedCash, 0)),
-      actualCash: roundMoney(closedShifts.reduce((sum, shift) => sum + (shift.actualCash || 0), 0)),
-      cashDifference: roundMoney(closedShifts.reduce((sum, shift) => sum + (shift.cashDifference || 0), 0))
+      openInvoiceCount: openShifts.reduce((sum, shift) => sum + legacyNum(shift.invoiceCount), 0),
+      expectedCash: roundMoney(closedShifts.reduce((sum, shift) => sum + legacyNum(shift.expectedCash), 0)),
+      actualCash: roundMoney(closedShifts.reduce((sum, shift) => sum + legacyNum(shift.actualCash), 0)),
+      cashDifference: roundMoney(closedShifts.reduce((sum, shift) => sum + legacyNum(shift.cashDifference), 0))
     };
 
     // ح-3: قيود مردود ورديات مغلقة/غائبة (returnAdjustments) —
@@ -2677,16 +2690,16 @@
         || String(adj.originalShiftId).trim() === '' ? '' : String(adj.originalShiftId);
       const entry = adjustmentsByShift.get(key) || { count: 0, total: 0, cash: 0 };
       entry.count += 1;
-      entry.total = roundMoney(entry.total + (Number(adj.total) || 0));
-      entry.cash = roundMoney(entry.cash + (Number(adj.cash) || 0));
+      entry.total = roundMoney(entry.total + (legacyNum(adj.total)));
+      entry.cash = roundMoney(entry.cash + (legacyNum(adj.cash)));
       adjustmentsByShift.set(key, entry);
     });
     const returnAdjustments = {
       count: periodAdjustments.length,
-      total: roundMoney(periodAdjustments.reduce((sum, adj) => sum + (Number(adj.total) || 0), 0)),
-      cash: roundMoney(periodAdjustments.reduce((sum, adj) => sum + (Number(adj.cash) || 0), 0)),
-      card: roundMoney(periodAdjustments.reduce((sum, adj) => sum + (Number(adj.card) || 0), 0)),
-      wallet: roundMoney(periodAdjustments.reduce((sum, adj) => sum + (Number(adj.wallet) || 0), 0)),
+      total: roundMoney(periodAdjustments.reduce((sum, adj) => sum + (legacyNum(adj.total)), 0)),
+      cash: roundMoney(periodAdjustments.reduce((sum, adj) => sum + (legacyNum(adj.cash)), 0)),
+      card: roundMoney(periodAdjustments.reduce((sum, adj) => sum + (legacyNum(adj.card)), 0)),
+      wallet: roundMoney(periodAdjustments.reduce((sum, adj) => sum + (legacyNum(adj.wallet)), 0)),
       // سقف القراءة 500: إن قُصّت القيود فالعدد والإجمالي هنا ناقصان
       // ويُعلن ذلك في الواجهة والشيت بدل عرضهما كاملين بصمت.
       truncated: data.returnAdjustmentsTruncated === true,
@@ -2694,7 +2707,7 @@
       items: periodAdjustments.map(adj => ({
         id: adj.id, saleId: adj.saleId, invoiceNo: adj.invoiceNo ?? null,
         originalShiftId: adj.originalShiftId ?? null, shiftNo: adj.shiftNo ?? null,
-        total: roundMoney(Number(adj.total) || 0), cash: roundMoney(Number(adj.cash) || 0),
+        total: roundMoney(legacyNum(adj.total)), cash: roundMoney(legacyNum(adj.cash)),
         createdAt: overviewTimestamp(adj.createdAt || adj.date)
       }))
     };
@@ -2726,7 +2739,7 @@
         ? 'unknown'
         : (shiftStatusById.get(String(sale.shiftId)) || 'unknown');
       reconciliationRaw[key].count += 1;
-      reconciliationRaw[key].total += Number(sale.total) || 0;
+      reconciliationRaw[key].total += legacyNum(sale.total);
     });
     const reconciliationCents = {};
     let reconciliationSumCents = 0;
@@ -2801,10 +2814,10 @@
           category: known ? String(known.product.category || '') : '',
           status: known ? (known.deleted ? 'deleted' : (known.product.active === false ? 'hidden' : 'active')) : 'unknown'
         });
-        const qty = Number(item.qty) || 0;
+        const qty = legacyNum(item.qty);
         entry.qty += qty;
-        entry.revenue += Math.max(0, (Number(item.price ?? item.unitPrice) || 0) * qty
-          - (Number(item.discount ?? item.lineDiscount) || 0));
+        entry.revenue += Math.max(0, (legacyNum(item.price ?? item.unitPrice)) * qty
+          - (legacyNum(item.discount ?? item.lineDiscount)));
         if (!seenInInvoice.has(key)) { entry.invoiceCount += 1; seenInInvoice.add(key); }
       });
     });
@@ -2849,7 +2862,7 @@
         dateKey: reportDateKey(expense._reportTime),
         category: String(expense.category || 'أخرى'),
         note: String(expense.note || ''),
-        amount: roundMoney(Number(expense.amount) || 0),
+        amount: roundMoney(legacyNum(expense.amount)),
         byUserName: String(expense.byUserName || '')
       })),
       daily,
@@ -4548,8 +4561,13 @@
   const PURCHASE_STATUS_LABELS = {
     draft: 'مسودة', sent: 'مُرسل', partial: 'مستلم جزئيًا', received: 'مستلم'
   };
+  // رقم عربي قديم («٥٠») يُقرأ بقيمته لا يُصفَّر: Number عليه
+  // NaN فيصفّره؛ التحويل العربي أولًا، وNumber احتياطًا لصيغ
+  // يقبلها هو وحده («1e3»).
   function roundQty(value) {
-    return Math.round((Number(value) || 0) * 1000000) / 1000000;
+    const parsed = parseArabicNumber(value);
+    const number = parsed === null ? Number(value) : parsed;
+    return Math.round((number || 0) * 1000000) / 1000000;
   }
   // تطبيع وصفة: دمج تكرار نفس المكون، إسقاط غير الصالح والصنف نفسه،
   // وسقف 50 مكونًا. كمية المكون لكل وحدة مباعة واحدة (قد تكون كسرية:
@@ -4975,11 +4993,11 @@
       let left = qty, costTotal = 0;
       for (const line of own) {
         if (left <= 0) break;
-        const room = Math.max(0, (Number(line.qty) || 0) - (Number(line.receivedQty) || 0));
+        const room = Math.max(0, legacyNum(line.qty) - legacyNum(line.receivedQty));
         const take = Math.min(room, left);
         if (take <= 0) continue;
-        line.receivedQty = roundQty((Number(line.receivedQty) || 0) + take);
-        costTotal += take * Math.max(0, Number(line.unitCost) || 0);
+        line.receivedQty = roundQty(legacyNum(line.receivedQty) + take);
+        costTotal += take * Math.max(0, legacyNum(line.unitCost));
         left = roundQty(left - take);
       }
       receivedNow.push({
@@ -5007,8 +5025,8 @@
         && counts[String(product.id)] !== null
         && String(counts[String(product.id)]).trim() !== '')
       .map(product => {
-        const rawCounted = Number(counts[String(product.id)]);
-        if (!Number.isFinite(rawCounted) || rawCounted < 0) {
+        const rawCounted = parseArabicNumber(counts[String(product.id)]);
+        if (rawCounted === null || rawCounted < 0) {
           throw new Error('العدّ الفعلي يجب أن يكون رقمًا (0 أو أكثر) للصنف: '
             + String(product.name || product.id || ''));
         }
@@ -5042,9 +5060,9 @@
   function stockCountTotals(lines) {
     const list = (Array.isArray(lines) ? lines : [])
       .filter(line => line && typeof line === 'object');
-    const diffOf = line => Number(line.diff) || 0;
-    const valueOf = line => Number(line.diffValue) || 0;
-    const systemOf = line => Number(line.systemQty) || 0;
+    const diffOf = line => legacyNum(line.diff);
+    const valueOf = line => legacyNum(line.diffValue);
+    const systemOf = line => legacyNum(line.systemQty);
     // تصحيح رصيد سالب ليس فائضًا: الجزء الذي يرفع رصيدًا سالبًا
     // إلى الصفر يُحسب وحده (قيمةً وعددًا) ولا يدخل قيمة الزيادة.
     const healedQtyOf = line => {
@@ -5136,7 +5154,7 @@
         { v: line.diffValue, style: 'money' }
       ]),
       [{ v: 'الإجمالي', style: 'total' }, '', '', '',
-        { v: roundQty(lines.reduce((sum, line) => sum + (Number(line.diff) || 0), 0)), style: 'qty' },
+        { v: roundQty(lines.reduce((sum, line) => sum + legacyNum(line.diff), 0)), style: 'qty' },
         '', { v: totals.netDiffValue, style: 'moneyTotal' }],
       [],
       [{ v: 'قيمة العجز', style: 'label' }, { v: totals.shortageValue, style: 'money' }],
@@ -5607,7 +5625,7 @@
     receiptPreviewData, lastSuccessfulSale,
     describeFirestoreError,
     withTimeout, OPERATION_TIMEOUT_MS, loadScriptOnce, createKeyedHistoryLoader,
-    normalizeRecipe, hasRecipe, validateRecipeLines, recipeDeductions, costMapOf, costValueOf, roundQty,
+    normalizeRecipe, hasRecipe, validateRecipeLines, recipeDeductions, costMapOf, costValueOf, roundQty, legacyNum,
     recipeUnitCost, productUnitCost, saleItemUnitCost, saleItemLabel,
     checkLocalSaleStock, queuedReservedQuantities, productsWithQueuedReservations,
     isPermanentSyncError, isNetworkSyncError, nextOfflineRetryDelayMs, availableServings,

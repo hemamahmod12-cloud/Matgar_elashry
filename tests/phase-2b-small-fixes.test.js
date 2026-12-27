@@ -101,22 +101,25 @@ test('3) سطور الجرد: عدّ عربي مفرد يُقبل لا يُرف�
 });
 
 test('3) تقرير الفترة: حقول وردية عربية قديمة تُجمع بقيمتها', () => {
+  // النموذج الحقيقي: الوردية تخزّن expectedCash/closingCash/
+  // cashDifference، أما salesTotal/invoiceCount فيُحسبان من
+  // فواتيرها المحمّلة (لا من حقل مخزّن).
   const report = U.storePeriodReport({
-    sales: [], expenses: [],
+    sales: [{ id: 'a', shiftId: 's1', total: '٨٠٠', paymentMethod: 'نقدي', date: now - 30 * minute }],
+    expenses: [],
     shifts: [{
       id: 's1', status: 'closed', shiftNo: 1,
       openedAt: now - 60 * minute, closedAt: now,
-      salesTotal: '٨٠٠', invoiceCount: '٥',
-      expectedCash: '٨٠٠', actualCash: '٨٠٠', cashDifference: '٠'
+      expectedCash: '٨٠٠', closingCash: '٨٠٠', cashDifference: '٠'
     }],
     products: [], deletedProducts: [],
     startMs: now - 2 * 60 * minute, endMs: now
   });
-  assert.equal(report.shiftTotals.salesTotal, 800, 'إجمالي وردية «٨٠٠» لا صفرًا ولا سلسلة');
-  assert.equal(report.shiftTotals.invoiceCount, 5, 'عدد فواتير «٥» = 5 لا «05»');
-  assert.equal(report.shiftTotals.closedInvoiceCount, 5);
-  assert.equal(report.shiftTotals.expectedCash, 800);
-  assert.equal(report.shiftTotals.actualCash, 800);
+  assert.equal(report.shiftTotals.salesTotal, 800, 'إجمالي فاتورة «٨٠٠» في الوردية');
+  assert.equal(report.shiftTotals.invoiceCount, 1);
+  assert.equal(report.shiftTotals.closedInvoiceCount, 1);
+  assert.equal(report.shiftTotals.expectedCash, 800, 'متوقع مخزّن «٨٠٠» يُقرأ لا يُتجاهل');
+  assert.equal(report.shiftTotals.actualCash, 800, 'فعلي مخزّن «٨٠٠» يُقرأ');
   assert.equal(report.shiftTotals.cashDifference, 0);
 });
 
@@ -138,7 +141,7 @@ test('3) تقرير الفترة: هامش بنود عربية يُحسب لا �
 
 test('3) المستودع: عدّ الجرد يُفحص بتحويل عربي لا Number', () => {
   const fn = repoJs.slice(repoJs.indexOf('async function createStockCount'));
-  assert.doesNotMatch(fn, /Number\(counted\[id\]\)/,
+  assert.doesNotMatch(fn, /(?<![A-Za-z])Number\(counted\[id\]\)/,
     'فحص العدّ بـ Number يصفّر/يرفض العربي — استُبدل');
   assert.match(fn, /parseArabicNumber\(counted\[id\]\)/,
     'فحص العدّ بتحويل عربي');

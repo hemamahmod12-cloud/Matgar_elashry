@@ -165,8 +165,13 @@
   /* ===== الوصفة والتكلفة السرية (أدوات المستودع) =====
      نسخة محلية من تطبيع الوصفة حتى يعمل المستودع وحده في الاختبارات
      بلا MatgarUtils؛ نفس القواعد: دمج التكرار، بلا ذات، سقف 50. */
+  // رقم عربي قديم («٥٠») يُقرأ بقيمته لا يُصفَّر: Number عليه
+  // NaN فيصفّره؛ التحويل العربي أولًا، وNumber احتياطًا لصيغ
+  // يقبلها هو وحده («1e3»).
   function roundQty(value) {
-    return Math.round((Number(value) || 0) * 1000000) / 1000000;
+    const parsed = parseArabicNumber(value);
+    const number = parsed === null ? Number(value) : parsed;
+    return Math.round((number || 0) * 1000000) / 1000000;
   }
   function normalizeRecipe(recipe, selfId) {
     const byId = new Map();
@@ -1691,7 +1696,7 @@
     if (productIds.length > 500) throw new Error('جلسة الجرد أكبر من 500 صنف — قسّمها');
     // عيب 31 (عمق دفاعي مع بوابة الواجهة): عدّ غير رقمي أو سالب يُرفض
     // هنا أيضًا بدل أن يصفّره roundQty بصمت فيُسوَّى المخزون على صفر.
-    if (productIds.some(id => !Number.isFinite(Number(counted[id])) || Number(counted[id]) < 0)) {
+    if (productIds.some(id => { const n = parseArabicNumber(counted[id]); return n === null || n < 0; })) {
       throw new Error('العدّ الفعلي يجب أن يكون رقمًا (0 أو أكثر)');
     }
     const countId = String((input && input.id) || createId());
