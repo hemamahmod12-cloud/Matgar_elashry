@@ -39,7 +39,8 @@ test('عدّاد الفواتير: مصدر واحد، لا بعث، لا حذف
   assert.match(repo, /if \(settingsReadOk\) \{\s*\n\s*schemaStamp\.invoiceCounter/);
   assert.match(repo, /counterFloorSafe/);
   assert.doesNotMatch(repo, /settings'\)\.doc\('main'\)\.set\(\{ invoiceCounter: 1000 \}/);
-  assert.match(rules, /sale\.invoiceNo >= oldNum\(resource\.data, 'nextInvoiceNo'\)/); // م-2: كسري/نصي يُقرأ oldNum
+  assert.match(rules, /let oldNext = resource == null \? 0 : oldNum\(resource\.data, 'nextInvoiceNo'\)/); // م-2: كسري/نصي يُقرأ oldNum مرة واحدة
+  assert.match(rules, /sale\.invoiceNo >= oldNext/);
 });
 
 test('بيع بلا shiftId يُنسب لوردية البائع المفتوحة فقط', () => {

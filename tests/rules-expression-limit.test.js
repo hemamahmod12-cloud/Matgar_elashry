@@ -20,7 +20,8 @@ test('قواعد v58: قراءات مخزنة بـ let ومساعدا فروق �
   // الحماية الجوهرية باقية
   assert.match(rules, /data\.discount == 0 \|\| isAdmin\(storeId\)/);
   assert.match(rules, /counter\.get\('nextInvoiceNo', 0\) == data\.invoiceNo \+ 1/);
-  assert.match(rules, /sale\.invoiceNo >= oldNum\(resource\.data, 'nextInvoiceNo'\)/);
+  assert.match(rules, /let oldNext = resource == null \? 0 : oldNum\(resource\.data, 'nextInvoiceNo'\)/);
+  assert.match(rules, /sale\.invoiceNo >= oldNext/);
   // ح-3/ح-4 (2026-12-24): مجموعة returnAdjustments كاملة
   // (دالة تحقق + match) ومسارات originalCashierId رفعت السقف
   // من 1100 إلى 1140. بنود 13/14/1/2 (2026-12-24): حارس نسبة
@@ -58,12 +59,15 @@ test('2أ-نقل: فحص البنود والضريبة عند إنشاء الط�
     rules.indexOf('function validShift(data)'));
   assert.doesNotMatch(validSale, /saleItemsOk\(data\)/);
   assert.doesNotMatch(validSale, /settingsData/);
-  // ربط مالية الفاتورة بطلبها (فرعي/إجمالي/ضريبة/خصم/توصيل).
-  assert.match(validSale, /oldNum\(req, 'subtotal'\)/);
+  // ربط الفاتورة بطلبها بالإجمالي وحده (فرعي/ضريبة/خصم/توصيل
+  // مربوطة بالإجمالي بمعادلة الإجمالي في validSale، وبنود الطلب
+  // والضريبة مفحوصة عند إنشاء الطلب) — الربط الخماسي تجاوز حد
+  // 1000 تعبير في معاملة بيع الطاولة (run 52131136196).
   assert.match(validSale, /oldNum\(req, 'total'\)/);
-  assert.match(validSale, /oldNum\(req, 'tax'\)/);
-  assert.match(validSale, /oldNum\(req, 'discount'\)/);
-  assert.match(validSale, /oldNum\(req, 'deliveryFee'\)/);
+  assert.doesNotMatch(validSale, /oldNum\(req, 'subtotal'\)/);
+  assert.doesNotMatch(validSale, /oldNum\(req, 'tax'\)/);
+  assert.doesNotMatch(validSale, /oldNum\(req, 'discount'\)/);
+  assert.doesNotMatch(validSale, /oldNum\(req, 'deliveryFee'\)/);
   // سعر السطر يقبل unitPrice (فاتورة) أو price (طلب).
   assert.match(rules, /function linePrice\(line\)/);
 });

@@ -450,19 +450,16 @@ service cloud.firestore {
         && math.abs(data.total - (data.subtotal - data.discount - loyalty
             + data.tax + fee)) <= 0.011
         // 2أ-نقل (2026-12-27): بنود الطلب والضريبة تُفحص عند إنشاء
-        // الطلب (validRequest)؛ والفاتورة مربوطة بمالية طلبها هنا
-        // (الفرعي/الخصم/الضريبة/الإجمالي/التوصيل). العميل نفسه
-        // يرفض البيع إن اختلف إجماليه المعاد حسابه عن الطلب،
-        // فالربط يطابق مسار البيع الشرعي. فحص البنود في الفاتورة
-        // تجاوز حد 1000 تعبير ورفض بيعًا شرعيًا كاملًا في المحاكي
-        // (والقواعد المنشورة حية). بقية موثقة: سطور الفاتورة نفسها
-        // لا يُعاد جمعها هنا؛ مزوّر عبر API قد يسمّي سطورًا مخالفة
-        // بلا تحريك مال — تظهر في أصناف الفاتورة عند المراجعة.
-        && math.abs(data.subtotal - oldNum(req, 'subtotal')) <= 0.011
+        // الطلب (validRequest)؛ والفاتورة مربوطة بإجمالي طلبها هنا
+        // فقط — الربط الخماسي (فرعي/ضريبة/خصم/توصيل/إجمالي) تجاوز
+        // حد 1000 تعبير في معاملة بيع الطاولة فرفض بيعًا شرعيًا
+        // في المحاكي (run 52131136196). الربط بالإجمالي وحده كافٍ
+        // للمال: معادلة الإجمالي أعلاه تربط الفرعي والخصم والنقاط
+        // والضريبة والتوصيل بالإجمالي، فلا يتحرك مال دون الإجمالي.
+        // بقية موثقة: مزوّر عبر API قد يسمّي مكوّنات مخالفة بنفس
+        // الإجمالي (فرعي أعلى وضريبة أقل) بلا تحريك مال — تظهر في
+        // أصناف الفاتورة عند المراجعة، كما سطور الفاتورة نفسها.
         && math.abs(data.total - oldNum(req, 'total')) <= 0.011
-        && math.abs(data.tax - oldNum(req, 'tax')) <= 0.011
-        && math.abs(data.discount - oldNum(req, 'discount')) <= 0.011
-        && math.abs(fee - oldNum(req, 'deliveryFee')) <= 0.011
         && data.get('deliveryStatus', 'new') in ['new', 'on_way', 'delivered', null]
         && (data.get('customerId', null) == null
             || (data.customerId is string && data.customerId.size() >= 8
@@ -822,6 +819,7 @@ service cloud.firestore {
     function validCounterSaleLink(storeId) {
       // عدّاد رئيسي مرتبط بفاتورة بعد المعاملة: لا رجوع ولا تكرار رقم.
       let d = request.resource.data;
+      let oldNext = resource == null ? 0 : oldNum(resource.data, 'nextInvoiceNo');
       let sale = d.get('lastSaleId', '') is string
           && existsAfter(docRef(storeId, 'sales', d.lastSaleId))
         ? getAfter(docRef(storeId, 'sales', d.lastSaleId)).data : {};
@@ -830,11 +828,11 @@ service cloud.firestore {
         && d.lastCashierId == request.auth.uid
         // م-2: القديم الكسري/النصي يُقرأ oldNum كما في العميل (ceil) — فاتورة أرضية تحت عدّاد 5000.7 مرفوضة، و5001 تمرّ.
         && (resource == null
-            || sale.invoiceNo >= oldNum(resource.data, 'nextInvoiceNo'))
+            || sale.invoiceNo >= oldNext)
         // م-3: سقف قفزة الرقم فوق عدّاد سليم (+10000 لفجوة عدّاد إعدادات قديم شرعية) — لا فاتورة برقم ضخم مصطنع يقفز بالعدّاد. عدّاد إعدادات قديم أعلى من ذلك
         // بفارق أكبر: الرقم المشتق منه نفسه يمرّ (الإعدادات للمدير كتابةً، والعميل يأخذ ceil قيمتها حدًا أدنى) بدل موت بيع الكاشير كله.
-        && (resource == null || oldNum(resource.data, 'nextInvoiceNo') < 1000
-            || sale.invoiceNo <= oldNum(resource.data, 'nextInvoiceNo') + 10000
+        && (resource == null || oldNext < 1000
+            || sale.invoiceNo <= oldNext + 10000
             || sale.invoiceNo
                 <= oldNum(get(docRef(storeId, 'settings', 'main')).data,
                     'invoiceCounter') + 1);
