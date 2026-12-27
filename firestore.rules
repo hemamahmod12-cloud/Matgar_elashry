@@ -337,60 +337,47 @@ service cloud.firestore {
       return line.get('unitPrice', null) is number
         ? line.unitPrice : line.get('price', -1);
     }
-    function saleLineOk(line) {
+    // قيمة السطر بعد فحصه في مرور واحد: السعر يُستخرج مرة واحدة
+    // للفحص والمجموع معًا (مروران منفصلان على 12 سطرًا تجاوزا حد
+    // 1000 تعبير عند إنشاء طلب 235/300 في run 52137683947).
+    // -1 علامة سطر مرفوض؛ قيمة السطر الشرعي لا تنزل تحت صفر لأن
+    // خصمه لا يتجاوز قيمته.
+    function saleLineValue(line) {
       let p = linePrice(line);
+      let d = line.get('lineDiscount', 0);
       return line is map
         && line.get('productId', '') is string && line.productId.size() > 0
         && line.get('qty', 0) is number && line.qty > 0 && line.qty <= 1000000
-        && p is number && p >= 0
-        && p <= 100000000
-        && (!('lineDiscount' in line)
-          || (line.lineDiscount is number && line.lineDiscount >= 0
-            && line.lineDiscount <= line.qty * p));
+        && p is number && p >= 0 && p <= 100000000
+        && d is number && d >= 0 && d <= line.qty * p
+        ? line.qty * p - d : -1;
     }
-    function saleLineTotal(line) {
-      return line.qty * linePrice(line) - line.get('lineDiscount', 0);
-    }
-    // مجموع بنود الطلب (وتُستخدم للفاتورة أيضًا عند الحاجة): لغة
-    // القواعد بلا حلقات، فيُفكّ أول 12 سطرًا صراحةً (لقطة البيع الحي
-    // 235/300 كانت 12 صنفًا). سلة أكبر من 12 لا يُفحص مجموعها هنا —
-    // ثغرة موثقة: معادلة الإجمالي والدفع والوردية والعدّاد ما زالت
-    // مربوطة، والتزوير يظهر في أصناف الفاتورة نفسها. السماح 0.011 +
-    // 0.005×عدد الأصناف يغطي تقريب العميل لكل سطر (roundCents) بلا
-    // رفض شرعي.
-    function saleItemsSumOk(data) {
-      let n = data.items.size();
-      return n > 12
-        || math.abs(data.subtotal
-          - (saleLineTotal(data.items[0])
-            + (n > 1 ? saleLineTotal(data.items[1]) : 0)
-            + (n > 2 ? saleLineTotal(data.items[2]) : 0)
-            + (n > 3 ? saleLineTotal(data.items[3]) : 0)
-            + (n > 4 ? saleLineTotal(data.items[4]) : 0)
-            + (n > 5 ? saleLineTotal(data.items[5]) : 0)
-            + (n > 6 ? saleLineTotal(data.items[6]) : 0)
-            + (n > 7 ? saleLineTotal(data.items[7]) : 0)
-            + (n > 8 ? saleLineTotal(data.items[8]) : 0)
-            + (n > 9 ? saleLineTotal(data.items[9]) : 0)
-            + (n > 10 ? saleLineTotal(data.items[10]) : 0)
-            + (n > 11 ? saleLineTotal(data.items[11]) : 0)))
-          <= 0.011 + 0.005 * n;
-    }
+    // مجموع بنود الطلب: لغة القواعد بلا حلقات، فيُفكّ أول 12 سطرًا
+    // صراحةً (لقطة البيع الحي 235/300 كانت 12 صنفًا). سلة أكبر من
+    // 12 تُفحص سطورها الأولى ولا يُفحص مجموعها هنا — ثغرة موثقة:
+    // معادلة الإجمالي والدفع والوردية والعدّاد ما زالت مربوطة،
+    // والتزوير يظهر في أصناف الفاتورة نفسها. السماح 0.011 +
+    // 0.005×عدد الأصناف يغطي تقريب العميل لكل سطر (roundCents).
     function saleItemsOk(data) {
       let n = data.items.size();
-      return saleLineOk(data.items[0])
-        && (n < 2 || saleLineOk(data.items[1]))
-        && (n < 3 || saleLineOk(data.items[2]))
-        && (n < 4 || saleLineOk(data.items[3]))
-        && (n < 5 || saleLineOk(data.items[4]))
-        && (n < 6 || saleLineOk(data.items[5]))
-        && (n < 7 || saleLineOk(data.items[6]))
-        && (n < 8 || saleLineOk(data.items[7]))
-        && (n < 9 || saleLineOk(data.items[8]))
-        && (n < 10 || saleLineOk(data.items[9]))
-        && (n < 11 || saleLineOk(data.items[10]))
-        && (n < 12 || saleLineOk(data.items[11]))
-        && saleItemsSumOk(data);
+      let v0 = saleLineValue(data.items[0]);
+      let v1 = n > 1 ? saleLineValue(data.items[1]) : 0;
+      let v2 = n > 2 ? saleLineValue(data.items[2]) : 0;
+      let v3 = n > 3 ? saleLineValue(data.items[3]) : 0;
+      let v4 = n > 4 ? saleLineValue(data.items[4]) : 0;
+      let v5 = n > 5 ? saleLineValue(data.items[5]) : 0;
+      let v6 = n > 6 ? saleLineValue(data.items[6]) : 0;
+      let v7 = n > 7 ? saleLineValue(data.items[7]) : 0;
+      let v8 = n > 8 ? saleLineValue(data.items[8]) : 0;
+      let v9 = n > 9 ? saleLineValue(data.items[9]) : 0;
+      let v10 = n > 10 ? saleLineValue(data.items[10]) : 0;
+      let v11 = n > 11 ? saleLineValue(data.items[11]) : 0;
+      return v0 >= 0 && v1 >= 0 && v2 >= 0 && v3 >= 0 && v4 >= 0
+        && v5 >= 0 && v6 >= 0 && v7 >= 0 && v8 >= 0 && v9 >= 0
+        && v10 >= 0 && v11 >= 0
+        && (n > 12 || math.abs(data.subtotal
+          - (v0 + v1 + v2 + v3 + v4 + v5 + v6 + v7 + v8 + v9 + v10 + v11))
+          <= 0.011 + 0.005 * n);
     }
     // 2ب (2026-12-27): شكل فاتورة الاستعادة (مدير): معادلة إجمالي +
     // حقول مالية سليمة، بلا ربط طلب/عدّاد (أرقام تاريخية قد تكون 0)

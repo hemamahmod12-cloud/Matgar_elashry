@@ -45,6 +45,10 @@ test('قواعد v58: قراءات مخزنة بـ let ومساعدا فروق �
   // كاملًا — نُقل فحص البنود والضريبة لإنشاء الطلب (validRequest)
   // وربطت الفاتورة بمالية طلبها في validSale؛ القواعد صارت 1466
   // سطرًا والسقف المحلي 1480. الحكم التنفيذي محاكي GitHub.
+  // مرور واحد للبنود (2026-12-27): إنشاء طلب 12 صنفًا تجاوز الحد
+  // بفحص كل سطر ثم إعادة استخراج سعره للمجموع (run
+  // 52137683947) فصار saleLineValue يفحص ويعيد القيمة مرة
+  // واحدة؛ القواعد 1465 سطرًا.
   assert.ok(rules.split('\n').length < 1480, 'القواعد أقصر من سقف 1480');
 });
 
@@ -68,6 +72,10 @@ test('2أ-نقل: فحص البنود والضريبة عند إنشاء الط�
   assert.doesNotMatch(validSale, /oldNum\(req, 'tax'\)/);
   assert.doesNotMatch(validSale, /oldNum\(req, 'discount'\)/);
   assert.doesNotMatch(validSale, /oldNum\(req, 'deliveryFee'\)/);
-  // سعر السطر يقبل unitPrice (فاتورة) أو price (طلب).
+  // سعر السطر يقبل unitPrice (فاتورة) أو price (طلب)، وفحصه
+  // وقيمته بمرور واحد لا مرورين.
   assert.match(rules, /function linePrice\(line\)/);
+  assert.match(rules, /function saleLineValue\(line\)/);
+  assert.doesNotMatch(rules, /function saleLineOk\(line\)/);
+  assert.doesNotMatch(rules, /function saleItemsSumOk\(data\)/);
 });
