@@ -54,12 +54,18 @@ test('قواعد v58: قراءات مخزنة بـ let ومساعدا فروق �
   assert.ok(rules.split('\n').length < 1480, 'القواعد أقصر من سقف 1480');
 });
 
-test('2أ-نقل: فحص البنود والضريبة عند إنشاء الطلب لا في الفاتورة', () => {
+test('2أ-نقل: فحص البنود والضريبة عند إكمال الطلب لا إنشائه ولا في الفاتورة', () => {
   const validRequest = rules.slice(
     rules.indexOf('function validRequest(data, storeId)'),
+    rules.indexOf('function requestItemsTaxOk'));
+  assert.doesNotMatch(validRequest, /saleItemsOk\(data\)/);
+  assert.doesNotMatch(validRequest, /taxRate/);
+  const requestItemsTaxOk = rules.slice(
+    rules.indexOf('function requestItemsTaxOk'),
     rules.indexOf('function shiftTotalsMatchSale'));
-  assert.match(validRequest, /saleItemsOk\(data\)/);
-  assert.match(validRequest, /taxRate/);
+  assert.match(requestItemsTaxOk, /saleItemsOk\(data\)/);
+  assert.match(requestItemsTaxOk, /taxRate/);
+  assert.match(rules, /requestItemsTaxOk\(request\.resource\.data, storeId\)/);
   const validSale = rules.slice(
     rules.indexOf('function validSale(data, storeId)'),
     rules.indexOf('function validShift(data)'));
@@ -67,7 +73,7 @@ test('2أ-نقل: فحص البنود والضريبة عند إنشاء الط�
   assert.doesNotMatch(validSale, /settingsData/);
   // ربط الفاتورة بطلبها بالإجمالي وحده (فرعي/ضريبة/خصم/توصيل
   // مربوطة بالإجمالي بمعادلة الإجمالي في validSale، وبنود الطلب
-  // والضريبة مفحوصة عند إنشاء الطلب) — الربط الخماسي تجاوز حد
+  // والضريبة مفحوصة عند إكمال الطلب) — الربط الخماسي تجاوز حد
   // 1000 تعبير في معاملة بيع الطاولة (run 52131136196).
   assert.match(validSale, /oldNum\(req, 'total'\)/);
   assert.doesNotMatch(validSale, /oldNum\(req, 'subtotal'\)/);
