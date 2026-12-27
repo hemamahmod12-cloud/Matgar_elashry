@@ -180,7 +180,8 @@ async function sell(repo, payload, id) {
 /* ---------- قواعد Firestore: نص ومرايا ---------- */
 
 test('قاعدة البيع تخصم خصم الولاء من حد الإجمالي الأدنى', () => {
-  assert.match(rules, /math\.abs\(data\.total - \(data\.subtotal - data\.discount - loyalty/);
+  assert.match(rules, /math\.abs\(data\.total - \(data\.subtotal - data\.discount/);
+  assert.match(rules, /oldNum\(data, 'loyaltyDiscount'\)/);
   const oldPasses = sale => sale.total >= sale.subtotal - sale.discount;
   const newPasses = sale => sale.total >= sale.subtotal - sale.discount - (sale.loyaltyDiscount || 0);
   const loyaltySale = { subtotal: 145, discount: 0, loyaltyDiscount: 20, tax: 0, total: 125 };

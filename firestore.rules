@@ -406,16 +406,16 @@ service cloud.firestore {
             + data.tax + data.get('deliveryFee', 0))) <= 0.011;
     }
     function validSale(data, storeId) {
-      let req = ('saleRequestId' in data) && data.saleRequestId is string
-          && existsAfter(docRef(storeId, 'saleRequests', data.saleRequestId))
-        ? getAfter(docRef(storeId, 'saleRequests', data.saleRequestId)).data : {};
+      let reqRef = docRef(storeId, 'saleRequests', data.get('saleRequestId', ''));
+      let req = data.get('saleRequestId', '') is string
+          && existsAfter(reqRef)
+        ? getAfter(reqRef).data : {};
       let counter = getAfter(docRef(storeId, 'invoiceCounters', 'main')).data;
       let ro = data.get('restaurantOrder', {});
       let orderType = ro is map ? ro.get('orderType', '') : '';
-      let loyalty = oldNum(data, 'loyaltyDiscount');
-      let fee = oldNum(data, 'deliveryFee');
-      return data.keys().hasAll(['invoiceNo', 'cashierId', 'items', 'subtotal', 'discount', 'tax', 'total', 'paymentMethod', 'received', 'change', 'returned', 'createdAt'])
-        && data.invoiceNo is int && data.invoiceNo >= 1000
+      let cash = 'paymentParts' in data ? paymentCashAmount(data) : 0;
+      let custName = data.get('customerName', '');
+      return data.invoiceNo is int && data.invoiceNo >= 1000
         && data.cashierId == request.auth.uid && originalAttributionOk(data, storeId)
         && data.items is list && data.items.size() > 0 && data.items.size() <= 200
         && (!('stockProductIds' in data)
@@ -429,9 +429,9 @@ service cloud.firestore {
         && (('paymentParts' in data
               && validPaymentParts(data)
               && money(data.cashReceived)
-              && data.cashReceived >= paymentCashAmount(data)
-              && (paymentCashAmount(data) > 0 || data.cashReceived == 0 || data.total == 0)
-              && math.abs(data.change - (data.cashReceived - paymentCashAmount(data))) <= 0.011
+              && data.cashReceived >= cash
+              && (cash > 0 || data.cashReceived == 0 || data.total == 0)
+              && math.abs(data.change - (data.cashReceived - cash)) <= 0.011
               && math.abs(data.received - (data.total + data.change)) <= 0.011)
             || (!('paymentParts' in data)
               && data.paymentMethod in ['نقدي', 'بطاقة', 'محفظة']
@@ -445,8 +445,9 @@ service cloud.firestore {
         && (!('deliveryFee' in data) || money(data.deliveryFee))
         && (!('loyaltyDiscount' in data)
             || (money(data.loyaltyDiscount) && data.loyaltyDiscount <= data.subtotal))
-        && math.abs(data.total - (data.subtotal - data.discount - loyalty
-            + data.tax + fee)) <= 0.011
+        && math.abs(data.total - (data.subtotal - data.discount
+            - oldNum(data, 'loyaltyDiscount')
+            + data.tax + oldNum(data, 'deliveryFee'))) <= 0.011
         // 2أ-نقل (2026-12-27): بنود الطلب والضريبة تُفحص عند إنشاء
         // الطلب (validRequest)؛ والفاتورة مربوطة بإجمالي طلبها هنا
         // فقط — الربط الخماسي (فرعي/ضريبة/خصم/توصيل/إجمالي) تجاوز
@@ -462,19 +463,16 @@ service cloud.firestore {
         && (data.get('customerId', null) == null
             || (data.customerId is string && data.customerId.size() >= 8
                 && data.customerId.size() <= 15))
-        && data.get('customerName', '') is string
-        && data.get('customerName', '').size() <= 100
-        && data.get('customerPhone', '') is string
+        && custName.size() <= 100
         && data.get('customerPhone', '').size() <= 15
-        && data.get('customerAddress', '') is string
         && data.get('customerAddress', '').size() <= 300
         && (orderType != 'delivery'
             || (data.get('deliveryStatus', '') == 'new'
                 && data.get('customerId', null) is string
-                && data.get('customerName', '').size() > 0
+                && custName.size() > 0
                 && data.get('customerAddress', '').size() > 0))
-        && (orderType == 'delivery' || fee == 0)
-        && (orderType != 'pickup' || data.get('customerName', '').size() > 0)
+        && (orderType == 'delivery' || oldNum(data, 'deliveryFee') == 0)
+        && (orderType != 'pickup' || custName.size() > 0)
         && (data.get('shiftId', null) == null || data.shiftId is string)
         && data.get('kitchenStatus', 'new') in ['new', 'preparing', 'ready', 'served']
         && req.get('status', '') == 'completed'
