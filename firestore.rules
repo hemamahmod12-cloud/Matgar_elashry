@@ -6,9 +6,14 @@ rules_version = '2';
 // (لا يكتبها بيع جديد بعد إلغاء النقاط، بلا أثر مالي). لم يُخفف: منع التزوير، العدّاد، الخصم اليدوي للمدير، الملكية، معادلة الإجمالي، فروق مجاميع الوردية
 // النقدية/البطاقة/المحفظة/التوصيل. v60: طلب جديد بخصم نقاط مرفوض (باب الكاشير للخصم باسم آخر)، عدّاد المدير لا يرجع للخلف (المسح يصفّر بحذف+إنشاء)، وإغلاق
 // الوردية بأرقام ملزمة ومتوقع مربوط بالافتتاحي + مبيعات النقدي. 2026-12-21: سبب فرق الوردية (cashDifferenceNote) مسموح في الإغلاق نصًا قصيرًا (≤200 حرف)
-// وإجباريًا عند فرق غير صفر؛ وحُذفت دالة مسح المتصفح wipeTestData من الكود — المسح عند الحاجة من Firebase Console فقط (حذف+إنشاء للعدّاد)، لا من التطبيق. حدود
-// Spark الصريحة: لا يمكن حساب مجموع أصناف فاتورة داخل القواعد، ولا منع مدير شرعي من إساءة صلاحياته؛ لذلك تُحسب الأسعار/الضريبة/الخصم في معاملة العميل من
-// مستندات المنتج والإعدادات، وتمنع القواعد المسارات المباشرة والتلاعب بفاتورة/وردية الغير والقراءات المالية للكاشير.
+// وإجباريًا عند فرق غير صفر؛ وحُذفت دالة مسح المتصفح wipeTestData من الكود — المسح عند الحاجة من Firebase Console فقط (حذف+إنشاء للعدّاد)، لا من التطبيق. 2أ
+// (2026-12-27): بنود الفاتورة تطابق الفرعي (أول 12 سطرًا صراحةً، لغة القواعد بلا حلقات) والضريبة تطابق نسبة الإعدادات — فتزوير إجمالي بتغيير رقم واحد صار
+// مرفوضًا؛ و2ب: لا تعديل حر لفاتورة بيد مدير (شكل استعادة متسق فقط)، ولا تعديل/حذف لسجل التدقيق (إلحاقي) ولا حذف لعدّاد. حدود Spark الصريحة: لا يمكن حساب
+// مجموع أصناف فاتورة داخل القواعد، ولا منع مدير شرعي من إساءة صلاحياته؛ لذلك تُحسب الأسعار/الضريبة/الخصم في معاملة العميل من مستندات المنتج والإعدادات،
+// وتمنع القواعد المسارات المباشرة والتلاعب بفاتورة/وردية الغير والقراءات المالية للكاشير. حدود 2أ/2ب الباقية (مصرّح بها لا مخفية): سعر وحدة السطر لا يُقارَن
+// بسعر المنتج (قراءة مستند لكل صنف تتجاوز حد 10 قراءات، والمقاسات/الإضافات تغيّر السعر شرعًا) — فاتورة بأسعار سطور مخفّضة متسقة داخليًا تمرّ، ويظهر التزوير
+// في أصنافها نفسها عند المراجعة؛ وسلة فوق 12 صنفًا لا يُفحص مجموعها؛ وحذف المدير لفاتورة/حركة/قيد مردود يبقى ممكنًا لأنه مسار الاستعادة الكاملة نفسه؛
+// ورسوم التوصيل حرة (أسعار مناطق يدخلها الكاشير) يربطها الإجمالي فقط؛ ومزامنة أوفلاين بضريبة لقطتها قد تُرفض إن تغيّرت النسبة قبل المزامنة.
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() {
@@ -315,11 +320,91 @@ service cloud.firestore {
         ? paymentWalletAmount(data)
         : (data.get('paymentMethod', '') == 'محفظة' ? oldNum(data, 'total') : 0);
     }
+    // 2أ (2026-12-27): سطر فاتورة كما يكتبه completeSaleRequest حرفيًا
+    // (unitPrice + lineDiscount، لا price/discount): معرّف منتج وكمية
+    // موجبة وسعر وحدة غير سالب وخصم سطر لا يتجاوز قيمته. الكمية كسرية
+    // مسموحة (مواد بالوزن، roundQty حتى 6 خانات).
+    function saleLineOk(line) {
+      return line is map
+        && line.get('productId', '') is string && line.productId.size() > 0
+        && line.get('qty', 0) is number && line.qty > 0 && line.qty <= 1000000
+        && line.get('unitPrice', -1) is number && line.unitPrice >= 0
+        && line.unitPrice <= 100000000
+        && (!('lineDiscount' in line)
+          || (line.lineDiscount is number && line.lineDiscount >= 0
+            && line.lineDiscount <= line.qty * line.unitPrice));
+    }
+    function saleLineTotal(line) {
+      return line.qty * line.unitPrice - line.get('lineDiscount', 0);
+    }
+    // مجموع بنود الفاتورة: لغة القواعد بلا حلقات، فيُفكّ أول 12 سطرًا
+    // صراحةً (لقطة البيع الحي 235/300 كانت 12 صنفًا). سلة أكبر من 12
+    // لا يُفحص مجموعها هنا — ثغرة موثقة: معادلة الإجمالي والدفع
+    // والوردية والعدّاد ما زالت مربوطة، والتزوير يظهر في أصناف
+    // الفاتورة نفسها. السماح 0.011 + 0.005×عدد الأصناف يغطي تقريب
+    // العميل لكل سطر (roundCents) بلا رفض شرعي.
+    function saleItemsSumOk(data) {
+      let n = data.items.size();
+      return n > 12
+        || math.abs(data.subtotal
+          - (saleLineTotal(data.items[0])
+            + (n > 1 ? saleLineTotal(data.items[1]) : 0)
+            + (n > 2 ? saleLineTotal(data.items[2]) : 0)
+            + (n > 3 ? saleLineTotal(data.items[3]) : 0)
+            + (n > 4 ? saleLineTotal(data.items[4]) : 0)
+            + (n > 5 ? saleLineTotal(data.items[5]) : 0)
+            + (n > 6 ? saleLineTotal(data.items[6]) : 0)
+            + (n > 7 ? saleLineTotal(data.items[7]) : 0)
+            + (n > 8 ? saleLineTotal(data.items[8]) : 0)
+            + (n > 9 ? saleLineTotal(data.items[9]) : 0)
+            + (n > 10 ? saleLineTotal(data.items[10]) : 0)
+            + (n > 11 ? saleLineTotal(data.items[11]) : 0)))
+          <= 0.011 + 0.005 * n;
+    }
+    function saleItemsOk(data) {
+      let n = data.items.size();
+      return saleLineOk(data.items[0])
+        && (n < 2 || saleLineOk(data.items[1]))
+        && (n < 3 || saleLineOk(data.items[2]))
+        && (n < 4 || saleLineOk(data.items[3]))
+        && (n < 5 || saleLineOk(data.items[4]))
+        && (n < 6 || saleLineOk(data.items[5]))
+        && (n < 7 || saleLineOk(data.items[6]))
+        && (n < 8 || saleLineOk(data.items[7]))
+        && (n < 9 || saleLineOk(data.items[8]))
+        && (n < 10 || saleLineOk(data.items[9]))
+        && (n < 11 || saleLineOk(data.items[10]))
+        && (n < 12 || saleLineOk(data.items[11]))
+        && saleItemsSumOk(data);
+    }
+    // 2ب (2026-12-27): شكل فاتورة الاستعادة (مدير): معادلة إجمالي +
+    // حقول مالية سليمة، بلا ربط طلب/عدّاد (أرقام تاريخية قد تكون 0)
+    // وبلا فحص بنود (سطور نسخة قديمة قد تحمل price/total بدل
+    // unitPrice؛ رفضها يكسر استعادة شرعية). المدير يبقى قادرًا على
+    // كتابة فاتورة متسقة المظهر — حدّ موثق: Spark لا يفرّق الاستعادة
+    // عن التعديل بلا خادم، فالمدير الشرعي يبقى موضع ثقة في الاستعادة.
+    function adminSaleShape(data) {
+      return data.invoiceNo is int && data.invoiceNo >= 0
+        && data.items is list && data.items.size() <= 200
+        && data.subtotal is number && data.subtotal >= 0
+        && data.discount is number && data.discount >= 0
+        && data.tax is number && data.tax >= 0
+        && data.total is number && data.total >= 0
+        && data.paymentMethod in ['نقدي', 'بطاقة', 'محفظة', 'تقسيم']
+        && data.returned is bool
+        && data.cashierId is string
+        && math.abs(data.total - (data.subtotal - data.discount
+            - data.get('loyaltyDiscount', 0)
+            + data.tax + data.get('deliveryFee', 0))) <= 0.011;
+    }
     function validSale(data, storeId) {
       let req = ('saleRequestId' in data) && data.saleRequestId is string
           && existsAfter(docRef(storeId, 'saleRequests', data.saleRequestId))
         ? getAfter(docRef(storeId, 'saleRequests', data.saleRequestId)).data : {};
       let counter = getAfter(docRef(storeId, 'invoiceCounters', 'main')).data;
+      // 2أ: إعدادات الضريبة الحية (قراءة واحدة)؛ غياب المستند = لا فحص.
+      let settingsData = existsAfter(docRef(storeId, 'settings', 'main'))
+        ? getAfter(docRef(storeId, 'settings', 'main')).data : {};
       let ro = data.get('restaurantOrder', {});
       let orderType = ro is map ? ro.get('orderType', '') : '';
       let loyalty = oldNum(data, 'loyaltyDiscount');
@@ -357,6 +442,18 @@ service cloud.firestore {
             || (money(data.loyaltyDiscount) && data.loyaltyDiscount <= data.subtotal))
         && math.abs(data.total - (data.subtotal - data.discount - loyalty
             + data.tax + fee)) <= 0.011
+        // 2أ: بنود الفاتورة تطابق الفرعي (أول 12 سطرًا، انظر saleItemsOk)،
+        // والضريبة تطابق نسبة الإعدادات على الخاضع (الفرعي − الخصم −
+        // النقاط) كما يحسبها العميل. نسبة نصية/غائبة في إعدادات قديمة لا
+        // تُفحص؛ وفوق 100 أو تحت 0 تُقصّ كما يقصّها العميل. حدّ متبقٍ:
+        // مزامنة أوفلاين تحسب بضريبة لقطتها وقت البيع، فتغيير النسبة بين
+        // البيع والمزامنة يرفض مزامنة شرعية — تظهر في الطابور لا بصمت.
+        && saleItemsOk(data)
+        && (!('taxRate' in settingsData) || !(settingsData.taxRate is number)
+          || math.abs(data.tax - ((data.subtotal - data.discount - loyalty)
+              * (settingsData.taxRate < 0 ? 0
+                : (settingsData.taxRate > 100 ? 100 : settingsData.taxRate)) / 100))
+            <= 0.011)
         && data.get('deliveryStatus', 'new') in ['new', 'on_way', 'delivered', null]
         && (data.get('customerId', null) == null
             || (data.customerId is string && data.customerId.size() >= 8
@@ -902,15 +999,11 @@ service cloud.firestore {
           && (resource == null || resource.data.cashierId == request.auth.uid || resource.data.get('originalCashierId', '') == request.auth.uid || operationalSale(resource.data)));
         allow list: if isAdmin(storeId)
           || (isStaff(storeId) && (resource.data.cashierId == request.auth.uid || resource.data.get('originalCashierId', '') == request.auth.uid || operationalSale(resource.data)));
-        // إنشاء مباشر بلا طلب مكتمل وعدّاد مطابق ممنوع. المدير في الاستعادة فقط يستطيع إعادة فواتير تاريخية بلا طلب بيع.
+        // إنشاء مباشر بلا طلب مكتمل وعدّاد مطابق ممنوع. المدير في الاستعادة فقط يستطيع إعادة فواتير تاريخية بلا طلب بيع — وبشكل
+        // مالي متسق (2ب: معادلة إجمالي + حقول سليمة)، لا أي مستند حر.
         allow create: if (isStaff(storeId) && validSale(request.resource.data, storeId)
             && request.resource.data.saleRequestId == saleId)
-          || (isAdmin(storeId)
-            && request.resource.data.invoiceNo is int
-            && request.resource.data.invoiceNo >= 0
-            && request.resource.data.items is list
-            && money(request.resource.data.total)
-            && request.resource.data.cashierId is string);
+          || (isAdmin(storeId) && adminSaleShape(request.resource.data));
         allow update: if isStaff(storeId) && (
           // مطبخ: صاحب الفاتورة أو المدير، انتقال للأمام فقط. حارس kitchenStatus حتى لا تُبطل فاتورة مستعادة بلا الحالة الشرط كله بخطأ؛ البديل الأخير (بلا حالة
           // ← تحضير) صار قابلًا للوصول فعلًا بعد الحارس. دفعة ب (6): المالك الأصلي مسمّى صراحةً — فاتورة زامَنها المدير عن صاحبها (cashierId المدير) كان فرع
@@ -965,8 +1058,16 @@ service cloud.firestore {
             && getAfter(docRef(storeId, 'returnRequests', request.resource.data.returnRequestId)).data.status == 'completed'
             && getAfter(docRef(storeId, 'returnRequests', request.resource.data.returnRequestId)).data.saleId == saleId
             && getAfter(docRef(storeId, 'returnRequests', request.resource.data.returnRequestId)).data.cashierId == request.auth.uid)
-          || isAdmin(storeId)
+          // 2ب: المدير لا يعدّل فاتورة حرة أبدًا — تحديثه الوحيد شكل
+          // استعادة متسق ماليًا (adminSaleShape)؛ أي تعديل إجمالي/
+          // فرعي/خصم/ضريبة يكسر المعادلة مرفوض. الفاتورة لا تُلغى هنا:
+          // إلغاؤها استرجاع مسجل بقيد عكسي (returnRequests) فقط.
+          || (isAdmin(storeId) && adminSaleShape(request.resource.data))
         );
+        // حذف الفاتورة للمدير وحده، ومسار الاستعادة الكاملة يعتمد عليه
+        // (حذف ما ليس في النسخة) — حدّ موثق: إغلاقه الكامل يكسر
+        // الاستعادة؛ بلا خادم لا تفرّق القواعد بين حذف استعادة وحذف
+        // عبث، فالمدير الشرعي يبقى موضع ثقة هنا.
         allow delete: if isAdmin(storeId);
       }
 
@@ -974,6 +1075,10 @@ service cloud.firestore {
         allow read: if isAdmin(storeId);
         allow create: if validStockMoveCreate(storeId, moveId);
         allow update: if false;
+        // 2ب: الحذف للمدير وحده لأن الاستعادة الكاملة تحذف الحركات
+        // الحالية ثم تنشئ حركات النسخة (التحديث ممنوع أصلًا) — حدّ
+        // موثق كحذف الفاتورة: بلا خادم لا تفرّق القواعد بين حذف
+        // استعادة وحذف عبث.
         allow delete: if isAdmin(storeId);
       }
 
@@ -1040,7 +1145,11 @@ service cloud.firestore {
         // فرع المدير أولًا: استعادة دفعة كبيرة لا تستهلك وصولات مستندات validReturnAdjustment لكل قيد (حد الوصولات).
         allow create: if (isAdmin(storeId) && validReturnAdjustmentRestore(adjustmentId))
           || (isStaff(storeId) && validReturnAdjustment(storeId, adjustmentId));
-        allow update, delete: if isAdmin(storeId);
+        // 2ب: تحديث القيد للمدير وحده وبشكل الاستعادة الصارم نفسه
+        // (لا تعديل حر لمبالغ/حالة قيد)؛ والحذف للمدير وحده لأن
+        // الاستعادة الكاملة تحذف ما ليس في النسخة — حدّ موثق كحذف الفاتورة.
+        allow update: if isAdmin(storeId) && validReturnAdjustmentRestore(adjustmentId);
+        allow delete: if isAdmin(storeId);
       }
 
       match /invoiceCounters/{counterId} {
@@ -1087,7 +1196,9 @@ service cloud.firestore {
                 || request.resource.data.nextInvoiceNo >= resource.data.nextInvoiceNo)
             && (!('nextShiftNo' in resource.data) || !('nextShiftNo' in request.resource.data)
                 || request.resource.data.nextShiftNo >= resource.data.nextShiftNo));
-        allow delete: if isAdmin(storeId);
+        // 2ب: العدّاد لا يُحذف من القواعد لأحد؛ لا مسار عميل يحذفه
+        // (المسح من Firebase Console يتجاوز القواعد أصلًا).
+        allow delete: if false;
       }
 
       match /shifts/{shiftId} {
@@ -1306,7 +1417,10 @@ service cloud.firestore {
               // من تخطّي التدقيق، إذ يبقي أثرًا قابلًا للمراجعة لتغيير بيانات الدخول.
               && request.resource.data.action in ['بيع فاتورة', 'استرجاع فاتورة', 'تسجيل دخول', 'تسجيل خروج', 'تسجيل خروج تلقائي (عدم نشاط)', 'تعديل حساب شخصي']
               && auditSaleBound(storeId)));
-        allow update, delete: if isAdmin(storeId);
+        // 2ب: سجل التدقيق إلحاقي فقط — لا تعديل ولا حذف لأحد، حتى
+        // المدير؛ لا مسار عميل يحدّث/يحذف قيدًا (الكتابة إنشاء فقط)،
+        // والمسح عند الحاجة من Firebase Console لا من القواعد.
+        allow update, delete: if false;
       }
 
       match /backups/{backupId} {
