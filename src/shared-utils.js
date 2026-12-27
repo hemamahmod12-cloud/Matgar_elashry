@@ -5645,6 +5645,29 @@
       String(c.name || '').toLowerCase().includes(q)
     )).slice(0, max);
   }
+  // سجل شاشات نقي لزر رجوع الهاتف: الرجوع يمشي الصفحات داخل
+  // المنصة ولا يخرج منها؛ في الجذر لا صفحة سابقة فيبقى.
+  // دفع الشاشة الحالية لا يكررها.
+  function createViewHistory(initialView) {
+    const stack = [String(initialView || 'cashier')];
+    return {
+      current() { return stack[stack.length - 1]; },
+      depth() { return stack.length; },
+      canGoBack() { return stack.length > 1; },
+      push(view) {
+        const next = String(view || '');
+        if (!next || next === stack[stack.length - 1]) return false;
+        stack.push(next);
+        return true;
+      },
+      back() {
+        if (stack.length <= 1) return null;
+        stack.pop();
+        return stack[stack.length - 1];
+      }
+    };
+  }
+
   // د-تحسين: اختصارات لوحة المفاتيح بلا فائدة على الهاتف وتتداخل
   // مع لوحته — تُكشف اللمسية هنا وتُعطَّل هناك.
   function isTouchDevice() {
@@ -5695,6 +5718,7 @@
     expiryWarning, categoryForEditForm, categoryForSave, validateMenuSizes, importQtyChanges, validatePurchaseItems,
     isDeletedDoc, isActiveDoc, menuSectionTotals, filterMenuSectionSearch, customersBackTarget, shouldShowMore,
     SCREEN_NAMES, SCREEN_SUBTITLES, screenTitle, screenSubtitle, kdsExplanation,
+    createViewHistory,
     deliveryBoardLimitLabel, kitchenBoardLimitLabel, statusBarState, friendlyAuthError, returnResultMessage,
     resolveTabId, customerSearchResults, addonTypeLabel, isTouchDevice
   });

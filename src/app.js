@@ -5262,7 +5262,8 @@ function refreshMoreButtons(){
   });
 }
 
-function selectView(view){
+let viewHistory = null; // سجل شاشات زر رجوع الهاتف (المرحلة 2ب/5)
+function selectView(view, options){
   const btn = document.querySelector(`nav.tabbar button[data-view="${view}"]`);
   const section = document.getElementById('view-' + view);
   // شاشة العملاء بلا زر في الشريط السفلي (سبعة أزرار حد الفون) —
@@ -5289,11 +5290,36 @@ function selectView(view){
   window.scrollTo({ top: 0, behavior: 'auto' });
   if(view === 'stock') maybeRefreshMoves();
   applyPlatformLanguage(section);
+  // زر رجوع الهاتف (المرحلة 2ب/5): كل تنقل أمامي يدفع حالة
+  // في سجل المتصفح؛ الرجوع (fromBack) لا يدفع.
+  if(!options || !options.fromBack){
+    if(!viewHistory) viewHistory = MatgarUtils.createViewHistory(view);
+    else if(viewHistory.push(view)){
+      try{ history.pushState({ view }, ''); }catch(_e){}
+    }
+  }
   return true;
 }
 document.querySelector('nav.tabbar').addEventListener('click', e => {
   const btn = e.target.closest('button[data-view]');
   if(btn) selectView(btn.getAttribute('data-view'));
+});
+// زر رجوع الهاتف: نافذة مفتوحة تُغلق أولًا، وإلا رجوع صفحة
+// داخل المنصة؛ في الجذر يبقى في المنصة لا يخرج منها (نقطة
+// بيع — خروج بالخطأ أثناء وردية يضيّع السلة في الذاكرة).
+// بعد كل رجوع تُعاد دفع الحالة الحالية حتى يبقى للرجوع هدف
+// داخل المنصة دائمًا.
+window.addEventListener('popstate', () => {
+  if(document.getElementById('modalBack')?.classList.contains('open')){
+    closeModal();
+    try{ history.pushState({ view: activeView() }, ''); }catch(_e){}
+    return;
+  }
+  if(viewHistory){
+    const prev = viewHistory.back();
+    if(prev) selectView(prev, { fromBack: true });
+  }
+  try{ history.pushState({ view: activeView() }, ''); }catch(_e){}
 });
 document.getElementById('overviewContent')?.addEventListener('click', async e => {
   if(e.target.closest('[data-whatsapp-daily]')){ openWhatsappDailySummary(); return; }
