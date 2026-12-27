@@ -108,7 +108,7 @@ test('ثابت ميت: TIMEOUT_MS حُذف من المستودع', () => {
 });
 
 test('القواعد: طلب بيع جديد بخصم نقاط مرفوض', () => {
-  assert.match(rules, /\(!\('loyaltyDiscount' in data\) \|\| data\.loyaltyDiscount == 0\)/,
+  assert.match(rules, /data\.get\('loyaltyDiscount', 0\) == 0/,
     'validRequest يمنع خصم النقاط في الطلبات الجديدة — الطلبات التاريخية موجودة أصلًا');
 });
 

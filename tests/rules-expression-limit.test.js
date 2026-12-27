@@ -76,7 +76,7 @@ test('2أ-نقل: فحص البنود والضريبة عند إنشاء الط�
   assert.doesNotMatch(validSale, /oldNum\(req, 'deliveryFee'\)/);
   // سعر السطر يقبل unitPrice (فاتورة) أو price (طلب)، وفحصه
   // وقيمته بمرور واحد لا مرورين.
-  assert.match(rules, /function linePrice\(line\)/);
+  assert.match(rules, /let unit = line\.get\('unitPrice', null\);/);
   assert.match(rules, /function saleLineValue\(line\)/);
   assert.match(rules, /function saleItemsFirstSum\(items, n\)/);
   assert.match(rules, /function saleItemsNextSum\(items, n\)/);

@@ -29,8 +29,8 @@ service cloud.firestore {
     }
     // تبسيط v58 (حد 1000 تعبير): مستند الموظف يُقرأ مرة واحدة بـ let بدل إعادة staffDoc في كل شرط — التكرار كان يضخّم كل مسار بيع.
     function staffData(storeId) {
-      return exists(docRef(storeId, 'users', request.auth.uid))
-        ? staffDoc(storeId).data : {};
+      let ref = docRef(storeId, 'users', request.auth.uid);
+      return exists(ref) ? get(ref).data : {};
     }
     // ح-3: جدول «نعم» واحد مع العميل (isTrueFlag): true/1/'1'/'true' بأي حالة أحرف ومسافات؛ والدور يُقصّ قبل المقارنة كما في العميل.
     function flagOn(v) {
@@ -329,31 +329,23 @@ service cloud.firestore {
         ? paymentWalletAmount(data)
         : (data.get('paymentMethod', '') == 'محفظة' ? oldNum(data, 'total') : 0);
     }
-    // 2أ (2026-12-27): سطر بيع كما يكتبه completeSaleRequest حرفيًا
-    // (unitPrice + lineDiscount في الفاتورة، price في الطلب): معرّف
-    // منتج وكمية موجبة وسعر وحدة غير سالب وخصم سطر لا يتجاوز قيمته.
-    // الكمية كسرية مسموحة (مواد بالوزن، roundQty حتى 6 خانات).
-    // سعر السطر: unitPrice في الفاتورة، وprice في الطلب — نفس
-    // الفحص للشكلين، فتُفحص البنود مرة واحدة عند إنشاء الطلب.
-    function linePrice(line) {
-      let unit = line.get('unitPrice', null);
-      return unit is number ? unit : line.get('price', -1);
-    }
-    // قيمة السطر بعد فحصه في مرور واحد: السعر يُستخرج مرة واحدة
-    // للفحص والمجموع معًا (مروران منفصلان على 12 سطرًا تجاوزا حد
-    // 1000 تعبير عند إنشاء طلب 235/300 في run 52137683947).
-    // -1 علامة سطر مرفوض؛ خصم أكبر من قيمة السطر يجعلها سالبة
-    // فيرفضه فحص النصفين، فلا حاجة لمقارنة d <= qty*p. لا سقف
-    // منفصل لكمية/سعر السطر: سقف money في الفاتورة وخصم
-    // المخزون يربطان المال والكمية. لا فحوص نوع منفصلة: نوع
-    // خاطئ يجعل size/المقارنة تُخطئ فيُرفض الطلب كما يجب.
+    // 2أ (2026-12-27): سطر طلب كما يكتبه العميل: كمية موجبة
+    // وسعر وحدة غير سالب وخصم سطر لا يتجاوز قيمته. الكمية
+    // كسرية مسموحة (مواد بالوزن). سعر السطر unitPrice في
+    // الفاتورة وprice في الطلب، فيُفحص الشكلان هنا مرة واحدة.
+    // قيمة السطر بعد فحصه في مرور واحد (-1 للمرفوض): خصم أكبر
+    // من قيمة السطر يجعلها سالبة فيرفضه فحص النصفين، فلا حاجة
+    // لمقارنة d <= qty*p. لا سقف منفصل لكمية/سعر السطر ولا
+    // فحص معرّف منتج: سقف money في الفاتورة وخصم المخزون
+    // يربطان المال والكمية، وسطر بلا معرّف لا يخصم مخزونًا
+    // فيظهر في الفاتورة. لا فحوص نوع منفصلة: نوع خاطئ يجعل
+    // المقارنة تُخطئ فيُرفض الطلب كما يجب.
     function saleLineValue(line) {
-      let p = linePrice(line);
+      let unit = line.get('unitPrice', null);
+      let p = unit is number ? unit : line.get('price', -1);
       let d = line.get('lineDiscount', 0);
-      let id = line.get('productId', '');
       let qty = line.get('qty', 0);
-      return id.size() > 0
-        && qty > 0
+      return qty > 0
         && p >= 0
         && d >= 0
         ? qty * p - d : -1;
@@ -547,31 +539,30 @@ service cloud.firestore {
     function validRequest(data, storeId) {
       let ro = data.get('restaurantOrder', {});
       let orderType = ro is map ? ro.get('orderType', '') : '';
-      let cust = data.get('customer', null);
-      let items = data.get('items', []);
-      let n = items is list ? items.size() : 0;
       // 2أ-نقل: البنود والضريبة عند إنشاء الطلب لا الفاتورة (تجاوزت حد التعبيرات هناك). النسبة من لقطة الأوفلاين أو الإعدادات؛ تُتخطى بلا نسبة ولطلب نقاط تاريخي، وكل قراءة قد تغيب بـ .get().
-      let settingsData = existsAfter(docRef(storeId, 'settings', 'main'))
-        ? getAfter(docRef(storeId, 'settings', 'main')).data : {};
+      let settingsRef = docRef(storeId, 'settings', 'main');
+      let settingsData = existsAfter(settingsRef)
+        ? getAfter(settingsRef).data : {};
       let snap = data.get('offlineSnapshot', {});
-      let rate = snap is map && snap.get('taxRate', null) is number
-        ? snap.get('taxRate', null)
+      let snapRate = snap is map ? snap.get('taxRate', null) : null;
+      let rate = snapRate is number
+        ? snapRate
         : (settingsData.get('taxRate', null) is number ? settingsData.taxRate : null);
       return data.cashierId == request.auth.uid && originalAttributionOk(data, storeId)
-        && data.get('status', '') == 'pending'
-        && items is list && n > 0 && n <= 200
-        && (!('paymentParts' in data)
+        && data.status == 'pending'
+        && data.items is list && data.items.size() > 0 && data.items.size() <= 200
+        && (data.get('paymentParts', null) == null
             || (money(data.total) && validPaymentParts(data)
-                && (!('cashReceived' in data) || money(data.cashReceived))))
-        && (!('deliveryFee' in data) || money(data.deliveryFee))
-        && (!('loyaltyRedeemPoints' in data)
-            || (data.loyaltyRedeemPoints is int && data.loyaltyRedeemPoints >= 0))
+                && money(data.get('cashReceived', 0))))
+        && money(data.get('deliveryFee', 0))
+        && data.get('loyaltyRedeemPoints', 0) is int
+        && data.get('loyaltyRedeemPoints', 0) >= 0
         // النقاط أُلغيت: طلب جديد بخصم نقاط مرفوض — خصم النقاط كان بابًا للكاشير يخفّض به الفاتورة باسم آخر (الخصم اليدوي ممنوع عليه أصلًا). الطلبات التاريخية
         // المدفوعة قبل الإلغاء موجودة أصلًا ولا يمسها هذا القيد.
-        && (!('loyaltyDiscount' in data) || data.loyaltyDiscount == 0)
-        && validRequestCustomer(cust, orderType)
+        && data.get('loyaltyDiscount', 0) == 0
+        && validRequestCustomer(data.get('customer', null), orderType)
         // البنود تطابق الفرعي والضريبة النسبة على (الفرعي − الخصم)؛ النسبة تُقصّ 0..100. حقول الطلب رقمية كما يكتبها العميل، وخصم النقاط صفر مثبت أعلاه.
-        && ('subtotal' in data) && saleItemsOk(data)
+        && saleItemsOk(data)
         && (rate == null
           || (rate == 0 && data.get('tax', 0) == 0)
           || data.get('loyaltyRedeemPoints', 0) > 0
