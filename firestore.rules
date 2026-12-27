@@ -271,9 +271,10 @@ service cloud.firestore {
         && money(part.amount);
     }
     function paymentPartsSum(data) {
-      return oldNum(data.paymentParts[0], 'amount')
-        + (data.paymentParts.size() > 1 ? oldNum(data.paymentParts[1], 'amount') : 0)
-        + (data.paymentParts.size() > 2 ? oldNum(data.paymentParts[2], 'amount') : 0);
+      // المبلغ رقم مثبت بـ validPaymentPart/money قبل الجمع؛ oldNum كان تحويلًا نصيًا غاليًا.
+      return data.paymentParts[0].amount
+        + (data.paymentParts.size() > 1 ? data.paymentParts[1].amount : 0)
+        + (data.paymentParts.size() > 2 ? data.paymentParts[2].amount : 0);
     }
     function paymentCashAmount(data) {
       return (data.paymentParts[0].method == 'نقدي' ? oldNum(data.paymentParts[0], 'amount') : 0)
@@ -301,8 +302,8 @@ service cloud.firestore {
                 && data.paymentParts[2].method != data.paymentParts[0].method
                 && data.paymentParts[2].method != data.paymentParts[1].method))
         && (data.paymentParts.size() == 1
-            || (oldNum(data.paymentParts[0], 'amount') > 0 && oldNum(data.paymentParts[1], 'amount') > 0
-                && (data.paymentParts.size() < 3 || oldNum(data.paymentParts[2], 'amount') > 0)))
+            || (data.paymentParts[0].amount > 0 && data.paymentParts[1].amount > 0
+                && (data.paymentParts.size() < 3 || data.paymentParts[2].amount > 0)))
         && math.abs(paymentPartsSum(data) - data.total) <= 0.011
         && ((data.paymentParts.size() == 1
               && data.paymentMethod == data.paymentParts[0].method)
@@ -334,8 +335,8 @@ service cloud.firestore {
     // سعر السطر: unitPrice في الفاتورة، وprice في الطلب — نفس
     // الفحص للشكلين، فتُفحص البنود مرة واحدة عند إنشاء الطلب.
     function linePrice(line) {
-      return line.get('unitPrice', null) is number
-        ? line.unitPrice : line.get('price', -1);
+      let unit = line.get('unitPrice', null);
+      return unit is number ? unit : line.get('price', -1);
     }
     // قيمة السطر بعد فحصه في مرور واحد: السعر يُستخرج مرة واحدة
     // للفحص والمجموع معًا (مروران منفصلان على 12 سطرًا تجاوزا حد
@@ -345,12 +346,14 @@ service cloud.firestore {
     function saleLineValue(line) {
       let p = linePrice(line);
       let d = line.get('lineDiscount', 0);
+      let id = line.get('productId', '');
+      let qty = line.get('qty', 0);
       return line is map
-        && line.get('productId', '') is string && line.productId.size() > 0
-        && line.get('qty', 0) is number && line.qty > 0 && line.qty <= 1000000
+        && id is string && id.size() > 0
+        && qty is number && qty > 0 && qty <= 1000000
         && p is number && p >= 0 && p <= 100000000
-        && d is number && d >= 0 && d <= line.qty * p
-        ? line.qty * p - d : -1;
+        && d is number && d >= 0 && d <= qty * p
+        ? qty * p - d : -1;
     }
     // مجموع بنود الطلب: لغة القواعد بلا حلقات، فيُفكّ أول 12 سطرًا
     // صراحةً (لقطة البيع الحي 235/300 كانت 12 صنفًا) على دالتين
@@ -519,27 +522,37 @@ service cloud.firestore {
         && (!('deleted' in data) || data.deleted is bool
             || data.deleted == o.get('deleted', false));
     }
+    function validRequestCustomer(cust, orderType) {
+      let name = cust is map ? cust.get('name', '') : '';
+      let phone = cust is map ? cust.get('phone', '') : '';
+      let address = cust is map ? cust.get('address', '') : '';
+      return (cust == null || (cust is map
+            && cust.keys().hasOnly(['name', 'phone', 'address'])
+            && cust.keys().hasAll(['name', 'phone', 'address'])
+            && name is string && name.size() <= 100
+            && phone is string && phone.size() <= 15
+            && address is string && address.size() <= 300))
+        && (orderType != 'delivery' || (name is string && name.size() > 0
+            && phone is string && phone.size() >= 8
+            && address is string && address.size() > 0))
+        && (orderType != 'pickup' || (name is string && name.size() > 0));
+    }
     function validRequest(data, storeId) {
       let ro = data.get('restaurantOrder', {});
       let orderType = ro is map ? ro.get('orderType', '') : '';
-      let cust = data.get('customer', {});
-      // 2أ-نقل (2026-12-27): بنود الطلب والضريبة تُفحص هنا عند
-      // الإنشاء لا في الفاتورة — فحصها في validSale تجاوز حد 1000
-      // تعبير فرفض بيعًا شرعيًا كاملًا في محاكي GitHub (والقواعد
-      // المنشورة حية). النسبة من لقطة الأوفلاين المجمدة إن وُجدت
-      // وإلا من الإعدادات الحية؛ تُتخطى بلا نسبة، ولطلب نقاط
-      // تاريخي (خصمه لا يُشتق من النقاط بلا قيمة النقطة).
+      let cust = data.get('customer', null);
+      let items = data.get('items', []);
+      let n = items is list ? items.size() : 0;
+      // 2أ-نقل: البنود والضريبة عند إنشاء الطلب لا الفاتورة (تجاوزت حد التعبيرات هناك). النسبة من لقطة الأوفلاين أو الإعدادات؛ تُتخطى بلا نسبة ولطلب نقاط تاريخي، وكل قراءة قد تغيب بـ .get().
       let settingsData = existsAfter(docRef(storeId, 'settings', 'main'))
         ? getAfter(docRef(storeId, 'settings', 'main')).data : {};
-      // ملاحظة: الوصول بالنقطة لحقل غائب يُخطئ التقييم كله
-      // (Property ... is undefined) — كل قراءة هنا بـ .get().
       let snap = data.get('offlineSnapshot', {});
       let rate = snap is map && snap.get('taxRate', null) is number
         ? snap.get('taxRate', null)
         : (settingsData.get('taxRate', null) is number ? settingsData.taxRate : null);
       return data.cashierId == request.auth.uid && originalAttributionOk(data, storeId)
         && data.get('status', '') == 'pending'
-        && data.items is list && data.items.size() > 0 && data.items.size() <= 200
+        && items is list && n > 0 && n <= 200
         && (!('paymentParts' in data)
             || (money(data.total) && validPaymentParts(data)
                 && (!('cashReceived' in data) || money(data.cashReceived))))
@@ -549,29 +562,13 @@ service cloud.firestore {
         // النقاط أُلغيت: طلب جديد بخصم نقاط مرفوض — خصم النقاط كان بابًا للكاشير يخفّض به الفاتورة باسم آخر (الخصم اليدوي ممنوع عليه أصلًا). الطلبات التاريخية
         // المدفوعة قبل الإلغاء موجودة أصلًا ولا يمسها هذا القيد.
         && (!('loyaltyDiscount' in data) || data.loyaltyDiscount == 0)
-        && (!('customer' in data) || (cust is map
-            && cust.keys().hasOnly(['name', 'phone', 'address'])
-            && cust.keys().hasAll(['name', 'phone', 'address'])
-            && cust.name is string && cust.name.size() <= 100
-            && cust.phone is string && cust.phone.size() <= 15
-            && cust.address is string && cust.address.size() <= 300))
-        && (orderType != 'delivery'
-            || (cust is map
-                && cust.get('name', '') is string && cust.get('name', '').size() > 0
-                && cust.get('phone', '') is string && cust.get('phone', '').size() >= 8
-                && cust.get('address', '') is string && cust.get('address', '').size() > 0))
-        && (orderType != 'pickup'
-            || (cust is map && cust.get('name', '') is string
-                && cust.get('name', '').size() > 0))
-        // بنود الطلب تطابق الفرعي (أول 12 سطرًا، انظر saleItemsOk)،
-        // والضريبة تطابق النسبة على الخاضع (الفرعي − الخصم −
-        // النقاط) كما يحسبها العميل. نسبة نصية/غائبة في إعدادات
-        // قديمة لا تُفحص؛ وفوق 100 أو تحت 0 تُقصّ كما يقصّها العميل.
+        && validRequestCustomer(cust, orderType)
+        // البنود تطابق الفرعي والضريبة النسبة على (الفرعي − الخصم)؛ النسبة تُقصّ 0..100. حقول الطلب رقمية كما يكتبها العميل، وخصم النقاط صفر مثبت أعلاه.
         && ('subtotal' in data) && saleItemsOk(data)
         && (rate == null
-          || oldNum(data, 'loyaltyRedeemPoints') > 0
-          || math.abs(oldNum(data, 'tax') - ((oldNum(data, 'subtotal')
-              - oldNum(data, 'discount') - oldNum(data, 'loyaltyDiscount'))
+          || data.get('loyaltyRedeemPoints', 0) > 0
+          || math.abs(data.get('tax', 0) - ((data.subtotal
+              - data.get('discount', 0))
               * (rate < 0 ? 0 : (rate > 100 ? 100 : rate)) / 100)) <= 0.011);
     }
     // مجاميع الوردية لا تُكتب حرة: فرق كل مجموع يجب أن يساوي نصيب الفاتورة المرتبطة (بيعًا موجبًا أو استرجاعًا سالبًا)، فلا يستطيع كاشير تضخيم نقد الدرج أو
