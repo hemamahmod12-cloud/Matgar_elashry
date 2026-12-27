@@ -131,7 +131,8 @@ for (const legacy of [
   assert.equal(written.loyaltyPointsEarned - countBase(legacy.loyaltyPointsEarned), 25);
 }
 assert.match(rules, /deltaEq\(d, o, 'totalSales', sign \* total\)/);
-assert.match(rules, /o\.get\('salesCount', 0\) is int/);
+assert.match(rules, /let count = o\.get\('salesCount', 0\);/);
+assert.match(rules, /count is int && count >= 0/);
 assert.match(repo, /const moneyBase = oldNumValue;/);
 assert.match(repo, /const countBase = \(value\)/);
 

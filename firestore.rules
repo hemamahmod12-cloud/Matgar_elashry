@@ -52,13 +52,18 @@ service cloud.firestore {
     }
     function isStaff(storeId) {
       let d = signedIn() ? staffData(storeId) : {};
-      return staffRole(d) in
+      let role = d.get('role', '');
+      return (role in
             ['admin', 'administrator', 'manager', 'مدير', 'cashier', 'كاشير']
+          || staffRole(d) in
+            ['admin', 'administrator', 'manager', 'مدير', 'cashier', 'كاشير'])
         && flagOn(d.get('active', true)) && !flagOn(d.get('deleted', false));
     }
     function isAdmin(storeId) {
       let d = signedIn() ? staffData(storeId) : {};
-      return staffRole(d) in ['admin', 'administrator', 'manager', 'مدير']
+      let role = d.get('role', '');
+      return (role in ['admin', 'administrator', 'manager', 'مدير']
+          || staffRole(d) in ['admin', 'administrator', 'manager', 'مدير'])
         && flagOn(d.get('active', true)) && !flagOn(d.get('deleted', false));
     }
     // 13: نسبة أصلية لغير المزامِن بيد مدير فقط (مزامنة يدوية موثّقة)؛ كاشير يزرع originalCashierId لزميل في طلب/فاتورة يُرفض.
@@ -342,7 +347,6 @@ service cloud.firestore {
       let qty = line.get('qty', 0);
       return qty > 0
         && p >= 0
-        && d >= 0
         ? qty * p - d : -1;
     }
     // مجموع بنود الطلب: لغة القواعد بلا حلقات، فيُفكّ أول 12 سطرًا
@@ -585,10 +589,9 @@ service cloud.firestore {
       let total = oldNum(sale, 'total');
       let cash = shaped ? paymentCashAmount(sale)
           : (sale.get('paymentMethod', '') == 'نقدي' ? total : 0);
-      let wallet = shaped ? paymentWalletAmount(sale)
-          : (sale.get('paymentMethod', '') == 'محفظة' ? total : 0);
       let d = request.resource.data;
       let o = resource.data;
+      let count = o.get('salesCount', 0);
       return 'total' in sale
         // لا تكرار لأثر نفس الفاتورة: البيع يغيّر lastSaleId، والاسترجاع يغيّر lastReturnSaleId.
         && ((sign == 1 && d.lastSaleId != o.get('lastSaleId', ''))
@@ -600,13 +603,14 @@ service cloud.firestore {
         && deltaEq(d, o, 'totalSales', sign * total)
         && deltaEq(d, o, 'cashSales', sign * cash)
         && deltaEq(d, o, 'cardSales', sign * (total - cash))
-        && deltaEq(d, o, 'walletSales', sign * wallet)
+        && deltaEq(d, o, 'walletSales', sign * (shaped ? paymentWalletAmount(sale)
+            : (sale.get('paymentMethod', '') == 'محفظة' ? total : 0)))
         && deltaEq(d, o, 'deliveryFees', sign * oldNum(sale, 'deliveryFee'))
-        && (d.salesCount - (o.get('salesCount', 0) is int && o.get('salesCount', 0) >= 0
-                ? o.get('salesCount', 0) : 0) == sign
+        && (d.salesCount - (count is int && count >= 0
+                ? count : 0) == sign
             // استرجاع وردية عدّادها صفر/غائب: العميل يكتب صفرًا.
             || (sign == -1 && d.salesCount == 0
-                && !(o.get('salesCount', 0) is int && o.get('salesCount', 0) > 0)));
+                && !(count is int && count > 0)));
       // v58: حُذف فحص فرق عدّادي نقاط الوردية التاريخيين (لا يكتبهما بيع جديد، وكانا أكبر مستهلك تعبيرات هنا)؛ بقيا في changedOnly لعميل قديم، وقيمتهما بلا أثر
       // مالي بعد إلغاء النقاط.
     }
