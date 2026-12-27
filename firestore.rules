@@ -47,7 +47,8 @@ service cloud.firestore {
         || (at is string && at.trim().size() > 0 && at.trim() != '0');
     }
     function staffRole(d) {
-      return d.get('role', '') is string ? d.get('role', '').trim().lower() : '';
+      let role = d.get('role', '');
+      return role is string ? role.trim().lower() : '';
     }
     function isStaff(storeId) {
       let d = signedIn() ? staffData(storeId) : {};
@@ -62,11 +63,13 @@ service cloud.firestore {
     }
     // 13: نسبة أصلية لغير المزامِن بيد مدير فقط (مزامنة يدوية موثّقة)؛ كاشير يزرع originalCashierId لزميل في طلب/فاتورة يُرفض.
     function originalAttributionOk(data, storeId) {
-      return (data.get('originalCashierId', null) == null
-          || data.originalCashierId == request.auth.uid || isAdmin(storeId))
-        && (!('originalCashierName' in data)
-          || (data.originalCashierName is string && data.originalCashierName.size() <= 100))
-        && (!('syncedById' in data) || data.syncedById == request.auth.uid);
+      let original = data.get('originalCashierId', null);
+      let name = data.get('originalCashierName', '');
+      let synced = data.get('syncedById', request.auth.uid);
+      return (original == null
+          || original == request.auth.uid || isAdmin(storeId))
+        && name.size() <= 100
+        && synced == request.auth.uid;
     }
     // 1: طلب تشغيلي مفتوح يُقرأ/يُقدَّم لكل موظف (مطبخ/طاولة/توصيل زميل)؛ المنتهي/المرتجع تاريخٌ لصاحبه والمدير في get/update، والتكلفة مقفلة أصلًا. علم returned وحده هنا عمدًا:
     // الدالة تُثبت استعلامات الحالة وحقلا status/returnedAt مجهولان لها فيكسران إثباتها؛ المرتجعة القديمة تستبعدها تصفية العميل operationalOnly.
@@ -266,17 +269,9 @@ service cloud.firestore {
     function validPaymentPart(part) {
       return part is map
         && part.keys().size() == 2
-        && part.keys().hasAll(['method', 'amount'])
+        && 'method' in part && 'amount' in part
         && part.method in ['نقدي', 'بطاقة', 'محفظة']
         && money(part.amount);
-    }
-    function paymentPartsSum(data) {
-      // المبلغ رقم مثبت بـ validPaymentPart/money قبل الجمع؛ oldNum كان تحويلًا نصيًا غاليًا.
-      let parts = data.paymentParts;
-      let n = parts.size();
-      return parts[0].amount
-        + (n > 1 ? parts[1].amount : 0)
-        + (n > 2 ? parts[2].amount : 0);
     }
     function paymentCashAmount(data) {
       return (data.paymentParts[0].method == 'نقدي' ? oldNum(data.paymentParts[0], 'amount') : 0)
@@ -295,23 +290,25 @@ service cloud.firestore {
     function validPaymentParts(data) {
       let parts = data.paymentParts;
       let n = parts is list ? parts.size() : 0;
+      // مبلغ كل جزء رقم مثبت بـ validPaymentPart/money؛ الجمع
+      // مباشر هنا بلا oldNum النصي، وجزء واحد هو المسار الشائع.
       return parts is list
         && n >= 1 && n <= 3
         && validPaymentPart(parts[0])
-        && (n < 2
-            || (validPaymentPart(parts[1])
-                && parts[1].method != parts[0].method))
-        && (n < 3
-            || (validPaymentPart(parts[2])
-                && parts[2].method != parts[0].method
-                && parts[2].method != parts[1].method))
         && (n == 1
-            || (parts[0].amount > 0 && parts[1].amount > 0
-                && (n < 3 || parts[2].amount > 0)))
-        && math.abs(paymentPartsSum(data) - data.total) <= 0.011
-        && ((n == 1
+          ? (math.abs(parts[0].amount - data.total) <= 0.011
               && data.paymentMethod == parts[0].method)
-            || (n > 1 && data.paymentMethod == 'تقسيم'));
+          : (validPaymentPart(parts[1])
+              && parts[1].method != parts[0].method
+              && (n < 3
+                  || (validPaymentPart(parts[2])
+                      && parts[2].method != parts[0].method
+                      && parts[2].method != parts[1].method))
+              && parts[0].amount > 0 && parts[1].amount > 0
+              && (n < 3 || parts[2].amount > 0)
+              && math.abs(parts[0].amount + parts[1].amount
+                  + (n > 2 ? parts[2].amount : 0) - data.total) <= 0.011
+              && data.paymentMethod == 'تقسيم'));
     }
     // نقد الفاتورة كما يجب أن يدخل الدرج، بأجزاء أو بالطريقة القديمة. حارسا total هنا حتى لا تُبطل قراءة فاتورة ناقصة (مستعادة مثلًا) الشرط كله بخطأ بدل رفض آمن.
     function saleCashAmount(data) {
@@ -345,19 +342,20 @@ service cloud.firestore {
     // قيمة السطر بعد فحصه في مرور واحد: السعر يُستخرج مرة واحدة
     // للفحص والمجموع معًا (مروران منفصلان على 12 سطرًا تجاوزا حد
     // 1000 تعبير عند إنشاء طلب 235/300 في run 52137683947).
-    // -1 علامة سطر مرفوض؛ قيمة السطر الشرعي لا تنزل تحت صفر لأن
-    // خصمه لا يتجاوز قيمته. لا فحوص نوع منفصلة: نوع خاطئ يجعل
-    // size/المقارنة تُخطئ التقييم فيُرفض الطلب كما يجب، وتكرارها
-    // على 12 سطرًا كان يستهلك حد التعبيرات.
+    // -1 علامة سطر مرفوض؛ خصم أكبر من قيمة السطر يجعلها سالبة
+    // فيرفضه فحص النصفين، فلا حاجة لمقارنة d <= qty*p. لا سقف
+    // منفصل لكمية/سعر السطر: سقف money في الفاتورة وخصم
+    // المخزون يربطان المال والكمية. لا فحوص نوع منفصلة: نوع
+    // خاطئ يجعل size/المقارنة تُخطئ فيُرفض الطلب كما يجب.
     function saleLineValue(line) {
       let p = linePrice(line);
       let d = line.get('lineDiscount', 0);
       let id = line.get('productId', '');
       let qty = line.get('qty', 0);
       return id.size() > 0
-        && qty > 0 && qty <= 1000000
-        && p >= 0 && p <= 100000000
-        && d >= 0 && d <= qty * p
+        && qty > 0
+        && p >= 0
+        && d >= 0
         ? qty * p - d : -1;
     }
     // مجموع بنود الطلب: لغة القواعد بلا حلقات، فيُفكّ أول 12 سطرًا
@@ -529,14 +527,15 @@ service cloud.firestore {
             || data.deleted == o.get('deleted', false));
     }
     function validRequestCustomer(cust, orderType) {
-      let name = cust is map ? cust.get('name', '') : '';
-      let phone = cust is map ? cust.get('phone', '') : '';
-      let address = cust is map ? cust.get('address', '') : '';
+      let isMap = cust is map;
+      let name = isMap ? cust.get('name', '') : '';
+      let phone = isMap ? cust.get('phone', '') : '';
+      let address = isMap ? cust.get('address', '') : '';
       // نوع خاطئ يجعل size() تُخطئ التقييم فيُرفض الطلب؛ فحوص
       // is string المنفصلة كانت تعبيرات زائدة في مسار ساخن.
-      return (cust == null || (cust is map
+      return (cust == null || (isMap
             && cust.keys().size() == 3
-            && cust.keys().hasAll(['name', 'phone', 'address'])
+            && 'name' in cust && 'phone' in cust && 'address' in cust
             && name.size() <= 100
             && phone.size() <= 15
             && address.size() <= 300))
@@ -574,6 +573,7 @@ service cloud.firestore {
         // البنود تطابق الفرعي والضريبة النسبة على (الفرعي − الخصم)؛ النسبة تُقصّ 0..100. حقول الطلب رقمية كما يكتبها العميل، وخصم النقاط صفر مثبت أعلاه.
         && ('subtotal' in data) && saleItemsOk(data)
         && (rate == null
+          || (rate == 0 && data.get('tax', 0) == 0)
           || data.get('loyaltyRedeemPoints', 0) > 0
           || math.abs(data.get('tax', 0) - ((data.subtotal
               - data.get('discount', 0))

@@ -114,7 +114,7 @@ test('عيب 28: مجلد functions محذوف، والتحقق من التقس�
     'دوال سحابية لم تُنشر قط حُذفت — لا مرآة سيرفر بعد اليوم');
   assert.match(rulesSrc, /function validPaymentParts\(data\)/,
     'القواعد ما زالت تفحص أجزاء الدفع ومجموعها');
-  assert.match(rulesSrc, /math\.abs\(paymentPartsSum\(data\) - data\.total\) <= 0\.011/,
+  assert.match(rulesSrc, /parts\[0\]\.amount \+ parts\[1\]\.amount/,
     'مجموع الأجزاء يساوي الإجمالي في القواعد');
 });
 

@@ -46,7 +46,8 @@ test('ح-3: normalizeRole يوحد حالة الأحرف كما ستقرأها �
 });
 
 test('ح-3: القواعد تخفض الدور قبل المقارنة وقوائمها صغيرة الأحرف', () => {
-  assert.match(rulesSrc, /d\.get\('role', ''\)\.trim\(\)\.lower\(\)/);
+  assert.match(rulesSrc, /let role = d\.get\('role', ''\);/);
+  assert.match(rulesSrc, /role is string \? role\.trim\(\)\.lower\(\)/);
   assert.doesNotMatch(rulesSrc, /'Admin'/);
   assert.match(rulesSrc, /data\.role\.trim\(\)\.lower\(\) in/);
 });

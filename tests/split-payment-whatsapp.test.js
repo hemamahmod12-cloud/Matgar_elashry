@@ -360,7 +360,8 @@ test('رقم واتساب: تطبيع الصيغ ورفض غير الصالح و
 test('قواعد Firestore تتحقق من الأجزاء ومجاميع الوردية', () => {
   const rules = read('firestore.rules');
   assert.match(rules, /function validPaymentParts\(data\)/);
-  assert.match(rules, /paymentPartsSum\(data\) - data\.total/);
+  assert.match(rules, /parts\[0\]\.amount \+ parts\[1\]\.amount/);
+  assert.match(rules, /math\.abs\(parts\[0\]\.amount - data\.total\) <= 0\.011/);
   assert.match(rules, /data\.paymentMethod == 'تقسيم'/);
   assert.match(rules, /function shiftTotalsMatchSale\(storeId, shiftId\)/);
   assert.match(rules, /'walletSales'/);
