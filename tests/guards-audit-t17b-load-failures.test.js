@@ -35,7 +35,7 @@ test('ت-17ب: فشل تحديث الحركات يُعلَّم ويُعلَن و
   const ctx = {
     COLLECTIONS_BACKEND_ENABLED: true, db: {},
     currentUser: { role: 'admin' }, navigator: { onLine: true },
-    lastMovesFetchAt: 0, historyWindowStartMs: 0, movesRefreshFailed: false,
+    lastMovesFetchAt: 0, historyWindowStartMs: 0, movesRefreshFailed: false, movesLoaded: false,
     state: { moves: [{ id: 'old' }] },
     MatgarCollections: { fetchMovesWindow: async () => { throw new Error('down'); }, MOVES_HISTORY_LIMIT: 6000 },
     mergeHistoryItems: (a, b) => [...b, ...a],

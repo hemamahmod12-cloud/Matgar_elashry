@@ -123,10 +123,19 @@
      فاسد/قديم يُقرأ صفرًا. يُحسب النداء الواحد للنموذج مرة
      واحدة مهما جرّب النموذج البديل؛ وبلا userId يُحسب على
      «guest» مشتركًا — المتصل يمرّر معرّف المستخدم. */
+  // يوم الاستخدام بتوقيت القاهرة (المرحلة 3-1): يوم المحل لا يوم
+  // جهاز المستخدم — عدّاد «اليوم» لا يتبدل منتصف ليل جهاز في أمريكا.
   function dayKey(nowMs) {
-    const date = new Date(num(nowMs) || Date.now());
-    const pad = value => String(value).padStart(2, '0');
-    return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate());
+    const value = num(nowMs) || Date.now();
+    try {
+      return new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit'
+      }).format(new Date(value));
+    } catch (_) {
+      const date = new Date(value);
+      const pad = v => String(v).padStart(2, '0');
+      return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate());
+    }
   }
   function cleanUsageCount(value) {
     const count = Number(value);

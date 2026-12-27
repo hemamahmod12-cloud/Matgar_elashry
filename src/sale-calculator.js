@@ -74,12 +74,14 @@
   }
 
   function calculateSale({ lines = [], discount = 0, taxRate = 0, paymentMethod = 'نقدي', received = 0, walletBalance = 0, walletBalanceVerified = false, paymentParts = null, cashReceived = null, deliveryFee = 0 } = {}) {
+    // كل سطر يُقرَّب للقرش قبل الجمع (المرحلة 3-2): جمع الخام ثم
+    // تقريبه يختلف قرشًا عن مجموع السطور المقرّبة في الإيصال.
     const subtotal = (Array.isArray(lines) ? lines : []).reduce((sum, line) => {
       if (!line || typeof line !== 'object') return sum;
       const price = toNonNegativeNumber(line.price);
       const quantity = toNonNegativeNumber(line.qty);
       const lineDiscount = Math.min(toNonNegativeNumber(line.discount), price * quantity);
-      return sum + Math.max(0, price * quantity - lineDiscount);
+      return roundCents(sum + roundCents(price * quantity - lineDiscount));
     }, 0);
 
     const roundedSubtotal = roundCents(subtotal);

@@ -996,6 +996,21 @@ service cloud.firestore {
         allow delete: if isAdmin(storeId);
       }
 
+      // لقطة تكلفة وقت البيع (المرحلة 3-3): المدير فقط قراءةً
+      // وكتابةً وحذفًا — الكاشير لا يراها إطلاقًا. معرّف اللقطة
+      // هو معرّف فاتورتها، وسطورها أرقام غير سالبة.
+      match /saleCosts/{saleId} {
+        allow read: if isAdmin(storeId);
+        allow create, update: if isAdmin(storeId)
+          && request.resource.data.saleId == saleId
+          && request.resource.data.lines is list
+          && request.resource.data.lines.size() > 0
+          && request.resource.data.lines.size() <= 200
+          && request.resource.data.totalCost is number
+          && request.resource.data.totalCost >= 0;
+        allow delete: if isAdmin(storeId);
+      }
+
       // مفتاح Gemini: المدير يكتبه مرة وكل موظف مسجل يقرأه ليعمل المساعد للكل (قرار المالك 2026-12-24)؛ الكتابة للمدير فقط. تنبيه: كاشير مسجل قد يستخرجه تقنيًا من طلبه — مقبول بقرار المالك والمفتاح قابل للتدوير.
       match /adminSecrets/{secretId} {
         allow get: if isStaff(storeId) && secretId == 'aiKey';
@@ -1467,6 +1482,11 @@ service cloud.firestore {
       }
 
       match /backups/{backupId} {
+        allow read, create, update, delete: if isAdmin(storeId);
+      }
+
+      // أجزاء نسخة سحابية مُجزأة (المرحلة 3-6): مدير فقط.
+      match /backups/{backupId}/parts/{partId} {
         allow read, create, update, delete: if isAdmin(storeId);
       }
 

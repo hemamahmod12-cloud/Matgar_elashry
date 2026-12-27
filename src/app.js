@@ -6,7 +6,7 @@ import { cart, toast, openModal, closeModal, setModalCloseOverride, renderPosChi
 /* ---------------- storage layer ---------------- */
 // توافق كامل مع قاعدة البيانات القديمة — لا تغيّر أسماء هذه المفاتيح أو مساراتها.
 // كل البيانات تظل داخل storeData/{key} كما هي في Firebase الحالي.
-const KEYS = { products:'products', sales:'sales', moves:'moves', categories:'categories', settings:'settings', users:'users', suppliers:'suppliers', parked:'parked', expenses:'expenses', shifts:'shifts', productCosts:'productCosts', purchaseOrders:'purchaseOrders', stockCounts:'stockCounts', customers:'customers', returnAdjustments:'returnAdjustments' };
+const KEYS = { products:'products', sales:'sales', moves:'moves', categories:'categories', settings:'settings', users:'users', suppliers:'suppliers', parked:'parked', expenses:'expenses', shifts:'shifts', productCosts:'productCosts', purchaseOrders:'purchaseOrders', stockCounts:'stockCounts', customers:'customers', returnAdjustments:'returnAdjustments', saleCosts:'saleCosts' };
 // productCosts/purchaseOrders/stockCounts للمدير فقط: الكاشير يستلمها
 // فارغة دائمًا ولا يقرأها من Firestore (القواعد تمنعها عنه).
 // القيم الافتراضية للإعدادات — مصدر واحد مجمّد: كانت مكررة حرفيًا في
@@ -16,7 +16,7 @@ const KEYS = { products:'products', sales:'sales', moves:'moves', categories:'ca
 // موضع نسخة الآخر — الكائن مجمّد والنسخ بنشر {...} أو Object.assign
 // على هدف جديد فارغ).
 const DEFAULT_SETTINGS = Object.freeze({ storeName: 'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, kitchenLateMinutes:15, kitchenSimpleMode:false, defaultMinQty:5, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false, assistantIncludeCosts:false });
-let state = { products: [], deletedProducts: [], sales: [], operationalSales: [], moves: [], categories: [], settings: { ...DEFAULT_SETTINGS }, users: [], suppliers: [], parked: [], expenses: [], shifts: [], customers: [], returnAdjustments: [], productCosts: [], purchaseOrders: [], stockCounts: [], purchaseOrdersTruncated: false, stockCountsTruncated: false, parkedOrdersTruncated: false };
+let state = { products: [], deletedProducts: [], sales: [], operationalSales: [], moves: [], categories: [], settings: { ...DEFAULT_SETTINGS }, users: [], suppliers: [], parked: [], expenses: [], shifts: [], customers: [], returnAdjustments: [], productCosts: [], purchaseOrders: [], stockCounts: [], saleCosts: [], purchaseOrdersTruncated: false, stockCountsTruncated: false, parkedOrdersTruncated: false };
 window.MatgarAppState = state;
 // مفاتيح نقاط الولاء في إعدادات تاريخية لا تدخل حالة التطبيق ولا
 // تُعاد كتابتها؛ حفظ الإعدادات التالي يحذفها من المستند نفسه.
@@ -207,6 +207,7 @@ let shiftsHistoryCompleteFromMs = 0;
 let olderHistoryLoader = null; // يُنشأ كسولًا من MatgarUtils (م-20)
 let realtimeStartedFor = null; // معرّف المستخدم الذي تعمل اشتراكاته الآن
 let lastMovesFetchAt = 0;
+let movesLoaded = false; // المرحلة 3-8: الدخول لا يجلب الحركات؛ أول فتح لشاشة المخزون يجلبها كاملة مرة واحدة
 let movesRefreshFailed = false; // ت-17: فشل تحديث الحركات يُعرض لا يُبتلع
 let shiftsRefreshFailed = false; // ت-17: فشل تجديد الورديات يظهر على الشارة
 
@@ -686,6 +687,7 @@ async function loadAll(){
       salesHistoryExpanded = false;
       reportHistoryIncomplete = false;
       lastMovesFetchAt = Date.now();
+      movesLoaded = false;
       state.products = next.products || [];
       state.deletedProducts = next.deletedProducts || [];
       state.sales = next.sales || [];
@@ -704,6 +706,7 @@ async function loadAll(){
       state.productCosts = next.productCosts || [];
       state.purchaseOrders = next.purchaseOrders || [];
       state.stockCounts = next.stockCounts || [];
+      state.saleCosts = next.saleCosts || [];
       state.purchaseOrdersTruncated = next.purchaseOrdersTruncated === true;
       state.stockCountsTruncated = next.stockCountsTruncated === true;
       state.parkedOrdersTruncated = next.parkedOrdersTruncated === true;
@@ -730,7 +733,7 @@ async function loadAll(){
     firebaseReadFailed = false;
     const results = await Promise.all(Object.values(KEYS).map(k => storageGet(k).catch(() => null)));
     if(loadSessionStale()) return;
-    const [p, s, m, c, st, u, sup, pk, ex, sh, pc, po, sc, cu, ra] = results;
+    const [p, s, m, c, st, u, sup, pk, ex, sh, pc, po, sc, cu, ra, scost] = results;
     const legacyProducts = p ? JSON.parse(p) : [];
     state.products   = legacyProducts.filter(item => !MatgarUtils.isDeletedFlag(item.deleted));
     state.deletedProducts = legacyProducts.filter(item => MatgarUtils.isDeletedFlag(item.deleted));
@@ -756,6 +759,8 @@ async function loadAll(){
     state.productCosts = localAdmin && pc ? JSON.parse(pc) : [];
     state.purchaseOrders = localAdmin && po ? JSON.parse(po) : [];
     state.stockCounts = localAdmin && sc ? JSON.parse(sc) : [];
+    state.saleCosts = localAdmin && scost ? JSON.parse(scost) : [];
+    movesLoaded = true; // الوضع المحلي يقرأ المستندات كاملة فلا جلب كسول
     // الوضع المحلي يقرأ المستندات كاملة من التخزين المحلي فلا قصّ هنا.
     state.purchaseOrdersTruncated = false;
     state.stockCountsTruncated = false;
@@ -797,6 +802,7 @@ async function loadAll(){
     state.productCosts = [];
     state.purchaseOrders = [];
     state.stockCounts = [];
+    state.saleCosts = [];
     state.settings = { ...DEFAULT_SETTINGS };
     state.categories = [...MatgarUtils.MENU_CATEGORIES];
     state.purchaseOrdersTruncated = false;
@@ -1273,7 +1279,43 @@ async function createCloudBackup(){
     const decision = MatgarUtils.cloudBackupDecision(bytes);
     const sizeMb = (bytes / 1024 / 1024).toFixed(2);
     if(decision === 'too-large'){
-      toast(`النسخة الكاملة (${sizeMb} ميجابايت) أكبر من حد المستند السحابي — نزّلها كملف من زر «تنزيل نسخة احتياطية» بدلًا من ذلك`);
+      // المرحلة 3-6: تجزئة بدل الرفض — النسخة الكاملة أكبر من حد
+      // المستند الواحد (1MB) فتُحفظ مُجزأة: بيان في المستند نفسه
+      // بلا محتوى، وأجزاء 600KB في مجموعة parts الفرعية. التنزيل
+      // يعيد تجميعها ملفًا واحدًا كما كانت.
+      const chunks = MatgarUtils.splitBackupText(JSON.stringify(backup), MatgarUtils.BACKUP_CHUNK_MAX_BYTES);
+      if(!await confirmInApp('حجم النسخة السحابية', `حجم النسخة ${sizeMb} ميجابايت ويتجاوز حد المستند الواحد (1 ميجابايت). تُحفظ مُجزأة في ${chunks.length} أجزاء وتُنزَّل كملف واحد عند الحاجة. المتابعة؟`, 'حفظ مُجزأة')) return;
+      const manifest = {
+        schemaVersion: backup.schemaVersion, exportedAt: backup.exportedAt,
+        exportedBy: backup.exportedBy, complete: backup.complete, partial: backup.partial,
+        windowStartMs: backup.windowStartMs || 0,
+        chunked: true, chunkCount: chunks.length, totalBytes: bytes, sizeBytes: bytes,
+        productsCount: (backup.products || []).length, salesCount: (backup.sales || []).length
+      };
+      const docRef = await MatgarUtils.withTimeout(backupsCollection().add(manifest), 30000,
+        'انتهت مهلة رفع النسخة السحابية — تحقق من الاتصال وحاول مرة أخرى');
+      try{
+        for(let i = 0; i < chunks.length; i++){
+          await MatgarUtils.withTimeout(docRef.collection('parts').doc(String(i)).set({ index: i, data: chunks[i] }), 30000,
+            'انتهت مهلة رفع جزء من النسخة السحابية — تحقق من الاتصال وحاول مرة أخرى');
+        }
+      }catch(chunkError){
+        // جزء فشل: بيان بلا أجزاء كاملة نسخة ناقصة — يُحذف البيان
+        // كله بدل بقاء بيان يشير لأجزاء ناقصة.
+        try{ await docRef.delete(); }catch(_e){}
+        throw chunkError;
+      }
+      const settingsRef = (typeof MatgarCollections !== 'undefined' && MatgarCollections.collection)
+        ? MatgarCollections.collection('settings').doc('main')
+        : null;
+      if(settingsRef) await MatgarUtils.withTimeout(
+        settingsRef.set({ lastCloudBackupAt: Date.now(), lastAutoBackupAt: Date.now() }, { merge: true }),
+        30000, 'انتهت مهلة تحديث وقت النسخة السحابية — تحقق من الاتصال وحاول مرة أخرى');
+      await MatgarUtils.withTimeout(pruneOldBackups(30), 30000,
+        'انتهت مهلة تقليم النسخ القديمة').catch(() => {});
+      saveWeeklyBackupState({ lastSuccessAt: Date.now(), lastSizeBytes: bytes, lastSalesCount: backup.sales.length });
+      logAudit('إنشاء نسخة احتياطية سحابية', 'backups', { sizeBytes: bytes, sales: backup.sales.length, chunked: true, chunkCount: chunks.length });
+      toast(`تم إنشاء النسخة السحابية بنجاح ✅ (${sizeMb} ميجابايت، مُجزأة في ${chunks.length} أجزاء)`);
       return;
     }
     if(decision === 'warn' && !await confirmInApp('حجم النسخة السحابية', `حجم النسخة ${sizeMb} ميجابايت ويقترب من حد المستند السحابي (1 ميجابايت). المتابعة؟`, 'متابعة')) return;
@@ -1302,6 +1344,16 @@ async function createCloudBackup(){
   }
 }
 async function pruneOldBackups(keep){
+  // حذف نسخة سحابية مع أجزائها (المُجزأة، المرحلة 3-6): حذف
+  // المستند وحده لا يحذف مجموعته الفرعية في Firestore، فتبقى
+  // أجزاء يتيمة تستهلك الحصة.
+  const deleteBackupDocWithParts = async docRef => {
+    try{
+      const partsSnap = await docRef.collection('parts').get();
+      await Promise.all(partsSnap.docs.map(d => d.ref.delete()));
+    }catch(_e){ /* بلا أجزاء أو فشل قراءتها: يُحذف البيان نفسه أدناه */ }
+    await docRef.delete();
+  };
   try{
     // التقليم القديم كان يقرأ أحدث 100 نسخة فقط ويحذف ما بعد الـkeep
     // منها: مستند بلا exportedAt يستبعده orderBy أصلًا فلا يُطال
@@ -1328,7 +1380,7 @@ async function pruneOldBackups(keep){
         return true;
       });
       const batch = extra.slice(0, MAX_DELETE_PER_RUN - deleted);
-      await Promise.all(batch.map(d => d.ref.delete()));
+      await Promise.all(batch.map(d => deleteBackupDocWithParts(d.ref)));
       deleted += batch.length;
       if(snap.docs.length < 100) break;
     }
@@ -1351,7 +1403,7 @@ async function pruneOldBackups(keep){
         const undatedExtra = undatedSnap.docs.filter((doc, index) => (undatedSeen + index) >= undatedAllowance);
         undatedSeen += undatedSnap.docs.length;
         const batch = undatedExtra.slice(0, Math.max(0, MAX_DELETE_PER_RUN - deleted));
-        await Promise.all(batch.map(d => d.ref.delete()));
+        await Promise.all(batch.map(d => deleteBackupDocWithParts(d.ref)));
         deleted += batch.length;
         if(undatedSnap.docs.length < 100) break;
       }
@@ -1364,7 +1416,7 @@ async function loadAutoBackups(limit){
     // قائمة النسخ بحقول خفيفة فقط — لا قراءة محتوى كل نسخة (حتى 1MB
     // للواحدة) لمجرد عرض تاريخها؛ المحتوى يُجلب عند التنزيل فقط.
     let query = backupsCollection().orderBy('exportedAt','desc').limit(limit||10);
-    if(typeof query.select === 'function') query = query.select('exportedAt','schemaVersion','sizeBytes');
+    if(typeof query.select === 'function') query = query.select('exportedAt','schemaVersion','sizeBytes','chunked','chunkCount');
     const snap = await query.get();
     const dated = snap.docs.map(d => ({ id:d.id, ...d.data() }));
     // بلا تاريخ: orderBy يستبعدها فلا تظهر في القائمة أبدًا ولا
@@ -1372,7 +1424,7 @@ async function loadAutoBackups(limit){
     let undated = [];
     try{
       let undatedQuery = backupsCollection().where('exportedAt','==',null).limit(limit||10);
-      if(typeof undatedQuery.select === 'function') undatedQuery = undatedQuery.select('exportedAt','schemaVersion','sizeBytes');
+      if(typeof undatedQuery.select === 'function') undatedQuery = undatedQuery.select('exportedAt','schemaVersion','sizeBytes','chunked','chunkCount');
       const undatedSnap = await undatedQuery.get();
       undated = undatedSnap.docs.map(d => ({ id:d.id, ...d.data(), undated: true }));
     }catch(_e){ /* نسخة قديمة بلا دعم where-null */ }
@@ -2186,12 +2238,12 @@ function openProductForm(p, overrides){
       </div>
     </div>
     <div class="field-row">
-      <div class="field"><label for="f_buy">تكلفة الصنف</label><input id="f_buy" type="number" inputmode="decimal" value="${esc(v.buyPrice)}"></div>
-      <div class="field"><label for="f_sell">سعر البيع</label><input id="f_sell" type="number" inputmode="decimal" value="${esc(v.sellPrice)}"></div>
+      <div class="field"><label for="f_buy">تكلفة الصنف</label><input id="f_buy" type="number" inputmode="decimal" min="0" value="${esc(v.buyPrice)}"></div>
+      <div class="field"><label for="f_sell">سعر البيع</label><input id="f_sell" type="number" inputmode="decimal" min="0" value="${esc(v.sellPrice)}"></div>
     </div>
     <div class="field-row">
-      <div class="field"><label for="f_qty">الكمية الحالية</label><input id="f_qty" type="number" inputmode="decimal" step="any" value="${esc(v.qty)}" ${editing?'disabled':''}></div>
-      <div class="field"><label for="f_min">حد التنبيه الأدنى</label><input id="f_min" type="number" inputmode="decimal" step="any" value="${esc(v.minQty)}"></div>
+      <div class="field"><label for="f_qty">الكمية الحالية</label><input id="f_qty" type="number" inputmode="decimal" min="0" step="any" value="${esc(v.qty)}" ${editing?'disabled':''}></div>
+      <div class="field"><label for="f_min">حد التنبيه الأدنى</label><input id="f_min" type="number" inputmode="decimal" min="0" step="any" value="${esc(v.minQty)}"></div>
     </div>
     ${editing?'<div class="muted" style="margin:-4px 0 10px;">لتعديل الكمية استخدم "تسجيل حركة مخزون" من تبويب المخزون.</div>':''}
     <div class="field"><label for="f_unit">وحدة القياس</label>
@@ -2647,7 +2699,7 @@ document.getElementById('openMoveBtn').addEventListener('click', () => {
         <option value="adjust">تسوية جرد (تصحيح الكمية الفعلية)</option>
       </select>
     </div>
-    <div class="field" id="m_qty_wrap"><label for="m_qty">الكمية</label><input id="m_qty" type="number" inputmode="decimal" step="any" placeholder="0"></div>
+    <div class="field" id="m_qty_wrap"><label for="m_qty">الكمية</label><input id="m_qty" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></div>
     <div class="field"><label for="m_reason">السبب / ملاحظة</label><input id="m_reason" placeholder="مثال: توريد من المورد"></div>
     <button class="btn btn-primary btn-block" id="saveMoveBtn">حفظ الحركة</button>
   `);
@@ -3333,10 +3385,10 @@ function renderDailySummaryCard(){
   const changeText = change === null || !Number.isFinite(change)
     ? 'بلا بيانات أمس للمقارنة'
     : `${change >= 0 ? 'أعلى' : 'أقل'} من أمس بنسبة ${Math.abs(change).toFixed(1)}٪ · أمس ${money(today.yesterdayTotal)}`;
-  const todayStart = new Date(nowMs); todayStart.setHours(0, 0, 0, 0);
+  const todayStart = MatgarUtils.cairoDayStartMs(nowMs); // بداية يوم القاهرة (المرحلة 3-1)
   // ح-8: سجلات محمّلة بلا تاريخ تجعل الملخص جزئيًا أيضًا — أرقام
   // اليوم لا تضمّها وهي معدودة في قسم «بلا تاريخ» بالتقرير الدوري.
-  const partial = !isHistoryCompleteFromMs(todayStart.getTime())
+  const partial = !isHistoryCompleteFromMs(todayStart)
     || (summary.undated && summary.undated.totalCount > 0);
   const undatedNote = summary.undated && summary.undated.totalCount > 0
     ? ` · ${summary.undated.totalCount} سجل بلا تاريخ غير محسوب (انظر «بلا تاريخ» في التقرير الدوري)` : '';
@@ -3400,16 +3452,16 @@ function renderReports(){
     total: activeSales.reduce((sum, s) => sum + MatgarUtils.paymentAmountOf(s, method), 0)
   }));
   const maxPayment = Math.max(1, ...payments.map(item => item.total));
-  const now = new Date();
+  const now = Date.now();
   const trendDays = Array.from({ length: 7 }, (_, index) => {
-    const day = new Date(now);
-    day.setHours(0, 0, 0, 0);
-    day.setDate(day.getDate() - (6 - index));
-    const next = MatgarUtils.nextCalendarDayMs(day.getTime()); // ت-15: يوم تقويمي لا +24 ساعة (DST)
+    // أيام القاهرة (المرحلة 3-1): منتصف ليل الجهاز كان يقطع يوم
+    // القاهرة من منتصفه، وتسمية اليوم بتوقيت القاهرة لا الجهاز.
+    const dayStart = MatgarUtils.cairoDayStartMs(now - (6 - index) * 86400000);
+    const next = MatgarUtils.cairoNextDayStartMs(dayStart); // ت-15: يوم تقويمي لا +24 ساعة (DST)
     // الاتجاه آخر 7 أيام دائمًا من كل المبيعات المحمّلة، لا من شريحة
     // الفترة — وإلا صار عمود اليوم وحده عند اختيار «اليوم».
-    const total = (state.sales || []).filter(s => !MatgarUtils.isReturned(s.returned) && MatgarUtils.overviewTimestamp(s.date || s.createdAt) >= day.getTime() && MatgarUtils.overviewTimestamp(s.date || s.createdAt) < next).reduce((sum, s) => sum + (Number(s.total) || 0), 0);
-    return { label: day.toLocaleDateString('ar-EG', { weekday:'short' }), total };
+    const total = (state.sales || []).filter(s => !MatgarUtils.isReturned(s.returned) && MatgarUtils.overviewTimestamp(s.date || s.createdAt) >= dayStart && MatgarUtils.overviewTimestamp(s.date || s.createdAt) < next).reduce((sum, s) => sum + (Number(s.total) || 0), 0);
+    return { label: new Date(dayStart).toLocaleDateString('ar-EG', { weekday:'short', timeZone:'Africa/Cairo' }), total };
   });
   const maxTrend = Math.max(1, ...trendDays.map(day => day.total));
   const health = lowCount > 0 ? 'تحتاج متابعة المخزون' : (activeSales.length ? 'الأداء مستقر' : 'بانتظار أول عملية');
@@ -3626,15 +3678,15 @@ function periodReportRange() {
     return { ...range, previousStartMs: previous.startMs, previousEndMs: previous.endMs, label: monthLabel(range.startMs), key: range.key, mode: 'month' };
   }
   const days = Math.min(60, Math.max(7, Number(periodReportDays) || 7));
-  const end = new Date();
-  end.setHours(0, 0, 0, 0);
-  end.setDate(end.getDate() + 1);
-  const start = new Date(end);
-  start.setDate(start.getDate() - days);
-  const duration = end.getTime() - start.getTime();
+  // حدود الفترة بأيام القاهرة (المرحلة 3-1) لا بأيام الجهاز —
+  // منتصف ليل جهاز في أمريكا كان يزحزح التقرير يومًا كاملًا.
+  const end = MatgarUtils.cairoNextDayStartMs(Date.now());
+  const start = MatgarUtils.cairoDayStartMs(end - days * 86400000);
+  const previousEnd = start;
+  const previousStart = MatgarUtils.cairoDayStartMs(start - days * 86400000);
   return {
-    startMs: start.getTime(), endMs: end.getTime(), days,
-    previousStartMs: start.getTime() - duration, previousEndMs: start.getTime(),
+    startMs: start, endMs: end, days,
+    previousStartMs: previousStart, previousEndMs: previousEnd,
     label: days === 7 ? 'آخر 7 أيام' : days === 14 ? 'آخر 14 يومًا' : days === 30 ? 'آخر 30 يومًا' : `آخر ${days} يومًا`,
     key: `days-${days}`, mode: 'days'
   };
@@ -3646,6 +3698,7 @@ function cachedPeriodReport(startMs, endMs, previousStartMs, previousEndMs) {
   return MatgarUtils.storePeriodReportCached(periodReportCache, {
     sales: state.sales, expenses: state.expenses, shifts: state.shifts,
     products: state.products, deletedProducts: state.deletedProducts, productCosts: state.productCosts,
+    saleCosts: state.saleCosts,
     returnAdjustments: state.returnAdjustments,
     returnAdjustmentsTruncated: state.returnAdjustmentsTruncated === true,
     returnAdjustmentsTotalKnown: state.returnAdjustmentsTotalKnown || 0,
@@ -3991,7 +4044,7 @@ document.getElementById('addExpenseBtn').addEventListener('click', () => {
       <label for="ex_category">النوع</label>
       <select id="ex_category">${EXPENSE_CATEGORIES.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select>
     </div>
-    <div class="field"><label for="ex_amount">المبلغ</label><input type="number" inputmode="decimal" id="ex_amount" placeholder="0.00"></div>
+    <div class="field"><label for="ex_amount">المبلغ</label><input type="number" inputmode="decimal" min="0" id="ex_amount" placeholder="0.00"></div>
     <div class="field"><label for="ex_note">ملاحظة (اختياري)</label><input id="ex_note" placeholder="مثال: فاتورة كهرباء شهر 9"></div>
     <button class="btn btn-primary btn-block" id="saveExpenseBtn">حفظ المصروف</button>
   `);
@@ -4974,17 +5027,17 @@ document.getElementById('customersList')?.addEventListener('click', async e => {
    ويرفق المدير الملف يدويًا من المحادثة. المدير يضغط إرسال بنفسه.
    الأرقام من البيانات المحمّلة أصلًا — صفر قراءات إضافية. */
 function buildDailySummaryXlsx(){
-  const start = new Date(); start.setHours(0, 0, 0, 0);
-  const end = new Date(start); end.setDate(end.getDate() + 1);
-  const previous = new Date(start); previous.setDate(previous.getDate() - 1);
-  const report = cachedPeriodReport(start.getTime(), end.getTime(), previous.getTime(), start.getTime());
-  const partial = !isHistoryCompleteFromMs(start.getTime());
-  const comparisonPartial = !isHistoryCompleteFromMs(previous.getTime());
+  // يوم الملخص بتوقيت القاهرة (المرحلة 3-1) لا بتوقيت الجهاز.
+  const start = MatgarUtils.cairoDayStartMs(Date.now());
+  const end = MatgarUtils.cairoNextDayStartMs(start);
+  const previous = MatgarUtils.cairoDayStartMs(start - 3600 * 1000);
+  const report = cachedPeriodReport(start, end, previous, start);
+  const partial = !isHistoryCompleteFromMs(start);
+  const comparisonPartial = !isHistoryCompleteFromMs(previous);
   // عيب 34: اسم الملف كان تاريخ UTC — بعد منتصف الليل محليًا وقبل
   // منتصف ليل UTC يسمّى ملخص «اليوم» بتاريخ الغد؛ التاريخ المحلي من
   // start (منتصف الليل المحلي) يطابق يوم الملخص نفسه.
-  const pad2 = n => String(n).padStart(2, '0');
-  const dateKey = `${start.getFullYear()}-${pad2(start.getMonth() + 1)}-${pad2(start.getDate())}`;
+  const dateKey = MatgarUtils.cairoDateKey(start);
   const sheets = MatgarUtils.periodReportXlsxSheets(report, {
     title: 'ملخص اليوم',
     storeName: state.settings.storeName || 'مطعم وكافيه العشري',
@@ -5205,6 +5258,26 @@ function updatePageContext(view){
 // الأجهزة الأخرى دون دفع ثمن اشتراك دائم.
 async function maybeRefreshMoves(){
   if(!COLLECTIONS_BACKEND_ENABLED || !db || !currentUser || currentUser.role === 'cashier' || !navigator.onLine) return;
+  // المرحلة 3-8: أول فتح بعد الدخول يجلب النافذة كاملة مرة واحدة
+  // (الدخول لم يجلب شيئًا)؛ بعدها التحديث التزايدي المعتاد.
+  if(!movesLoaded){
+    try{
+      const full = await MatgarCollections.fetchMovesWindow(historyWindowStartMs || undefined);
+      lastMovesFetchAt = Date.now();
+      movesLoaded = true;
+      movesRefreshFailed = false;
+      state.moves = mergeHistoryItems(state.moves, full.map(item => ({ ...item, date: Number(item.date || 0) || (item.createdAt?.toMillis ? item.createdAt.toMillis() : 0) })))
+        .slice(0, MatgarCollections.MOVES_HISTORY_LIMIT || 6000);
+      if(activeView() === 'stock') renderStockView();
+    }catch(e){
+      movesRefreshFailed = true;
+      lastMovesFetchAt = Date.now() - 4 * 60 * 1000;
+      recordHealthError('moves-refresh', e);
+      toast('تعذر تحديث حركات المخزون — المعروض قد يكون قديمًا');
+      if(activeView() === 'stock') renderStockView();
+    }
+    return;
+  }
   if(Date.now() - lastMovesFetchAt < 5 * 60 * 1000) return;
   try{
     // تحديث تزايدي: حركات ما بعد آخر جلب فقط (مع دقيقة تداخل للأمان)،
@@ -5980,7 +6053,7 @@ async function openShiftManager(){
     openModal(`<div class="modal-title">فتح وردية جديدة</div>
       ${!navigator.onLine ? `<div class="card" style="margin-bottom:12px;background:var(--amber-soft);border-color:var(--line);">⚠️ دون اتصال — ${esc(MatgarUtils.offlineShiftMessage('open'))}</div>` : ''}
       <div class="muted" style="margin-bottom:12px;">سجّل رصيد بداية الدرج حتى يظهر لك النقد المتوقع عند الإغلاق.</div>
-      <div class="field"><label for="shiftOpeningCash">الرصيد الافتتاحي</label><input id="shiftOpeningCash" type="number" inputmode="decimal" value="0"></div>
+      <div class="field"><label for="shiftOpeningCash">الرصيد الافتتاحي</label><input id="shiftOpeningCash" type="number" inputmode="decimal" min="0" value="0"></div>
       <div class="field"><label for="shiftOpeningNote">ملاحظة (اختياري)</label><input id="shiftOpeningNote" placeholder="وردية الصباح"></div>
       <button class="btn btn-primary btn-block" id="openShiftBtn">فتح الوردية</button>
       ${duplicateShiftsSectionHtml()}${otherShiftsSectionHtml()}`);
@@ -6063,7 +6136,7 @@ async function openShiftManager(){
       ${queuedBlock ? `<div class="rline" style="color:var(--danger)"><span>${esc(queuedBlock)}</span></div>` : ''}
     </div>
     <div class="muted" style="margin-bottom:12px;">عدّ الدرج أعمى: عدّ الفلوس واكتب المبلغ دون رؤية المتوقع — يظهر المتوقع والفارق في تأكيد الإغلاق بعد إدخال العدّ.</div>
-    <div class="field"><label for="shiftClosingCash">النقد الفعلي عند الإغلاق</label><input id="shiftClosingCash" type="number" inputmode="decimal" placeholder="عدّ الدرج واكتب المبلغ"></div>
+    <div class="field"><label for="shiftClosingCash">النقد الفعلي عند الإغلاق</label><input id="shiftClosingCash" type="number" inputmode="decimal" min="0" placeholder="عدّ الدرج واكتب المبلغ"></div>
     <button class="btn btn-danger btn-block" id="closeShiftBtn">إغلاق الوردية وطباعة ملخصها</button>
     ${duplicateShiftsSectionHtml()}${otherShiftsSectionHtml()}`);
   bindOtherShiftButtons();
@@ -6350,6 +6423,13 @@ function buildBackupPayload(history){
     // وإلا من حالة المدير المحملة (لا قائمة فارغة تمسح عند الاستعادة).
     ...((Array.isArray(history?.productCosts) || state.productCosts.length)
       ? { productCosts: history?.productCosts || state.productCosts } : {}),
+    // لقطات تكلفة وقت البيع (المرحلة 3-3): من التاريخ الكامل إن جُلب.
+    ...((Array.isArray(history?.saleCosts) || (state.saleCosts || []).length)
+      ? { saleCosts: history?.saleCosts || state.saleCosts } : {}),
+    // سجل التدقيق (المرحلة 3-6): من التاريخ الكامل إن جُلب؛ يُحفظ
+    // في الملف مرجعًا ولا يُستعاد (قواعده تمنع الكتابة باسم غير الكاتب).
+    ...((Array.isArray(history?.auditLog) || (history && history.auditLogTruncated))
+      ? { auditLog: history.auditLog || [], auditLogTruncated: history.auditLogTruncated === true } : {}),
     ...((Array.isArray(history?.purchaseOrders) || state.purchaseOrders.length)
       ? { purchaseOrders: history?.purchaseOrders || state.purchaseOrders } : {}),
     ...((Array.isArray(history?.stockCounts) || state.stockCounts.length)
@@ -7122,7 +7202,7 @@ function openSettings(){
       <div class="muted" style="font-size:12px;margin-top:4px;line-height:1.6;">رقم خاص بالمدير لا يظهر للزائر. زر «ملخص اليوم واتساب» في متابعة المحل والتقارير يفتح واتساب برسالة جاهزة على هذا الرقم، وأنت تضغط إرسال بنفسك — لا إرسال تلقائيًا صامتًا وبلا أي خدمة مدفوعة.</div>
     </div>
     <div class="field-row">
-      <div class="field"><label for="s_tax">نسبة الضريبة %</label><input id="s_tax" type="number" inputmode="decimal" value="${esc(state.settings.taxRate||0)}"></div>
+      <div class="field"><label for="s_tax">نسبة الضريبة %</label><input id="s_tax" type="number" inputmode="decimal" min="0" max="100" value="${esc(state.settings.taxRate||0)}"></div>
       <div class="field"><label for="s_currency">رمز العملة</label><input id="s_currency" value="${esc(state.settings.currency||'ج.م')}"></div>
     </div>
     <details class="card fold-card" open><summary>التوصيل</summary>
@@ -8040,7 +8120,7 @@ async function openAutoBackupsViewer(){
     <div class="card row between">
       <div>
         <div style="font-weight:700; font-size:13.5px;">${(b.undated || !b.exportedAt) ? '<span class="pill pill-bad">بلا تاريخ</span>' : fmtDateTime(b.exportedAt)}</div>
-        <div class="muted" style="font-size:12px;">${b.sizeBytes ? (Number(b.sizeBytes)/1024).toFixed(0) + ' كيلوبايت' : ((b.products||[]).length + ' منتج · ' + (b.sales||[]).length + ' فاتورة')}</div>
+        <div class="muted" style="font-size:12px;">${b.sizeBytes ? (Number(b.sizeBytes)/1024).toFixed(0) + ' كيلوبايت' : ((b.productsCount ?? (b.products||[]).length) + ' منتج · ' + (b.salesCount ?? (b.sales||[]).length) + ' فاتورة')}${b.chunked ? ' · مُجزأة' : ''}</div>
       </div>
       <button class="btn btn-outline btn-sm" data-dlbackup="${esc(b.id)}">تنزيل</button>
     </div>
@@ -8052,7 +8132,16 @@ async function openAutoBackupsViewer(){
         const snap = await backupsCollection().doc(btn.getAttribute('data-dlbackup')).get();
         if(!snap.exists){ toast('النسخة دي لم تعد موجودة'); return; }
         const b = { id: snap.id, ...snap.data() };
-        const blob = new Blob([JSON.stringify(b, null, 2)], { type:'application/json' });
+        // نسخة مُجزأة (المرحلة 3-6): تُعاد الأجزاء ملفًا واحدًا
+        // بالترتيب قبل التنزيل؛ نقص أي جزء يرفض التنزيل صراحةً.
+        let downloadData = b;
+        if(b.chunked === true){
+          const partsSnap = await backupsCollection().doc(b.id).collection('parts').orderBy('index').get();
+          const chunks = partsSnap.docs.map(d => d.data().data || '');
+          if(chunks.length !== Number(b.chunkCount || 0)) throw new Error('أجزاء النسخة السحابية ناقصة — لا يمكن تنزيلها كاملة');
+          downloadData = { id: b.id, ...JSON.parse(MatgarUtils.joinBackupChunks(chunks)) };
+        }
+        const blob = new Blob([JSON.stringify(downloadData, null, 2)], { type:'application/json' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
@@ -8294,7 +8383,7 @@ function importBackup(e){
         invalidateProductIndex();
         closeModal();
         renderAll();
-        toast(`تمت الاستعادة والتحقق: ${result.counts.sales} فاتورة و${result.counts.stockMoves} حركة مخزون. حسابات المستخدمين لم تُستبدل.${result.mergeOnly ? ` دُمجت النسخة بلا حذف (${result.keptOlderCount || 0} سجل قديم محفوظ).` : ''}`);
+        toast(`تمت الاستعادة والتحقق: ${result.counts.sales} فاتورة و${result.counts.stockMoves} حركة مخزون. حسابات المستخدمين لم تُستبدل.${result.mergeOnly ? ` دُمجت النسخة بلا حذف (${result.keptOlderCount || 0} سجل قديم محفوظ).` : ''}${result.auditLogInFile ? ` سجل التدقيق (${result.auditLogInFile} قيد) محفوظ في ملف النسخة ولا يُستعاد.` : ''}`);
         return;
       }
       // الوضع المحلي القديم: لا إعلان نجاح إلا بعد نجاح كل الحفظات.
@@ -8307,9 +8396,9 @@ function importBackup(e){
         parked: state.parked, expenses: state.expenses, shifts: state.shifts,
         productCosts: state.productCosts, purchaseOrders: state.purchaseOrders,
         stockCounts: state.stockCounts, customers: state.customers || [],
-        returnAdjustments: state.returnAdjustments || []
+        returnAdjustments: state.returnAdjustments || [], saleCosts: state.saleCosts || []
       }));
-      const saveKeys = ['products','sales','moves','categories','settings','suppliers','parked','expenses','shifts','productCosts','purchaseOrders','stockCounts','customers','returnAdjustments'];
+      const saveKeys = ['products','sales','moves','categories','settings','suppliers','parked','expenses','shifts','productCosts','purchaseOrders','stockCounts','customers','returnAdjustments','saleCosts'];
       try{
       // ح-3: نفس قواعد الاستعادة السحابية عبر دالة نقية مختبَرة —
       // جزئية تدمج بلا حذف في كل المجموعات (فئات/مورّدون/تكاليف/
@@ -8651,4 +8740,24 @@ export function setSaleInProgress(value){ saleInProgress = value; }
 export function setOfflineSyncInProgress(value){ offlineSyncInProgress = value; }
 export function setActiveOfflineOperationId(value){ activeOfflineOperationId = value; }
 
-export { state, save, currentUser, db, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemName, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, isOfflineSessionUser, revalidateOfflineSessionRole, dispatchOfflineQueueChanged, markCloudSyncSuccess, recordHealthError, updateShiftBadge, currentOpenShift, refreshOwnShifts, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, availableServingsFor, confirmInApp, promptInApp };
+// لقطة تكلفة وقت البيع محليًا (المرحلة 3-3): المدير فقط —
+// التكلفة سرية فلا يعرفها كود الكاشير أبدًا (اختبار secret-cost
+// يفرض غياب productCosts من cashier.js)؛ الكاشير يستدعي هذه
+// الدالة فقط. تُحفظ في saleCosts (مدير فقط) لا على سطور الفاتورة.
+async function recordLocalSaleCostSnapshot(sale){
+  if(!sale || currentUser?.role !== 'admin') return;
+  const costById = Object.fromEntries((state.productCosts || [])
+    .map(entry => [String(entry.id), Math.max(0, Number(entry.buyPrice) || 0)]));
+  const costLines = (sale.items || []).map(item => {
+    const unitCost = MatgarUtils.saleLineUnitCost(item, costById);
+    return { productId: item.productId, qty: item.qty, unitCost, lineCost: MatgarUtils.roundMoney(unitCost * item.qty) };
+  });
+  state.saleCosts = [{
+    id: sale.id, saleId: sale.id, invoiceNo: sale.invoiceNo, soldAtMs: sale.date,
+    totalCost: MatgarUtils.roundMoney(costLines.reduce((sum, line) => sum + line.lineCost, 0)),
+    lines: costLines, byUserId: currentUser.id, createdAt: sale.date
+  }, ...(state.saleCosts || [])];
+  await save('saleCosts');
+}
+
+export { state, save, currentUser, db, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemName, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, isOfflineSessionUser, revalidateOfflineSessionRole, dispatchOfflineQueueChanged, markCloudSyncSuccess, recordHealthError, updateShiftBadge, currentOpenShift, refreshOwnShifts, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, availableServingsFor, confirmInApp, promptInApp, recordLocalSaleCostSnapshot };

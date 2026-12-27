@@ -258,9 +258,10 @@ test('عيب 34 (تحديث 2026-12-21): xlsx خارج التخزين المسب
     'معالج fetch يخزّن ملفات التطبيق وقت استخدامها — أول استيراد أونلاين يخزّن xlsx للمرة التالية أوفلاين');
 });
 
-test('عيب 34: اسم ملف ملخص اليوم بتاريخ محلي لا UTC', () => {
+test('عيب 34: اسم ملف ملخص اليوم بتاريخ القاهرة لا UTC ولا تاريخ الجهاز (المرحلة 3-1)', () => {
   const fnBlock = appSrc.slice(appSrc.indexOf('function buildDailySummaryXlsx'));
   assert.ok(!fnBlock.slice(0, 1500).includes('toISOString'),
     'لا toISOString (UTC) في بناء اسم ملف ملخص اليوم');
-  assert.match(fnBlock, /start\.getFullYear\(\)/);
+  assert.match(fnBlock, /MatgarUtils\.cairoDateKey\(start\)/,
+    'تاريخ الملف مفتاح يوم القاهرة — لا تاريخ جهاز في أمريكا ولا UTC');
 });

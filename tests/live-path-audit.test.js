@@ -627,12 +627,12 @@ test('حمل 1000 فاتورة واقعية: زمن الدخول والتقار�
   assert.equal(search.result.byName.length, 1);
   assert.equal(search.result.byInvoice.invoiceNo, 1731);
 
-  // تقرير 7 أيام و60 يومًا من نفس بيانات 1000 فاتورة (حدود منتصف ليل
-  // كما في الاختبارات القائمة، حتى لا تُحسب أيام تقويمية جزئية).
-  const endMs = new Date(2026, 11, 18).getTime();
+  // تقرير 7 أيام و60 يومًا من نفس بيانات 1000 فاتورة (حدود أيام
+  // القاهرة كما في الاختبارات القائمة، حتى لا تُحسب أيام تقويمية جزئية).
+  const endMs = MatgarUtils.cairoDayStartMs(Date.UTC(2026, 11, 18, 12));
   const report7 = timed('تقرير 7 أيام (1000 فاتورة)', () => MatgarUtils.storePeriodReport({
     sales, expenses, shifts, products, deletedProducts: [],
-    startMs: endMs - 7 * dayMs, endMs
+    startMs: MatgarUtils.cairoDayStartMs(endMs - 7 * dayMs), endMs
   }));
   assert.equal(report7.result.days, 7);
   assert.ok(report7.result.totals.invoiceCount > 0);
@@ -640,7 +640,7 @@ test('حمل 1000 فاتورة واقعية: زمن الدخول والتقار�
 
   const report60 = timed('تقرير 60 يومًا (1000 فاتورة)', () => MatgarUtils.storePeriodReport({
     sales, expenses, shifts, products, deletedProducts: [],
-    startMs: endMs - 60 * dayMs, endMs
+    startMs: MatgarUtils.cairoDayStartMs(endMs - 60 * dayMs), endMs
   }));
   assert.equal(report60.result.days, 60);
   assert.equal(report60.result.totals.invoiceCount, sales.filter(s => !s.returned).length);

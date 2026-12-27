@@ -609,7 +609,7 @@
         if (String(payload.shiftId) !== target) return;
         const status = record.status ? String(record.status).trim().toLowerCase() : '';
         if (status === 'done' || status === 'synced' || status === 'completed') return;
-        const amount = Number(payload.total) || 0;
+        const amount = legacyNum(payload.total);
         count += 1;
         total += amount;
         const exhausted = Number(record.attempts) >= 5 && status !== 'syncing';
@@ -777,27 +777,28 @@
     const lines = (Array.isArray(s.items) ? s.items : [])
       .filter(item => item && typeof item === 'object')
       .map(item => {
-        const qty = Math.max(0, Number(item.qty) || 0);
-        const price = Math.max(0, Number(item.price ?? item.unitPrice) || 0);
-        const discount = Math.max(0, Number(item.discount ?? item.lineDiscount) || 0);
+        const qty = Math.max(0, legacyNum(item.qty));
+        const price = Math.max(0, legacyNum(item.price ?? item.unitPrice));
+        const discount = Math.max(0, legacyNum(item.discount ?? item.lineDiscount));
         return { label: saleItemLabel(item), qty, price, lineTotal: Math.max(0, qty * price - discount) };
       })
       .filter(line => line.qty > 0 || line.lineTotal > 0);
     const computed = lines.reduce((sum, line) => sum + line.lineTotal, 0);
-    const total = Number(s.total);
+    const storedTotal = parseArabicNumber(s.total);
+    const storedSubtotal = parseArabicNumber(s.subtotal);
     return {
-      empty: lines.length === 0 && !(Number.isFinite(total) && total > 0),
+      empty: lines.length === 0 && !(storedTotal !== null && storedTotal > 0),
       invoiceNo: s.invoiceNo ?? '—',
       dateMs: Number(s.date) || 0,
       cashierName: String(s.cashierName || ''),
       lines,
-      subtotal: Number.isFinite(Number(s.subtotal)) ? Math.max(0, Number(s.subtotal)) : computed,
-      discount: Math.max(0, Number(s.discount) || 0),
-      tax: Math.max(0, Number(s.tax) || 0),
-      deliveryFee: Math.max(0, Number(s.deliveryFee) || 0),
-      total: Number.isFinite(total) ? Math.max(0, total) : computed,
-      received: Math.max(0, Number(s.received ?? s.cashReceived) || 0),
-      change: Math.max(0, Number(s.change) || 0),
+      subtotal: storedSubtotal !== null ? Math.max(0, storedSubtotal) : computed,
+      discount: Math.max(0, legacyNum(s.discount)),
+      tax: Math.max(0, legacyNum(s.tax)),
+      deliveryFee: Math.max(0, legacyNum(s.deliveryFee)),
+      total: storedTotal !== null ? Math.max(0, storedTotal) : computed,
+      received: Math.max(0, legacyNum(s.received ?? s.cashReceived)),
+      change: Math.max(0, legacyNum(s.change)),
       paymentMethod: String(s.paymentMethod || '')
     };
   }
@@ -809,7 +810,7 @@
       if (!sale || typeof sale !== 'object') continue;
       if (isDeletedFlag(sale.deleted)) continue;
       const hasItems = Array.isArray(sale.items) && sale.items.some(i => i && typeof i === 'object');
-      const hasTotal = Number(sale.total) > 0;
+      const hasTotal = legacyNum(sale.total) > 0;
       if (hasItems || hasTotal) return sale;
     }
     return null;
@@ -914,10 +915,10 @@
       const display = oldestPending || parkedOrder || null;
       const items = display && Array.isArray(display.items)
         ? display.items.filter(i => i && typeof i === 'object') : [];
-      const itemCount = items.reduce((s, i) => s + Math.max(0, Number(i.qty) || 0), 0);
+      const itemCount = items.reduce((s, i) => s + Math.max(0, legacyNum(i.qty)), 0);
       const total = Math.round(items.reduce((s, i) =>
-        s + Math.max(0, (Number(i.price ?? i.unitPrice) || 0) * (Number(i.qty) || 0)
-          - (Number(i.discount ?? i.lineDiscount) || 0)), 0) * 100) / 100;
+        s + Math.max(0, legacyNum(i.price ?? i.unitPrice) * legacyNum(i.qty)
+          - legacyNum(i.discount ?? i.lineDiscount)), 0) * 100) / 100;
       // دفعة ب (10): كل الطلبات المفتوحة على الطاولة، لا طلب
       // واحد — طاولة بطلبين كان الأحدث مخفيًا خلف الأقدم: لا
       // يظهر في البطاقة ولا يُفتح من تفاصيلها. الأحدث أولًا،
@@ -926,9 +927,9 @@
         id: s.id ?? '',
         invoiceNo: s.invoiceNo ?? '',
         kitchenStatus: s.kitchenStatus || 'new',
-        total: Number(s.total) || 0,
+        total: legacyNum(s.total),
         itemCount: Array.isArray(s.items)
-          ? s.items.reduce((n, i) => n + Math.max(0, Number(i && i.qty) || 0), 0) : 0
+          ? s.items.reduce((n, i) => n + Math.max(0, legacyNum(i && i.qty)), 0) : 0
       }));
       return {
         name,
@@ -1431,11 +1432,13 @@
     return null;
   }
 
+  // تاريخ اليوم بالعربية بتوقيت القاهرة (يوم المحل) لا الجهاز.
   function todayArabic(now = new Date()) {
     try {
-      return new Date(now).toLocaleDateString('ar-EG', {
+      return new Intl.DateTimeFormat('ar-EG', {
+        timeZone: 'Africa/Cairo',
         weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'
-      });
+      }).format(new Date(now));
     } catch (_) {
       return '';
     }
@@ -1829,6 +1832,8 @@
   // اللاتينية , فاصل آلاف إن جاءت بمجموعات ثلاثية (1,000 → 1000)، وإلا
   // فاصلة عشرية (12,5 → 12.5). الكود القديم كان يحوّل أول فاصلة إلى نقطة
   // فيحوّل "1,000" إلى 1 خطأً.
+  // صارم (المرحلة 3-7): النص كله رقم وإلا الافتراضي — parseFloat كان
+  // يقبل '12abc' → 12 فيحوّل إدخالًا فاسدًا لمبلغ حقيقي بصمت.
   function importNumber(value, fallback = 0) {
     let normalized = arabicDigitsToLatin(String(value ?? '').trim())
       .replace(/٫/g, '.')
@@ -1846,7 +1851,8 @@
         normalized = normalized.replace(',', '.');
       }
     }
-    const number = parseFloat(normalized);
+    if (!/^-?(\d+\.?\d*|\.\d+)$/.test(normalized)) return fallback;
+    const number = Number(normalized);
     return Number.isFinite(number) ? number : fallback;
   }
 
@@ -2209,15 +2215,10 @@
     const user = data.currentUser || {};
     const isAdmin = user.role === 'admin';
     const nowMs = Number(data.nowMs) || Date.now();
-    const today = new Date(nowMs);
-    today.setHours(0, 0, 0, 0);
-    const todayStart = today.getTime();
-    const tomorrow = new Date(today);
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    const tomorrowStart = tomorrow.getTime();
-    const yesterday = new Date(today);
-    yesterday.setDate(yesterday.getDate() - 1);
-    const yesterdayStart = yesterday.getTime();
+    // حدود «اليوم/أمس» بأيام القاهرة لا أيام الجهاز.
+    const todayStart = cairoDayStartMs(nowMs);
+    const tomorrowStart = cairoNextDayStartMs(nowMs);
+    const yesterdayStart = cairoDayStartMs(todayStart - 3600 * 1000);
     const saleTime = sale => overviewTimestamp(sale && (sale.date || sale.createdAt));
     const visibleSales = (Array.isArray(data.sales) ? data.sales : [])
       .filter(sale => sale && !isDeletedFlag(sale.deleted)
@@ -2228,7 +2229,7 @@
     const inRange = (sale, start, end) => sale._overviewTime >= start && sale._overviewTime < end;
     const todaySales = activeSales.filter(sale => inRange(sale, todayStart, tomorrowStart));
     const yesterdaySales = activeSales.filter(sale => inRange(sale, yesterdayStart, todayStart));
-    const sumSales = list => list.reduce((sum, sale) => sum + (Number(sale.total) || 0), 0);
+    const sumSales = list => list.reduce((sum, sale) => sum + legacyNum(sale.total), 0);
     const todayTotal = sumSales(todaySales);
     const yesterdayTotal = sumSales(yesterdaySales);
 
@@ -2238,11 +2239,11 @@
         const name = String((item && (item.name || item.nameSnapshot)) || '').trim();
         if (!name) return;
         const entry = soldMap.get(name) || { qty: 0, revenue: 0 };
-        const qty = Number(item.qty) || 0;
+        const qty = legacyNum(item.qty);
         entry.qty += qty;
         // سعر قديم نصي/مفقود لا يكسر الإيراد: يُحسب صفرًا أو بقيمته.
-        entry.revenue += qty * (Number(item.price ?? item.unitPrice) || 0)
-          - (Number(item.discount ?? item.lineDiscount) || 0);
+        entry.revenue += qty * legacyNum(item.price ?? item.unitPrice)
+          - legacyNum(item.discount ?? item.lineDiscount);
         soldMap.set(name, entry);
       });
     });
@@ -2289,7 +2290,7 @@
       shiftsCount: undatedShifts.length,
       salesCount: undatedSales.length,
       salesTotal: roundMoney(undatedSales.filter(sale => !normalizeReturnedFlag(sale))
-        .reduce((sum, sale) => sum + (Number(sale.total) || 0), 0)),
+        .reduce((sum, sale) => sum + legacyNum(sale.total), 0)),
       salesReturnsCount: undatedSales.filter(sale => normalizeReturnedFlag(sale)).length,
       expensesCount: undatedExpenses.length,
       expensesTotal: roundMoney(undatedExpenses.reduce((sum, expense) => {
@@ -2321,7 +2322,7 @@
         salesTotal: roundMoney(visibleSales
           .filter(sale => !normalizeReturnedFlag(sale) && sale.shiftId != null
             && String(sale.shiftId) === String(openShift.id ?? ''))
-          .reduce((sum, sale) => sum + (Number(sale.total) || 0), 0)),
+          .reduce((sum, sale) => sum + legacyNum(sale.total), 0)),
         expectedCash: shiftCash.expectedCash,
         cashSales: shiftCash.cashSales,
         shiftExpenses: shiftCash.shiftExpenses,
@@ -2345,7 +2346,7 @@
         id: sale.id,
         invoiceNo: sale.invoiceNo,
         date: sale._overviewTime,
-        total: Number(sale.total) || 0,
+        total: legacyNum(sale.total),
         paymentMethod: paymentLabel(sale),
         returned: normalizeReturnedFlag(sale)
       }))
@@ -2358,37 +2359,74 @@
      أرقامهما أبدًا. الفترة [startMs, endMs) والمقارنة بالفترة السابقة
      المماثلة (أو نطاق سابق صريح للملخص الشهري). الجزئية (قصّ السقف)
      يقررها المستدعي من salesHistoryCompleteFromMs ويعلّمها بوضوح. */
-  // ت-15: بداية اليوم التقويمي التالي بـ setDate — إضافة 24 ساعة
-  // ثابتة تزحزح الحد ساعة حول DST (يوم 23/25 ساعة).
-  function nextCalendarDayMs(ms) {
+  // يوم العمل بتوقيت القاهرة (Africa/Cairo) لا بتوقيت الجهاز
+  // (المرحلة 3-1): جهاز في أمريكا بعد منتصف الليل يرى «اليوم»
+  // مختلفًا عن يوم المحل في مصر، فتدخل مبيعات بعد منتصف ليل
+  // القاهرة في يوم الجهاز الخطأ. Intl بمنطقة صريحة — لا يعتمد
+  // على TZ الجهاز ولا على DST. en-CA تعطي YYYY-MM-DD مباشرة.
+  const CAIRO_TIME_ZONE = 'Africa/Cairo';
+  let cairoDateFormatter = null;
+  function cairoFormatter() {
+    if (!cairoDateFormatter) {
+      cairoDateFormatter = new Intl.DateTimeFormat('en-CA', {
+        timeZone: CAIRO_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit'
+      });
+    }
+    return cairoDateFormatter;
+  }
+  function cairoDateKey(ms) {
+    const value = Number(ms);
+    if (!Number.isFinite(value) || value <= 0) return '';
+    try {
+      return cairoFormatter().format(new Date(value));
+    } catch (_) {
+      return '';
+    }
+  }
+  function cairoDayStartMs(ms) {
     const value = Number(ms);
     if (!Number.isFinite(value) || value <= 0) return 0;
-    const next = new Date(value);
-    next.setHours(0, 0, 0, 0);
-    next.setDate(next.getDate() + 1);
-    return next.getTime();
+    const key = cairoDateKey(value);
+    if (!key) return 0;
+    const [year, month, day] = key.split('-').map(Number);
+    // منتصف ليل القاهرة = UTC ذلك اليوم ناقص الإزاحة (+2/+3).
+    // تخمين ثم تصحيح بخطوات ساعة حتى يطابق مفتاح اليوم (DST).
+    let guess = Date.UTC(year, month - 1, day, 0, 0, 0) - 3 * 3600 * 1000;
+    while (cairoDateKey(guess) !== key) guess += 3600 * 1000;
+    return guess;
+  }
+  function cairoNextDayStartMs(ms) {
+    const value = Number(ms);
+    if (!Number.isFinite(value) || value <= 0) return 0;
+    // +36 ساعة تقع حتمًا في اليوم التالي (اليوم 23/24/25 ساعة).
+    return cairoDayStartMs(cairoDayStartMs(value) + 36 * 3600 * 1000);
+  }
+  // ت-15: بداية اليوم التقويمي التالي بيوم القاهرة لا +24 ساعة
+  // ثابتة تزحزح الحد ساعة حول DST (يوم 23/25 ساعة).
+  function nextCalendarDayMs(ms) {
+    return cairoNextDayStartMs(ms);
   }
   function reportDayStart(ms) {
-    const day = new Date(Number(ms) || 0);
-    day.setHours(0, 0, 0, 0);
-    return day.getTime();
+    return cairoDayStartMs(ms);
   }
   function reportDateKey(ms) {
-    const day = new Date(Number(ms) || 0);
-    const pad = value => String(value).padStart(2, '0');
-    return `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`;
+    return cairoDateKey(ms);
   }
   // نطاق شهر منتهٍ: monthsAgo=1 الشهر الماضي كاملًا، 2 الذي قبله...
+  // حدوده أيام القاهرة لا أيام الجهاز.
   function monthSummaryRange(nowMs, monthsAgo) {
-    const now = new Date(Number(nowMs) || Date.now());
+    const now = Number(nowMs) || Date.now();
     const back = Math.max(1, Math.floor(Number(monthsAgo) || 1));
-    const start = new Date(now.getFullYear(), now.getMonth() - back, 1);
-    const end = new Date(now.getFullYear(), now.getMonth() - back + 1, 1);
+    const key = cairoDateKey(now);
+    const [year, month] = key ? key.split('-').map(Number) : [1970, 1];
+    // ظهر UTC يقع حتمًا في اليوم نفسه بالقاهرة (14:00/15:00).
+    const start = cairoDayStartMs(Date.UTC(year, month - 1 - back, 1, 12, 0, 0));
+    const end = cairoDayStartMs(Date.UTC(year, month - back, 1, 12, 0, 0));
     return {
-      startMs: start.getTime(),
-      endMs: end.getTime(),
-      key: `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}`,
-      days: Math.round((end.getTime() - start.getTime()) / 86400000)
+      startMs: start,
+      endMs: end,
+      key: cairoDateKey(start).slice(0, 7),
+      days: Math.round((end - start) / 86400000)
     };
   }
   function storePeriodReport(input) {
@@ -2433,7 +2471,11 @@
     function totalsFor(from, to) {
       let revenue = 0, margin = 0, invoiceCount = 0, unknownCostItems = 0;
       let returnsCount = 0, returnsTotal = 0, discountTotal = 0, taxTotal = 0;
-      const costKnown = item => {
+      // لقطة تكلفة وقت البيع تتقدم على تكلفة اليوم (المرحلة 3-3):
+      // فاتورة قديمة بلقطة لا يتغير هامشها إن تغيّرت التكلفة بعدها.
+      // بلا لقطة وبلا تكلفة معروفة يُعلَّم السطر تقديريًا في التقرير.
+      const costKnown = (item, snapLines) => {
+        if (snapLines && snapLines.has(String(item.productId || ''))) return true;
         if (item.buyPrice !== undefined && item.buyPrice !== null && item.buyPrice !== '') return true;
         if (Array.isArray(item.recipe) && item.recipe.length) {
           return normalizeRecipe(item.recipe)
@@ -2441,6 +2483,18 @@
         }
         return costValueOf(data.productCosts, item.productId) > 0;
       };
+      // خريطة لقطات التكلفة: saleId ← (productId ← unitCost وقت البيع).
+      const costSnapshotBySale = new Map();
+      (Array.isArray(data.saleCosts) ? data.saleCosts : []).forEach(entry => {
+        if (!entry || typeof entry !== 'object' || entry.saleId === undefined) return;
+        const lines = new Map();
+        (Array.isArray(entry.lines) ? entry.lines : []).forEach(line => {
+          if (line && line.productId !== undefined && line.unitCost !== undefined) {
+            lines.set(String(line.productId), Number(line.unitCost));
+          }
+        });
+        costSnapshotBySale.set(String(entry.saleId), lines);
+      });
       let deliveryFees = 0, deliveryCount = 0, loyaltyDiscountTotal = 0;
       for (const sale of allSales) {
         // ح-8: بلا تاريخ قابل للتحويل لا ينتمي لأي فترة — يُستبعد من
@@ -2456,19 +2510,21 @@
         revenue += legacyNum(sale.total);
         taxTotal += legacyNum(sale.tax);
         let itemsMargin = 0, itemsDiscount = 0;
+        const snapLines = costSnapshotBySale.get(String(sale.id || ''));
         for (const item of (Array.isArray(sale.items) ? sale.items : [])) {
           if (!item || typeof item !== 'object') continue;
           const lineDiscount = legacyNum(item.discount ?? item.lineDiscount);
           // التكلفة: لقطة قديمة إن وُجدت، وإلا من مجموعة المدير
           // السرية (وصفة السطر أو buyPrice) — فاتورة الكاشير
           // الجديدة لا تحمل أي تكلفة أصلًا.
+          const snapCost = snapLines ? snapLines.get(String(item.productId || '')) : undefined;
           itemsMargin += ((legacyNum(item.price ?? item.unitPrice))
-            - saleItemUnitCost(item, data.productCosts))
+            - saleItemUnitCost(item, data.productCosts, snapCost))
             * (legacyNum(item.qty)) - lineDiscount;
           itemsDiscount += lineDiscount;
           // هامش بلا تكلفة معروفة مضخّم بصمت؛ يُعدّ ويُعلَّم في
           // الشاشة والشيت بدل تقديمه كرقم مؤكد.
-          if (!costKnown(item)) unknownCostItems += 1;
+          if (!costKnown(item, snapLines)) unknownCostItems += 1;
         }
         // الهامش: خصم نقاط تاريخي تكلفة على المحل، ورسوم التوصيل إيراد بلا
         // تكلفة صنف (أجر التوصيل مصروف منفصل إن وُجد).
@@ -3909,6 +3965,27 @@
     } catch (_) { return false; }
   }
 
+  // حجز فاتورة معلّقة عبر الأجهزة (المرحلة 3-4): الاسترجاع حجز
+  // على مستند المعلّقة نفسه لا حالة محلية — جهازان يسترجعان
+  // نفس المعلّقة فيُباعا مرتين. الحجز resumedById/resumedAtMs،
+  // بمهلة 30 دقيقة (إغلاق صفحة بلا تحرير لا يحبسها للأبد)،
+  // والبيع الناجح يحذفها فيُبطل الحجز. أوفلاين لا حجز — الحارس
+  // المحلي (الطابور) وحده.
+  const PARKED_CLAIM_TTL_MS = 30 * 60 * 1000;
+  function parkedClaimStatus(order, uid, nowMs) {
+    const o = order && typeof order === 'object' ? order : {};
+    if (isDeletedFlag(o.deleted)) return { state: 'gone' };
+    const by = String(o.resumedById || '');
+    const at = Number(o.resumedAtMs) || 0;
+    const now = Number(nowMs) || Date.now();
+    if (!by || !at || now - at > PARKED_CLAIM_TTL_MS) return { state: 'free' };
+    if (by === String(uid || '')) return { state: 'mine' };
+    return { state: 'theirs', byName: String(o.resumedByName || o.createdByName || 'كاشير آخر') };
+  }
+  function parkedClaimPatch(uid, nowMs) {
+    return { resumedById: String(uid || ''), resumedAtMs: Number(nowMs) || Date.now() };
+  }
+
   // حدود حجم النسخة الاحتياطية السحابية: مستند Firestore حدّه 1MB، والنسخة
   // الكاملة في مستند واحد كانت تفشل بصمت عند تجاوزه. القرار هنا نقي قابل
   // للاختبار: فوق الحد الآمن لا تُكتب النسخة أصلًا ويُنصح بالتنزيل، وقرب
@@ -3926,6 +4003,31 @@
     if (size > CLOUD_BACKUP_MAX_BYTES) return 'too-large';
     if (size > CLOUD_BACKUP_WARN_BYTES) return 'warn';
     return 'ok';
+  }
+  // تجزئة نص نسخة احتياطية لأجزاء تحت حد مستند Firestore (المرحلة 3-6):
+  // النسخة الكاملة في مستند واحد كانت تفشل فوق 950KB. كل جزء نص JSON
+  // خام (بلا ترميز إضافي) بحد بايتات آمن 600KB، والتجميع لصق بالترتيب.
+  const BACKUP_CHUNK_MAX_BYTES = 600000;
+  function splitBackupText(text, maxBytes) {
+    const source = String(text ?? '');
+    const limit = Math.max(1, Number(maxBytes) || BACKUP_CHUNK_MAX_BYTES);
+    if (estimateJsonBytes(source) <= limit) return [source];
+    const chunks = [];
+    let rest = source;
+    while (rest) {
+      let low = 1, high = rest.length, best = 1;
+      while (low <= high) {
+        const mid = Math.floor((low + high) / 2);
+        if (estimateJsonBytes(rest.slice(0, mid)) <= limit) { best = mid; low = mid + 1; }
+        else high = mid - 1;
+      }
+      chunks.push(rest.slice(0, best));
+      rest = rest.slice(best);
+    }
+    return chunks;
+  }
+  function joinBackupChunks(chunks) {
+    return (Array.isArray(chunks) ? chunks : []).map(chunk => String(chunk ?? '')).join('');
   }
   // ملخص نسخة قبل استعادتها للتأكيد الصريح: اسم الملف وتاريخها وعدد
   // سجلاتها، حتى يعرف المدير ما الذي سيستبدل بياناته قبل الضغط.
@@ -3961,12 +4063,15 @@
     const parts = [`${countOf('products')} منتج`, `${countOf('sales')} فاتورة`];
     const extra = [
       ['moves', 'حركة مخزون'], ['shifts', 'وردية'],
-      ['expenses', 'مصروف'], ['customers', 'عميل']
+      ['expenses', 'مصروف'], ['customers', 'عميل'],
+      ['saleCosts', 'لقطة تكلفة']
     ];
     for (const [key, label] of extra) {
       const count = countOf(key);
       if (count) parts.push(`${count} ${label}`);
     }
+    // سجل التدقيق محفوظ في الملف مرجعًا ولا يُستعاد (المرحلة 3-6).
+    if (countOf('auditLog')) parts.push(`${countOf('auditLog')} قيد تدقيق (في الملف فقط)`);
     // ح-7: الملخص يصرّح بالاكتمال والدمج قبل أي تأكيد استعادة.
     const completeness = backupCompleteness(data);
     return { name, dateText, countsText: parts.join('، '), completeness, partial: completeness.partial, mergeOnly: completeness.mergeOnly, completenessText: completeness.label };
@@ -4044,6 +4149,8 @@
       productCosts,
       purchaseOrders: restoreList('purchaseOrders', complete && Array.isArray(backup.purchaseOrders), byId),
       stockCounts: restoreList('stockCounts', complete && Array.isArray(backup.stockCounts), byId),
+      // لقطات تكلفة وقت البيع (المرحلة 3-3): معرّفها معرّف فاتورتها.
+      saleCosts: restoreList('saleCosts', complete && Array.isArray(backup.saleCosts), byId),
       // قيد المردود معرّفه حتمي من فاتورته كما تنشئه المعاملة:
       // مكرر لنفس الفاتورة أوله المعتمد، فلا يتضاعف المردود.
       returnAdjustments: (() => {
@@ -4457,12 +4564,9 @@
   function dailyWhatsappSummary(input) {
     const data = input || {};
     const nowMs = Number(data.nowMs) || Date.now();
-    const day = new Date(nowMs);
-    day.setHours(0, 0, 0, 0);
-    const startMs = day.getTime();
-    const tomorrow = new Date(day);
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    const endMs = tomorrow.getTime();
+    // حدود اليوم بأيام القاهرة لا أيام الجهاز.
+    const startMs = cairoDayStartMs(nowMs);
+    const endMs = cairoNextDayStartMs(nowMs);
     const inToday = time => time >= startMs && time < endMs;
     const currency = String(data.currency || 'ج.م');
     const moneyText = amount => formatMoney(amount, currency);
@@ -4470,7 +4574,7 @@
     const todaySales = (Array.isArray(data.sales) ? data.sales : [])
       .filter(sale => sale && isActiveSale(sale)
         && inToday(overviewTimestamp(sale.date || sale.createdAt)));
-    const salesTotal = roundMoney(todaySales.reduce((sum, sale) => sum + (Number(sale.total) || 0), 0));
+    const salesTotal = roundMoney(todaySales.reduce((sum, sale) => sum + legacyNum(sale.total), 0));
     const invoiceCount = todaySales.length;
     // فواتير معلقة في طابور الأوفلاين: محفوظة محليًا ولم تصل للسحابة
     // بعد، فلا تدخل في مبيعات اليوم المزامَنة أعلاه — لكن إخفاءها
@@ -4492,12 +4596,12 @@
           sale.soldAtMs || sale.date || sale.createdAt)));
     const pendingCount = todayPending.length;
     const pendingTotal = roundMoney(todayPending.reduce(
-      (sum, sale) => sum + (Number(sale.total) || 0), 0));
+      (sum, sale) => sum + legacyNum(sale.total), 0));
     const average = invoiceCount ? roundMoney(salesTotal / invoiceCount) : 0;
     const expensesTotal = roundMoney((Array.isArray(data.expenses) ? data.expenses : [])
       .filter(expense => expense && !isDeletedFlag(expense.deleted)
         && inToday(overviewTimestamp(expense.date)))
-      .reduce((sum, expense) => sum + (Number(expense.amount) || 0), 0));
+      .reduce((sum, expense) => sum + legacyNum(expense.amount), 0));
     const net = roundMoney(salesTotal - expensesTotal);
 
     const soldMap = new Map();
@@ -4505,7 +4609,7 @@
       (Array.isArray(sale.items) ? sale.items : []).forEach(item => {
         const name = String((item && (item.name || item.nameSnapshot)) || '').trim();
         if (!name) return;
-        soldMap.set(name, (soldMap.get(name) || 0) + (Number(item.qty) || 0));
+        soldMap.set(name, (soldMap.get(name) || 0) + legacyNum(item.qty));
       });
     });
     const topItem = [...soldMap.entries()]
@@ -4715,8 +4819,13 @@
   // تاريخي دقيق)، ثم وصفة السطر المجمدة بتكاليف اليوم، ثم تكلفة
   // الصنف السرية الحالية. بلا تكلفة معروفة ترجع صفرًا ويُعلَّم ذلك
   // في التقارير بدل اختراع رقم.
-  function saleItemUnitCost(item, productCosts) {
+  // تكلفة سطر بيع لحظة البيع: لقطة saleCosts أولًا (المرحلة 3-3)،
+  // ثم buyPrice قديم على السطر نفسه، ثم وصفة/تكلفة اليوم.
+  function saleItemUnitCost(item, productCosts, snapshotCost) {
     if (!item) return 0;
+    if (typeof snapshotCost === 'number' && Number.isFinite(snapshotCost) && snapshotCost >= 0) {
+      return roundMoney(snapshotCost);
+    }
     if (item.buyPrice !== undefined && item.buyPrice !== null && item.buyPrice !== '') {
       return roundMoney(Math.max(0, Number(item.buyPrice) || 0));
     }
@@ -4724,6 +4833,22 @@
       return recipeUnitCost(item.recipe, productCosts);
     }
     return costValueOf(productCosts, item.productId);
+  }
+  // تكلفة سطر بيع من خريطة تكاليف {productId: buyPrice} لحظة البيع
+  // (تُستخدم في معاملة البيع، مدير فقط — الكاشير لا يقرأ التكاليف):
+  // الوصفة المجمدة كمياتها لكل وحدة نهائية (معامل الحجم مطبَّق
+  // فيها أصلًا) فتُجمع كما هي بلا معامل ثانٍ، وإلا تكلفة الصنف نفسه.
+  function saleLineUnitCost(line, costById) {
+    const costs = costById && typeof costById === 'object' ? costById : {};
+    const costOf = id => {
+      const value = Number(costs[String(id || '')]);
+      return Number.isFinite(value) && value > 0 ? value : 0;
+    };
+    if (line && Array.isArray(line.recipe) && line.recipe.length) {
+      return roundMoney(line.recipe.reduce(
+        (sum, ingredient) => sum + (Number(ingredient.qty) || 0) * costOf(ingredient.productId), 0));
+    }
+    return roundMoney(costOf(line && line.productId));
   }
   // تسمية سطر فاتورة: الاسم + الحجم/الإضافات المحفوظة فيه.
   // بنود الفواتير لها صيغتان: القديمة {name, price} (كائن محلي
@@ -5699,17 +5824,18 @@
     describeFirestoreError,
     withTimeout, OPERATION_TIMEOUT_MS, loadScriptOnce, createKeyedHistoryLoader,
     normalizeRecipe, hasRecipe, validateRecipeLines, recipeDeductions, costMapOf, costValueOf, roundQty, legacyNum,
-    recipeUnitCost, productUnitCost, saleItemUnitCost, saleItemLabel,
+    recipeUnitCost, productUnitCost, saleItemUnitCost, saleLineUnitCost, saleItemLabel,
     checkLocalSaleStock, queuedReservedQuantities, productsWithQueuedReservations,
     isPermanentSyncError, isNetworkSyncError, nextOfflineRetryDelayMs, availableServings,
     currentSaleLinePrice, parkedPriceDrift, mergeShiftSales, parkedOrderMeta, deliverySearchMatches, shiftOpenedMs,
     PURCHASE_STATUS_LABELS, purchaseOrderTotals,
     applyPurchaseReceipt, mergePurchaseLines, validatePurchaseLines, stockCountLines, stockCountSkippedRecipes, stockCountTotals, prepareStockCountSettlement, stockCountXlsxSheets,
-    nextCalendarDayMs, storePeriodReport, storePeriodReportCached, periodReportFingerprint,
+    nextCalendarDayMs, cairoDateKey, cairoDayStartMs, cairoNextDayStartMs, reportDayStart, reportDateKey, storePeriodReport, storePeriodReportCached, periodReportFingerprint,
     periodReportCsvRows, periodReportXlsxSheets, backupXlsxSheets, buildStyledXlsx, monthSummaryRange,
     createPasswordVerifier, verifyPasswordVerifier,
     createSessionSignature, verifySessionSignature,
-    estimateJsonBytes, cloudBackupDecision, CLOUD_BACKUP_WARN_BYTES, CLOUD_BACKUP_MAX_BYTES, backupRestoreSummary, backupCompleteness, mergeLocalBackupRestore, overviewTimestamp,
+    estimateJsonBytes, cloudBackupDecision, CLOUD_BACKUP_WARN_BYTES, CLOUD_BACKUP_MAX_BYTES, splitBackupText, joinBackupChunks, BACKUP_CHUNK_MAX_BYTES, backupRestoreSummary, backupCompleteness, mergeLocalBackupRestore, overviewTimestamp,
+    parkedClaimStatus, parkedClaimPatch, PARKED_CLAIM_TTL_MS,
     weeklyBackupDue, WEEKLY_BACKUP_INTERVAL_MS,
     sanitizeHealthMessage, addHealthError, healthErrorSummary, healthErrorFreshness, healthAgeLabel,
     systemHealthChecks, HEALTH_ERROR_LOG_MAX,

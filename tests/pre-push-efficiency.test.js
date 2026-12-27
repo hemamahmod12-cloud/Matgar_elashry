@@ -157,8 +157,8 @@ const customers = Array.from({ length: CUSTOMER_COUNT }, (_, i) => ({
 }));
 
 // فترة التقرير: آخر 60 يومًا كما يحسبها periodReportRange في الواجهة.
-const reportEndMs = (() => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + 1); return d.getTime(); })();
-const reportStartMs = reportEndMs - 60 * DAY_MS;
+const reportEndMs = MatgarUtils.cairoNextDayStartMs(Date.now());
+const reportStartMs = MatgarUtils.cairoDayStartMs(reportEndMs - 60 * DAY_MS);
 
 const shifts = Array.from({ length: 120 }, (_, i) => {
   const openedAt = reportStartMs + Math.floor(i / 2) * DAY_MS + (i % 2) * 8 * 60 * 60 * 1000;
@@ -350,10 +350,15 @@ test('كفاءة: تحميل حالة 3000 فاتورة (سقف الواجهة،
   assert.equal(state.sales.length, 3000);
   assert.equal(state.products.length, MENU_SIZE);
   assert.equal(state.deletedProducts.length, deletedProducts.length);
-  assert.equal(state.moves.length, 6000);
+  // المرحلة 3-8: الدخول لا يجلب الحركات (0 قراءة زائدة)؛ أول فتح
+  // لشاشة المخزون يجلبها كاملة عبر fetchMovesWindow.
+  assert.equal(state.moves.length, 0);
+  assert.equal(state.movesLoaded, false);
+  const lazyMoves = await MatgarCollections.fetchMovesWindow();
+  assert.equal(lazyMoves.length, 6000);
   assert.ok(state.sales.every(sale => Number(sale.date) > 0), 'كل فاتورة مؤرخة بعد التطبيع');
   record('تحميل/تهيئة الحالة readState',
-    '3000 فاتورة + 1000 صنف + 6000 حركة + باقي المجموعات بسقوفها',
+    '3000 فاتورة + 1000 صنف + باقي المجموعات بسقوفها (بلا حركات عند الدخول)',
     measured, 2000);
 });
 

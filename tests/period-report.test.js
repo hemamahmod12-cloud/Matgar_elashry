@@ -12,10 +12,15 @@ vm.runInContext(fs.readFileSync('src/shared-utils.js', 'utf8'), context);
 const { MatgarUtils } = context.window;
 const plain = value => JSON.parse(JSON.stringify(value));
 
-const at = (month, day, hour = 12) => new Date(2026, month - 1, day, hour).getTime();
+// كل الأوقات هنا بتوقيت القاهرة (المرحلة 3-1): cairoAt ساعة
+// حائطية بالقاهرة، وحدود الفترات بدايات أيام القاهرة لا الجهاز.
+// noon-UTC يقع حتمًا في اليوم نفسه بالقاهرة (14:00/15:00).
+const cairoAt = (month, day, hour = 12) =>
+  MatgarUtils.cairoDayStartMs(Date.UTC(2026, month - 1, day, 12)) + hour * 3600000;
+const at = cairoAt;
 // فترة 7 أيام تنتهي اليوم 17 ديسمبر: من 11 إلى 18 ديسمبر (حصري).
-const startMs = new Date(2026, 11, 11).getTime();
-const endMs = new Date(2026, 11, 18).getTime();
+const startMs = MatgarUtils.cairoDayStartMs(Date.UTC(2026, 11, 11, 12));
+const endMs = MatgarUtils.cairoDayStartMs(Date.UTC(2026, 11, 18, 12));
 
 const sales = [
   { id: 's1', invoiceNo: 1, date: at(12, 11, 10), total: 200, paymentMethod: 'نقدي', shiftId: 'sh1', returned: false,
@@ -149,12 +154,12 @@ test('المحذوف المباع يظهر معلَّمًا محذوفًا وا�
 });
 
 test('فترة 60 يومًا: حدود شاملة وتفصيل 60 يومًا', () => {
-  const end = new Date(2026, 11, 18).getTime();
-  const start = new Date(2026, 9, 19).getTime(); // 19 أكتوبر: 60 يومًا حتى 17 ديسمبر
+  const end = MatgarUtils.cairoDayStartMs(Date.UTC(2026, 11, 18, 12));
+  const start = MatgarUtils.cairoDayStartMs(Date.UTC(2026, 9, 19, 12)); // 19 أكتوبر: 60 يومًا حتى 17 ديسمبر
   const result = MatgarUtils.storePeriodReport({
     sales: [
-      { id: 'in', date: new Date(2026, 9, 19, 9).getTime(), total: 10, paymentMethod: 'نقدي', items: [] },
-      { id: 'before', date: new Date(2026, 9, 18, 23).getTime(), total: 99, paymentMethod: 'نقدي', items: [] }
+      { id: 'in', date: cairoAt(10, 19, 9), total: 10, paymentMethod: 'نقدي', items: [] },
+      { id: 'before', date: cairoAt(10, 18, 23), total: 99, paymentMethod: 'نقدي', items: [] }
     ],
     expenses: [], shifts: [], products: [], deletedProducts: [],
     startMs: start, endMs: end
@@ -183,12 +188,12 @@ test('الشيت من نفس كائن الشاشة: الأرقام متطابق�
 });
 
 test('نطاق الملخص الشهري: الشهر المنتهي كاملًا بمفتاحه وأيامه', () => {
-  const jan = MatgarUtils.monthSummaryRange(new Date(2027, 0, 15, 12).getTime(), 1);
+  const jan = MatgarUtils.monthSummaryRange(Date.UTC(2027, 0, 15, 12), 1);
   assert.equal(jan.key, '2026-12');
   assert.equal(jan.days, 31);
-  assert.equal(jan.startMs, new Date(2026, 11, 1).getTime());
-  assert.equal(jan.endMs, new Date(2027, 0, 1).getTime());
-  const nov = MatgarUtils.monthSummaryRange(new Date(2027, 0, 15, 12).getTime(), 2);
+  assert.equal(jan.startMs, MatgarUtils.cairoDayStartMs(Date.UTC(2026, 11, 1, 12)));
+  assert.equal(jan.endMs, MatgarUtils.cairoDayStartMs(Date.UTC(2027, 0, 1, 12)));
+  const nov = MatgarUtils.monthSummaryRange(Date.UTC(2027, 0, 15, 12), 2);
   assert.equal(nov.key, '2026-11');
   assert.equal(nov.days, 30);
 });

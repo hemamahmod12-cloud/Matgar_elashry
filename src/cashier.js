@@ -1,4 +1,4 @@
-import { state, save, currentUser, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, isOfflineSessionUser, revalidateOfflineSessionRole, dispatchOfflineQueueChanged, markCloudSyncSuccess, recordHealthError, updateShiftBadge, currentOpenShift, refreshOwnShifts, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, availableServingsFor, confirmInApp, promptInApp, setSaleInProgress, setOfflineSyncInProgress, setActiveOfflineOperationId } from './app.js';
+import { state, save, currentUser, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, isOfflineSessionUser, revalidateOfflineSessionRole, dispatchOfflineQueueChanged, markCloudSyncSuccess, recordHealthError, updateShiftBadge, currentOpenShift, refreshOwnShifts, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, availableServingsFor, confirmInApp, promptInApp, setSaleInProgress, setOfflineSyncInProgress, setActiveOfflineOperationId, recordLocalSaleCostSnapshot } from './app.js';
 /* ---------------- cart state (in-memory only) ---------------- */
 let cart = []; // {productId, name, price, qty, discount, size, factor, modifiers} — بلا أي تكلفة: سرية للمدير
 // ح-2 (بند 9): قفل تعديل السلة أثناء بيع حي أو مزامنة أوفلاين —
@@ -783,7 +783,7 @@ function renderCartSection(){
             <span class="qty num">${c.qty}</span>
             <button data-inc="${esc(cartLineKey(c))}" aria-label="زيادة الكمية">+</button>
           </div>
-          <input type="number" inputmode="decimal" class="line-discount" data-line-discount="${esc(cartLineKey(c))}" value="${esc(c.discount||0)}" title="خصم الصنف" aria-label="خصم ${esc(c.name)}" style="width:56px; font-size:12px;">
+          <input type="number" inputmode="decimal" min="0" class="line-discount" data-line-discount="${esc(cartLineKey(c))}" value="${esc(c.discount||0)}" title="خصم الصنف" aria-label="خصم ${esc(c.name)}" style="width:56px; font-size:12px;">
           <div class="cline-total num">${money(lineTotal(c))}</div>
           <button class="rm" data-rm="${esc(cartLineKey(c))}" aria-label="حذف من السلة">✕</button>
         </div>
@@ -838,7 +838,7 @@ function renderParkedSection(){
         <div class="row between" style="padding:6px 0; border-bottom:1px solid var(--line-soft);">
           <div>
             <div style="font-weight:700; font-size:13.5px;">${esc(o.name || 'طلب معلّق')}${mine ? '' : ` <span class="muted">· ${esc(o.createdByName || 'كاشير آخر')}</span>`}${resumed ? ' <span class="pill pill-warn">مفتوحة في السلة</span>' : ''}</div>
-            <div class="muted">${items.length} صنف · ${money(items.reduce((sum,i)=>sum+(Number(i.price)||0)*(Number(i.qty)||0)-(Number(i.discount)||0),0))} · ${fmtDateShort(o.date)}</div>
+            <div class="muted">${items.length} صنف · ${money(items.reduce((sum,i)=>sum+(MatgarUtils.parseArabicNumber(i.price)||0)*(MatgarUtils.parseArabicNumber(i.qty)||0)-(MatgarUtils.parseArabicNumber(i.discount)||0),0))} · ${fmtDateShort(o.date)}</div>
           </div>
           <div class="row">
             ${mine && !resumed ? `<button class="btn btn-primary btn-sm" data-resume="${esc(o.id)}">استرجاع</button>` : ''}
@@ -849,6 +849,13 @@ function renderParkedSection(){
       }).join('')}
     </div>
   `;
+}
+// تحرير حجز معلّقة عادَت للقائمة (تعليق جديد/استبدال سلة) —
+// أفضل جهد بلا انتظار: مهلة 30 دقيقة تغطي أي فشل تحرير.
+function releaseResumedParkedClaim(){
+  if(!resumedParkedId || typeof MatgarCollections === 'undefined'
+      || !MatgarCollections.releaseParkedClaim || !COLLECTIONS_BACKEND_ENABLED) return;
+  MatgarCollections.releaseParkedClaim(resumedParkedId, currentUser?.id).catch(() => {});
 }
 /* استرجاع فاتورة معلّقة إلى السلة (مصدَّرة لشاشة الطاولات: الضغطة
    على طاولة «بتنتظر الحساب» تفتح فاتورتها المعلّقة مباشرة).
@@ -881,6 +888,23 @@ async function resumeParkedInvoice(id){
     && currentUser?.role !== 'admin'){
     toast(`الفاتورة المعلّقة دي بتاعة ${order.createdByName || 'كاشير آخر'} — هو أو المدير يسترجعها`);
     return false;
+  }
+  // المرحلة 3-4: حجز ذري عبر الأجهزة قبل بناء السلة — استرجاع
+  // جهازين لنفس المعلّقة كان يبيعها مرتين. أوفلاين لا حجز (لا
+  // اتصال) فيبقى الحارس المحلي (الطابور) وحده مع تحذير صريح.
+  if(typeof MatgarCollections !== 'undefined' && MatgarCollections.claimParkedOrder
+      && COLLECTIONS_BACKEND_ENABLED && typeof navigator !== 'undefined' && navigator.onLine !== false){
+    try{
+      await MatgarCollections.claimParkedOrder(order.id, currentUser?.id, currentUser?.name);
+    }catch(claimError){
+      if(claimError && claimError.code === 'parked-claimed'){
+        toast(claimError.message);
+        return false;
+      }
+      toast('تعذّر تأكيد حجز الفاتورة المعلّقة — قد يكون جهاز آخر استرجعها؛ تحقق قبل الدفع');
+    }
+  }else if(typeof navigator !== 'undefined' && navigator.onLine === false){
+    toast('بلا اتصال: لا يمكن التأكد أن جهازًا آخر لم يسترجع هذه الفاتورة — تحقق قبل الدفع');
   }
   const orderItems = (Array.isArray(order.items) ? order.items : [])
     .filter(i => i && typeof i === 'object' && i.productId != null);
@@ -971,6 +995,8 @@ async function resumeParkedInvoice(id){
   // 5: لا حذف قبل البيع — المعلّقة تبقى في القائمة (معلَمة
   // «مفتوحة في السلة») حتى ينجح بيعها فيحذفها تأكيد البيع؛
   // إغلاق الصفحة قبل الدفع يبقيها معلّقة لا تضيع.
+  // استبدال معلّقة بأخرى يحرر حجز الأولى لتعود قابلة للاسترجاع.
+  if(resumedParkedId && String(resumedParkedId) !== String(order.id)) releaseResumedParkedClaim();
   resumedParkedId = order.id;
   window.dispatchEvent(new CustomEvent('parked-invoices-changed'));
   renderParkedSection(); renderCart();
@@ -1041,7 +1067,9 @@ document.getElementById('holdBtn').addEventListener('click', async () => {
   window.dispatchEvent(new CustomEvent('parked-invoices-changed'));
   cart = [];
   // 5: السلة عُلّقت كفاتورة جديدة؛ المعلّقة الأصلية (إن كانت
-  // مفتوحة) تبقى في القائمة قابلة للاسترجاع من جديد.
+  // مفتوحة) تبقى في القائمة قابلة للاسترجاع من جديد — وحجزها
+  // يُحرَّر لتعود متاحة للأجهزة الأخرى.
+  releaseResumedParkedClaim();
   resumedParkedId = null;
   renderCart(); renderParkedSection();
   toast('تم تعليق الفاتورة');
@@ -1349,7 +1377,7 @@ function renderPayModal(){
       <div class="muted" style="font-size:12px;">خصومات الأصناف الفردية معمولة من شاشة السلة قبل الدفع، ومحسوبة تلقائيًا في الإجمالي الفرعي هنا.</div>
     </div>
     <div class="field-row">
-      <div class="field"><label for="discountInput">الخصم (مبلغ)${isManagerDiscount ? '' : ' — للمدير فقط'}</label><input type="number" inputmode="decimal" id="discountInput" value="0" ${isManagerDiscount ? '' : 'disabled'}>${isManagerDiscount ? '' : '<div class="muted" style="font-size:12px;">خصم الفاتورة للمدير فقط — الكاشير لا يخصم من الإجمالي.</div>'}</div>
+      <div class="field"><label for="discountInput">الخصم (مبلغ)${isManagerDiscount ? '' : ' — للمدير فقط'}</label><input type="number" inputmode="decimal" min="0" id="discountInput" value="0" ${isManagerDiscount ? '' : 'disabled'}>${isManagerDiscount ? '' : '<div class="muted" style="font-size:12px;">خصم الفاتورة للمدير فقط — الكاشير لا يخصم من الإجمالي.</div>'}</div>
       <div class="field"><label for="paymentMethod">طريقة الدفع</label>
         <select id="paymentMethod">
           <option value="نقدي">نقدي</option>
@@ -1390,19 +1418,19 @@ function renderPayModal(){
     <div id="splitPaymentFields" style="display:none;">
       <div class="muted" style="font-size:12px;margin-bottom:8px;">وزّع إجمالي الفاتورة على الطرق: مجموع الأجزاء يجب أن يساوي الإجمالي بالضبط، والباقي يخرج من النقدي فقط.</div>
       <div class="split-pay-grid">
-        <div class="field"><label for="splitCashAmount">نقدي</label><input type="number" inputmode="decimal" id="splitCashAmount" placeholder="0.00"></div>
-        <div class="field"><label for="splitCardAmount">بطاقة</label><input type="number" inputmode="decimal" id="splitCardAmount" placeholder="0.00"></div>
-        <div class="field"><label for="splitWalletAmount">محفظة</label><input type="number" inputmode="decimal" id="splitWalletAmount" placeholder="0.00"></div>
+        <div class="field"><label for="splitCashAmount">نقدي</label><input type="number" inputmode="decimal" min="0" id="splitCashAmount" placeholder="0.00"></div>
+        <div class="field"><label for="splitCardAmount">بطاقة</label><input type="number" inputmode="decimal" min="0" id="splitCardAmount" placeholder="0.00"></div>
+        <div class="field"><label for="splitWalletAmount">محفظة</label><input type="number" inputmode="decimal" min="0" id="splitWalletAmount" placeholder="0.00"></div>
       </div>
       <div class="rline" style="margin-bottom:10px;"><span>المتبقي من الإجمالي</span><strong class="num" id="splitRemaining">${money(subtotal)}</strong></div>
     </div>
     <div class="field">
       <label id="cashReceivedLabel" for="cashReceived">المبلغ المستلم من العميل</label>
-      <input type="number" inputmode="decimal" id="cashReceived" placeholder="0.00">
+      <input type="number" inputmode="decimal" min="0" id="cashReceived" placeholder="0.00">
     </div>
     <div class="field" id="walletBalanceField" style="display:none;">
       <label for="walletBalance">الرصيد المتاح في المحفظة</label>
-      <input type="number" inputmode="decimal" id="walletBalance" placeholder="0.00">
+      <input type="number" inputmode="decimal" min="0" id="walletBalance" placeholder="0.00">
       <label for="walletBalanceVerified" style="display:flex;gap:6px;align-items:flex-start;font-size:12.5px;margin-top:6px;"><input type="checkbox" id="walletBalanceVerified" style="margin-top:2px;"> أكدت رصيد المحفظة بنفسي — الرصيد يُدخل يدويًا ولا يوجد مصدر موثَّق له في المنصة، فتأكد منه قبل التأكيد</label>
     </div>
     <div class="field">
@@ -2126,6 +2154,9 @@ async function confirmSale(options = {}){
           }
         });
         state.sales.unshift(sale);
+        // لقطة تكلفة وقت البيع محليًا (المرحلة 3-3): تبنيها app.js
+        // (المدير فقط)؛ الكاشير لا يلمس التكلفة إطلاقًا.
+        await recordLocalSaleCostSnapshot(sale);
         await save('products'); await save('moves'); await save('sales'); await save('settings');
       }
     }

@@ -495,13 +495,16 @@
 
   // حركات مخزون داخل النافذة وبسقف عددي — نفس منطق createdAt/date.
   async function readMovesWindowDetailed(startMs) {
+    // بلا بداية صريحة: بداية النافذة (90 يومًا) لا 0 — مرشح
+    // historyResult يقارن `>= startMs` فـ undefined كان يُسقط الكل.
+    const start = Number(startMs) > 0 ? startMs : historyWindowStart();
     const snapshots = await Promise.all(
-      movesHistoryQueries(startMs, Infinity, MOVES_HISTORY_LIMIT + 1)
+      movesHistoryQueries(start, Infinity, MOVES_HISTORY_LIMIT + 1)
         .map(query => query.get()));
     return historyResult(
       mergeById(...snapshots.map(docsFromSnapshot)),
       MOVES_HISTORY_LIMIT,
-      startMs,
+      start,
       snapshots.some(snapshot => snapshot.size > MOVES_HISTORY_LIMIT));
   }
 
@@ -789,7 +792,7 @@
   // بطلب صريح من المدير وبعد تحذير الحصة، لا عند كل دخول.
   async function fetchFullHistory(currentUser) {
     const isCashier = normalizeRole(currentUser && currentUser.role) === 'cashier';
-    const [sales, moves, expenses, customers, productCosts, purchaseOrders, stockCounts, shifts, parkedOrders, returnAdjustments] = await Promise.all([
+    const [sales, moves, expenses, customers, productCosts, purchaseOrders, stockCounts, shifts, parkedOrders, returnAdjustments, saleCosts, auditLog] = await Promise.all([
       isCashier
         ? readFiltered('sales', 'cashierId', '==', String(currentUser.id))
         : readCollection('sales'),
@@ -808,7 +811,15 @@
       isCashier ? Promise.resolve(null) : readCollection('parkedOrders'),
       // ح-3: قيود المردود سجلات محاسبية — النسخة بلا إكمالها تفقدها.
       isCashier ? readFiltered('returnAdjustments', 'cashierId', '==', String(currentUser.id))
-        : readCollection('returnAdjustments')
+        : readCollection('returnAdjustments'),
+      // المرحلة 3-3: لقطات تكلفة وقت البيع (مدير فقط) — كاملة
+      // في النسخة كما المبيعات، لا مقصوصة بسقف النافذة.
+      isCashier ? Promise.resolve([]) : readCollection('saleCosts'),
+      // المرحلة 3-6: سجل التدقيق في النسخة (مدير فقط) — أحدث
+      // 5000 قيد؛ الاستعادة لا تعيده (قواعده تمنع الكتابة باسم
+      // غير الكاتب)، فيبقى في الملف مرجعًا لا يُفقد.
+      isCashier ? Promise.resolve({ items: [], truncated: false })
+        : readAuditLogWindow()
     ]);
     return {
       sales: sortByDateDesc(sales),
@@ -820,8 +831,28 @@
       stockCounts: sortByDateDesc(stockCounts),
       ...(shifts ? { shifts: sortByDateDesc(shifts) } : {}),
       ...(parkedOrders ? { parkedOrders } : {}),
-      ...(returnAdjustments ? { returnAdjustments: sortByDateDesc(returnAdjustments) } : {})
+      ...(returnAdjustments ? { returnAdjustments: sortByDateDesc(returnAdjustments) } : {}),
+      ...(saleCosts.length ? { saleCosts: sortByDateDesc(saleCosts) } : {}),
+      ...(auditLog.items.length ? { auditLog: auditLog.items, auditLogTruncated: auditLog.truncated } : {})
     };
+  }
+
+  // لقطات تكلفة وقت البيع داخل نافذة (مدير فقط): حقل soldAtMs
+  // رقمي، فلا فهرس مركب. startMs=0 = كل التاريخ (للنسخة الكاملة).
+  async function readSaleCostsWindow(startMs) {
+    let query = collection('saleCosts').orderBy('soldAtMs', 'desc').limit(SALES_HISTORY_LIMIT + 1);
+    if (Number(startMs) > 0) query = collection('saleCosts').where('soldAtMs', '>=', Number(startMs)).orderBy('soldAtMs', 'desc').limit(SALES_HISTORY_LIMIT + 1);
+    const snapshot = await query.get();
+    return docsFromSnapshot(snapshot);
+  }
+
+  // سجل التدقيق للنسخة: أحدث 5000 قيد فقط (بلا سقف كان يقرأ
+  // السجل كله في كل نسخة) مع علم قصّ صريح.
+  async function readAuditLogWindow() {
+    const snapshot = await collection('auditLog')
+      .orderBy('createdAt', 'desc').limit(5000 + 1).get();
+    const items = docsFromSnapshot(snapshot);
+    return { items: items.slice(0, 5000), truncated: items.length > 5000 };
   }
 
   // ورديات الكاشير التي يجب أن تصله دائمًا: وردياته المؤرخة
@@ -1034,12 +1065,18 @@
       items: [], limit: MOVES_HISTORY_LIMIT, truncated: false,
       loadedFromMs: windowStart, completeFromMs: windowStart
     };
-    const [salesHistory, movesHistory, operationalSales] = await Promise.all([
+    const [salesHistory, movesHistory, operationalSales, saleCosts] = await Promise.all([
       readSalesWindow(currentUser, windowStart),
-      isCashier ? Promise.resolve(emptyMoves) : readMovesWindowDetailed(windowStart),
+      // المرحلة 3-8: حركات المخزون لا تُقرأ عند الدخول أصلًا —
+      // كانت قراءتين × 6001 (createdAt + date) لكل مدير، ولا
+      // تحتاجها إلا شاشة المخزون؛ maybeRefreshMoves تجلبها عند
+      // فتحها (تحديث تزايدي). الدخول يوفّر حتى 12002 قراءة.
+      Promise.resolve(emptyMoves),
       // مطبخ/توصيل مفتوحان لكل موظف مهما كان عمرهما؛ للكاشير في
       // قائمة تشغيلية منفصلة، وللمدير تُدمج في مبيعاته كالسابق.
-      readOperationalSales()
+      readOperationalSales(),
+      // المرحلة 3-3: لقطات تكلفة وقت البيع في النافذة (مدير فقط).
+      isCashier ? Promise.resolve([]) : readSaleCostsWindow(windowStart)
     ]);
     // مبيعات الوردية المفتوحة تُجلب وحدها فقط إن كان السقف قد قصّ جزءًا
     // منها؛ إن فتحت بعد تاريخ اكتمال المبيعات فهي محمّلة أصلًا ولا نعيد
@@ -1067,6 +1104,8 @@
       salesWindowStart: windowStart,
       salesHistoryLimit: SALES_HISTORY_LIMIT,
       movesHistoryLimit: MOVES_HISTORY_LIMIT,
+      movesLoaded: false,
+      saleCosts,
       salesHistoryTruncated: salesHistory.truncated,
       movesHistoryTruncated: movesHistory.truncated,
       salesLoadedFromMs: salesHistory.loadedFromMs,
@@ -2999,7 +3038,7 @@
     if (data.schemaVersion !== undefined && ![1, 2].includes(Number(data.schemaVersion))) {
       throw new Error('إصدار النسخة الاحتياطية غير مدعوم');
     }
-    const arrays = ['products', 'sales', 'moves', 'categories', 'suppliers', 'parked', 'expenses', 'shifts', 'customers', 'productCosts', 'purchaseOrders', 'stockCounts', 'returnAdjustments'];
+    const arrays = ['products', 'sales', 'moves', 'categories', 'suppliers', 'parked', 'expenses', 'shifts', 'customers', 'productCosts', 'purchaseOrders', 'stockCounts', 'returnAdjustments', 'saleCosts', 'auditLog'];
     for (const key of arrays) {
       if (data[key] !== undefined && !Array.isArray(data[key])) throw new Error(`حقل ${key} في النسخة غير صالح`);
       if ((data[key] || []).length > 30000) throw new Error(`حقل ${key} أكبر من حد الاستعادة الآمن`);
@@ -3320,6 +3359,41 @@
         Object.assign(doc, canonical);
       });
     }
+    // لقطات تكلفة وقت البيع: نسخة قديمة بلا الحقل لا تمس الحالية.
+    // معرّف اللقطة هو معرّف فاتورتها (قواعد saleCosts تشترط
+    // التطابق) — مخالفة تُرفض بدل كتابة لقطة يتيمة بلا فاتورة.
+    if (Array.isArray(data.saleCosts)) {
+      prepared.saleCosts = prepare(data.saleCosts, 'saleCosts', (doc, id) => {
+        const saleId = String(doc.saleId || '').trim();
+        if (!saleId) throw new Error('لقطة تكلفة بلا فاتورة في النسخة');
+        if (String(id) !== saleId) throw new Error('لقطة تكلفة معرّفها لا يطابق فاتورتها في النسخة');
+        if (!Array.isArray(doc.lines)) throw new Error('لقطة تكلفة بلا سطور في النسخة');
+        doc.saleId = saleId;
+        doc.invoiceNo = Number.isInteger(parseArabicNumber(doc.invoiceNo))
+          ? parseArabicNumber(doc.invoiceNo) : 0;
+        doc.soldAtMs = Math.max(0, Number(doc.soldAtMs) || 0);
+        doc.totalCost = roundCents(Math.max(0, numberOrZero(doc.totalCost)));
+        doc.lines = doc.lines.map(line => ({
+          productId: String((line && line.productId) || ''),
+          qty: Math.max(0, numberOrZero(line && line.qty)),
+          unitCost: roundCents(Math.max(0, numberOrZero(line && line.unitCost))),
+          lineCost: roundCents(Math.max(0, numberOrZero(line && line.lineCost)))
+        })).filter(line => line.productId);
+        if (!doc.lines.length) throw new Error('لقطة تكلفة بلا سطور صالحة في النسخة');
+        doc.byUserId = String(doc.byUserId || uid);
+      });
+    }
+    // سجل التدقيق في النسخة (المرحلة 3-6): يُفحص شكله فقط ولا
+    // يُستعاد — قواعده تمنع الكتابة باسم غير الكاتب، فإعادة
+    // كتابته بأسماء آخرين تزوير؛ يبقى في الملف مرجعًا، ويُعلن
+    // عدده في نتيجة الاستعادة.
+    if (Array.isArray(data.auditLog)) {
+      data.auditLog.forEach((entry, index) => {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+          throw new Error(`سجل التدقيق في النسخة: عنصر غير صالح في الصف ${index + 1}`);
+        }
+      });
+    }
     // أسماء فئات مكررة بعد التطبيع تُدمج بدل رفض النسخة كلها.
     prepared.categories = [...new Map(prepared.categories.map(item => [item.id, item])).values()];
 
@@ -3384,6 +3458,7 @@
       if (name === 'expenses') return Array.isArray(data.expenses);
       if (name === 'stockMoves') return hasMoves;
       if (name === 'productCosts') return Array.isArray(data.productCosts);
+      if (name === 'saleCosts') return Array.isArray(data.saleCosts);
       // 11: حذف قيود زائدة عن النسخة لنسخة أكملت قيودها فعلًا
       // فقط — جزئية تحمل قيود نافذتها تدمج ولا تحذف الأقدم.
       if (name === 'returnAdjustments') return data.returnAdjustmentsComplete === true;
@@ -3488,14 +3563,21 @@
       }
     }
     ['products', 'sales', 'moves', 'categories', 'suppliers', 'parked', 'expenses', 'shifts',
-      'productCosts', 'purchaseOrders', 'stockCounts', 'returnAdjustments']
+      'productCosts', 'purchaseOrders', 'stockCounts', 'returnAdjustments', 'saleCosts']
       .forEach(name => {
         const source = name === 'moves' ? prepared.stockMoves
           : name === 'parked' ? prepared.parkedOrders
           : prepared[name];
         if (source) seedSnapshot(name, source.map(item => ({ id: item.id, ...item.data })));
       });
-    return { counts, nextInvoiceNo, usersRestored: false, undated: { sales: undatedSales, shifts: undatedShifts }, mergeOnly: !backupComplete, keptOlderCount };
+    return {
+      counts, nextInvoiceNo, usersRestored: false,
+      undated: { sales: undatedSales, shifts: undatedShifts },
+      mergeOnly: !backupComplete, keptOlderCount,
+      auditLogInFile: Array.isArray(data.auditLog) ? data.auditLog.length : 0,
+      auditLogTruncated: data.auditLogTruncated === true,
+      auditLogRestored: false
+    };
   }
 
 
@@ -4103,7 +4185,9 @@
               addDeduction(productId, qty, '', false);
             }
             const lineDiscount = roundCents(Math.max(0, Math.min(numberOrZero(requested.lineDiscount), unitPrice * qty)));
-            subtotal = roundCents(subtotal + (unitPrice * qty) - lineDiscount);
+            // كل سطر يُقرَّب للقرش قبل الجمع (المرحلة 3-2) كما في
+            // حاسبة البيع — مجموع الخام المقرّب يختلف قرشًا.
+            subtotal = roundCents(subtotal + roundCents(unitPrice * qty - lineDiscount));
             items.push({
               ref: productRef, product, qty, unitPrice, lineDiscount,
               size: priced.size, modifiers: priced.modifiers, recipe: frozenRecipe
@@ -4205,6 +4289,49 @@
           counterSnap.exists ? Math.ceil(numberOrZero(counterSnap.data().nextInvoiceNo) || 1000) : 1000);
         const now = serverTimestamp();
         const saleRef = collection('sales').doc(String(requestId));
+        // لقطة تكلفة وقت البيع (المرحلة 3-3): قراءاتها هنا — قبل
+        // أي كتابة في المعاملة (Firestore يرفض القراءة بعد الكتابة).
+        // المدير فقط: معاملة الكاشير لا تقرأ productCosts أصلًا
+        // (سرية التكلفة)، فلا لقطة لبيعه؛ تُحفظ في saleCosts (مدير
+        // فقط قراءةً) لا على سطور الفاتورة (الكاشير يقرأ فواتير
+        // التشغيل عبر API فيتسرب سعر التكلفة). بيع الكاشير يبقى بلا
+        // لقطة ويُعلَّم تقديريًا في التقارير حتى حل خادمي (خطة الترحيل).
+        let saleCostLines = null;
+        if (normalizeRole(actor.role) === 'admin') {
+          const costIds = new Set();
+          items.forEach(item => {
+            costIds.add(item.ref.id);
+            (item.recipe || []).forEach(ingredient => costIds.add(String(ingredient.productId)));
+          });
+          const costById = {};
+          for (const costId of costIds) {
+            const costSnap = await tx.get(collection('productCosts').doc(String(costId)));
+            if (costSnap.exists) {
+              costById[String(costId)] = Math.max(0, numberOrZero(costSnap.data().buyPrice));
+            } else {
+              const known = soldProducts.get(String(costId));
+              if (known && known.product && known.product.buyPrice !== undefined) {
+                costById[String(costId)] = Math.max(0, numberOrZero(known.product.buyPrice));
+              }
+            }
+          }
+          const costOf = id => {
+            const value = Number(costById[String(id || '')]);
+            return Number.isFinite(value) && value > 0 ? value : 0;
+          };
+          saleCostLines = items.map(item => {
+            // الوصفة المجمدة كمياتها لكل وحدة نهائية (معامل الحجم
+            // مطبَّق فيها) فتُجمع كما هي بلا معامل ثانٍ.
+            const unitCost = item.recipe && item.recipe.length
+              ? roundCents(item.recipe.reduce((sum, ingredient) =>
+                sum + (Number(ingredient.qty) || 0) * costOf(ingredient.productId), 0))
+              : roundCents(costOf(item.ref.id));
+            return {
+              productId: item.ref.id, qty: item.qty,
+              unitCost, lineCost: roundCents(unitCost * item.qty)
+            };
+          });
+        }
         const soldAtMs = offlineSnapshot
           ? Math.min(Date.now(), Math.max(0, Number(offlineSnapshot.soldAtMs) || Date.now()))
           : Date.now();
@@ -4304,6 +4431,19 @@
         };
 
         tx.set(saleRef, sale);
+        // كتابة لقطة التكلفة بعد قراءاتها (أعلاه): كل قراءات
+        // المعاملة تسبق كتاباتها في Firestore.
+        if (saleCostLines) {
+          tx.set(collection('saleCosts').doc(saleRef.id), {
+            saleId: saleRef.id,
+            invoiceNo,
+            soldAtMs,
+            totalCost: roundCents(saleCostLines.reduce((sum, line) => sum + line.lineCost, 0)),
+            lines: saleCostLines,
+            byUserId: uid,
+            createdAt: now
+          });
+        }
         tx.set(counterRef, { nextInvoiceNo: invoiceNo + 1, lastSaleId: saleRef.id, lastCashierId: uid, updatedAt: now }, { merge: true });
         // تحديث العميل في نفس المعاملة: طلباته لا تتغير إلا مع
         // فاتورة حقيقية، وإعادة المحاولة ترجع المكتمل أعلاه فلا
@@ -4432,6 +4572,55 @@
       console.error('خطأ معالجة طلب البيع:', err);
       throw err;
     }
+  }
+
+  // حجز فاتورة معلّقة عبر الأجهزة (المرحلة 3-4): الاسترجاع حجز
+  // ذري على مستند المعلّقة نفسه — جهازان يسترجعانها فيُباعا
+  // مرتين. الحجز resumedById/resumedAtMs بمهلة 30 دقيقة، والبيع
+  // الناجح يحذفها فيُبطل الحجز. أوفلاين لا حجز (لا اتصال) —
+  // الحارس المحلي (الطابور) وحده. نسخة محلية من
+  // MatgarUtils.parkedClaimStatus حتى يبقى المستودع مكتفيًا بذاته.
+  const PARKED_CLAIM_TTL_MS = 30 * 60 * 1000;
+  function parkedClaimState(order, uid, nowMs) {
+    const o = order && typeof order === 'object' ? order : {};
+    if (isDeletedFlag(o.deleted)) return { state: 'gone' };
+    const by = String(o.resumedById || '');
+    const at = Number(o.resumedAtMs) || 0;
+    const now = Number(nowMs) || Date.now();
+    if (!by || !at || now - at > PARKED_CLAIM_TTL_MS) return { state: 'free' };
+    if (by === String(uid || '')) return { state: 'mine' };
+    return { state: 'theirs', byName: String(o.resumedByName || o.createdByName || 'كاشير آخر') };
+  }
+  async function claimParkedOrder(orderId, uid, byName) {
+    const currentUidValue = String(uid || '');
+    if (!currentUidValue) throw new Error('يجب تسجيل الدخول أولًا');
+    const ref = collection('parkedOrders').doc(String(orderId));
+    return db().runTransaction(async tx => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) throw new Error('الفاتورة المعلّقة غير موجودة');
+      const order = snap.data();
+      const now = Date.now();
+      const status = parkedClaimState(order, currentUidValue, now);
+      if (status.state === 'gone') throw new Error('هذه الفاتورة المعلّقة محذوفة');
+      if (status.state === 'theirs') {
+        throw Object.assign(
+          new Error('الفاتورة المعلّقة مفتوحة الآن على جهاز ' + status.byName + ' — لا تُباع مرتين'),
+          { code: 'parked-claimed', byName: status.byName });
+      }
+      tx.update(ref, {
+        resumedById: currentUidValue, resumedAtMs: now,
+        resumedByName: String(byName || order.createdByName || '')
+      });
+      return { id: snap.id, ...order, resumedById: currentUidValue, resumedAtMs: now };
+    });
+  }
+  async function releaseParkedClaim(orderId, uid) {
+    const ref = collection('parkedOrders').doc(String(orderId));
+    const snap = await ref.get();
+    if (!snap.exists) return false;
+    if (String(snap.data().resumedById || '') !== String(uid || '')) return false;
+    await ref.update({ resumedById: null, resumedAtMs: 0 });
+    return true;
   }
 
   async function createReturnRequest(payload, providedRequestId) {
@@ -4950,6 +5139,8 @@
     restoreBackup,
     createSaleRequest,
     processSaleRequest,
+    claimParkedOrder,
+    releaseParkedClaim,
     createReturnRequest,
     processReturnRequest,
     createStockMove,
