@@ -76,6 +76,24 @@
     };
   }
 
+  // اسم مورّد مطبَّع: قصّ ودمج مسافات داخلية، فـ« المورد  التجاري »
+  // و«المورد التجاري» مورّد واحد لا اثنان في القائمة.
+  function normalizeSupplierName(value) {
+    return String(value ?? '').trim().replace(/\s+/g, ' ');
+  }
+  // وجود مورّد في قائمة مختلطة (نص أو كائن {name}): المطابقة
+  // على الاسم المطبَّع بلا حساسية لحالة الأحرف — فحص includes
+  // الصارم كان يفشل مع كائنات محمّلة من السحابة فيضيف المكرر
+  // في كل حفظ صنف.
+  function hasSupplierName(list, name) {
+    const wanted = normalizeSupplierName(name).toLowerCase();
+    if (!wanted) return false;
+    return (Array.isArray(list) ? list : []).some(item => {
+      const entry = typeof item === 'string' ? item : (item && item.name);
+      return normalizeSupplierName(entry).toLowerCase() === wanted;
+    });
+  }
+
   function escapeHtml(value) {
     if (value === null || value === undefined) return '';
     return String(value).replace(/[&<>"']/g, char => ({
@@ -5620,6 +5638,7 @@
     PAYMENT_METHODS, paymentPartsOf, paymentPartsCorrupt, paymentAmountOf, paymentCashAmount, paymentLabel,
     normalizeWhatsappNumber, dailyWhatsappSummary, whatsappDailyLink, whatsappExcelSharePlan,
     normalizeCustomerPhone, createSearchRateLimiter, deliverySettings, deliveryFeeForZone, deliveryFeeCheck, isDeliverySale, openDeliveryOrders, staleDeliveryOrders, deliveryOrderAgeGroup, isKitchenBoardSale, deliveryCustomerSummary, ORDER_TYPES, orderTypeMeta,
+    normalizeSupplierName, hasSupplierName,
     normalizeOrderType, orderLabelForSale, TABLE_STATUS, tablePickerOptions, normalizeTableReference, ownOpenShifts, otherOpenShifts, kitchenOrderAge, staleKitchenOrders, isStuckKitchenSale, stuckTableSales, kitchenStuckReleasePlan, findZeroPriceSaleLines, zeroPriceSaleMessage, kitchenOrderGroups, KITCHEN_WARN_MS, KITCHEN_BULK_SERVE_MS, kitchenLateSettings, kitchenSimpleModeSettings, kitchenAdvancePlan, canChangeKitchenSimpleMode, applyKitchenSimpleModeSetting, kitchenOrderLate, kitchenStageStartMs, KITCHEN_LATE_DEFAULT_MINUTES, userRoleLabel, userLastLoginMs, userLastLoginText, userStatusLabel, defaultMinQtySettings, DEFAULT_MIN_QTY_DEFAULT, nextShiftNo, offlineShiftMessage, mergeOwnShifts, mergeSalesById, resolveOfflineShiftId, queuedInvoicesForShift,
     MENU_SECTIONS, MENU_CATEGORIES, normalizeMenuCategory, menuCategoryOrder, sortProductsByMenuCategory, menuSectionOf, menuTypeOf, menuSectionLabel, groupMenuBySection, rankProductsBySales,
     receiptPreviewData, lastSuccessfulSale,

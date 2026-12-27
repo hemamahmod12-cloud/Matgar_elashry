@@ -2464,7 +2464,7 @@ function openProductForm(p, overrides){
       saveBtn.textContent = editing ? 'حفظ التعديلات' : 'إضافة الصنف';
       return;
     }
-    if(data.supplier && !state.suppliers.includes(data.supplier)){
+    if(data.supplier && !MatgarUtils.hasSupplierName(state.suppliers, data.supplier)){
       state.suppliers.push(data.supplier);
       if(!await save('suppliers')) toast('تم حفظ الصنف لكن تعذر حفظ المورد في القائمة');
     }
@@ -3008,7 +3008,7 @@ function openPurchaseOrderForm(order){
         if(!await save('purchaseOrders')) throw new Error('local-save-failed');
       }
       upsertById(state.purchaseOrders, saved);
-      if(supplierName && !state.suppliers.some(s => supplierNameOf(s) === supplierName)){
+      if(supplierName && !MatgarUtils.hasSupplierName(state.suppliers, supplierName)){
         state.suppliers.push(supplierName);
         await save('suppliers');
       }
