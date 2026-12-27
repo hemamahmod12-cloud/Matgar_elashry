@@ -1344,6 +1344,15 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
       received: 10, change: 0, kitchenStatus: 'ready',
       restaurantOrder: { orderType: 'delivery', reference: '', note: '' }
     });
+    // مقايضة ح-2 مثبتة لا مخفية: مرتجع زميل داخل نتيجة قائمة نوع
+    // الطلب لا يكسرها (boardListSale للقائمة فقط)، والعميل يصفّيه
+    // محليًا؛ قراءته المباشرة get تبقى مرفوضة أسفل.
+    await seed('stores/main/sales/sale-op-returned-table', {
+      invoiceNo: 816, cashierId: OTHER_CASHIER_UID, items: [{ productId: 'p1', qty: 1 }],
+      subtotal: 10, discount: 0, tax: 0, total: 10, paymentMethod: 'نقدي',
+      received: 10, change: 0, returned: true, kitchenStatus: 'served',
+      restaurantOrder: { orderType: 'dine_in', reference: 'طاولة 2', note: '' }
+    });
     await ok('h2 cashier lists legacy dine-in sales by order type',
       assertSucceeds(getDocs(query(collection(cashier, 'stores/main/sales'),
         where('restaurantOrder.orderType', '==', 'dine_in')))));
@@ -1385,9 +1394,13 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     await ok('1 colleague cannot change colleague sale total',
       assertFails(setDoc(doc(cashier, 'stores/main/sales', 'sale-op-kitchen'),
         { total: 999 }, { merge: true })));
-    // ح-2: served زميل قابل للقراءة عمدًا — العميل يجلب بنوع الطلب ويصفّي محليًا، ورفض مستند واحد في القائمة يكسر القائمة كلها؛ فالمنتهي تشغيليًا يبقى مرئيًا للموظفين والمرتجع لصاحبه والمدير فقط.
-    await ok('1 served colleague sale is readable (operational board, ح-2)',
-      assertSucceeds(getDoc(doc(cashier, 'stores/main/sales', 'sale-op-served'))));
+    // ح-2: توسيع القائمة فقط لا القراءة المباشرة — served/returned
+    // زميل يمران في قائمة نوع الطلب ويُصفَّيان محليًا، لكن get
+    // المباشر يبقى مرفوضًا لأن operationalSale ضيقة كما كانت.
+    await ok('1 served colleague sale is not directly readable',
+      assertFails(getDoc(doc(cashier, 'stores/main/sales', 'sale-op-served'))));
+    await ok('1 returned colleague sale is not directly readable',
+      assertFails(getDoc(doc(cashier, 'stores/main/sales', 'sale-op-returned-table'))));
     await seed('stores/main/parkedOrders/park-colleague', {
       name: 'طاولة 3', deleted: false, createdById: OTHER_CASHIER_UID,
       createdByName: 'Cashier2', items: [{ productId: 'p1', qty: 1 }]

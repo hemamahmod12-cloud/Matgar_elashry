@@ -68,19 +68,23 @@ service cloud.firestore {
           || (data.originalCashierName is string && data.originalCashierName.size() <= 100))
         && (!('syncedById' in data) || data.syncedById == request.auth.uid);
     }
-    // 1: طلب تشغيلي يُقرأ لكل موظف (مطبخ/طاولة/توصيل زميل) بما فيه المنتهي تشغيليًا (served/delivered — قائمة نوع الطلب ترجعه ورفضه يكسرها كلها، ح-2)؛ المرتجع تاريخٌ لصاحبه والمدير فقط، والتكلفة مقفلة أصلًا. علم returned وحده هنا عمدًا:
-    // الدالة تُثبت استعلام القائمة وحقلا status/returnedAt مجهولان له فيكسران إثباته؛ المرتجعة القديمة تستبعدها تصفية العميل operationalOnly.
+    // 1: طلب تشغيلي مفتوح يُقرأ/يُقدَّم لكل موظف (مطبخ/طاولة/توصيل زميل)؛ المنتهي/المرتجع تاريخٌ لصاحبه والمدير في get/update، والتكلفة مقفلة أصلًا. علم returned وحده هنا عمدًا:
+    // الدالة تُثبت استعلامات الحالة وحقلا status/returnedAt مجهولان لها فيكسران إثباتها؛ المرتجعة القديمة تستبعدها تصفية العميل operationalOnly.
     function operationalSale(data) {
       let ro = data.get('restaurantOrder', {});
       return !flagOn(data.get('returned', false))
-        // served/delivered ضمن التشغيلي عمدًا: العميل يجلب بنوع الطلب ويصفّي محليًا، وقائمة Firestore تفشل كلها إن رفضت القواعد مستندًا واحدًا في نتيجتها — بيع زميل واحد «تم تقديمه» كان سيكسر قائمة الصالة كلها للكاشير (ح-2، حسمه محاكي CI). المرتجع يبقى لصاحبه والمدير فقط.
-        && (data.get('kitchenStatus', '') in ['new', 'preparing', 'ready', 'served']
-          || data.get('deliveryStatus', '') in ['new', 'on_way', 'delivered']
+        && (data.get('kitchenStatus', '') in ['new', 'preparing', 'ready']
+          || data.get('deliveryStatus', '') in ['new', 'on_way']
           || (ro is map && ro.get('orderType', '') == 'dine_in'
             && ro.get('reference', '') is string && ro.get('reference', '').size() > 0
             && !(data.get('kitchenStatus', '') in ['new', 'preparing', 'ready', 'served']))
           || (ro is map && ro.get('orderType', '') == 'delivery'
             && !(data.get('deliveryStatus', '') in ['new', 'on_way', 'delivered'])));
+    }
+    // ح-2 قائمة فقط: القديم بلا returned/حالة لا يطابقه where عليهما، فاستعلام نوع الطلب وحده يحتاج فرعًا يثبته نوع الطلب وحده. المقايضة صريحة: الموظف يستطيع عبر API إدراج كل صالة/توصيل (بما فيه منتهٍ/مرتجع/تاريخي) والعميل يصفّي operationalOnly؛ get/update يبقيان operationalSale الضيقة.
+    function boardListSale(data) {
+      let ro = data.get('restaurantOrder', {});
+      return ro is map && ro.get('orderType', '') in ['dine_in', 'delivery'];
     }
     // قيمة رقمية قديمة أو صفر (حقل غائب/خاطئ النوع)، وفرق مجموع وردية مطابق لنصيب فاتورة — مساعدان يختصران حرّاسًا مكررة كانت وحدها تتجاوز حد التعبيرات في تحديث الوردية.
     function oldNum(data, key) {
@@ -1037,7 +1041,7 @@ service cloud.firestore {
         allow get: if isAdmin(storeId) || (isStaff(storeId)
           && (resource == null || resource.data.get('cashierId', '') == request.auth.uid || resource.data.get('originalCashierId', '') == request.auth.uid || operationalSale(resource.data)));
         allow list: if isAdmin(storeId)
-          || (isStaff(storeId) && (resource.data.get('cashierId', '') == request.auth.uid || resource.data.get('originalCashierId', '') == request.auth.uid || operationalSale(resource.data)));
+          || (isStaff(storeId) && (resource.data.get('cashierId', '') == request.auth.uid || resource.data.get('originalCashierId', '') == request.auth.uid || operationalSale(resource.data) || boardListSale(resource.data)));
         // إنشاء مباشر بلا طلب مكتمل وعدّاد مطابق ممنوع. المدير في الاستعادة فقط يستطيع إعادة فواتير تاريخية بلا طلب بيع — وبشكل
         // مالي متسق (2ب: معادلة إجمالي + حقول سليمة)، لا أي مستند حر.
         allow create: if (isStaff(storeId) && validSale(request.resource.data, storeId)
