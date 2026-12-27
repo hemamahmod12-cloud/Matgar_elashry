@@ -318,7 +318,7 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     await ok('direct sale without completed request is denied',
       assertFails(setDoc(doc(cashier, 'stores/main/sales', 'sale-direct'), {
         invoiceNo: 1000, cashierId: CASHIER_UID, saleRequestId: 'sale-direct',
-        items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 10,
+        items: [{ productId: 'p1', qty: 1, unitPrice: 10, lineDiscount: 0 }], subtotal: 10, discount: 0, tax: 0, total: 10,
         paymentMethod: 'نقدي', received: 10, change: 0, returned: false,
         createdAt: serverTimestamp()
       })));
@@ -331,7 +331,7 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     }, { merge: true });
     batch.set(doc(cashier, 'stores/main/sales', saleId), {
       invoiceNo: 1000, cashierId: CASHIER_UID, cashierName: 'Cashier', saleRequestId: saleId,
-      items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 10,
+      items: [{ productId: 'p1', qty: 1, unitPrice: 10, lineDiscount: 0 }], subtotal: 10, discount: 0, tax: 0, total: 10,
       paymentMethod: 'نقدي', received: 10, change: 0, returned: false,
       shiftId: 'shift-1', kitchenStatus: 'new', createdAt: serverTimestamp()
     });
@@ -361,14 +361,14 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     await ok('cashier cannot forge sale total (equation)',
       assertFails(setDoc(doc(cashier, 'stores/main/sales', 'sale-forged'), {
         invoiceNo: 1001, cashierId: CASHIER_UID, saleRequestId: 'sale-forged',
-        items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 999,
+        items: [{ productId: 'p1', qty: 1, unitPrice: 10, lineDiscount: 0 }], subtotal: 10, discount: 0, tax: 0, total: 999,
         paymentMethod: 'نقدي', received: 999, change: 0, returned: false,
         createdAt: serverTimestamp()
       })));
     await ok('cashier cannot give manual discount (admin only)',
       assertFails(setDoc(doc(cashier, 'stores/main/sales', 'sale-disc'), {
         invoiceNo: 1001, cashierId: CASHIER_UID, saleRequestId: 'sale-disc',
-        items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 5, tax: 0, total: 5,
+        items: [{ productId: 'p1', qty: 1, unitPrice: 10, lineDiscount: 0 }], subtotal: 10, discount: 5, tax: 0, total: 5,
         paymentMethod: 'نقدي', received: 5, change: 0, returned: false,
         createdAt: serverTimestamp()
       })));
@@ -597,7 +597,7 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     textSaleBatch.set(doc(cashier, 'stores/main/sales', 'sale-req-text'), {
       invoiceNo: 1001, cashierId: CASHIER_UID, cashierName: 'Cashier',
       saleRequestId: 'sale-req-text',
-      items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 10,
+      items: [{ productId: 'p1', qty: 1, unitPrice: 10, lineDiscount: 0 }], subtotal: 10, discount: 0, tax: 0, total: 10,
       paymentMethod: 'نقدي', received: 10, change: 0, returned: false,
       shiftId: 'shift-text-sale', kitchenStatus: 'new', createdAt: serverTimestamp()
     });
@@ -637,7 +637,7 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     tableBatch.set(doc(cashier, 'stores/main/sales', 'sale-table3'), {
       invoiceNo: 1002, cashierId: CASHIER_UID, cashierName: 'Cashier',
       saleRequestId: 'sale-table3',
-      items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 10,
+      items: [{ productId: 'p1', qty: 1, unitPrice: 10, lineDiscount: 0 }], subtotal: 10, discount: 0, tax: 0, total: 10,
       paymentMethod: 'نقدي', received: 10, change: 0, returned: false,
       shiftId: 'shift-no-owner', kitchenStatus: 'new', createdAt: serverTimestamp(),
       restaurantOrder: { orderType: 'dine_in', reference: 'طاولة 3', note: '' }
@@ -834,7 +834,7 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
       { merge: true });
     m2Batch.set(doc(cashier, 'stores/main/sales', 'sale-m2'), {
       invoiceNo: 5001, cashierId: CASHIER_UID, saleRequestId: 'sale-m2',
-      items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 10,
+      items: [{ productId: 'p1', qty: 1, unitPrice: 10, lineDiscount: 0 }], subtotal: 10, discount: 0, tax: 0, total: 10,
       paymentMethod: 'نقدي', received: 10, change: 0, returned: false,
       shiftId: 'shift-m2', kitchenStatus: 'new', createdAt: serverTimestamp()
     });
@@ -866,7 +866,7 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
       { merge: true });
     floorBatch.set(doc(cashier, 'stores/main/sales', 'sale-m2-floor'), {
       invoiceNo: 6000, cashierId: CASHIER_UID, saleRequestId: 'sale-m2-floor',
-      items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 10,
+      items: [{ productId: 'p1', qty: 1, unitPrice: 10, lineDiscount: 0 }], subtotal: 10, discount: 0, tax: 0, total: 10,
       paymentMethod: 'نقدي', received: 10, change: 0, returned: false,
       shiftId: 'shift-m2', kitchenStatus: 'new', createdAt: serverTimestamp()
     });
@@ -1079,7 +1079,7 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
       { merge: true });
     jumpBatch.set(doc(cashier, 'stores/main/sales', 'sale-m3-jump'), {
       invoiceNo: 999999, cashierId: CASHIER_UID, saleRequestId: 'sale-m3-jump',
-      items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 10,
+      items: [{ productId: 'p1', qty: 1, unitPrice: 10, lineDiscount: 0 }], subtotal: 10, discount: 0, tax: 0, total: 10,
       paymentMethod: 'نقدي', received: 10, change: 0, returned: false,
       createdAt: serverTimestamp()
     });
@@ -1200,7 +1200,7 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
         { merge: true });
       b.set(doc(cashier, 'stores/main/sales', 'sale-t4'), {
         invoiceNo: 8000, cashierId: CASHIER_UID, saleRequestId: 'sale-t4',
-        items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 10,
+        items: [{ productId: 'p1', qty: 1, unitPrice: 10, lineDiscount: 0 }], subtotal: 10, discount: 0, tax: 0, total: 10,
         paymentMethod: 'نقدي', received: 10, change: 0, returned: false,
         shiftId: 'shift-m2', kitchenStatus: 'new', createdAt: serverTimestamp()
       });
@@ -1621,7 +1621,7 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
         cardSales: 0, walletSales: 0, salesCount: 0
       })));
     await seed('stores/main/invoiceCounters/main', { nextInvoiceNo: 9000 });
-    const h1Items = h1Products.map(pid => ({ productId: pid, qty: 1 }));
+    const h1Items = h1Products.map(pid => ({ productId: pid, qty: 1, unitPrice: 10, lineDiscount: 0 }));
     await ok('h1 cashier creates pending request with 12 items',
       assertSucceeds(setDoc(doc(cashier, 'stores/main/saleRequests', 'sale-h1-12'), {
         cashierId: CASHIER_UID, status: 'pending', shiftId: 'shift-h1',
@@ -1669,6 +1669,208 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
       getDoc(doc(cashier, 'stores/main/products', 'p-h1-12')).then(snap => {
         assert.equal(snap.data().qty, 19);
       }));
+
+    // ===== المرحلة 2أ (2026-12-27): تزوير البيع + إغلاق تعديل/حذف الفاتورة والتدقيق والقيود والعدّادات =====
+    // ملاحظة التحقق: المحاكي المحلي محظور في هذا الجهاز (حاجز TCP في وضع الحماية — راجع LESSONS.md)؛
+    // تُنفَّذ هذه الكتلة في CI عبر .github/workflows/firestore-rules-emulator.yml.
+    // خاصية «يفشل قبل»: حُلّلت كل حالة ضد فرع النسخة الاحتياطية backup/phase2a-before-rules
+    // (قواعد ما قبل الإصلاح) نصيًا — لم تُنفَّذ محليًا لأن المحاكي لا يعمل هنا.
+    await seed('stores/main/products/p2a', {
+      name: 'قهوة 2أ', nameEn: 'Coffee 2A', sellPrice: 25, costPrice: 10, category: 'drinks',
+      unit: 'قطعة', qty: 50, active: true, deleted: false, createdAt: serverTimestamp()
+    });
+    await seed('stores/main/shifts/shift-phase2a', {
+      shiftNo: 95, status: 'open', openedAt: 1700000000000, openedById: CASHIER_UID,
+      openingCash: 0, totalSales: 0, cashSales: 0, cardSales: 0, walletSales: 0,
+      salesCount: 0, deliveryFees: 0, deleted: false
+    });
+    // p1 عند 15 بعد بيع اليوم؛ ارفعها إلى 40 لتكفي خصومات هذه الكتلة (1+2+7+7).
+    await seed(P, { qty: 40 });
+    // مساعد محلي: معاملة بيع كاملة (طلب + فاتورة + عدّاد + خصم مخزون +
+    // حركة لكل منتج + مجاميع وردية) برقم فاتورة صريح؛ يضبط العدّاد أولًا.
+    // مجاميع الوردية running تُحدَّث بعد النجاح فقط — الفشل لا يكتب شيئًا.
+    let shift2a = { totalSales: 0, cashSales: 0, cardSales: 0, walletSales: 0, salesCount: 0 };
+    const sale2a = async (id, inv, lines, money) => {
+      await seed('stores/main/invoiceCounters/main', { nextInvoiceNo: inv });
+      const p1q = (await getDoc(doc(cashier, P))).data().qty;
+      const p2aq = (await getDoc(doc(cashier, 'stores/main/products', 'p2a'))).data().qty;
+      const qtys = { p1: p1q, p2a: p2aq };
+      const parts = money.paymentParts || null;
+      const cashPart = parts
+        ? parts.filter(p => p.method === 'نقدي').reduce((s, p) => s + p.amount, 0)
+        : (money.paymentMethod === 'نقدي' ? money.total : 0);
+      const walletPart = parts
+        ? parts.filter(p => p.method === 'محفظة').reduce((s, p) => s + p.amount, 0) : 0;
+      const nextTotals = {
+        totalSales: shift2a.totalSales + money.total,
+        cashSales: shift2a.cashSales + cashPart,
+        cardSales: shift2a.cardSales + (money.total - cashPart - walletPart),
+        walletSales: shift2a.walletSales + walletPart,
+        salesCount: shift2a.salesCount + 1
+      };
+      await setDoc(doc(cashier, 'stores/main/saleRequests', id), {
+        cashierId: CASHIER_UID, status: 'pending', shiftId: 'shift-phase2a',
+        items: lines, subtotal: money.subtotal, discount: money.discount || 0,
+        tax: money.tax || 0, total: money.total, paymentMethod: money.paymentMethod || 'نقدي',
+        ...(parts ? { paymentParts: parts, cashReceived: money.cashReceived } : {})
+      });
+      const b = writeBatch(cashier);
+      b.set(doc(cashier, 'stores/main/saleRequests', id),
+        { status: 'completed', saleId: id, invoiceNo: inv, completedAt: serverTimestamp() },
+        { merge: true });
+      b.set(doc(cashier, 'stores/main/sales', id), {
+        invoiceNo: inv, cashierId: CASHIER_UID, cashierName: 'Cashier', saleRequestId: id,
+        items: lines, subtotal: money.subtotal, discount: money.discount || 0,
+        tax: money.tax || 0, total: money.total,
+        paymentMethod: money.paymentMethod || 'نقدي',
+        ...(parts ? { paymentParts: parts, cashReceived: money.cashReceived } : {}),
+        received: money.received, change: money.change || 0, returned: false,
+        shiftId: 'shift-phase2a', kitchenStatus: 'new', createdAt: serverTimestamp()
+      });
+      b.set(doc(cashier, 'stores/main/invoiceCounters', 'main'),
+        { nextInvoiceNo: inv + 1, lastSaleId: id, lastCashierId: CASHIER_UID }, { merge: true });
+      const byProduct = {};
+      for (const line of lines) byProduct[line.productId] = (byProduct[line.productId] || 0) + line.qty;
+      for (const [pid, qty] of Object.entries(byProduct)) {
+        b.set(doc(cashier, 'stores/main/products', pid),
+          { qty: qtys[pid] - qty, updatedAt: serverTimestamp(), updatedBy: CASHIER_UID,
+            lastStockMoveId: id + '_' + pid, lastSaleId: id }, { merge: true });
+        b.set(doc(cashier, 'stores/main/stockMoves', id + '_' + pid), {
+          productId: pid, productName: pid === 'p1' ? 'شاي' : 'قهوة 2أ', type: 'out',
+          qty, reason: 'بيع', saleId: id, source: 'sale', byUserId: CASHIER_UID,
+          createdAt: serverTimestamp()
+        });
+      }
+      b.set(doc(cashier, 'stores/main/shifts', 'shift-phase2a'), {
+        ...nextTotals, deliveryFees: 0, deleted: false,
+        lastSaleId: id, updatedAt: serverTimestamp()
+      }, { merge: true });
+      const res = await b.commit();
+      shift2a = nextTotals;
+      return res;
+    };
+    // أ: إجمالي فرعي مزيّف (البنود Σ20 والمكتوب 10) — يفشل قبل الإصلاح.
+    await ok('2a forged subtotal (items sum 20, written 10) is denied',
+      assertFails(sale2a('sale-2a-a', 20000,
+        [{ productId: 'p1', qty: 2, unitPrice: 10, lineDiscount: 0 }],
+        { subtotal: 10, total: 10, received: 10 })));
+    // ب: سعر وحدة مزيّف لكن متسق داخليًا (1 بدل سعر القائمة 10) — يمرّ:
+    // حدّ موثَّق، لا فحص لسعر المنتج في القواعد (Spark + حد القراءات).
+    await ok('2a internally-consistent low unit price succeeds (documented residual)',
+      assertSucceeds(sale2a('sale-2a-b', 20001,
+        [{ productId: 'p1', qty: 1, unitPrice: 1, lineDiscount: 0 }],
+        { subtotal: 1, total: 1, received: 1 })));
+    // ج: سعر سالب معزول — سطران مجموعُهما 15 والمكتوب 15، فيفشل السطر وحده.
+    await ok('2a negative unit price (sum-consistent) is denied',
+      assertFails(sale2a('sale-2a-c', 20002,
+        [{ productId: 'p1', qty: 1, unitPrice: 20, lineDiscount: 0 },
+         { productId: 'p1', qty: 1, unitPrice: -5, lineDiscount: 0 }],
+        { subtotal: 15, total: 15, received: 15 })));
+    // د: كمية صفر — مرفوضة في السطر نفسه (وأيضًا في حركة المخزون: qty > 0).
+    await ok('2a zero-quantity line is denied',
+      assertFails(sale2a('sale-2a-d', 20003,
+        [{ productId: 'p1', qty: 0, unitPrice: 10, lineDiscount: 0 }],
+        { subtotal: 0, total: 0, received: 0 })));
+    // هـ: خصم سطر أكبر من قيمة السطر معزول — سطران مجموعُهما 15 والمكتوب 15.
+    await ok('2a line discount above line value (sum-consistent) is denied',
+      assertFails(sale2a('sale-2a-e', 20004,
+        [{ productId: 'p1', qty: 2, unitPrice: 10, lineDiscount: 0 },
+         { productId: 'p1', qty: 1, unitPrice: 10, lineDiscount: 15 }],
+        { subtotal: 15, total: 15, received: 15 })));
+    // و: بيع صحيح بضريبة 14% — ضبط الإعدادات أولًا ثم التحقق من المعادلة كاملة.
+    await ok('2a admin sets settings taxRate 14',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/settings', 'main'),
+        { taxRate: 14 }, { merge: true })));
+    await ok('2a correct 2-item sale with 14% tax succeeds',
+      assertSucceeds(sale2a('sale-2a-f', 20005,
+        [{ productId: 'p1', qty: 2, unitPrice: 10, lineDiscount: 0 },
+         { productId: 'p2a', qty: 1, unitPrice: 25, lineDiscount: 5 }],
+        { subtotal: 40, tax: 5.6, total: 45.6,
+          paymentParts: [{ method: 'نقدي', amount: 45.6 }], cashReceived: 45.6,
+          received: 45.6, change: 0 })));
+    // ز: نفس البيع بضريبة 0 بدل 5.6 — يفشل قبل الإصلاح.
+    await ok('2a forged tax (0 instead of 5.6) is denied',
+      assertFails(sale2a('sale-2a-g', 20006,
+        [{ productId: 'p1', qty: 2, unitPrice: 10, lineDiscount: 0 },
+         { productId: 'p2a', qty: 1, unitPrice: 25, lineDiscount: 5 }],
+        { subtotal: 40, tax: 0, total: 40,
+          paymentParts: [{ method: 'نقدي', amount: 40 }], cashReceived: 40,
+          received: 40, change: 0 })));
+    await ok('2a admin resets settings taxRate to 0',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/settings', 'main'),
+        { taxRate: 0 }, { merge: true })));
+    // ح: 13 بندًا — فوق حد التفكيك 12: المجموع لا يُفحص.
+    const lines13 = [
+      ...Array.from({ length: 7 }, () => ({ productId: 'p1', qty: 1, unitPrice: 10, lineDiscount: 0 })),
+      ...Array.from({ length: 6 }, () => ({ productId: 'p2a', qty: 1, unitPrice: 25, lineDiscount: 0 }))
+    ];
+    await ok('2a 13-line forged subtotal succeeds (documented >12 gap)',
+      assertSucceeds(sale2a('sale-2a-h1', 20007, lines13,
+        { subtotal: 100, total: 100, received: 100 })));
+    await ok('2a 13-line correct sale succeeds (no hard cart cap)',
+      assertSucceeds(sale2a('sale-2a-h2', 20008, lines13,
+        { subtotal: 220, total: 220, received: 220 })));
+    // ط: المدير يعدّل إجمالي فاتورة قائمة — يفشل قبل الإصلاح.
+    await ok('2a admin merge-edit of sale total is denied',
+      assertFails(setDoc(doc(admin, 'stores/main/sales', 'sale-2a-f'),
+        { total: 1 }, { merge: true })));
+    // ي: المدير ينشئ فاتورة بصيغة الاستعادة (بنود قديمة بصيغة price) — ينجح.
+    await ok('2a admin restore-shaped sale create succeeds',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/sales', 'sale-restore-2a'), {
+        invoiceNo: 30000, cashierId: ADMIN_UID,
+        items: [{ productId: 'p1', qty: 1, price: 10 }],
+        subtotal: 10, discount: 0, tax: 0, total: 10,
+        paymentMethod: 'نقدي', returned: false, createdAt: serverTimestamp()
+      })));
+    // ك: المدير يستبدل فاتورة الاستعادة كلها بصيغة صحيحة — ينجح؛ وبصيغة متناقضة — يُرفض.
+    await ok('2a admin full-replace update of restored sale succeeds',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/sales', 'sale-restore-2a'), {
+        invoiceNo: 30000, cashierId: ADMIN_UID,
+        items: [{ productId: 'p1', qty: 2, price: 10 }],
+        subtotal: 20, discount: 0, tax: 0, total: 20,
+        paymentMethod: 'نقدي', returned: false, createdAt: serverTimestamp()
+      })));
+    await ok('2a admin full-replace update with inconsistent money is denied',
+      assertFails(setDoc(doc(admin, 'stores/main/sales', 'sale-restore-2a'),
+        { total: 999 }, { merge: true })));
+    // ل: سجل التدقيق ملحق فقط — تعديل المدير وحذفه مرفوضان (كانا ينجحان قبل الإصلاح).
+    await ok('2a admin update of audit entry is denied',
+      assertFails(setDoc(doc(admin, 'stores/main/auditLog', 'audit-1'),
+        { action: 'مزوّرة' }, { merge: true })));
+    await ok('2a admin delete of audit entry is denied',
+      assertFails(deleteDoc(doc(admin, 'stores/main/auditLog', 'audit-1'))));
+    // م: حذف العدّاد مرفوض (كان ينجح قبل الإصلاح).
+    await ok('2a admin delete of invoice counter is denied',
+      assertFails(deleteDoc(doc(admin, 'stores/main/invoiceCounters', 'main'))));
+    // ن: الكاشير لا يحذف فاتورة — قفل انحدار.
+    await ok('2a cashier delete of sale is denied',
+      assertFails(deleteDoc(doc(cashier, 'stores/main/sales', 'sale-2a-f'))));
+    // س: قيد مردود — تعديل المدير بصيغة عشوائية مرفوض؛ وبالصيغة الصحيحة ينجح.
+    await ok('2a admin update of returnAdjustment with garbage shape is denied',
+      assertFails(setDoc(doc(admin, 'stores/main/returnAdjustments', 'sale-closed-return_return'),
+        { total: 999 }, { merge: true })));
+    await ok('2a admin full-replace update of returnAdjustment with restore shape succeeds',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/returnAdjustments', 'sale-closed-return_return'), {
+        saleId: 'sale-closed-return', invoiceNo: 997, originalShiftId: 'shift-closed-return',
+        shiftNo: 14, total: 60, cash: 60, card: 0, wallet: 0, deliveryFee: 0,
+        salesCountDelta: -1, cashierId: CASHIER_UID, returnedBy: CASHIER_UID,
+        status: 'recorded', createdAt: serverTimestamp()
+      })));
+    // ع: بقايا موثَّقة — حذف المدير للفاتورة والحركة يبقى مسموحًا لمسار الاستعادة.
+    await seed('stores/main/sales/sale-del-2a', {
+      invoiceNo: 30001, cashierId: ADMIN_UID,
+      items: [{ productId: 'p1', qty: 1, price: 10 }],
+      subtotal: 10, discount: 0, tax: 0, total: 10,
+      paymentMethod: 'نقدي', returned: false, createdAt: serverTimestamp()
+    });
+    await ok('2a admin delete of sale succeeds (documented restore residual)',
+      assertSucceeds(deleteDoc(doc(admin, 'stores/main/sales', 'sale-del-2a'))));
+    await seed('stores/main/stockMoves/move-del-2a', {
+      productId: 'p1', productName: 'شاي', type: 'out', qty: 1, reason: 'بيع',
+      saleId: 'sale-del-2a', source: 'sale', byUserId: ADMIN_UID, createdAt: serverTimestamp()
+    });
+    await ok('2a admin delete of stockMove succeeds (documented restore residual)',
+      assertSucceeds(deleteDoc(doc(admin, 'stores/main/stockMoves', 'move-del-2a'))));
 
     assert.ok(passed >= 40, `expected at least 40 checks, got ${passed}`);
     console.log(`firestore rules emulator tests: OK (${passed} checks)`);
