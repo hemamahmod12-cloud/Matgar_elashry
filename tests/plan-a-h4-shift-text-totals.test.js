@@ -63,7 +63,9 @@ test('ح-4: أساس مجاميع العميل oldNumValue يطابق oldNum ف�
   }
   // القواعد نفسها: قصّ وتحويل أرقام عربية داخل oldNum لا خارجه.
   const rules = read('firestore.rules');
-  const oldNum = rules.slice(rules.indexOf('function oldNum'), rules.indexOf('function deltaEq'));
+  const oldNum = rules.slice(rules.indexOf('function oldNumString'), rules.indexOf('function deltaEq'));
   assert.match(oldNum, /\.trim\(\)/, 'oldNum بلا قصّ مسافات');
   assert.match(oldNum, /replace\('٨', '8'\)/, 'oldNum بلا تحويل أرقام عربية');
+  assert.match(oldNum, /v is number \? v : \(v is string \? oldNumString\(v\) : 0\)/,
+    'الرقم يمرّ مباشرة بلا تحويل نصي');
 });
