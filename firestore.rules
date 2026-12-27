@@ -564,12 +564,14 @@ service cloud.firestore {
         && data.get('loyaltyDiscount', 0) == 0
         && validRequestCustomer(data.get('customer', null), orderType)
         // الضريبة نسبة الإعدادات/لقطة الأوفلاين على (الفرعي − الخصم)؛ تُتخطى بلا نسبة ولنقاط تاريخية.
+        // المقام 100.0 لا 100: قسمة صحيح على صحيح في لغة القواعد
+        // تقتطع الكسر (560/100=5) فترفض ضريبة شرعية 5.6.
         && (rate == null
           || (rate == 0 && data.get('tax', 0) == 0)
           || loyaltyPoints > 0
           || math.abs(data.get('tax', 0) - ((data.subtotal
               - data.get('discount', 0))
-              * (rate < 0 ? 0 : (rate > 100 ? 100 : rate)) / 100)) <= 0.011);
+              * (rate < 0 ? 0 : (rate > 100 ? 100 : rate)) / 100.0)) <= 0.011);
     }
     // بنود الطلب تطابق الفرعي عند الإكمال داخل معاملة البيع.
     function requestItemsOk(data) {
