@@ -39,5 +39,31 @@ test('قواعد v58: قراءات مخزنة بـ let ومساعدا فروق �
   // رفعاها إلى 1435 — السقف المحلي 1450. بيع 12 صنفًا هو الأقرب
   // لحد التعبيرات؛ إن فشل محاكي GitHub بتجاوز 1000 تعبير يُخفَّض
   // التفكيك (مثلًا إلى 8) أو يُسقَط حد خصم السطر.
-  assert.ok(rules.split('\n').length < 1450, 'القواعد أقصر من سقف 1450');
+  // 2أ-نقل (2026-12-27): الفحص في validSale تجاوز فعلًا حد 1000
+  // تعبير في محاكي GitHub (run 52127460106) فرفض بيعًا شرعيًا
+  // كاملًا — نُقل فحص البنود والضريبة لإنشاء الطلب (validRequest)
+  // وربطت الفاتورة بمالية طلبها في validSale؛ القواعد صارت 1466
+  // سطرًا والسقف المحلي 1480. الحكم التنفيذي محاكي GitHub.
+  assert.ok(rules.split('\n').length < 1480, 'القواعد أقصر من سقف 1480');
+});
+
+test('2أ-نقل: فحص البنود والضريبة عند إنشاء الطلب لا في الفاتورة', () => {
+  const validRequest = rules.slice(
+    rules.indexOf('function validRequest(data, storeId)'),
+    rules.indexOf('function shiftTotalsMatchSale'));
+  assert.match(validRequest, /saleItemsOk\(data\)/);
+  assert.match(validRequest, /taxRate/);
+  const validSale = rules.slice(
+    rules.indexOf('function validSale(data, storeId)'),
+    rules.indexOf('function validShift(data)'));
+  assert.doesNotMatch(validSale, /saleItemsOk\(data\)/);
+  assert.doesNotMatch(validSale, /settingsData/);
+  // ربط مالية الفاتورة بطلبها (فرعي/إجمالي/ضريبة/خصم/توصيل).
+  assert.match(validSale, /oldNum\(req, 'subtotal'\)/);
+  assert.match(validSale, /oldNum\(req, 'total'\)/);
+  assert.match(validSale, /oldNum\(req, 'tax'\)/);
+  assert.match(validSale, /oldNum\(req, 'discount'\)/);
+  assert.match(validSale, /oldNum\(req, 'deliveryFee'\)/);
+  // سعر السطر يقبل unitPrice (فاتورة) أو price (طلب).
+  assert.match(rules, /function linePrice\(line\)/);
 });

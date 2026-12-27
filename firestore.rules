@@ -7,8 +7,10 @@ rules_version = '2';
 // النقدية/البطاقة/المحفظة/التوصيل. v60: طلب جديد بخصم نقاط مرفوض (باب الكاشير للخصم باسم آخر)، عدّاد المدير لا يرجع للخلف (المسح يصفّر بحذف+إنشاء)، وإغلاق
 // الوردية بأرقام ملزمة ومتوقع مربوط بالافتتاحي + مبيعات النقدي. 2026-12-21: سبب فرق الوردية (cashDifferenceNote) مسموح في الإغلاق نصًا قصيرًا (≤200 حرف)
 // وإجباريًا عند فرق غير صفر؛ وحُذفت دالة مسح المتصفح wipeTestData من الكود — المسح عند الحاجة من Firebase Console فقط (حذف+إنشاء للعدّاد)، لا من التطبيق. 2أ
-// (2026-12-27): بنود الفاتورة تطابق الفرعي (أول 12 سطرًا صراحةً، لغة القواعد بلا حلقات) والضريبة تطابق نسبة الإعدادات — فتزوير إجمالي بتغيير رقم واحد صار
-// مرفوضًا؛ و2ب: لا تعديل حر لفاتورة بيد مدير (شكل استعادة متسق فقط)، ولا تعديل/حذف لسجل التدقيق (إلحاقي) ولا حذف لعدّاد. حدود Spark الصريحة: لا يمكن حساب
+// (2026-12-27): بنود الطلب تطابق الفرعي (أول 12 سطرًا صراحةً، لغة القواعد بلا حلقات) والضريبة تطابق نسبة الإعدادات — فتزوير إجمالي بتغيير رقم واحد صار
+// مرفوضًا؛ والفاتورة مربوطة بمالية طلبها. 2أ-نقل في اليوم نفسه: الفحص كان في الفاتورة أولًا فتجاوز إنشاؤها حد 1000 تعبير ورفض بيعًا شرعيًا كاملًا في محاكي
+// GitHub بعد رفع v89 (والقواعد المنشورة حية) — نُقل الفحص لإنشاء الطلب وربطت الفاتورة بماليته؛ و2ب: لا تعديل حر لفاتورة بيد مدير (شكل استعادة متسق فقط)،
+// ولا تعديل/حذف لسجل التدقيق (إلحاقي) ولا حذف لعدّاد. حدود Spark الصريحة: لا يمكن حساب
 // مجموع أصناف فاتورة داخل القواعد، ولا منع مدير شرعي من إساءة صلاحياته؛ لذلك تُحسب الأسعار/الضريبة/الخصم في معاملة العميل من مستندات المنتج والإعدادات،
 // وتمنع القواعد المسارات المباشرة والتلاعب بفاتورة/وردية الغير والقراءات المالية للكاشير. حدود 2أ/2ب الباقية (مصرّح بها لا مخفية): سعر وحدة السطر لا يُقارَن
 // بسعر المنتج (قراءة مستند لكل صنف تتجاوز حد 10 قراءات، والمقاسات/الإضافات تغيّر السعر شرعًا) — فاتورة بأسعار سطور مخفّضة متسقة داخليًا تمرّ، ويظهر التزوير
@@ -320,29 +322,37 @@ service cloud.firestore {
         ? paymentWalletAmount(data)
         : (data.get('paymentMethod', '') == 'محفظة' ? oldNum(data, 'total') : 0);
     }
-    // 2أ (2026-12-27): سطر فاتورة كما يكتبه completeSaleRequest حرفيًا
-    // (unitPrice + lineDiscount، لا price/discount): معرّف منتج وكمية
-    // موجبة وسعر وحدة غير سالب وخصم سطر لا يتجاوز قيمته. الكمية كسرية
-    // مسموحة (مواد بالوزن، roundQty حتى 6 خانات).
+    // 2أ (2026-12-27): سطر بيع كما يكتبه completeSaleRequest حرفيًا
+    // (unitPrice + lineDiscount في الفاتورة، price في الطلب): معرّف
+    // منتج وكمية موجبة وسعر وحدة غير سالب وخصم سطر لا يتجاوز قيمته.
+    // الكمية كسرية مسموحة (مواد بالوزن، roundQty حتى 6 خانات).
+    // سعر السطر: unitPrice في الفاتورة، وprice في الطلب — نفس
+    // الفحص للشكلين، فتُفحص البنود مرة واحدة عند إنشاء الطلب.
+    function linePrice(line) {
+      return line.get('unitPrice', null) is number
+        ? line.unitPrice : line.get('price', -1);
+    }
     function saleLineOk(line) {
+      let p = linePrice(line);
       return line is map
         && line.get('productId', '') is string && line.productId.size() > 0
         && line.get('qty', 0) is number && line.qty > 0 && line.qty <= 1000000
-        && line.get('unitPrice', -1) is number && line.unitPrice >= 0
-        && line.unitPrice <= 100000000
+        && p is number && p >= 0
+        && p <= 100000000
         && (!('lineDiscount' in line)
           || (line.lineDiscount is number && line.lineDiscount >= 0
-            && line.lineDiscount <= line.qty * line.unitPrice));
+            && line.lineDiscount <= line.qty * p));
     }
     function saleLineTotal(line) {
-      return line.qty * line.unitPrice - line.get('lineDiscount', 0);
+      return line.qty * linePrice(line) - line.get('lineDiscount', 0);
     }
-    // مجموع بنود الفاتورة: لغة القواعد بلا حلقات، فيُفكّ أول 12 سطرًا
-    // صراحةً (لقطة البيع الحي 235/300 كانت 12 صنفًا). سلة أكبر من 12
-    // لا يُفحص مجموعها هنا — ثغرة موثقة: معادلة الإجمالي والدفع
-    // والوردية والعدّاد ما زالت مربوطة، والتزوير يظهر في أصناف
-    // الفاتورة نفسها. السماح 0.011 + 0.005×عدد الأصناف يغطي تقريب
-    // العميل لكل سطر (roundCents) بلا رفض شرعي.
+    // مجموع بنود الطلب (وتُستخدم للفاتورة أيضًا عند الحاجة): لغة
+    // القواعد بلا حلقات، فيُفكّ أول 12 سطرًا صراحةً (لقطة البيع الحي
+    // 235/300 كانت 12 صنفًا). سلة أكبر من 12 لا يُفحص مجموعها هنا —
+    // ثغرة موثقة: معادلة الإجمالي والدفع والوردية والعدّاد ما زالت
+    // مربوطة، والتزوير يظهر في أصناف الفاتورة نفسها. السماح 0.011 +
+    // 0.005×عدد الأصناف يغطي تقريب العميل لكل سطر (roundCents) بلا
+    // رفض شرعي.
     function saleItemsSumOk(data) {
       let n = data.items.size();
       return n > 12
@@ -402,9 +412,6 @@ service cloud.firestore {
           && existsAfter(docRef(storeId, 'saleRequests', data.saleRequestId))
         ? getAfter(docRef(storeId, 'saleRequests', data.saleRequestId)).data : {};
       let counter = getAfter(docRef(storeId, 'invoiceCounters', 'main')).data;
-      // 2أ: إعدادات الضريبة الحية (قراءة واحدة)؛ غياب المستند = لا فحص.
-      let settingsData = existsAfter(docRef(storeId, 'settings', 'main'))
-        ? getAfter(docRef(storeId, 'settings', 'main')).data : {};
       let ro = data.get('restaurantOrder', {});
       let orderType = ro is map ? ro.get('orderType', '') : '';
       let loyalty = oldNum(data, 'loyaltyDiscount');
@@ -442,18 +449,20 @@ service cloud.firestore {
             || (money(data.loyaltyDiscount) && data.loyaltyDiscount <= data.subtotal))
         && math.abs(data.total - (data.subtotal - data.discount - loyalty
             + data.tax + fee)) <= 0.011
-        // 2أ: بنود الفاتورة تطابق الفرعي (أول 12 سطرًا، انظر saleItemsOk)،
-        // والضريبة تطابق نسبة الإعدادات على الخاضع (الفرعي − الخصم −
-        // النقاط) كما يحسبها العميل. نسبة نصية/غائبة في إعدادات قديمة لا
-        // تُفحص؛ وفوق 100 أو تحت 0 تُقصّ كما يقصّها العميل. حدّ متبقٍ:
-        // مزامنة أوفلاين تحسب بضريبة لقطتها وقت البيع، فتغيير النسبة بين
-        // البيع والمزامنة يرفض مزامنة شرعية — تظهر في الطابور لا بصمت.
-        && saleItemsOk(data)
-        && (!('taxRate' in settingsData) || !(settingsData.taxRate is number)
-          || math.abs(data.tax - ((data.subtotal - data.discount - loyalty)
-              * (settingsData.taxRate < 0 ? 0
-                : (settingsData.taxRate > 100 ? 100 : settingsData.taxRate)) / 100))
-            <= 0.011)
+        // 2أ-نقل (2026-12-27): بنود الطلب والضريبة تُفحص عند إنشاء
+        // الطلب (validRequest)؛ والفاتورة مربوطة بمالية طلبها هنا
+        // (الفرعي/الخصم/الضريبة/الإجمالي/التوصيل). العميل نفسه
+        // يرفض البيع إن اختلف إجماليه المعاد حسابه عن الطلب،
+        // فالربط يطابق مسار البيع الشرعي. فحص البنود في الفاتورة
+        // تجاوز حد 1000 تعبير ورفض بيعًا شرعيًا كاملًا في المحاكي
+        // (والقواعد المنشورة حية). بقية موثقة: سطور الفاتورة نفسها
+        // لا يُعاد جمعها هنا؛ مزوّر عبر API قد يسمّي سطورًا مخالفة
+        // بلا تحريك مال — تظهر في أصناف الفاتورة عند المراجعة.
+        && math.abs(data.subtotal - oldNum(req, 'subtotal')) <= 0.011
+        && math.abs(data.total - oldNum(req, 'total')) <= 0.011
+        && math.abs(data.tax - oldNum(req, 'tax')) <= 0.011
+        && math.abs(data.discount - oldNum(req, 'discount')) <= 0.011
+        && math.abs(fee - oldNum(req, 'deliveryFee')) <= 0.011
         && data.get('deliveryStatus', 'new') in ['new', 'on_way', 'delivered', null]
         && (data.get('customerId', null) == null
             || (data.customerId is string && data.customerId.size() >= 8
@@ -518,6 +527,18 @@ service cloud.firestore {
       let ro = data.get('restaurantOrder', {});
       let orderType = ro is map ? ro.get('orderType', '') : '';
       let cust = data.get('customer', {});
+      // 2أ-نقل (2026-12-27): بنود الطلب والضريبة تُفحص هنا عند
+      // الإنشاء لا في الفاتورة — فحصها في validSale تجاوز حد 1000
+      // تعبير فرفض بيعًا شرعيًا كاملًا في محاكي GitHub (والقواعد
+      // المنشورة حية). النسبة من لقطة الأوفلاين المجمدة إن وُجدت
+      // وإلا من الإعدادات الحية؛ تُتخطى بلا نسبة، ولطلب نقاط
+      // تاريخي (خصمه لا يُشتق من النقاط بلا قيمة النقطة).
+      let settingsData = existsAfter(docRef(storeId, 'settings', 'main'))
+        ? getAfter(docRef(storeId, 'settings', 'main')).data : {};
+      let rate = data.get('offlineSnapshot', {}) is map
+          && data.offlineSnapshot.get('taxRate', null) is number
+        ? data.offlineSnapshot.taxRate
+        : (settingsData.get('taxRate', null) is number ? settingsData.taxRate : null);
       return data.cashierId == request.auth.uid && originalAttributionOk(data, storeId)
         && data.status == 'pending'
         && data.items is list && data.items.size() > 0 && data.items.size() <= 200
@@ -543,7 +564,17 @@ service cloud.firestore {
                 && cust.get('address', '') is string && cust.get('address', '').size() > 0))
         && (orderType != 'pickup'
             || (cust is map && cust.get('name', '') is string
-                && cust.get('name', '').size() > 0));
+                && cust.get('name', '').size() > 0))
+        // بنود الطلب تطابق الفرعي (أول 12 سطرًا، انظر saleItemsOk)،
+        // والضريبة تطابق النسبة على الخاضع (الفرعي − الخصم −
+        // النقاط) كما يحسبها العميل. نسبة نصية/غائبة في إعدادات
+        // قديمة لا تُفحص؛ وفوق 100 أو تحت 0 تُقصّ كما يقصّها العميل.
+        && ('subtotal' in data) && saleItemsOk(data)
+        && (rate == null
+          || oldNum(data, 'loyaltyRedeemPoints') > 0
+          || math.abs(oldNum(data, 'tax') - ((oldNum(data, 'subtotal')
+              - oldNum(data, 'discount') - oldNum(data, 'loyaltyDiscount'))
+              * (rate < 0 ? 0 : (rate > 100 ? 100 : rate)) / 100)) <= 0.011);
     }
     // مجاميع الوردية لا تُكتب حرة: فرق كل مجموع يجب أن يساوي نصيب الفاتورة المرتبطة (بيعًا موجبًا أو استرجاعًا سالبًا)، فلا يستطيع كاشير تضخيم نقد الدرج أو
     // إخفاءه بتعديل الوردية وحدها.

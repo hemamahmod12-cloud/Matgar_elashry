@@ -263,7 +263,7 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     const saleId = 'sale-req-1';
     const pendingRequest = {
       cashierId: CASHIER_UID, status: 'pending',
-      items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 10,
+      items: [{ productId: 'p1', qty: 1, price: 10 }], subtotal: 10, discount: 0, tax: 0, total: 10,
       paymentMethod: 'نقدي'
     };
     // فحص الوجود قبل الإنشاء (get-first في createSaleRequest منذ
@@ -586,7 +586,7 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     await ok('cashier creates pending request for text-totals shift sale',
       assertSucceeds(setDoc(doc(cashier, 'stores/main/saleRequests', 'sale-req-text'), {
         cashierId: CASHIER_UID, status: 'pending',
-        items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 10,
+        items: [{ productId: 'p1', qty: 1, price: 10 }], subtotal: 10, discount: 0, tax: 0, total: 10,
         paymentMethod: 'نقدي'
       })));
     const textSaleBatch = writeBatch(cashier);
@@ -625,7 +625,7 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     await ok('cashier creates pending table request (ownerless shift)',
       assertSucceeds(setDoc(doc(cashier, 'stores/main/saleRequests', 'sale-table3'), {
         cashierId: CASHIER_UID, status: 'pending', shiftId: 'shift-no-owner',
-        items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0, total: 10,
+        items: [{ productId: 'p1', qty: 1, price: 10 }], subtotal: 10, discount: 0, tax: 0, total: 10,
         paymentMethod: 'نقدي',
         restaurantOrder: { orderType: 'dine_in', reference: 'طاولة 3', note: '' }
       })));
@@ -821,7 +821,7 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     await ok('cashier creates pending request (fractional counter)',
       assertSucceeds(setDoc(doc(cashier, 'stores/main/saleRequests', 'sale-m2'), {
         cashierId: CASHIER_UID, status: 'pending', shiftId: 'shift-m2',
-        items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0,
+        items: [{ productId: 'p1', qty: 1, price: 10 }], subtotal: 10, discount: 0, tax: 0,
         total: 10, paymentMethod: 'نقدي'
       })));
     // الكمية مشتقة من الحالة الحالية لا رقم ثابت: فحوص بيع سابقة
@@ -857,7 +857,7 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     await ok('cashier creates pending request (floor attempt)',
       assertSucceeds(setDoc(doc(cashier, 'stores/main/saleRequests', 'sale-m2-floor'), {
         cashierId: CASHIER_UID, status: 'pending', shiftId: 'shift-m2',
-        items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0,
+        items: [{ productId: 'p1', qty: 1, price: 10 }], subtotal: 10, discount: 0, tax: 0,
         total: 10, paymentMethod: 'نقدي'
       })));
     const floorBatch = writeBatch(cashier);
@@ -1070,7 +1070,7 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     await ok('cashier creates pending request (jump attempt)',
       assertSucceeds(setDoc(doc(cashier, 'stores/main/saleRequests', 'sale-m3-jump'), {
         cashierId: CASHIER_UID, status: 'pending',
-        items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0,
+        items: [{ productId: 'p1', qty: 1, price: 10 }], subtotal: 10, discount: 0, tax: 0,
         total: 10, paymentMethod: 'نقدي'
       })));
     const jumpBatch = writeBatch(cashier);
@@ -1187,7 +1187,7 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     await ok('cashier creates pending request (loyalty bound)',
       assertSucceeds(setDoc(doc(cashier, 'stores/main/saleRequests', 'sale-t4'), {
         cashierId: CASHIER_UID, status: 'pending', shiftId: 'shift-m2',
-        items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0,
+        items: [{ productId: 'p1', qty: 1, price: 10 }], subtotal: 10, discount: 0, tax: 0,
         total: 10, paymentMethod: 'نقدي'
       })));
     const loyaltyBatch = async (points) => {
@@ -1275,14 +1275,14 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
       assertFails(setDoc(doc(cashier, 'stores/main/saleRequests', 'req-forge-orig'), {
         cashierId: CASHIER_UID, status: 'pending',
         originalCashierId: OTHER_CASHIER_UID, originalCashierName: 'Cashier2',
-        items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0,
+        items: [{ productId: 'p1', qty: 1, price: 10 }], subtotal: 10, discount: 0, tax: 0,
         total: 10, paymentMethod: 'نقدي'
       })));
     await ok('13 admin manager-sync request with original cashier succeeds',
       assertSucceeds(setDoc(doc(admin, 'stores/main/saleRequests', 'req-admin-sync'), {
         cashierId: ADMIN_UID, status: 'pending',
         originalCashierId: CASHIER_UID, originalCashierName: 'Cashier',
-        items: [{ productId: 'p1', qty: 1 }], subtotal: 10, discount: 0, tax: 0,
+        items: [{ productId: 'p1', qty: 1, price: 10 }], subtotal: 10, discount: 0, tax: 0,
         total: 10, paymentMethod: 'نقدي'
       })));
 
@@ -1444,7 +1444,7 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
         name: 'صنف ' + i, qty: 100, sellPrice: i === 12 ? '15' : 20,
         deleted: false, active: true
       });
-      liveItems.push({ productId: 'lp' + i, qty: 1 });
+      liveItems.push({ productId: 'lp' + i, qty: 1, price: i === 12 ? 15 : 20 });
     }
     await seed('stores/main/customers/01012345678', {
       name: 'عميل', phone: '01012345678', address: '', ordersCount: 2,
@@ -1799,6 +1799,36 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     await ok('2a admin resets settings taxRate to 0',
       assertSucceeds(setDoc(doc(admin, 'stores/main/settings', 'main'),
         { taxRate: 0 }, { merge: true })));
+    // 2أ-نقل: ربط مالية الفاتورة بطلبها — طلب صادق ثم فاتورة
+    // بفرعي/ضريبة مخالفين تُرفض، ولو معادلتها الداخلية متسقة.
+    // (الفحص كان في الفاتورة أولًا فتجاوز حد 1000 تعبير.)
+    const saleTieBatch = async (id, inv, saleMoney) => {
+      await seed('stores/main/invoiceCounters/main', { nextInvoiceNo: inv });
+      await setDoc(doc(cashier, 'stores/main/saleRequests', id), {
+        cashierId: CASHIER_UID, status: 'pending', shiftId: 'shift-phase2a',
+        items: [{ productId: 'p1', qty: 1, price: 10 }],
+        subtotal: 10, discount: 0, tax: 0, total: 10, paymentMethod: 'نقدي'
+      });
+      const b = writeBatch(cashier);
+      b.set(doc(cashier, 'stores/main/saleRequests', id),
+        { status: 'completed', saleId: id, invoiceNo: inv, completedAt: serverTimestamp() },
+        { merge: true });
+      b.set(doc(cashier, 'stores/main/sales', id), {
+        invoiceNo: inv, cashierId: CASHIER_UID, cashierName: 'Cashier', saleRequestId: id,
+        items: [{ productId: 'p1', qty: 1, unitPrice: 10, lineDiscount: 0 }],
+        subtotal: saleMoney.subtotal, discount: 0, tax: saleMoney.tax,
+        total: saleMoney.total, paymentMethod: 'نقدي',
+        received: saleMoney.total, change: 0, returned: false,
+        shiftId: 'shift-phase2a', kitchenStatus: 'new', createdAt: serverTimestamp()
+      });
+      b.set(doc(cashier, 'stores/main/invoiceCounters', 'main'),
+        { nextInvoiceNo: inv + 1, lastSaleId: id, lastCashierId: CASHIER_UID }, { merge: true });
+      return b.commit();
+    };
+    await ok('2a sale subtotal differing from its request is denied',
+      assertFails(saleTieBatch('sale-2a-tie1', 20010, { subtotal: 11, tax: 0, total: 11 })));
+    await ok('2a sale tax differing from its request is denied',
+      assertFails(saleTieBatch('sale-2a-tie2', 20011, { subtotal: 10, tax: 5, total: 15 })));
     // ح: 13 بندًا — فوق حد التفكيك 12: المجموع لا يُفحص.
     const lines13 = [
       ...Array.from({ length: 7 }, () => ({ productId: 'p1', qty: 1, unitPrice: 10, lineDiscount: 0 })),
