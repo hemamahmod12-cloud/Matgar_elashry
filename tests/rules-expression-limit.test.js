@@ -49,8 +49,8 @@ test('قواعد v58: قراءات مخزنة بـ let ومساعدا فروق �
   // بفحص كل سطر ثم إعادة استخراج سعره للمجموع (run
   // 52137683947) فصار saleLineValue يفحص ويعيد القيمة مرة
   // واحدة، والمجموع نصفان 6+6 لسقف 10 متغيرات للدالة، ثم
-  // قراءات مكررة/oldNum رقمي خُفضت بعد run 52138418495؛
-  // القواعد 1470 سطرًا.
+  // قراءات مكررة/فحوص نوع زائدة/oldNum رقمي خُفضت بعد
+  // run 52138418495 و52139000781؛ القواعد 1478 سطرًا.
   assert.ok(rules.split('\n').length < 1480, 'القواعد أقصر من سقف 1480');
 });
 
@@ -78,8 +78,8 @@ test('2أ-نقل: فحص البنود والضريبة عند إنشاء الط�
   // وقيمته بمرور واحد لا مرورين.
   assert.match(rules, /function linePrice\(line\)/);
   assert.match(rules, /function saleLineValue\(line\)/);
-  assert.match(rules, /function saleItemsFirstSum\(data, n\)/);
-  assert.match(rules, /function saleItemsNextSum\(data, n\)/);
+  assert.match(rules, /function saleItemsFirstSum\(items, n\)/);
+  assert.match(rules, /function saleItemsNextSum\(items, n\)/);
   assert.match(rules, /function validRequestCustomer\(cust, orderType\)/);
   assert.doesNotMatch(validRequest, /oldNum\(data, 'tax'\)/);
   assert.doesNotMatch(rules, /function saleLineOk\(line\)/);

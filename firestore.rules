@@ -265,16 +265,18 @@ service cloud.firestore {
     // يساوي الإجمالي (بهامش قرش للفواصل العشرية؛ الحسم بالقرش في معاملة البيع). paymentMethod يجب أن تطابق الأجزاء: الطريقة الواحدة أو «تقسيم».
     function validPaymentPart(part) {
       return part is map
-        && part.keys().hasOnly(['method', 'amount'])
+        && part.keys().size() == 2
         && part.keys().hasAll(['method', 'amount'])
         && part.method in ['نقدي', 'بطاقة', 'محفظة']
         && money(part.amount);
     }
     function paymentPartsSum(data) {
       // المبلغ رقم مثبت بـ validPaymentPart/money قبل الجمع؛ oldNum كان تحويلًا نصيًا غاليًا.
-      return data.paymentParts[0].amount
-        + (data.paymentParts.size() > 1 ? data.paymentParts[1].amount : 0)
-        + (data.paymentParts.size() > 2 ? data.paymentParts[2].amount : 0);
+      let parts = data.paymentParts;
+      let n = parts.size();
+      return parts[0].amount
+        + (n > 1 ? parts[1].amount : 0)
+        + (n > 2 ? parts[2].amount : 0);
     }
     function paymentCashAmount(data) {
       return (data.paymentParts[0].method == 'نقدي' ? oldNum(data.paymentParts[0], 'amount') : 0)
@@ -291,23 +293,25 @@ service cloud.firestore {
             ? oldNum(data.paymentParts[2], 'amount') : 0);
     }
     function validPaymentParts(data) {
-      return data.paymentParts is list
-        && data.paymentParts.size() >= 1 && data.paymentParts.size() <= 3
-        && validPaymentPart(data.paymentParts[0])
-        && (data.paymentParts.size() < 2
-            || (validPaymentPart(data.paymentParts[1])
-                && data.paymentParts[1].method != data.paymentParts[0].method))
-        && (data.paymentParts.size() < 3
-            || (validPaymentPart(data.paymentParts[2])
-                && data.paymentParts[2].method != data.paymentParts[0].method
-                && data.paymentParts[2].method != data.paymentParts[1].method))
-        && (data.paymentParts.size() == 1
-            || (data.paymentParts[0].amount > 0 && data.paymentParts[1].amount > 0
-                && (data.paymentParts.size() < 3 || data.paymentParts[2].amount > 0)))
+      let parts = data.paymentParts;
+      let n = parts is list ? parts.size() : 0;
+      return parts is list
+        && n >= 1 && n <= 3
+        && validPaymentPart(parts[0])
+        && (n < 2
+            || (validPaymentPart(parts[1])
+                && parts[1].method != parts[0].method))
+        && (n < 3
+            || (validPaymentPart(parts[2])
+                && parts[2].method != parts[0].method
+                && parts[2].method != parts[1].method))
+        && (n == 1
+            || (parts[0].amount > 0 && parts[1].amount > 0
+                && (n < 3 || parts[2].amount > 0)))
         && math.abs(paymentPartsSum(data) - data.total) <= 0.011
-        && ((data.paymentParts.size() == 1
-              && data.paymentMethod == data.paymentParts[0].method)
-            || (data.paymentParts.size() > 1 && data.paymentMethod == 'تقسيم'));
+        && ((n == 1
+              && data.paymentMethod == parts[0].method)
+            || (n > 1 && data.paymentMethod == 'تقسيم'));
     }
     // نقد الفاتورة كما يجب أن يدخل الدرج، بأجزاء أو بالطريقة القديمة. حارسا total هنا حتى لا تُبطل قراءة فاتورة ناقصة (مستعادة مثلًا) الشرط كله بخطأ بدل رفض آمن.
     function saleCashAmount(data) {
@@ -342,17 +346,18 @@ service cloud.firestore {
     // للفحص والمجموع معًا (مروران منفصلان على 12 سطرًا تجاوزا حد
     // 1000 تعبير عند إنشاء طلب 235/300 في run 52137683947).
     // -1 علامة سطر مرفوض؛ قيمة السطر الشرعي لا تنزل تحت صفر لأن
-    // خصمه لا يتجاوز قيمته.
+    // خصمه لا يتجاوز قيمته. لا فحوص نوع منفصلة: نوع خاطئ يجعل
+    // size/المقارنة تُخطئ التقييم فيُرفض الطلب كما يجب، وتكرارها
+    // على 12 سطرًا كان يستهلك حد التعبيرات.
     function saleLineValue(line) {
       let p = linePrice(line);
       let d = line.get('lineDiscount', 0);
       let id = line.get('productId', '');
       let qty = line.get('qty', 0);
-      return line is map
-        && id is string && id.size() > 0
-        && qty is number && qty > 0 && qty <= 1000000
-        && p is number && p >= 0 && p <= 100000000
-        && d is number && d >= 0 && d <= qty * p
+      return id.size() > 0
+        && qty > 0 && qty <= 1000000
+        && p >= 0 && p <= 100000000
+        && d >= 0 && d <= qty * p
         ? qty * p - d : -1;
     }
     // مجموع بنود الطلب: لغة القواعد بلا حلقات، فيُفكّ أول 12 سطرًا
@@ -362,30 +367,31 @@ service cloud.firestore {
     // معادلة الإجمالي والدفع والوردية والعدّاد ما زالت مربوطة،
     // والتزوير يظهر في أصناف الفاتورة نفسها. السماح 0.011 +
     // 0.005×عدد الأصناف يغطي تقريب العميل لكل سطر (roundCents).
-    function saleItemsFirstSum(data, n) {
-      let v0 = saleLineValue(data.items[0]);
-      let v1 = n > 1 ? saleLineValue(data.items[1]) : 0;
-      let v2 = n > 2 ? saleLineValue(data.items[2]) : 0;
-      let v3 = n > 3 ? saleLineValue(data.items[3]) : 0;
-      let v4 = n > 4 ? saleLineValue(data.items[4]) : 0;
-      let v5 = n > 5 ? saleLineValue(data.items[5]) : 0;
+    function saleItemsFirstSum(items, n) {
+      let v0 = saleLineValue(items[0]);
+      let v1 = n > 1 ? saleLineValue(items[1]) : 0;
+      let v2 = n > 2 ? saleLineValue(items[2]) : 0;
+      let v3 = n > 3 ? saleLineValue(items[3]) : 0;
+      let v4 = n > 4 ? saleLineValue(items[4]) : 0;
+      let v5 = n > 5 ? saleLineValue(items[5]) : 0;
       return v0 >= 0 && v1 >= 0 && v2 >= 0 && v3 >= 0 && v4 >= 0 && v5 >= 0
         ? v0 + v1 + v2 + v3 + v4 + v5 : -1;
     }
-    function saleItemsNextSum(data, n) {
-      let v6 = n > 6 ? saleLineValue(data.items[6]) : 0;
-      let v7 = n > 7 ? saleLineValue(data.items[7]) : 0;
-      let v8 = n > 8 ? saleLineValue(data.items[8]) : 0;
-      let v9 = n > 9 ? saleLineValue(data.items[9]) : 0;
-      let v10 = n > 10 ? saleLineValue(data.items[10]) : 0;
-      let v11 = n > 11 ? saleLineValue(data.items[11]) : 0;
+    function saleItemsNextSum(items, n) {
+      let v6 = n > 6 ? saleLineValue(items[6]) : 0;
+      let v7 = n > 7 ? saleLineValue(items[7]) : 0;
+      let v8 = n > 8 ? saleLineValue(items[8]) : 0;
+      let v9 = n > 9 ? saleLineValue(items[9]) : 0;
+      let v10 = n > 10 ? saleLineValue(items[10]) : 0;
+      let v11 = n > 11 ? saleLineValue(items[11]) : 0;
       return v6 >= 0 && v7 >= 0 && v8 >= 0 && v9 >= 0 && v10 >= 0 && v11 >= 0
         ? v6 + v7 + v8 + v9 + v10 + v11 : -1;
     }
     function saleItemsOk(data) {
-      let n = data.items.size();
-      let first = saleItemsFirstSum(data, n);
-      let next = saleItemsNextSum(data, n);
+      let items = data.items;
+      let n = items.size();
+      let first = saleItemsFirstSum(items, n);
+      let next = saleItemsNextSum(items, n);
       return first >= 0 && next >= 0
         && (n > 12 || math.abs(data.subtotal - (first + next))
           <= 0.011 + 0.005 * n);
@@ -526,16 +532,18 @@ service cloud.firestore {
       let name = cust is map ? cust.get('name', '') : '';
       let phone = cust is map ? cust.get('phone', '') : '';
       let address = cust is map ? cust.get('address', '') : '';
+      // نوع خاطئ يجعل size() تُخطئ التقييم فيُرفض الطلب؛ فحوص
+      // is string المنفصلة كانت تعبيرات زائدة في مسار ساخن.
       return (cust == null || (cust is map
-            && cust.keys().hasOnly(['name', 'phone', 'address'])
+            && cust.keys().size() == 3
             && cust.keys().hasAll(['name', 'phone', 'address'])
-            && name is string && name.size() <= 100
-            && phone is string && phone.size() <= 15
-            && address is string && address.size() <= 300))
-        && (orderType != 'delivery' || (name is string && name.size() > 0
-            && phone is string && phone.size() >= 8
-            && address is string && address.size() > 0))
-        && (orderType != 'pickup' || (name is string && name.size() > 0));
+            && name.size() <= 100
+            && phone.size() <= 15
+            && address.size() <= 300))
+        && (orderType != 'delivery' || (name.size() > 0
+            && phone.size() >= 8
+            && address.size() > 0))
+        && (orderType != 'pickup' || name.size() > 0);
     }
     function validRequest(data, storeId) {
       let ro = data.get('restaurantOrder', {});
