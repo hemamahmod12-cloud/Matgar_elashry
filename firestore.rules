@@ -543,7 +543,15 @@ service cloud.firestore {
       let ro = data.get('restaurantOrder', {});
       let orderType = ro is map ? ro.get('orderType', '') : '';
       let loyaltyPoints = data.get('loyaltyRedeemPoints', 0);
-      // بنود الطلب وضريبته عند إكماله لا إنشائه (حد التعبيرات)؛ الإكمال داخل معاملة البيع الذرية فلا فاتورة قبل الفحص.
+      let settingsRef = docRef(storeId, 'settings', 'main');
+      let settingsData = existsAfter(settingsRef)
+        ? getAfter(settingsRef).data : {};
+      let snap = data.get('offlineSnapshot', {});
+      let snapRate = snap is map ? snap.get('taxRate', null) : null;
+      let rate = snapRate is number
+        ? snapRate
+        : (settingsData.get('taxRate', null) is number ? settingsData.taxRate : null);
+      // بنود الطلب عند إكماله لا إنشائه (حد التعبيرات)؛ الإكمال داخل معاملة البيع الذرية فلا فاتورة قبل الفحص. الضريبة هنا.
       return data.cashierId == request.auth.uid && originalAttributionOk(data, storeId)
         && data.status == 'pending'
         && data.items is list && data.items.size() > 0 && data.items.size() <= 200
@@ -556,25 +564,18 @@ service cloud.firestore {
         // النقاط أُلغيت: طلب جديد بخصم نقاط مرفوض — خصم النقاط كان بابًا للكاشير يخفّض به الفاتورة باسم آخر (الخصم اليدوي ممنوع عليه أصلًا). الطلبات التاريخية
         // المدفوعة قبل الإلغاء موجودة أصلًا ولا يمسها هذا القيد.
         && data.get('loyaltyDiscount', 0) == 0
-        && validRequestCustomer(data.get('customer', null), orderType);
-    }
-    // بنود الطلب تطابق الفرعي والضريبة نسبة الإعدادات/لقطة الأوفلاين على (الفرعي − الخصم)؛ تُتخطى بلا نسبة ولنقاط تاريخية.
-    function requestItemsTaxOk(data, storeId) {
-      let settingsRef = docRef(storeId, 'settings', 'main');
-      let settingsData = existsAfter(settingsRef)
-        ? getAfter(settingsRef).data : {};
-      let snap = data.get('offlineSnapshot', {});
-      let snapRate = snap is map ? snap.get('taxRate', null) : null;
-      let rate = snapRate is number
-        ? snapRate
-        : (settingsData.get('taxRate', null) is number ? settingsData.taxRate : null);
-      return saleItemsOk(data)
+        && validRequestCustomer(data.get('customer', null), orderType)
+        // الضريبة نسبة الإعدادات/لقطة الأوفلاين على (الفرعي − الخصم)؛ تُتخطى بلا نسبة ولنقاط تاريخية.
         && (rate == null
           || (rate == 0 && data.get('tax', 0) == 0)
-          || data.get('loyaltyRedeemPoints', 0) > 0
+          || loyaltyPoints > 0
           || math.abs(data.get('tax', 0) - ((data.subtotal
               - data.get('discount', 0))
               * (rate < 0 ? 0 : (rate > 100 ? 100 : rate)) / 100)) <= 0.011);
+    }
+    // بنود الطلب تطابق الفرعي عند الإكمال داخل معاملة البيع.
+    function requestItemsOk(data) {
+      return saleItemsOk(data);
     }
     // مجاميع الوردية لا تُكتب حرة: فرق كل مجموع يجب أن يساوي نصيب الفاتورة المرتبطة (بيعًا موجبًا أو استرجاعًا سالبًا)، فلا يستطيع كاشير تضخيم نقد الدرج أو
     // إخفاءه بتعديل الوردية وحدها.
@@ -852,7 +853,7 @@ service cloud.firestore {
         ? getAfter(saleRef).data : {};
       return sale.get('invoiceNo', 0) == request.resource.data.invoiceNo
         && sale.get('cashierId', '') == request.auth.uid
-        && requestItemsTaxOk(request.resource.data, storeId)
+        && requestItemsOk(request.resource.data)
         && (!('loyaltyBalanceAfter' in request.resource.data)
             || request.resource.data.loyaltyBalanceAfter
                 == sale.get('loyaltyBalanceAfter', null));
