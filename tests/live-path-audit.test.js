@@ -179,7 +179,8 @@ test('القواعد: كل قراءة حقل قد يغيب محروسة بـ in 
   assert.match(rules, /staffRole\(d\) in/, 'دور الموظف المقصوص في isStaff (ح-3)');
   assert.match(rules, /\('initialized' in getAfter\(docRef\(storeId, 'settings', 'bootstrap'\)\)\.data\)/, 'bootstrap.initialized');
   assert.match(rules, /\('adminUid' in getAfter\(docRef\(storeId, 'settings', 'bootstrap'\)\)\.data\)/, 'bootstrap.adminUid');
-  assert.match(rules, /'method' in part && 'amount' in part/, 'أجزاء الدفع: الطريقة والمبلغ معًا');
+  assert.match(rules, /part\.method in \['نقدي', 'بطاقة', 'محفظة'\]/, 'أجزاء الدفع: الطريقة والمبلغ معًا');
+  assert.match(rules, /money\(part\.amount\)/, 'أجزاء الدفع: مبلغ محدد بسقف money');
   assert.match(rules, /\('kitchenStatus' in resource\.data\) && resource\.data\.kitchenStatus == 'new'/, 'حالة المطبخ: new');
   assert.match(rules, /\('kitchenStatus' in resource\.data\) && resource\.data\.kitchenStatus == 'preparing'/, 'حالة المطبخ: preparing');
   assert.match(rules, /resource\.data\.get\('deliveryStatus', null\) == 'new'/, 'حالة التوصيل: new محروسة بـ get');

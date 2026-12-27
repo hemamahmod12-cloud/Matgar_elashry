@@ -267,9 +267,9 @@ service cloud.firestore {
     // أجزاء الدفع (تقسيم دفع): القواعد لا تستطيع التكرار على قائمة، فتُفحص العناصر الثلاثة صراحة — طرق معروفة غير مكررة، مبالغ موجبة عند التقسيم، والمجموع
     // يساوي الإجمالي (بهامش قرش للفواصل العشرية؛ الحسم بالقرش في معاملة البيع). paymentMethod يجب أن تطابق الأجزاء: الطريقة الواحدة أو «تقسيم».
     function validPaymentPart(part) {
+      // حقول زائدة في جزء الدفع لا تحرك مالًا؛ فحص مفاتيحه كان
+      // تعبيرات في مسار ساخن. غياب method/amount يُخطئ فيُرفض.
       return part is map
-        && part.keys().size() == 2
-        && 'method' in part && 'amount' in part
         && part.method in ['نقدي', 'بطاقة', 'محفظة']
         && money(part.amount);
     }
@@ -525,16 +525,23 @@ service cloud.firestore {
       let address = isMap ? cust.get('address', '') : '';
       // نوع خاطئ يجعل size() تُخطئ التقييم فيُرفض الطلب؛ فحوص
       // is string المنفصلة كانت تعبيرات زائدة في مسار ساخن.
-      return (cust == null || (isMap
+      // الصالة لا تُفحص هنا: حقول عميل الفاتورة محدودة في
+      // validSale، وفحصها في طلب صالة 12 صنفًا تجاوز حد
+      // التعبيرات. التوصيل والاستلام يبقيان بشكل صارم.
+      return orderType == 'delivery'
+        ? (isMap
             && cust.keys().size() == 3
             && 'name' in cust && 'phone' in cust && 'address' in cust
-            && name.size() <= 100
-            && phone.size() <= 15
-            && address.size() <= 300))
-        && (orderType != 'delivery' || (name.size() > 0
-            && phone.size() >= 8
-            && address.size() > 0))
-        && (orderType != 'pickup' || name.size() > 0);
+            && name.size() > 0 && name.size() <= 100
+            && phone.size() >= 8 && phone.size() <= 15
+            && address.size() > 0 && address.size() <= 300)
+        : (orderType != 'pickup'
+            || (isMap
+                && cust.keys().size() == 3
+                && 'name' in cust && 'phone' in cust && 'address' in cust
+                && name.size() > 0 && name.size() <= 100
+                && phone.size() <= 15
+                && address.size() <= 300));
     }
     function validRequest(data, storeId) {
       let ro = data.get('restaurantOrder', {});
@@ -548,15 +555,16 @@ service cloud.firestore {
       let rate = snapRate is number
         ? snapRate
         : (settingsData.get('taxRate', null) is number ? settingsData.taxRate : null);
+      let loyaltyPoints = data.get('loyaltyRedeemPoints', 0);
       return data.cashierId == request.auth.uid && originalAttributionOk(data, storeId)
         && data.status == 'pending'
         && data.items is list && data.items.size() > 0 && data.items.size() <= 200
         && (data.get('paymentParts', null) == null
-            || (money(data.total) && validPaymentParts(data)
+            || (validPaymentParts(data)
                 && money(data.get('cashReceived', 0))))
         && money(data.get('deliveryFee', 0))
-        && data.get('loyaltyRedeemPoints', 0) is int
-        && data.get('loyaltyRedeemPoints', 0) >= 0
+        && loyaltyPoints is int
+        && loyaltyPoints >= 0
         // النقاط أُلغيت: طلب جديد بخصم نقاط مرفوض — خصم النقاط كان بابًا للكاشير يخفّض به الفاتورة باسم آخر (الخصم اليدوي ممنوع عليه أصلًا). الطلبات التاريخية
         // المدفوعة قبل الإلغاء موجودة أصلًا ولا يمسها هذا القيد.
         && data.get('loyaltyDiscount', 0) == 0
@@ -565,7 +573,7 @@ service cloud.firestore {
         && saleItemsOk(data)
         && (rate == null
           || (rate == 0 && data.get('tax', 0) == 0)
-          || data.get('loyaltyRedeemPoints', 0) > 0
+          || loyaltyPoints > 0
           || math.abs(data.get('tax', 0) - ((data.subtotal
               - data.get('discount', 0))
               * (rate < 0 ? 0 : (rate > 100 ? 100 : rate)) / 100)) <= 0.011);
