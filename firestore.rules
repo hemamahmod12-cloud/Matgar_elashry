@@ -68,13 +68,14 @@ service cloud.firestore {
           || (data.originalCashierName is string && data.originalCashierName.size() <= 100))
         && (!('syncedById' in data) || data.syncedById == request.auth.uid);
     }
-    // 1: طلب تشغيلي مفتوح يُقرأ لكل موظف (مطبخ/طاولة/توصيل زميل)؛ المنتهي/المرتجع تاريخٌ لصاحبه والمدير فقط، والتكلفة مقفلة أصلًا. علم returned وحده هنا عمدًا:
+    // 1: طلب تشغيلي يُقرأ لكل موظف (مطبخ/طاولة/توصيل زميل) بما فيه المنتهي تشغيليًا (served/delivered — قائمة نوع الطلب ترجعه ورفضه يكسرها كلها، ح-2)؛ المرتجع تاريخٌ لصاحبه والمدير فقط، والتكلفة مقفلة أصلًا. علم returned وحده هنا عمدًا:
     // الدالة تُثبت استعلام القائمة وحقلا status/returnedAt مجهولان له فيكسران إثباته؛ المرتجعة القديمة تستبعدها تصفية العميل operationalOnly.
     function operationalSale(data) {
       let ro = data.get('restaurantOrder', {});
       return !flagOn(data.get('returned', false))
-        && (data.get('kitchenStatus', '') in ['new', 'preparing', 'ready']
-          || data.get('deliveryStatus', '') in ['new', 'on_way']
+        // served/delivered ضمن التشغيلي عمدًا: العميل يجلب بنوع الطلب ويصفّي محليًا، وقائمة Firestore تفشل كلها إن رفضت القواعد مستندًا واحدًا في نتيجتها — بيع زميل واحد «تم تقديمه» كان سيكسر قائمة الصالة كلها للكاشير (ح-2، حسمه محاكي CI). المرتجع يبقى لصاحبه والمدير فقط.
+        && (data.get('kitchenStatus', '') in ['new', 'preparing', 'ready', 'served']
+          || data.get('deliveryStatus', '') in ['new', 'on_way', 'delivered']
           || (ro is map && ro.get('orderType', '') == 'dine_in'
             && ro.get('reference', '') is string && ro.get('reference', '').size() > 0
             && !(data.get('kitchenStatus', '') in ['new', 'preparing', 'ready', 'served']))

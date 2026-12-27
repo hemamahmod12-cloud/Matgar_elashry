@@ -1385,8 +1385,9 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     await ok('1 colleague cannot change colleague sale total',
       assertFails(setDoc(doc(cashier, 'stores/main/sales', 'sale-op-kitchen'),
         { total: 999 }, { merge: true })));
-    await ok('1 served colleague sale is not readable',
-      assertFails(getDoc(doc(cashier, 'stores/main/sales', 'sale-op-served'))));
+    // ح-2: served زميل قابل للقراءة عمدًا — العميل يجلب بنوع الطلب ويصفّي محليًا، ورفض مستند واحد في القائمة يكسر القائمة كلها؛ فالمنتهي تشغيليًا يبقى مرئيًا للموظفين والمرتجع لصاحبه والمدير فقط.
+    await ok('1 served colleague sale is readable (operational board, ح-2)',
+      assertSucceeds(getDoc(doc(cashier, 'stores/main/sales', 'sale-op-served'))));
     await seed('stores/main/parkedOrders/park-colleague', {
       name: 'طاولة 3', deleted: false, createdById: OTHER_CASHIER_UID,
       createdByName: 'Cashier2', items: [{ productId: 'p1', qty: 1 }]
