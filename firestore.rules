@@ -41,7 +41,7 @@ service cloud.firestore {
       let at = data.get('returnedAt', null);
       return flagOn(data.get('returned', false))
         || (data.get('status', '') is string
-            && data.status.trim().lower() == 'returned')
+            && data.get('status', '').trim().lower() == 'returned')
         || at is timestamp
         || (at is number && at > 0)
         || (at is string && at.trim().size() > 0 && at.trim() != '0');
@@ -542,7 +542,7 @@ service cloud.firestore {
         ? snap.get('taxRate', null)
         : (settingsData.get('taxRate', null) is number ? settingsData.taxRate : null);
       return data.cashierId == request.auth.uid && originalAttributionOk(data, storeId)
-        && data.status == 'pending'
+        && data.get('status', '') == 'pending'
         && data.items is list && data.items.size() > 0 && data.items.size() <= 200
         && (!('paymentParts' in data)
             || (money(data.total) && validPaymentParts(data)
@@ -1088,7 +1088,7 @@ service cloud.firestore {
             && (isAdmin(storeId) || resource.data.cashierId == request.auth.uid || resource.data.get('originalCashierId', '') == request.auth.uid)
             && 'returnRequestId' in request.resource.data
             && existsAfter(docRef(storeId, 'returnRequests', request.resource.data.returnRequestId))
-            && getAfter(docRef(storeId, 'returnRequests', request.resource.data.returnRequestId)).data.status == 'completed'
+            && getAfter(docRef(storeId, 'returnRequests', request.resource.data.returnRequestId)).data.get('status', '') == 'completed'
             && getAfter(docRef(storeId, 'returnRequests', request.resource.data.returnRequestId)).data.saleId == saleId
             && getAfter(docRef(storeId, 'returnRequests', request.resource.data.returnRequestId)).data.cashierId == request.auth.uid)
           // 2ب: المدير لا يعدّل فاتورة حرة أبدًا — تحديثه الوحيد شكل
