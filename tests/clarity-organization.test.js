@@ -60,11 +60,13 @@ test('فتح الوردية: حارس أوفلاين ومهلة ونص تقدم 
 
 test('نافذة الوردية: تجميع ورصيد افتتاحي وفارق حي وتوصيل ضمن الإجمالي', () => {
   assert.match(app, /<div class="rgroup">المبيعات<\/div>/);
-  assert.match(app, /<div class="rgroup">الدرج<\/div>/);
-  // دفعة C م-8: الرصيد الافتتاحي من ملخص الإغلاق الموحد.
-  assert.match(app, /الرصيد الافتتاحي<\/span><b>\$\{money\(summary\.openingCash\)\}/);
+  // المرحلة 2ب (2): عدّ درج أعمى — مجموعة «الدرج» (افتتاحي +
+  // نقدي − مصروفات = المتوقع) والفارق الحي أُزيلا من نافذة
+  // العدّ؛ المتوقع والفارق يظهران في تأكيد الإغلاق بعد العدّ.
+  assert.doesNotMatch(app, /<div class="rgroup">الدرج<\/div>/);
+  assert.doesNotMatch(app, /closingCashInput\.addEventListener\('input', updateCashDiff\)/);
+  assert.match(app, /عدّ الدرج أعمى/);
   assert.match(app, /ضمن الإجمالي/);
-  assert.match(app, /closingCashInput\.addEventListener\('input', updateCashDiff\)/);
   assert.match(css, /\.rgroup\{/);
 });
 

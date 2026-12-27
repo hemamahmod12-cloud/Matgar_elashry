@@ -6020,29 +6020,14 @@ async function openShiftManager(){
       <div class="rline"><span>بطاقة</span><b>${money(summary.cardSales)}</b></div>
       <div class="rline"><span>محفظة</span><b>${money(summary.walletSales)}</b></div>
       <div class="rline"><span>رسوم توصيل (${summary.deliveryCount} طلب · ضمن الإجمالي)</span><b>${money(summary.deliveryFees)}</b></div>
-      <div class="rgroup">الدرج</div>
-      <div class="rline"><span>الرصيد الافتتاحي</span><b>${money(summary.openingCash)}</b></div>
-      <div class="rline"><span>+ نقدي المبيعات</span><b>${money(cashSales)}</b></div>
-      <div class="rline"><span>− مصروفات الوردية</span><b>-${money(summary.shiftExpenses)}</b></div>
-      <div class="rline"><span>النقد المتوقع</span><b>${money(expectedCash)}</b></div>
       ${summary.unassignedCount ? `<div class="rline" style="color:var(--danger)"><span>فواتير قديمة بلا وردية في نفس الفترة (غير محسوبة هنا)</span><b>${summary.unassignedCount} فاتورة - ${money(summary.unassignedTotal)}</b></div>` : ''}
       ${queuedBlock ? `<div class="rline" style="color:var(--danger)"><span>${esc(queuedBlock)}</span></div>` : ''}
     </div>
-    <div class="field"><label for="shiftClosingCash">النقد الفعلي عند الإغلاق</label><input id="shiftClosingCash" type="number" inputmode="decimal" value="${esc(expectedCash)}"></div>
-    <div class="rline" id="shiftCashDiffLine"><span>الفارق عن المتوقع</span><b class="num" id="shiftCashDiff">${money(0)}</b></div>
+    <div class="muted" style="margin-bottom:12px;">عدّ الدرج أعمى: عدّ الفلوس واكتب المبلغ دون رؤية المتوقع — يظهر المتوقع والفارق في تأكيد الإغلاق بعد إدخال العدّ.</div>
+    <div class="field"><label for="shiftClosingCash">النقد الفعلي عند الإغلاق</label><input id="shiftClosingCash" type="number" inputmode="decimal" placeholder="عدّ الدرج واكتب المبلغ"></div>
     <button class="btn btn-danger btn-block" id="closeShiftBtn">إغلاق الوردية وطباعة ملخصها</button>
     ${duplicateShiftsSectionHtml()}${otherShiftsSectionHtml()}`);
   bindOtherShiftButtons();
-  // الفارق حي أثناء عدّ الدرج، قبل تأكيد الإغلاق — لا بعده في الطباعة.
-  const closingCashInput = document.getElementById('shiftClosingCash');
-  const cashDiffEl = document.getElementById('shiftCashDiff');
-  const updateCashDiff = () => {
-    const diff = (MatgarUtils.parseArabicNumber(closingCashInput.value) || 0) - expectedCash;
-    cashDiffEl.textContent = money(diff);
-    cashDiffEl.style.color = Math.abs(diff) < 0.005 ? 'var(--good)' : 'var(--danger)';
-  };
-  closingCashInput.addEventListener('input', updateCashDiff);
-  updateCashDiff();
   document.getElementById('closeShiftBtn').addEventListener('click', async () => {
     const closeShiftBtn = document.getElementById('closeShiftBtn');
     if(closeShiftBtn.disabled) return;
