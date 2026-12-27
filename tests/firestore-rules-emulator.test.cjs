@@ -1710,15 +1710,19 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
       const p2aq = (await getDoc(doc(cashier, 'stores/main/products', 'p2a'))).data().qty;
       const qtys = { p1: p1q, p2a: p2aq };
       const parts = money.paymentParts || null;
+      const method = money.paymentMethod || 'نقدي';
       const cashPart = parts
         ? parts.filter(p => p.method === 'نقدي').reduce((s, p) => s + p.amount, 0)
-        : (money.paymentMethod === 'نقدي' ? money.total : 0);
+        : (method === 'نقدي' ? money.total : 0);
       const walletPart = parts
-        ? parts.filter(p => p.method === 'محفظة').reduce((s, p) => s + p.amount, 0) : 0;
+        ? parts.filter(p => p.method === 'محفظة').reduce((s, p) => s + p.amount, 0)
+        : (method === 'محفظة' ? money.total : 0);
       const nextTotals = {
         totalSales: shift2a.totalSales + money.total,
         cashSales: shift2a.cashSales + cashPart,
-        cardSales: shift2a.cardSales + (money.total - cashPart - walletPart),
+        // اتفاقية المنصة والقواعد: البطاقة = الإجمالي − النقدي
+        // (المحفظة داخلة في غير النقدي، وتُتتبَّع وحدها أيضًا).
+        cardSales: shift2a.cardSales + (money.total - cashPart),
         walletSales: shift2a.walletSales + walletPart,
         salesCount: shift2a.salesCount + 1
       };
