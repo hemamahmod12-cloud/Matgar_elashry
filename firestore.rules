@@ -353,30 +353,38 @@ service cloud.firestore {
         ? line.qty * p - d : -1;
     }
     // مجموع بنود الطلب: لغة القواعد بلا حلقات، فيُفكّ أول 12 سطرًا
-    // صراحةً (لقطة البيع الحي 235/300 كانت 12 صنفًا). سلة أكبر من
-    // 12 تُفحص سطورها الأولى ولا يُفحص مجموعها هنا — ثغرة موثقة:
+    // صراحةً (لقطة البيع الحي 235/300 كانت 12 صنفًا) على دالتين
+    // لأن سقف المتغيرات في الدالة الواحدة 10. سلة أكبر من 12
+    // تُفحص سطورها الأولى ولا يُفحص مجموعها هنا — ثغرة موثقة:
     // معادلة الإجمالي والدفع والوردية والعدّاد ما زالت مربوطة،
     // والتزوير يظهر في أصناف الفاتورة نفسها. السماح 0.011 +
     // 0.005×عدد الأصناف يغطي تقريب العميل لكل سطر (roundCents).
-    function saleItemsOk(data) {
-      let n = data.items.size();
+    function saleItemsFirstSum(data, n) {
       let v0 = saleLineValue(data.items[0]);
       let v1 = n > 1 ? saleLineValue(data.items[1]) : 0;
       let v2 = n > 2 ? saleLineValue(data.items[2]) : 0;
       let v3 = n > 3 ? saleLineValue(data.items[3]) : 0;
       let v4 = n > 4 ? saleLineValue(data.items[4]) : 0;
       let v5 = n > 5 ? saleLineValue(data.items[5]) : 0;
+      return v0 >= 0 && v1 >= 0 && v2 >= 0 && v3 >= 0 && v4 >= 0 && v5 >= 0
+        ? v0 + v1 + v2 + v3 + v4 + v5 : -1;
+    }
+    function saleItemsNextSum(data, n) {
       let v6 = n > 6 ? saleLineValue(data.items[6]) : 0;
       let v7 = n > 7 ? saleLineValue(data.items[7]) : 0;
       let v8 = n > 8 ? saleLineValue(data.items[8]) : 0;
       let v9 = n > 9 ? saleLineValue(data.items[9]) : 0;
       let v10 = n > 10 ? saleLineValue(data.items[10]) : 0;
       let v11 = n > 11 ? saleLineValue(data.items[11]) : 0;
-      return v0 >= 0 && v1 >= 0 && v2 >= 0 && v3 >= 0 && v4 >= 0
-        && v5 >= 0 && v6 >= 0 && v7 >= 0 && v8 >= 0 && v9 >= 0
-        && v10 >= 0 && v11 >= 0
-        && (n > 12 || math.abs(data.subtotal
-          - (v0 + v1 + v2 + v3 + v4 + v5 + v6 + v7 + v8 + v9 + v10 + v11))
+      return v6 >= 0 && v7 >= 0 && v8 >= 0 && v9 >= 0 && v10 >= 0 && v11 >= 0
+        ? v6 + v7 + v8 + v9 + v10 + v11 : -1;
+    }
+    function saleItemsOk(data) {
+      let n = data.items.size();
+      let first = saleItemsFirstSum(data, n);
+      let next = saleItemsNextSum(data, n);
+      return first >= 0 && next >= 0
+        && (n > 12 || math.abs(data.subtotal - (first + next))
           <= 0.011 + 0.005 * n);
     }
     // 2ب (2026-12-27): شكل فاتورة الاستعادة (مدير): معادلة إجمالي +

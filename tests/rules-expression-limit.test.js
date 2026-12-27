@@ -48,7 +48,8 @@ test('قواعد v58: قراءات مخزنة بـ let ومساعدا فروق �
   // مرور واحد للبنود (2026-12-27): إنشاء طلب 12 صنفًا تجاوز الحد
   // بفحص كل سطر ثم إعادة استخراج سعره للمجموع (run
   // 52137683947) فصار saleLineValue يفحص ويعيد القيمة مرة
-  // واحدة؛ القواعد 1465 سطرًا.
+  // واحدة، والمجموع نصفان 6+6 لسقف 10 متغيرات للدالة؛ القواعد
+  // 1473 سطرًا.
   assert.ok(rules.split('\n').length < 1480, 'القواعد أقصر من سقف 1480');
 });
 
@@ -76,6 +77,8 @@ test('2أ-نقل: فحص البنود والضريبة عند إنشاء الط�
   // وقيمته بمرور واحد لا مرورين.
   assert.match(rules, /function linePrice\(line\)/);
   assert.match(rules, /function saleLineValue\(line\)/);
+  assert.match(rules, /function saleItemsFirstSum\(data, n\)/);
+  assert.match(rules, /function saleItemsNextSum\(data, n\)/);
   assert.doesNotMatch(rules, /function saleLineOk\(line\)/);
   assert.doesNotMatch(rules, /function saleItemsSumOk\(data\)/);
 });
