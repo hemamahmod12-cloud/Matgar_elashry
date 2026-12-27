@@ -510,11 +510,10 @@ service cloud.firestore {
             || (o.get('openedAt', 0) is timestamp
               && data.openedAt == o.openedAt.toMillis()))
         && (data.get('openedById', o.get('openedById', '')) == o.get('openedById', '')
+            // شفاء المالك: غائب/غير نصي/فارغ/بمسافات يصبح معرّف المتصل نفسه — فرع الموظف يقيّدها أصلًا بورديته أو بلا مالك، فمقارنتا trim المكررتان لا تضيفان حماية.
             || (data.openedById is string
                 && (!(o.get('openedById', '') is string)
-                  || o.get('openedById', '').trim() == ''
-                  // مالك قديم بمسافات حول معرّفه يُشفى لصورته النظيفة.
-                  || o.get('openedById', '').trim() == data.openedById)))
+                  || data.openedById == request.auth.uid)))
         && (!('openingCash' in data) || money(data.openingCash)
             || data.openingCash == o.get('openingCash', 0))
         && (!('deleted' in data) || data.deleted is bool
@@ -580,7 +579,15 @@ service cloud.firestore {
     function shiftTotalsMatchSale(storeId, shiftId) {
       let sale = getAfter(docRef(storeId, 'sales', request.resource.data.lastSaleId)).data;
       let sign = sale.get('returned', false) == true ? -1 : 1;
-      let cash = saleCashAmount(sale);
+      // حصتا النقدي والمحفظة بفحص شكل paymentParts مرة واحدة (بدل مرتين) — خفض تعبيرات معاملة البيع.
+      let parts = sale.get('paymentParts', []);
+      let shaped = parts is list && parts.size() >= 1 && parts.size() <= 3
+          && parts[0] is map && 'method' in parts[0] && 'amount' in parts[0];
+      let total = oldNum(sale, 'total');
+      let cash = shaped ? paymentCashAmount(sale)
+          : (sale.get('paymentMethod', '') == 'نقدي' ? total : 0);
+      let wallet = shaped ? paymentWalletAmount(sale)
+          : (sale.get('paymentMethod', '') == 'محفظة' ? total : 0);
       let d = request.resource.data;
       let o = resource.data;
       return 'total' in sale
@@ -591,10 +598,10 @@ service cloud.firestore {
               && d.lastReturnSaleId != o.get('lastReturnSaleId', '')))
         && sale.get('cashierId', '') == request.auth.uid
         && sale.get('shiftId', '') == shiftId
-        && deltaEq(d, o, 'totalSales', sign * oldNum(sale, 'total'))
+        && deltaEq(d, o, 'totalSales', sign * total)
         && deltaEq(d, o, 'cashSales', sign * cash)
-        && deltaEq(d, o, 'cardSales', sign * (oldNum(sale, 'total') - cash))
-        && deltaEq(d, o, 'walletSales', sign * saleWalletAmount(sale))
+        && deltaEq(d, o, 'cardSales', sign * (total - cash))
+        && deltaEq(d, o, 'walletSales', sign * wallet)
         && deltaEq(d, o, 'deliveryFees', sign * oldNum(sale, 'deliveryFee'))
         && (d.salesCount - (o.get('salesCount', 0) is int && o.get('salesCount', 0) >= 0
                 ? o.get('salesCount', 0) : 0) == sign
@@ -802,9 +809,8 @@ service cloud.firestore {
         && d.qty is number && d.qty > 0
         && d.source in ['sale', 'return', 'manual', 'purchase', 'stocktake', 'import']
         && (
-          // المدير في الاستعادة يعيد حركات تاريخية لا يطابق آخرها lastStockMoveId — بلا هذا الفرع تفشل الاستعادة منتصفها.
-          isAdmin(storeId)
-          || (isStaff(storeId)
+          // الكاشير أولًا (المسار الساخن في معاملة البيع): فحص isAdmin أولًا كان يكلّف قراءة موظف كاملة قبل فرع الكاشير في كل حركة بيع — الترتيب لا يغيّر النتيجة (||)؛ والمدير في الاستعادة يعيد حركات تاريخية لا يطابق آخرها lastStockMoveId فيمر من فرعه إن لم يطابق فرع الكاشير.
+          (isStaff(storeId)
             && d.byUserId == request.auth.uid
             && (!(d.source in ['manual', 'purchase', 'stocktake', 'import']) || isAdmin(storeId))
             && (d.source in ['manual', 'purchase', 'stocktake', 'import']
@@ -814,6 +820,7 @@ service cloud.firestore {
                   || (d.source == 'return' && d.type == 'in'
                     && d.saleId is string && d.saleId.size() > 0
                     && moveId == d.saleId + '_return_' + d.productId))))
+          || isAdmin(storeId)
         );
     }
     function validCounterSaleLink(storeId) {
@@ -1027,9 +1034,9 @@ service cloud.firestore {
         // resource == null: فحص وجود قبل الإنشاء — بدونه يُرفض الكاشير. ح-4: فاتورة زامَنها المدير عن صاحبها (cashierId المدير) يراها صاحبها الأصلي أيضًا بـ
         // originalCashierId.
         allow get: if isAdmin(storeId) || (isStaff(storeId)
-          && (resource == null || resource.data.cashierId == request.auth.uid || resource.data.get('originalCashierId', '') == request.auth.uid || operationalSale(resource.data)));
+          && (resource == null || resource.data.get('cashierId', '') == request.auth.uid || resource.data.get('originalCashierId', '') == request.auth.uid || operationalSale(resource.data)));
         allow list: if isAdmin(storeId)
-          || (isStaff(storeId) && (resource.data.cashierId == request.auth.uid || resource.data.get('originalCashierId', '') == request.auth.uid || operationalSale(resource.data)));
+          || (isStaff(storeId) && (resource.data.get('cashierId', '') == request.auth.uid || resource.data.get('originalCashierId', '') == request.auth.uid || operationalSale(resource.data)));
         // إنشاء مباشر بلا طلب مكتمل وعدّاد مطابق ممنوع. المدير في الاستعادة فقط يستطيع إعادة فواتير تاريخية بلا طلب بيع — وبشكل
         // مالي متسق (2ب: معادلة إجمالي + حقول سليمة)، لا أي مستند حر.
         allow create: if (isStaff(storeId) && validSale(request.resource.data, storeId)
@@ -1043,7 +1050,7 @@ service cloud.firestore {
           (changedOnly(['kitchenStatus', 'kitchenUpdatedAt', 'kitchenCreatedAt'])
             && !returnedLegacy(resource.data)
             && request.resource.data.kitchenStatus in ['preparing', 'ready', 'served']
-            && (isAdmin(storeId) || resource.data.cashierId == request.auth.uid
+            && (isAdmin(storeId) || resource.data.get('cashierId', '') == request.auth.uid
               || resource.data.get('originalCashierId', '') == request.auth.uid
               || operationalSale(resource.data))
             && (
@@ -1060,7 +1067,7 @@ service cloud.firestore {
           // المدير عن صاحبها يقدّم توصيلها صاحبها الأصلي كما يقدّمه صاحب cashierId.
           || (changedOnly(['deliveryStatus', 'deliveryUpdatedAt'])
             && !returnedLegacy(resource.data)
-            && (isAdmin(storeId) || resource.data.cashierId == request.auth.uid
+            && (isAdmin(storeId) || resource.data.get('cashierId', '') == request.auth.uid
               || resource.data.get('originalCashierId', '') == request.auth.uid
               || operationalSale(resource.data))
             && (
@@ -1083,7 +1090,7 @@ service cloud.firestore {
             && request.resource.data.returned == true
             && request.resource.data.returnedBy == request.auth.uid
             // ح-4: صاحب الفاتورة الأصلي (زامَنها المدير عنه) يرجعها كما يرجعها صاحب cashierId — بلا permission-denied.
-            && (isAdmin(storeId) || resource.data.cashierId == request.auth.uid || resource.data.get('originalCashierId', '') == request.auth.uid)
+            && (isAdmin(storeId) || resource.data.get('cashierId', '') == request.auth.uid || resource.data.get('originalCashierId', '') == request.auth.uid)
             && 'returnRequestId' in request.resource.data
             && existsAfter(docRef(storeId, 'returnRequests', request.resource.data.returnRequestId))
             && getAfter(docRef(storeId, 'returnRequests', request.resource.data.returnRequestId)).data.get('status', '') == 'completed'
@@ -1116,12 +1123,12 @@ service cloud.firestore {
       match /saleRequests/{requestId} {
         // resource == null: فحص وجود قبل الإنشاء — بدونه يُرفض الكاشير.
         allow get: if isAdmin(storeId) || (isStaff(storeId)
-          && (resource == null || resource.data.cashierId == request.auth.uid));
+          && (resource == null || resource.data.get('cashierId', '') == request.auth.uid));
         allow list: if isAdmin(storeId);
         allow create: if isStaff(storeId) && validRequest(request.resource.data, storeId);
         allow update: if isStaff(storeId)
-          && resource.data.cashierId == request.auth.uid
-          && resource.data.status == 'pending'
+          && resource.data.get('cashierId', '') == request.auth.uid
+          && resource.data.get('status', '') == 'pending'
           && request.resource.data.status == 'completed'
           && changedOnly(['status', 'saleId', 'invoiceNo', 'completedAt',
               'customerId', 'deliveryFee', 'loyaltyPointsEarned',
@@ -1134,12 +1141,12 @@ service cloud.firestore {
       match /returnRequests/{requestId} {
         // resource == null: فحص وجود قبل الإنشاء — بدونه يُرفض الكاشير.
         allow get: if isAdmin(storeId) || (isStaff(storeId)
-          && (resource == null || resource.data.cashierId == request.auth.uid));
+          && (resource == null || resource.data.get('cashierId', '') == request.auth.uid));
         allow list: if isAdmin(storeId);
         // دفعة D: طلب الاسترجاع مربوط بفاتورة موجودة غير مرتجعة لصاحبه/الأصلي/المدير — طلب يتيم أو لفاتورة زميل مرفوض من الإنشاء لا عند التنفيذ فقط.
         allow create: if isStaff(storeId)
-          && request.resource.data.cashierId == request.auth.uid
-          && request.resource.data.status == 'pending'
+          && request.resource.data.get('cashierId', '') == request.auth.uid
+          && request.resource.data.get('status', '') == 'pending'
           && request.resource.data.saleId is string
           && request.resource.data.saleId.size() > 0
           && request.resource.data.items is list
@@ -1158,8 +1165,8 @@ service cloud.firestore {
                 request.resource.data.saleId)).data.get('originalCashierId', '')
               == request.auth.uid);
         allow update: if isStaff(storeId)
-          && resource.data.cashierId == request.auth.uid
-          && resource.data.status == 'pending'
+          && resource.data.get('cashierId', '') == request.auth.uid
+          && resource.data.get('status', '') == 'pending'
           && request.resource.data.status == 'completed'
           && changedOnly(['status', 'completedAt'])
           && existsAfter(docRef(storeId, 'sales', resource.data.saleId))
@@ -1171,7 +1178,7 @@ service cloud.firestore {
       // ح-3: قيود مردود الورديات المغلقة/الغائبة — قراءة لصاحب الفاتورة أو المسترجع أو المدير، وإنشاء مربوط بالمعاملة فقط.
       match /returnAdjustments/{adjustmentId} {
         allow get, list: if isAdmin(storeId) || (isStaff(storeId)
-          && (resource.data.cashierId == request.auth.uid
+          && (resource.data.get('cashierId', '') == request.auth.uid
               || resource.data.returnedBy == request.auth.uid));
         // فرع المدير أولًا: استعادة دفعة كبيرة لا تستهلك وصولات مستندات validReturnAdjustment لكل قيد (حد الوصولات).
         allow create: if (isAdmin(storeId) && validReturnAdjustmentRestore(adjustmentId))
@@ -1237,7 +1244,7 @@ service cloud.firestore {
         allow create: if (isAdmin(storeId) && validShift(request.resource.data))
           || (isStaff(storeId) && validShift(request.resource.data)
           && request.resource.data.openedById == request.auth.uid
-          && request.resource.data.status == 'open'
+          && request.resource.data.get('status', '') == 'open'
           // ت-4: قائمة حقول إنشاء الوردية كما يكتبها openShift حرفيًا — لا حقول حرة إضافية بيد الكاشير.
           && request.resource.data.keys().hasOnly(['id', 'shiftNo', 'status',
               'openedAt', 'openedById', 'openedByName', 'openingCash',
@@ -1271,7 +1278,7 @@ service cloud.firestore {
             && (!('deleted' in request.resource.data) || request.resource.data.deleted == false)
             && (
               // إغلاق ورديته فقط مع إخلاء مؤشره ومعادلة فارق الكاش.
-              (resource.data.status == 'open' && request.resource.data.status == 'closed'
+              (resource.data.get('status', '') == 'open' && request.resource.data.get('status', '') == 'closed'
                 && changedOnly(['status', 'closedAt', 'closingCash', 'expectedCash', 'cashDifference', 'cashDifferenceNote', 'updatedAt', 'deleted', 'openedById', 'openedAt'])
                 // القيم الثلاث أرقام إجباريًا ومعادلة الفارق ملزمة — النوع غير الرقمي كان يمرّ من الثغرة فيمرّ الإغلاق.
                 && ('cashDifference' in request.resource.data)
@@ -1296,7 +1303,7 @@ service cloud.firestore {
                         && request.resource.data.cashDifferenceNote.size() > 0))
                 && getAfter(docRef(storeId, 'users', request.auth.uid)).data.get('activeShiftId', null) != shiftId)
               // تحديث مجاميع بيع/استرجاعه، فروقها مطابقة لنصيب فاتورته.
-              || (resource.data.status == 'open' && request.resource.data.status == 'open'
+              || (resource.data.get('status', '') == 'open' && request.resource.data.get('status', '') == 'open'
                 && changedOnly(['totalSales', 'cashSales', 'cardSales', 'walletSales', 'salesCount', 'lastSaleId', 'lastReturnSaleId', 'updatedAt', 'deliveryFees', 'loyaltyPointsEarned', 'loyaltyPointsRedeemed', 'deleted', 'openedById', 'openedAt'])
                 // ت-4: عدّادا نقاط تاريخيان بلا تغيير يمران كما هما (ولو خاطئي النوع)، وأي تغيير بحدود money.
                 && (request.resource.data.get('loyaltyPointsEarned', 0)

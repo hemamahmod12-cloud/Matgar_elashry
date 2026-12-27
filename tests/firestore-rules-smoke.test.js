@@ -30,7 +30,7 @@ for (const collection of ['productCosts', 'purchaseOrders', 'stockCounts']) {
 }
 // المطبخ لصاحب الفاتورة/المدير وبانتقال للأمام فقط.
 assert.match(rules, /changedOnly\(\['kitchenStatus', 'kitchenUpdatedAt', 'kitchenCreatedAt'\]\)/);
-assert.match(rules, /resource\.data\.cashierId == request\.auth\.uid/);
+assert.match(rules, /resource\.data\.get\('cashierId', ''\) == request\.auth\.uid/);
 assert.match(rules, /resource\.data\.kitchenStatus == 'new' && request\.resource\.data\.kitchenStatus == 'preparing'/);
 // الاسترجاع مرتبط بطلب مكتمل لنفس الفاتورة والفاعل.
 assert.match(rules, /changedOnly\(\['returned', 'returnedAt', 'returnedBy', 'returnRequestId',/);
