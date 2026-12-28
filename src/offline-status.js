@@ -235,7 +235,14 @@
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js', { scope: './' })
-      .then(registration => registration.update().catch(() => {}))
+      .then(registration => {
+        swRegistration = registration;
+        if (registration.waiting) swUpdateBannerShow();
+        if (typeof registration.addEventListener === 'function') {
+          registration.addEventListener('updatefound', swUpdateOnFound);
+        }
+        return registration.update().catch(() => {});
+      })
       .catch(error => {
         console.warn('تعذر تسجيل Service Worker:', error);
         if (window.__matgarRecordHealthError) {
@@ -272,4 +279,107 @@ if ('serviceWorker' in navigator) {
     reloadPending = true;
     reloadWhenIdle();
   });
+
+  // دفعة 4 — تحديث تلقائي ببانر: فحص دوري كل 30 دقيقة + عند عودة
+  // التبويب للواجهة أو عودة الاتصال؛ نسخة جديدة = بانر «فيه تحديث
+  // جديد» بزر واحد «حدّث الآن». الزر لا يفعّل التحديث وطابور أوفلاين
+  // معلّق: يحذّر ويطلب المزامنة أولًا ولا يفقد بيعًا. التفعيل برسالة
+  // SKIP_WAITING فيمسح SW الجديد الكاش القديم (activate) وتعيد
+  // controllerchange التحميل مرة واحدة عند الخمول.
+  const SW_UPDATE_CHECK_MS = 30 * 60 * 1000;
+  let swRegistration = null;
+  let swUpdateBanner = null;
+  let swUpdateBannerText = null;
+  let swUpdateBannerBtn = null;
+  let swUpdateApplying = false;
+  let swUpdateWaitingSync = false;
+  const swUpdateQueueCount = () => {
+    const queue = window.MatgarOfflineQueue;
+    if (!queue || typeof queue.count !== 'function') return Promise.resolve(0);
+    return queue.count().catch(() => -1); // ‎-1: تعذّرت القراءة — لا تحديث قبل التأكد
+  };
+  const swUpdateBannerShow = () => {
+    if (swUpdateBanner) { swUpdateBanner.hidden = false; return; }
+    if (typeof document.createElement !== 'function') return;
+    const bar = document.createElement('div');
+    bar.id = 'swUpdateBanner';
+    bar.setAttribute('role', 'status');
+    bar.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:9999;display:flex;gap:10px;align-items:center;justify-content:center;padding:10px 12px;background:#1e7a34;color:#fff;font-size:14px;';
+    const text = document.createElement('span');
+    text.id = 'swUpdateBannerText';
+    text.textContent = 'فيه تحديث جديد للمنصة';
+    const btn = document.createElement('button');
+    btn.id = 'swUpdateNowBtn';
+    btn.type = 'button';
+    btn.textContent = 'حدّث الآن';
+    btn.style.cssText = 'background:#fff;color:#1e7a34;border:0;border-radius:8px;padding:8px 16px;font-weight:700;cursor:pointer;';
+    btn.addEventListener('click', swUpdateApply);
+    bar.appendChild(text);
+    bar.appendChild(btn);
+    (document.body || document.documentElement).appendChild(bar);
+    swUpdateBanner = bar; swUpdateBannerText = text; swUpdateBannerBtn = btn;
+  };
+  const swUpdateWarn = text => {
+    swUpdateBannerShow();
+    if (swUpdateBannerText) swUpdateBannerText.textContent = text;
+  };
+  async function swUpdateApply() {
+    if (swUpdateApplying || !swRegistration) return;
+    const pending = await swUpdateQueueCount();
+    if (pending !== 0) {
+      swUpdateWarn(pending > 0
+        ? `فيه ${pending} عمليات بانتظار المزامنة — زامن الأول وبعدها حدّث`
+        : 'تعذّر فحص طابور المزامنة — زامن الأول وبعدها حدّث');
+      window.dispatchEvent(new CustomEvent('matgar:manual-sync-request'));
+      swUpdateWaitingSync = true;
+      return;
+    }
+    swUpdateApplying = true;
+    if (swUpdateBannerBtn) { swUpdateBannerBtn.disabled = true; swUpdateBannerBtn.textContent = 'جارٍ التحديث…'; }
+    const waiting = swRegistration.waiting;
+    if (waiting && typeof waiting.postMessage === 'function') {
+      waiting.postMessage({ type: 'SKIP_WAITING' });
+      // أمان: إن لم يحدث التفعيل خلال 15 ثانية أعد الزر ولا تعيد
+      // التحميل قسرًا — التفعيل الناجح يُبطل الانتظار فلا يمسه المؤقّت.
+      setTimeout(() => {
+        if (!swUpdateApplying || !swRegistration.waiting) return;
+        swUpdateApplying = false;
+        if (swUpdateBannerBtn) { swUpdateBannerBtn.disabled = false; swUpdateBannerBtn.textContent = 'حدّث الآن'; }
+        swUpdateWarn('تعذّر التحديث — تحقق من الاتصال وحاول مرة أخرى');
+      }, 15000);
+    } else {
+      reloadWhenIdle();
+    }
+  }
+  const swUpdateCheck = () => {
+    if (!swRegistration) return;
+    if (swRegistration.waiting) swUpdateBannerShow();
+    swRegistration.update().catch(() => {});
+  };
+  const swUpdateOnFound = () => {
+    const installing = swRegistration && swRegistration.installing;
+    if (!installing) { if (swRegistration && swRegistration.waiting) swUpdateBannerShow(); return; }
+    installing.addEventListener('statechange', () => {
+      if (installing.state === 'installed' && swRegistration.waiting) swUpdateBannerShow();
+    });
+  };
+  if (typeof setInterval === 'function') {
+    const updateTimer = setInterval(swUpdateCheck, SW_UPDATE_CHECK_MS);
+    if (updateTimer && typeof updateTimer.unref === 'function') updateTimer.unref();
+  }
+  if (typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') swUpdateCheck();
+    });
+  }
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('online', swUpdateCheck);
+    window.addEventListener('matgar:manual-sync-done', async () => {
+      if (!swUpdateWaitingSync || !swUpdateBanner) return;
+      swUpdateWaitingSync = false;
+      const pending = await swUpdateQueueCount();
+      if (pending === 0) swUpdateWarn('فيه تحديث جديد للمنصة');
+      else if (pending > 0) swUpdateWarn(`فيه ${pending} عمليات بانتظار المزامنة — زامن الأول وبعدها حدّث`);
+    });
+  }
 }

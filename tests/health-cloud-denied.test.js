@@ -53,7 +53,7 @@ test('الاشتراكات اللحظية للمدير بلا فلتر موار�
   assert.match(sales, /allow list: if isAdmin\(storeId\)/);
 });
 
-test('تحديث الكاش الاستباقي: تسجيل SW يستدعي update وإعادة تحميل مؤجلة للخمول عند تولي نسخة جديدة (م-14)', () => {
+test('تحديث الكاش الاستباقي: تسجيل SW يستدعي update وإعادة تحميل مؤجلة للخمول عند تولي نسخة جديدة (م-14)؛ التفعيل بأمر من بانر «حدّث الآن» لا عند التثبيت (دفعة 4)', () => {
   const offline = read('src/offline-status.js');
   assert.ok(offline.includes('registration.update()'), 'update عند التسجيل');
   assert.ok(offline.includes("addEventListener('controllerchange'"), 'مستمع تولي متحكم جديد');
@@ -63,7 +63,9 @@ test('تحديث الكاش الاستباقي: تسجيل SW يستدعي updat
   assert.ok(!offline.includes('matgar-sw-controller-reload'), 'حارس المرة الواحدة أزيل');
   assert.ok(offline.includes('__matgarCartCount'), 'تأجيل الإعادة أثناء سلة مفتوحة');
   assert.ok(offline.includes('window.location.reload()'), 'إعادة تحميل لالتقاط النسخة الجديدة');
-  assert.match(read('sw.js'), /matgar-elashry-shell-v99/);
-  assert.ok(read('sw.js').includes('skipWaiting()'), 'SW الجديد يتولى فورًا');
+  assert.match(read('sw.js'), /matgar-elashry-shell-v100/);
+  // دفعة 4: SW الجديد لا يتولى عند التثبيت بل برسالة من زر «حدّث الآن».
+  assert.ok(read('sw.js').includes("type === 'SKIP_WAITING'"), 'التفعيل برسالة من البانر');
+  assert.ok(read('sw.js').includes('skipWaiting()'), 'skipWaiting موجود عبر الرسالة');
   assert.ok(read('sw.js').includes('clients.claim()'), 'SW الجديد يطالب بالعملاء');
 });

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'matgar-elashry-shell-v99';
+const CACHE_NAME = 'matgar-elashry-shell-v100';
 const CACHE_PREFIX = 'matgar-elashry-shell-';
 // نواة لا تعمل المنصة بدونها: فشل تخزين أيٍّ منها يُفشل التثبيت كله
 // فيبقى الـ SW القديم خادمًا بدل نسخة نصف مخزنة تفتح مكسورة أوفلاين.
@@ -84,8 +84,15 @@ self.addEventListener('install', event => {
     );
     settled.filter(result => result.status === 'rejected')
       .forEach(result => console.warn('precache skipped:', result.reason));
-    await self.skipWaiting();
+    // دفعة 4: بلا skipWaiting هنا — النسخة الجديدة تنتظر أمرًا صريحًا
+    // من الصفحة (رسالة SKIP_WAITING من زر «حدّث الآن») حتى لا تتولى
+    // أثناء بيع مفتوح ولا يختلط كود قديم يعمل مع كاش جديد.
   })());
+});
+
+// زر «حدّث الآن» وحده يفعّل SW الجديد؛ أي رسالة أخرى تُتجاهل.
+self.addEventListener('message', event => {
+  if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
 });
 
 // ملفات runtime تُخزَّن عند أول استخدام لا في التخزين المسبق
