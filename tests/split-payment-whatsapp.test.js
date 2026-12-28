@@ -298,8 +298,8 @@ test('طلب قديم بلا أجزاء (أوفلاين سابق) يمر بطر�
 /* ---------- ملخص واتساب اليومي ---------- */
 
 test('رسالة واتساب بأرقام معروفة وترميز URL صحيح', () => {
-  const nowMs = new Date(2026, 11, 17, 20).getTime();
-  const at = hour => new Date(2026, 11, 17, hour).getTime();
+  const nowMs = Date.UTC(2026, 11, 17, 18); // 20:00 بتوقيت القاهرة
+  const at = hour => Date.UTC(2026, 11, 17, hour - 2); // الساعة بتوقيت القاهرة
   const result = MatgarUtils.whatsappDailyLink({
     ownerWhatsapp: '01000000000',
     storeName: 'مطعم وكافيه العشري',

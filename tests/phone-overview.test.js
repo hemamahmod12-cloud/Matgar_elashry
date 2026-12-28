@@ -11,7 +11,11 @@ vm.runInContext(fs.readFileSync('src/shared-utils.js', 'utf8'), context);
 const { MatgarUtils } = context.window;
 const plain = value => JSON.parse(JSON.stringify(value)); // كائنات VM لها prototypes مختلفة
 
-const at = (day, hour, minute = 0) => new Date(2026, 11, day, hour, minute).getTime();
+/* التواريخ مثبتة على توقيت القاهرة (UTC+2 في ديسمبر، بلا DST):
+   new Date(y,m,d,h) المحلي كان يزحزح اليوم حسب TZ الجهاز
+   (في لوس أنجلوس يقع 17 ديسمبر 12:00 في 18 ديسمبر بالقاهرة)
+   فيكسر حدود اليوم/أمس رغم صحة كود الإنتاج. */
+const at = (day, hour, minute = 0) => Date.UTC(2026, 11, day, hour - 2, minute);
 const nowMs = at(17, 12);
 const sales = [
   { id: 's3', invoiceNo: 4, date: at(17, 11, 45), cashierId: 'cashier1', shiftId: 'sh2', total: 999, paymentMethod: 'نقدي', returned: true, kitchenStatus: 'ready', items: [{ name: 'مرتجع', qty: 99 }] },
