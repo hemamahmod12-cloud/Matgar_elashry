@@ -1417,7 +1417,9 @@ async function loadAutoBackups(limit){
     // للواحدة) لمجرد عرض تاريخها؛ المحتوى يُجلب عند التنزيل فقط.
     let query = backupsCollection().orderBy('exportedAt','desc').limit(limit||10);
     if(typeof query.select === 'function') query = query.select('exportedAt','schemaVersion','sizeBytes','chunked','chunkCount');
-    const snap = await query.get();
+    // مهلة صريحة: get بلا مهلة قد يعلّق للأبد (شبكة/كاش) فيبقى
+    // «جاري التحميل» بلا نهاية — الفشل المعلن خير من تعليق صامت.
+    const snap = await MatgarUtils.withTimeout(query.get(), 10000, 'انتهت مهلة تحميل النسخ السحابية');
     const dated = snap.docs.map(d => ({ id:d.id, ...d.data() }));
     // بلا تاريخ: orderBy يستبعدها فلا تظهر في القائمة أبدًا ولا
     // تُقلم — تُقرأ باستعلام منفصل وتُلحق آخر القائمة بعلامة.
@@ -1425,7 +1427,7 @@ async function loadAutoBackups(limit){
     try{
       let undatedQuery = backupsCollection().where('exportedAt','==',null).limit(limit||10);
       if(typeof undatedQuery.select === 'function') undatedQuery = undatedQuery.select('exportedAt','schemaVersion','sizeBytes','chunked','chunkCount');
-      const undatedSnap = await undatedQuery.get();
+      const undatedSnap = await MatgarUtils.withTimeout(undatedQuery.get(), 10000, 'انتهت مهلة تحميل النسخ السحابية');
       undated = undatedSnap.docs.map(d => ({ id:d.id, ...d.data(), undated: true }));
     }catch(_e){ /* نسخة قديمة بلا دعم where-null */ }
     const seen = new Set(dated.map(b => b.id));
