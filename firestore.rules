@@ -1408,12 +1408,21 @@ service cloud.firestore {
             || (isStaff(storeId)
               && resource.data.createdById == request.auth.uid
               && request.resource.data.createdById == resource.data.createdById
-              && request.resource.data.deleted is bool))
+              && request.resource.data.deleted is bool)
+            // حرجة5: حجز/تحرير معلّقة زميل — حقول الحجز فقط،
+            // والحجز باسم المحتجِز أو تحرير حجز النفس فقط.
+            || (isStaff(storeId)
+              && changedOnly(['resumedById', 'resumedAtMs', 'resumedByName'])
+              && (request.resource.data.get('resumedById', null) == request.auth.uid
+                || (request.resource.data.get('resumedById', null) == null
+                  && resource.data.get('resumedById', '') == request.auth.uid))))
           && (!('items' in request.resource.data)
             || !(request.resource.data.items is list)
             || request.resource.data.items.size() <= 200);
         allow delete: if isAdmin(storeId)
-          || (isStaff(storeId) && resource.data.createdById == request.auth.uid);
+          || (isStaff(storeId) && (resource.data.createdById == request.auth.uid
+            // حرجة5: المحتجِز يحذفها داخل معاملة بيعها.
+            || resource.data.get('resumedById', '') == request.auth.uid));
       }
 
       // العملاء: قراءة للموظف، والقائمة للمدير.

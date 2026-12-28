@@ -1112,6 +1112,10 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
         createdById: CASHIER_UID, deleted: false,
         items: [{ productId: 'p1', qty: 1 }]
       })));
+    // حرجة5: حجز معلّقة زميل بحقول الحجز فقط يمر، وتعديل أصنافها لا.
+    await ok('cashier claims colleague parked order (claim fields only)',
+      assertSucceeds(setDoc(doc(otherCashier, 'stores/main/parkedOrders', 'park-m4'),
+        { resumedById: OTHER_CASHIER_UID, resumedAtMs: Date.now(), resumedByName: 'Cashier' }, { merge: true })));
     await ok('cashier soft-deletes own existing parked order',
       assertSucceeds(setDoc(doc(cashier, 'stores/main/parkedOrders', 'park-m4'),
         { deleted: true }, { merge: true })));

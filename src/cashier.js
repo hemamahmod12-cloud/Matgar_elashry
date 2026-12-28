@@ -862,6 +862,8 @@ function releaseResumedParkedClaim(){
    ترجع true عند النجاح، false عند أي فشل — والسلة الحالية لا
    تُمس عند الفشل. */
 async function resumeParkedInvoice(id){
+  // حرجة5: لا استرجاع/تعليق أثناء بيع حي — سلة البيع لا تُستبدل تحته.
+  if(saleInProgress){ toast('بيع جارٍ الآن — انتظر اكتماله قبل استرجاع معلّقة'); return false; }
   const order = (state.parked || []).find(o => o && String(o.id) === String(id));
   if(!order){ toast('الفاتورة المعلّقة غير موجودة — حدّث الشاشة'); return false; }
   // د-7: معلّقة محذوفة (bool أو نص 'true') لا تُسترجع أبدًا.
@@ -901,7 +903,9 @@ async function resumeParkedInvoice(id){
         toast(claimError.message);
         return false;
       }
-      toast('تعذّر تأكيد حجز الفاتورة المعلّقة — قد يكون جهاز آخر استرجعها؛ تحقق قبل الدفع');
+      // حرجة5: فشل الحجز أونلاين يوقف الاسترجاع — إكماله يبيع مرتين.
+      toast('تعذّر تأكيد حجز الفاتورة المعلّقة — لم تُسترجع؛ تحقق من الاتصال وحاول مرة أخرى');
+      return false;
     }
   }else if(typeof navigator !== 'undefined' && navigator.onLine === false){
     toast('بلا اتصال: لا يمكن التأكد أن جهازًا آخر لم يسترجع هذه الفاتورة — تحقق قبل الدفع');
@@ -1048,7 +1052,7 @@ document.getElementById('parkedSection').addEventListener('click', async e => {
   }
 });
 document.getElementById('holdBtn').addEventListener('click', async () => {
-  if(cart.length === 0) return;
+  if(cart.length === 0 || saleInProgress) return;
   const name = await promptInApp('تعليق الفاتورة', 'اسم أو ملاحظة للفاتورة المعلّقة (مثال: طاولة 3 أو اسم العميل):', 'تعليق');
   if(name === null) return;
   // قفل ضد الضغط المزدوج حتى لا تتكرر الفاتورة المعلّقة.
@@ -1735,6 +1739,9 @@ async function confirmSaleViaCollections(payment, shiftId, payload){
     ...(Number(payment.loyaltyPointsRedeemed) > 0
       ? { loyaltyRedeemPoints: Number(payment.loyaltyPointsRedeemed) } : {}),
     offlineSnapshot,
+    // حرجة5: معرّف المعلّقة يصل معاملة البيع فتحذفها ذريًا.
+    ...((payload && payload.parkedId) || resumedParkedId
+      ? { parkedId: String((payload && payload.parkedId) || resumedParkedId) } : {}),
     clientOperationId: operationId
     }, operationId),
     MatgarUtils.OPERATION_TIMEOUT_MS, 'انتهت مهلة إنشاء طلب البيع — تحقق من الاتصال وحاول مرة أخرى');

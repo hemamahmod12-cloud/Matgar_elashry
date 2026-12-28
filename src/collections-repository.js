@@ -2812,30 +2812,24 @@
   // م-18: مصروفات وردية بعينها (المربوطة بها بـ shiftId) — الكاشير
   // يقرأ مصروفات ورديته فقط بقاعدة تتحقق من مالك الوردية، والمدير
   // يجدّد بها قبل الإغلاق. سقف 501 يكشف القصّ بدل إخفائه.
-  async function readShiftExpenses(shiftId) {
+  // حرجة2: قراءة وردية كاملة بلا قصّ صامت — الحد يتضاعف حتى
+  // تأتي صفحة ناقصة، فلا يفسد سقف 500 متوقع الإغلاق. سقف أخير
+  // 20001 يرمي صراحة فيوقف الإغلاق بدل متوقع ناقص.
+  async function readShiftDocs(name, shiftId) {
     const id = String(shiftId || '').trim();
     if (!id) return [];
-    const snapshot = await collection('expenses')
-      .where('shiftId', '==', id).limit(501).get();
-    return docsFromSnapshot(snapshot)
-      .filter(item => !isDeletedFlag(item.deleted))
-      .slice(0, 500);
+    let limit = 501;
+    for (;;) {
+      const snapshot = await collection(name).where('shiftId', '==', id).limit(limit).get();
+      if (snapshot.docs.length < limit) {
+        return docsFromSnapshot(snapshot).filter(item => !isDeletedFlag(item.deleted));
+      }
+      if (limit >= 20001) throw new Error('وردية ضخمة جدًا — تعذر قراءة كل سجلاتها للإغلاق');
+      limit = Math.min(20001, limit * 4 - 3);
+    }
   }
-
-  // 6: مبيعات وردية بعينها من الخادم لحظة الإغلاق — نسخة
-  // المبيعات المحلية تَقدَم ببيع من جهاز آخر بعد فتح مدير
-  // الوردية، فيُغلق بمتوقع قديم: فارق وهمي، أو رفض قواعد حين
-  // يتجاوز المتوقع الافتتاحي + نقدي الوردية المخزّن. نفس سقف
-  // المصروفات (501 للكشف، 500 للاستخدام).
-  async function readShiftSales(shiftId) {
-    const id = String(shiftId || '').trim();
-    if (!id) return [];
-    const snapshot = await collection('sales')
-      .where('shiftId', '==', id).limit(501).get();
-    return docsFromSnapshot(snapshot)
-      .filter(item => !isDeletedFlag(item.deleted))
-      .slice(0, 500);
-  }
+  async function readShiftExpenses(shiftId) { return readShiftDocs('expenses', shiftId); }
+  async function readShiftSales(shiftId) { return readShiftDocs('sales', shiftId); }
 
   // دفعة ب (5): وردية واحدة طازجة من الخادم لحظة القرار —
   // مزامنة المدير اليدوية كانت تقرر من state.shifts المحلية:
@@ -3535,7 +3529,12 @@
         doc.note = String(doc.note || '').slice(0, 300);
         doc.relatedId = String(doc.relatedId || '').slice(0, 200);
         doc.relatedType = String(doc.relatedType || '').slice(0, 100);
-        doc.createdBy = String(doc.createdBy || uid);
+        // حرجة1: القواعد تشترط createdBy == الكاتب الحالي وتمنع
+        // التعديل/الحذف — الأصلي يُحفظ جانبًا والكاتب هو المستعيد.
+        if (doc.createdBy && String(doc.createdBy) !== uid) {
+          doc.restoredFromCreatedBy = String(doc.createdBy);
+        }
+        doc.createdBy = uid;
         if (!doc.createdAt) doc.createdAt = timestampFromMillis(0);
       });
     }
@@ -3593,6 +3592,9 @@
       // تُكتب حركة موجودة أصلًا فوق نفسها (set يرفضها الخادم)، بل
       // تُترك كما هي — نفس المعرّف يعني نفس الحركة.
       if (!backupComplete && name === 'stockMoves' && existingIds.stockMoves.has(item.id)) return;
+      // حرجة1: الدفتر إلحاقي (لا تعديل/حذف بالقواعد) — حركة موجودة
+      // تُتخطى دائمًا، وكتابتها فوق نفسها ترفض الدفعة وتترك نصفية.
+      if (name === 'ledgerMoves' && existingIds.ledgerMoves.has(item.id)) return;
       writeOps.push({ type: 'set', ref: collection(name).doc(item.id), data: item.data });
     }));
     // لا حذف لزائد إلا لمجموعة أعلنت النسخة وجودها/اكتمالها:
@@ -3615,7 +3617,7 @@
       if (name === 'stockMoves') return hasMoves;
       if (name === 'productCosts') return Array.isArray(data.productCosts);
       if (name === 'saleCosts') return Array.isArray(data.saleCosts);
-      if (name === 'ledgerMoves') return data.ledgerMovesComplete === true;
+      if (name === 'ledgerMoves') return false; // حرجة1: لا حذف زائد دفتر أبدًا
       // 11: حذف قيود زائدة عن النسخة لنسخة أكملت قيودها فعلًا
       // فقط — جزئية تحمل قيود نافذتها تدمج ولا تحذف الأقدم.
       if (name === 'returnAdjustments') return data.returnAdjustmentsComplete === true;
@@ -4237,6 +4239,22 @@
           customerRef = collection('customers').doc(customerProfile.phone);
           customerSnap = await tx.get(customerRef);
         }
+        // حرجة5: معلّقة البيع تُقرأ داخل المعاملة — محجوزة لغيري
+        // طازجة ترفض البيع، وحذفها مع الفاتورة ذريًا لا بعدها.
+        let parkedRef = null;
+        if (saleRequest.parkedId) {
+          parkedRef = collection('parkedOrders').doc(String(saleRequest.parkedId));
+          const parkedSnap = await tx.get(parkedRef);
+          if (parkedSnap.exists) {
+            const claim = parkedClaimState(parkedSnap.data(), uid, Date.now());
+            if (claim.state === 'theirs' && normalizeRole(actor.role) !== 'admin') {
+              throw Object.assign(new Error(
+                'الفاتورة المعلّقة مفتوحة الآن على جهاز ' + claim.byName + ' — لا تُباع مرتين'),
+                { code: 'parked-claimed' });
+            }
+            if (claim.state === 'gone') parkedRef = null;
+          } else parkedRef = null;
+        }
         const offlineSnapshot = saleRequest.offlineSnapshot && typeof saleRequest.offlineSnapshot === 'object'
           ? saleRequest.offlineSnapshot : null;
         const snapshotLines = new Map();
@@ -4265,6 +4283,7 @@
           group.lines.push({ requested, qty, index: saleRequest.items.indexOf(requested) });
         }
         const items = [];
+        let offlineDeviation = false; // حرجة4: انحراف لقطة عن المنيو/الضريبة يُعلَّم للمدير
         // خصومات المخزون مجمّعة لكل مستند يُخصم منه: صنف بلا وصفة
         // يُخصم من كميته هو، وصنف بوصفة تُخصم مكوناته (مجمّعة عبر
         // الأسطر والأحجام ومعامل الحجم) ولا تُمس كميته هو. نقص أي
@@ -4318,6 +4337,13 @@
               // الفاتورة مدفوعة أصلًا: تُحفظ أسعار لحظة البيع حتى لو
               // تغيّر المنيو قبل المزامنة، ولا تُقتل بإعادة التسعير.
               unitPrice = roundCents(Math.max(0, numberOrZero(frozen.unitPrice)));
+              // حرجة4: سعر لقطة صفر لصنف مسعّر = تزوير/فساد، لا بيع مجاني صامت.
+              let menuPrice = Math.max(0, numberOrZero(product.sellPrice));
+              try { menuPrice = priceSaleLine(product, requested).unitPrice; } catch (_e) { /* حجم/إضافة محذوفة: الأساسي مرجع */ }
+              if (!(unitPrice > 0) && menuPrice > 0) {
+                throw new Error('لقطة البيع دون اتصال بسعر غير موجب لصنف مسعّر: ' + String(product.name || ''));
+              }
+              if (Math.abs(unitPrice - menuPrice) > 0.011) offlineDeviation = true;
               if (Array.isArray(frozen.recipe)) {
                 recipe = normalizeRecipe(frozen.recipe, productId);
                 factor = Number(frozen.factor) > 0
@@ -4398,6 +4424,10 @@
         const taxRate = offlineSnapshot
           ? Math.min(100, Math.max(0, numberOrZero(offlineSnapshot.taxRate)))
           : Math.min(100, Math.max(0, numberOrZero(settings.taxRate)));
+        if (offlineSnapshot && Math.abs(taxRate
+            - Math.min(100, Math.max(0, numberOrZero(settings.taxRate)))) > 0.001) {
+          offlineDeviation = true;
+        }
         // ترتيب الحساب: الفرعي − الخصم اليدوي − خصم نقاط تاريخي
         // (إن وُجد في طلب مدفوع قبل الإلغاء) = الخاضع للضريبة،
         // + الضريبة + رسوم التوصيل = الإجمالي. الرسوم لا تخضع
@@ -4500,8 +4530,15 @@
             };
           });
         }
+        // حرجة4: تاريخ لقطة داخل نافذة 90 يومًا — 1970/مستقبل بعيد تزوير.
+        if (offlineSnapshot) {
+          const at = Number(offlineSnapshot.soldAtMs);
+          if (!Number.isFinite(at) || at < Date.now() - 90 * 86400000 || at > Date.now() + 86400000) {
+            throw new Error('تاريخ لقطة البيع دون اتصال خارج النافذة المقبولة');
+          }
+        }
         const soldAtMs = offlineSnapshot
-          ? Math.min(Date.now(), Math.max(0, Number(offlineSnapshot.soldAtMs) || Date.now()))
+          ? Math.min(Date.now(), Number(offlineSnapshot.soldAtMs))
           : Date.now();
         // بيانات الطاولة/الطلب تصل في طلب البيع لكنها لم تكن تُكتب في
         // مستند الفاتورة، فتختفي الطاولة المشغولة وملاحظات المطبخ بعد
@@ -4544,6 +4581,7 @@
           } : {}),
           saleRequestId: String(requestId),
           date: soldAtMs,
+          ...(offlineDeviation ? { offlineDeviation: true } : {}),
           soldAt: timestampFromMillis(soldAtMs),
           shiftId: effectiveShiftId,
           // بلا أي تكلفة في فاتورة الكاشير: التكلفة في productCosts
@@ -4599,6 +4637,7 @@
         };
 
         tx.set(saleRef, sale);
+        if (parkedRef) tx.delete(parkedRef); // حرجة5: حذف ذري مع البيع
         // كتابة لقطة التكلفة بعد قراءاتها (أعلاه): كل قراءات
         // المعاملة تسبق كتاباتها في Firestore.
         if (saleCostLines) {
@@ -4807,6 +4846,10 @@
     // الثاني داخل المعاملة نفسها.
     if (payload && payload.saleId) {
       const saleSnap = await collection('sales').doc(String(payload.saleId)).get();
+      // حرجة3: فاتورة محذوفة ناعمًا لا تُسترجع — مخزونها رجع أو
+      // أُلغي بيعها، واسترجاعها يضاعف المخزون.
+      if (saleSnap.exists && isDeletedFlag(saleSnap.data().deleted)) throw Object.assign(
+        new Error('الفاتورة محذوفة — لا يمكن استرجاعها'), { code: 'sale-deleted' });
       if (saleSnap.exists && isReturnedLegacy(saleSnap.data())) throw Object.assign(
         new Error('الفاتورة مرتجعة بالفعل'), { code: 'already-returned' });
     }
@@ -4855,6 +4898,8 @@
         const saleSnap = await tx.get(saleRef);
         if (!saleSnap.exists) throw new Error('الفاتورة الأصلية غير موجودة');
         const sale = saleSnap.data();
+        if (isDeletedFlag(sale.deleted)) throw Object.assign(
+          new Error('الفاتورة محذوفة — لا يمكن استرجاعها'), { code: 'sale-deleted' });
         // كود موحّد مع الواجهة: 'already-returned' — قبل التوحيد
         // كانت الرسالة العربية وحدها فمات فرع الواجهة الذي يفحص
         // الكود، ووصل الاسترجاع لرسالة فشل عامة.
