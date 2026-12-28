@@ -47,6 +47,7 @@
 
   // رقم من قيمة قديمة: الرقم كما هو، والنص الرقمي («١٢٥٫٥» أو
   // "125.5") بقيمته، وما عداه null (غير قابل للقراءة كرقم).
+  /* ================= تطبيع الحقول الأساسية ================= */
   function num(value) {
     if (typeof value === 'number') return Number.isFinite(value) ? value : null;
     if (typeof value === 'string') {
@@ -248,6 +249,7 @@
   }
   // سطور فاتورة/طلب: الكمية والسعر أرقام بقيمتهما، والاسم مقصوص
   // لحد القواعد. السطر نفسه لا يُحذف أبدًا من فاتورة تاريخية.
+  /* ================= تطبيع سطور البيع وجدول المجموعات ================= */
   function normalizeSaleItems(items, unfixable) {
     if (!Array.isArray(items)) return null;
     return items.map(item => {
@@ -615,6 +617,7 @@
     }
   };
 
+  /* ================= تطبيع سجل واحد وكل المجموعات ================= */
   function normalizeRecord(collection, id, data, ctx) {
     const context = { now: Date.now(), adminUid: '', maxInvoiceNo: 0, maxShiftNo: 0,
       nextShiftNo: () => 1, ...(ctx || {}) };

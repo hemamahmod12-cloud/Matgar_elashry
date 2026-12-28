@@ -21,10 +21,6 @@ test('importNumber: فواصل الآلاف لا تتحول إلى كسور', ()
   assert.equal(MatgarUtils.importNumber('abc', 0), 0);
 });
 
-test('toCsvRows: تهريب علامات التنصيص والفاصل', () => {
-  const csv = MatgarUtils.toCsvRows([['الاسم', 'السعر'], ['أرز "فاخر"', 25]]);
-  assert.equal(csv, '"الاسم";"السعر"\r\n"أرز ""فاخر""";"25"\r\n');
-});
 
 test('findDuplicateProduct: اسم وباركود ومحذوفات', () => {
   const products = [

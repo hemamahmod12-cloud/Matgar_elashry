@@ -645,11 +645,6 @@ test('حمل 1000 فاتورة واقعية: زمن الدخول والتقار�
   assert.equal(report60.result.days, 60);
   assert.equal(report60.result.totals.invoiceCount, sales.filter(s => !s.returned).length);
 
-  const csv = timed('شيت CSV للتقرير (60 يومًا)', () => MatgarUtils.periodReportCsvRows(report60.result, {
-    title: 'تقرير المحل الدوري', storeName: 'العشري', periodLabel: 'آخر 60 يومًا',
-    generatedLabel: '17 ديسمبر 2026', partial: false
-  }));
-  assert.ok(csv.result.length > 60);
 
   const xlsx = timed('بناء XLSX للتقرير (60 يومًا)', () => MatgarUtils.buildStyledXlsx(
     MatgarUtils.periodReportXlsxSheets(report60.result, {
@@ -690,7 +685,7 @@ test('حمل 1000 فاتورة واقعية: زمن الدخول والتقار�
   assert.deepEqual(quota.result, { salesOver: false, movesOver: false });
 
   // عتبات أداء سخية: أي خطوة فوق ثانيتين تستحق التحقيق قبل التسليم
-  for (const [label, { ms }] of Object.entries({ load, search, report7, report60, csv, xlsx, overview, shiftSum, whatsapp, quota })) {
+  for (const [label, { ms }] of Object.entries({ load, search, report7, report60, xlsx, overview, shiftSum, whatsapp, quota })) {
     assert.ok(ms < 2000, `${label} بطيء: ${ms.toFixed(2)}ms`);
   }
 });

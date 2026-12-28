@@ -1,3 +1,4 @@
+// إصلاح الدخول والقفل: manager1 يدخل ببريد admin2@ القديم ولو سبقه حساب بلا سجل، والموقوف والمحذوف والغريب يُرفضون، وتعذّر قراءة السجل لا يُسمَّى حذفًا، وقرار السجل يفرّق الغائب عن الموقوف والمحذوف.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');

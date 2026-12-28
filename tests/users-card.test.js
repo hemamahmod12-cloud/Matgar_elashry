@@ -28,15 +28,6 @@ test('الدور: مدير/كاشير، وبلا دور لأي قيمة مفقو
   assert.equal(U.userRoleLabel('manager'), 'بلا دور');
 });
 
-test('الحالة: نشط افتراضيًا للقديم بلا حقل، موقوف صريحًا فقط', () => {
-  assert.equal(U.userStatusLabel({ active: true }), 'نشط');
-  assert.equal(U.userStatusLabel({}), 'نشط');
-  assert.equal(U.userStatusLabel({ active: undefined }), 'نشط');
-  assert.equal(U.userStatusLabel({ active: false }), 'موقوف');
-  assert.equal(U.userStatusLabel({ active: false, deleted: false }), 'موقوف');
-  assert.equal(U.userStatusLabel({ active: true, deleted: true }), 'محذوف');
-  assert.equal(U.userStatusLabel(null), 'موقوف');
-});
 
 test('آخر دخول: رقم وISO وطابع Firestore تُقبل، والفاسد/المفقود بلا نص', () => {
   assert.equal(U.userLastLoginMs(now), now);

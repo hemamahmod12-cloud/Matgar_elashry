@@ -3,6 +3,115 @@
 أحدث أولًا. كل إدخال: التاريخ، ما تغيّر، وما بقي مفتوحًا.
 التفاصيل الكاملة في `LESSONS.md` وملفات الاختبار.
 
+## تنظيف الكود الميت — 2026-12-28 (محلي فقط، لم يُرفع)
+
+**النطاق:** حذف الميت المؤكد من تقرير الفحص
+`~/workspace/dead-code-audit-matgar-2026-12-28.md`، وتحديث
+ثلاثة مواضع قديمة لأبسط صيغة مكافئة، وتنظيم بلا إعادة
+هيكلة. نسخة احتياطية قبل التعديل: فرع محلي
+`backup/cleanup-before-2026-12-28` + وسم
+`cleanup-before-2026-12-28` من HEAD `50fa91a`. لا تغيير
+شكل بيانات؛ لا مساس بـ Firestore الحي؛ لم يُرفع شيء.
+
+**ما اتحذف:**
+- 18 تصديرًا ميتًا من `MatgarUtils` في `src/shared-utils.js`
+  (تعريف + سطر تصدير فقط): `toCsvRows`،
+  `deliveryOrderAgeGroup`، `userStatusLabel`،
+  `menuSectionLabel`، `parkedClaimPatch`، `expiryWarning`،
+  `validateMenuSizes`، `validatePurchaseItems`،
+  `isDeletedDoc`، `isActiveDoc`، `screenTitle`،
+  `screenSubtitle`، `statusBarState`، `addonTypeLabel`،
+  `customerCounterBase`، `customerCountersNeedHeal`،
+  `periodReportCsvRows`، والثابتان `SCREEN_NAMES` /
+  `SCREEN_SUBTITLES` (لا يستهلكهما إلا الميتتان).
+- استيرادان ميتان في `src/app.js:3`:
+  `getRestaurantOrderSnapshot` و`setModalCloseOverride`
+  (تصديراهما في `src/cashier.js` باقيان — المطلوب حذف
+  الاستيراد فقط).
+- `takePrintIntent` في `src/thermal-print.js` (تعريف +
+  تصدير)؛ اختباره أُعيد كتابته على `clearPrintIntent` وحده.
+- `CLOUD_KEY_DOC` في `src/ai-assistant.js` (المعرّف
+  `'aiKey'` موثق في تعليقي الملف نفسه).
+- `staffDoc` في `firestore.rules` (بلا أي استدعاء؛
+  `staffData` هي المستخدمة) + تحديث تعليق v58.
+- 5 معرّفات `id` ميتة في `index.html` (الوسوم نفسها
+  باقية): `faviconFallback`، `favicon192`، `favicon512`،
+  `appleIcon`، `monthlySummariesTitle`.
+- ملفا السجل `firebase-debug.log` (4.5MB) و
+  `firestore-debug.log` من القرص (غير متعقَّبين).
+
+**ما اتحدث (بلا تغيير سلوك):**
+- `var result` الوحيدة في `src/app.js` إلى `let` — بإعلان
+  `let result;` قبل الـ`try` الداخلية لأن `var` كانت
+  تُرفع فوقها وتُقرأ بعدها؛ استبدال ساذج داخل الـ`try`
+  كان سيكسر القراءتين التاليتين.
+- `await ... .then(() => true)` الزائد في `src/app.js`
+  إلى `await` ثم `const result = true`.
+- `isAlreadyReturnedError` في `src/shared-utils.js`:
+  حُذف الفرع النصي `error.message === 'already-returned'`
+  (لا أحد يرميه؛ الأخطاء تُرمى بالكود ورسالة عربية) وبقي
+  فحص `code` وحده.
+
+**ما اتنظّم (تعليقات فقط):**
+- عنوان `SETTINGS` نُقل من قبل `storageModeLabel` إلى
+  قبل `openSettings`، وعنوان «النسخة الاحتياطية وصحة
+  النظام» قبل `backupUser`.
+- عناوين عربية جديدة: 19 في `src/app.js`، و19 في
+  `src/shared-utils.js`، و10 في
+  `src/collections-repository.js`، و3 في
+  `src/data-schema.js`، و3 في `src/cashier.js`، وعنوان
+  عربي قبل 19 `match` بلا تعليق في `firestore.rules`.
+- حذف كلمة «مؤقتة» الكاذبة من 3 تعليقات في `src/app.js`
+  (واجهتا التوافق والبديل المحلي للإعدادات — ليست مؤقتة).
+- ترويسات وصفية عربية لـ 10 ملفات اختبار بلا وصف
+  (المهمة قالت تسعة؛ الفحص وجد عشرة — انظر الدرس 27).
+
+**ما اتساب ولماذا:**
+- `deleteCustomer` و`scripts/audit-legacy-data.cjs`:
+  بقاؤهما مقصود بقرار أبو.
+- `splashLoading`: أُعيد معرّفها بعد حذفها — الفحص فاته
+  أن `tests/startup-hang.test.js:48` يثبت وجودها؛
+  الحذف كسر البوابة فأُرجع فورًا.
+- توحيد `roundCents` و`openDb` ومحللات الأرقام: مؤجل
+  لقائمة لاحقة — يحتاج اختبارًا حدّيًا أولًا.
+- كل مسارات توافقية البيانات الحية باقية كما هي
+  (أرقام عربية، مرتجع قديم، فواتير بلا حالة،
+  `date`/`createdAt`، أدوار/أعلام نصية، `buyPrice`،
+  هاشات، `storeData`).
+- عنوان `ledgerMoves` في القواعد بلا تعليق: اختبار
+  `tests/delivery-customers.test.js` يثبت تجاور كتلتي
+  العملاء و`ledgerMoves` بنص صريح، فأُزيل العنوان
+  المُدرج هناك بدل تعديل الاختبار.
+
+**الاختبارات:**
+- حُذفت 3 اختبارات كاملة كانت تختبر الميت وحده
+  (`toCsvRows` في `phase4-smoke`، وحالة المستخدم في
+  `users-card`، وعدّادات العميل في
+  `phase-4-ledger-login`)؛ الباقي أُعيد توجيهه إلى
+  البديل الحي (`periodReportXlsxSheets` بدل
+  `periodReportCsvRows`، و`MENU_SECTIONS` بدل
+  `menuSectionLabel`، وشارة `pill-bad` في
+  `renderUsersList` بدل `userStatusLabel`).
+- فحص `periodReportCsvRows` فائت في
+  `tests/period-report.test.js:175` (قطع `head -8`
+  أخفاه في الفحص الأول) أُعيدت كتابته على الشيت الحي
+  بنفس القيم.
+
+**التحقق:**
+- خط الأساس قبل التعديل: البوابة خضراء 1205/1205.
+- البوابة النهائية بعد كل خطوة: خضراء 1202/1202
+  (−3 اختبارات محذوفة).
+- فشلان أثناء العمل أُصلحا في موضعهما: نسيان مرجع
+  `csv` في حلقة عتبات الأداء بعد حذف كتلته، وقيم
+  `vm` realm تحتاج `plain()` قبل `deepEqual` الصارم
+  (الدرس 27).
+- اختبار `performance-response` (عتبة p95 للإدخال
+  دون اتصال) فشل مرتين تحت حمل البوابة الكاملة ثم
+  نجح وحده؛ أُثبت أنه متذبذب سابق للتعديل بتشغيل
+  البوابة على خط الأساس نفسه بعد `git stash`
+  (1204/1205 بنفس الفشل). **يبقى: محاكي GitHub بعد
+  الرفع + التيست الحي مع أبو هو الحكم.**
+
 ## المرحلة 4 — الخزينة والآجل وحساب الموردين وتشخيص الدخول (2026-12-28، محلي فقط، لم يُرفع)
 
 **النطاق:** الأعطال المتبقية من تقرير المرحلة الأولى بعد

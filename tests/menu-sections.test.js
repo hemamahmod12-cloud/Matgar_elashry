@@ -81,11 +81,12 @@ test('التجميع لا يدمج المكرر ولا يغيّر أي قيمة 
 });
 
 test('تسميات الأقسام ثابتة ومعروفة', () => {
-  assert.equal(MatgarUtils.menuSectionLabel('food'), '🍽️ منيو الأكل');
-  assert.equal(MatgarUtils.menuSectionLabel('drinks'), '🥤 منيو المشروبات');
-  assert.equal(MatgarUtils.menuSectionLabel('desserts'), '🍰 الحلويات');
+  const label = key => MatgarUtils.MENU_SECTIONS.find(s => s.key === key).label;
+  assert.equal(label('food'), '🍽️ منيو الأكل');
+  assert.equal(label('drinks'), '🥤 منيو المشروبات');
+  assert.equal(label('desserts'), '🍰 الحلويات');
   // د-تحسين: قسم «إضافات» مستقل — كان يُعرض تحت «أخرى».
-  assert.equal(MatgarUtils.menuSectionLabel('addons'), '➕ إضافات');
+  assert.equal(label('addons'), '➕ إضافات');
   assert.equal(MatgarUtils.MENU_SECTIONS.length, 5);
 });
 

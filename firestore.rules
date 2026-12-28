@@ -24,10 +24,7 @@ service cloud.firestore {
     function docRef(storeId, collectionName, docId) {
       return /databases/$(database)/documents/stores/$(storeId)/$(collectionName)/$(docId);
     }
-    function staffDoc(storeId) {
-      return get(docRef(storeId, 'users', request.auth.uid));
-    }
-    // تبسيط v58 (حد 1000 تعبير): مستند الموظف يُقرأ مرة واحدة بـ let بدل إعادة staffDoc في كل شرط — التكرار كان يضخّم كل مسار بيع.
+    // تبسيط v58 (حد 1000 تعبير): مستند الموظف يُقرأ مرة واحدة بـ let — التكرار كان يضخّم كل مسار بيع.
     function staffData(storeId) {
       let ref = docRef(storeId, 'users', request.auth.uid);
       return exists(ref) ? get(ref).data : {};
@@ -895,10 +892,12 @@ service cloud.firestore {
           && oldNum(d.details, 'invoiceNo') == oldNum(sale, 'invoiceNo'));
     }
 
+    // المتجر: قراءة للموظف، ولا كتابة مباشرة من العميل.
     match /stores/{storeId} {
       allow read: if isStaff(storeId);
       allow write: if false;
 
+      // المستخدمون: المدير يدير، وكل موظف يقرأ سجله هو.
       match /users/{userId} {
         // صاحب السجل يقرأ سجله دائمًا ليتعرف العميل على حالته (موقوف/محذوف) برسالة صحيحة؛ بقية البيانات ما زالت خلف isStaff/isAdmin.
         allow get: if isAdmin(storeId) || (signedIn() && userId == request.auth.uid);
@@ -947,6 +946,7 @@ service cloud.firestore {
         allow delete: if isAdmin(storeId);
       }
 
+      // الإعدادات: مستند main للموظف، والقائمة للمدير.
       match /settings/{docId} {
         allow get: if (isStaff(storeId) && docId == 'main')
           || (isAdmin(storeId) && docId == 'bootstrap'); // ت-5: bootstrap للمدير فقط (العميل لا يقرأه أصلًا)
@@ -965,6 +965,7 @@ service cloud.firestore {
         allow delete: if false;
       }
 
+      // الأصناف: قراءة للموظف، وإنشاء وتعديل للمدير بتحقق.
       match /products/{productId} {
         allow read: if isStaff(storeId);
         allow create: if isAdmin(storeId) && validProduct(request.resource.data);
@@ -987,6 +988,7 @@ service cloud.firestore {
         allow delete: if isAdmin(storeId);
       }
 
+      // الفئات: قراءة للموظف، وكتابة للمدير.
       match /categories/{categoryId} {
         allow read: if isStaff(storeId);
         allow create: if isAdmin(storeId)
@@ -1042,6 +1044,7 @@ service cloud.firestore {
         allow delete: if isAdmin(storeId);
       }
 
+      // جلسات الجرد: المدير فقط قراءة وكتابة.
       match /stockCounts/{countId} {
         allow read: if isAdmin(storeId);
         allow create, update: if isAdmin(storeId)
@@ -1049,6 +1052,7 @@ service cloud.firestore {
         allow delete: if isAdmin(storeId);
       }
 
+      // المورّدون: المدير فقط قراءة وكتابة.
       match /suppliers/{supplierId} {
         allow read: if isAdmin(storeId);
         allow create: if isAdmin(storeId)
@@ -1063,6 +1067,7 @@ service cloud.firestore {
         allow delete: if isAdmin(storeId);
       }
 
+      // الفواتير: المدير يقرأ الكل، والكاشير فواتيره والعمليات الجارية.
       match /sales/{saleId} {
         // resource == null: فحص وجود قبل الإنشاء — بدونه يُرفض الكاشير. ح-4: فاتورة زامَنها المدير عن صاحبها (cashierId المدير) يراها صاحبها الأصلي أيضًا بـ
         // originalCashierId.
@@ -1142,6 +1147,7 @@ service cloud.firestore {
         allow delete: if isAdmin(storeId);
       }
 
+      // حركات المخزون: المدير يقرأ، والإنشاء بتحقق.
       match /stockMoves/{moveId} {
         allow read: if isAdmin(storeId);
         allow create: if validStockMoveCreate(storeId, moveId);
@@ -1153,6 +1159,7 @@ service cloud.firestore {
         allow delete: if isAdmin(storeId);
       }
 
+      // طلبات البيع: المدير يقرأ الكل، والكاشير طلباته المعلّقة.
       match /saleRequests/{requestId} {
         // resource == null: فحص وجود قبل الإنشاء — بدونه يُرفض الكاشير.
         allow get: if isAdmin(storeId) || (isStaff(storeId)
@@ -1171,6 +1178,7 @@ service cloud.firestore {
         allow delete: if isAdmin(storeId);
       }
 
+      // طلبات المرتجع: المدير يقرأ الكل، والكاشير طلباته لفاتورة صاحبه.
       match /returnRequests/{requestId} {
         // resource == null: فحص وجود قبل الإنشاء — بدونه يُرفض الكاشير.
         allow get: if isAdmin(storeId) || (isStaff(storeId)
@@ -1223,6 +1231,7 @@ service cloud.firestore {
         allow delete: if isAdmin(storeId);
       }
 
+      // عدّادات الفواتير: قراءة للموظف، والقائمة للمدير.
       match /invoiceCounters/{counterId} {
         allow get: if isStaff(storeId);
         allow list: if isAdmin(storeId);
@@ -1272,6 +1281,7 @@ service cloud.firestore {
         allow delete: if false;
       }
 
+      // الورديات: المدير يقرأ الكل، والكاشير وردياته هو.
       match /shifts/{shiftId} {
         allow get, list: if isAdmin(storeId) || (isStaff(storeId) && (resource == null || !(resource.data.get('openedById', '') is string) || resource.data.get('openedById', '').trim() == request.auth.uid || resource.data.get('openedById', '').trim() == ''));
         allow create: if (isAdmin(storeId) && validShift(request.resource.data))
@@ -1355,6 +1365,7 @@ service cloud.firestore {
         allow delete: if isAdmin(storeId);
       }
 
+      // المصروفات: المدير فقط.
       match /expenses/{expenseId} {
         // م-18: الكاشير يقرأ مصروف ورديته هو فقط (مربوط بـ shiftId ومالك الوردية هو) حتى يغلق بمتوقع يخصم مصروفاته؛ غير المربوط ومصروفات الغير للمدير وحده.
         allow read: if isAdmin(storeId)
@@ -1379,6 +1390,7 @@ service cloud.firestore {
         allow delete: if isAdmin(storeId);
       }
 
+      // الطلبات المعلّقة: قراءة تشغيلية لكل موظف، والكتابة لصاحبها أو المدير.
       match /parkedOrders/{orderId} {
         // قراءة تشغيلية لكل موظف (طاولة بتنتظر الحساب بطلب زميل)؛ إنشاء/تعديل/حذف لصاحبها أو المدير فقط أسفل.
         allow get, list: if isStaff(storeId);
@@ -1404,6 +1416,7 @@ service cloud.firestore {
           || (isStaff(storeId) && resource.data.createdById == request.auth.uid);
       }
 
+      // العملاء: قراءة للموظف، والقائمة للمدير.
       match /customers/{customerId} {
         // بحث بالتليفون = قراءة مستند واحد للموظف؛ القائمة والتصدير والحذف للمدير فقط، فلا قراءة جماعية مفتوحة للكاشير.
         allow get: if isStaff(storeId);
@@ -1478,6 +1491,7 @@ service cloud.firestore {
         allow update, delete: if false;
       }
 
+      // سجل المراجعة: المدير يقرأ، والإنشاء بصاحب الحدث.
       match /auditLog/{entryId} {
         allow read: if isAdmin(storeId);
         allow create: if request.resource.data.byUserId == request.auth.uid
@@ -1500,6 +1514,7 @@ service cloud.firestore {
         allow update, delete: if false;
       }
 
+      // النسخ الاحتياطية: المدير فقط.
       match /backups/{backupId} {
         allow read, create, update, delete: if isAdmin(storeId);
       }
@@ -1509,6 +1524,7 @@ service cloud.firestore {
         allow read, create, update, delete: if isAdmin(storeId);
       }
 
+      // أي مستند آخر: مرفوض كليًا.
       match /{document=**} {
         allow read, write: if false;
       }

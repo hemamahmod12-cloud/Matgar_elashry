@@ -40,7 +40,6 @@
   const USAGE_STORAGE = 'matgar-gemini-usage-v1';
   // حد الخطة المجانية التقريبي: 20 سؤالًا لكل مستخدم في اليوم.
   const AI_DAILY_LIMIT = 20;
-  const CLOUD_KEY_DOC = 'aiKey';
   // أسماء النماذج (2026-12-23، بعد تحقق حي): gemini-2.0-flash أُغلق
   // 2026-06-01، وgemini-2.5-flash مغلق أمام المستخدمين الجدد —
   // رسالة 404 من Google نفسها تسمّي gemini-3.5-flash-lite بديلًا.
@@ -1024,7 +1023,7 @@
   }
 
   global.MatgarAI = Object.freeze({
-    KEY_STORAGE, CLOUD_KEY_DOC, MODEL, FALLBACK_MODEL, AI_DAILY_LIMIT,
+    KEY_STORAGE, MODEL, FALLBACK_MODEL, AI_DAILY_LIMIT,
     keyFingerprint, getDailyUsage, getKey, getKeyAsync, refreshKeyFromCloud,
     saveKey, saveKeyAsync, clearKey, clearKeyAsync, setCloudKeyStore,
     buildStoreContext, buildCashierContext, buildPrompt, askGemini,

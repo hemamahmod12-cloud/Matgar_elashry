@@ -431,13 +431,10 @@ test('6أ) مستخدم بلا دور لا يُختم «كاشير» — يُب�
 });
 
 test('6ب) مستخدم محذوف: شارة «محذوف» لا «موقوف»، ولا زر تفعيل كاذب في الواجهة', () => {
-  const U = loadUtils();
-  assert.equal(U.userStatusLabel({ active: true, deleted: true }), 'محذوف');
-  assert.equal(U.userStatusLabel({ active: true, deleted: 'true' }), 'محذوف', 'محذوف نصي أيضًا');
-  assert.equal(U.userStatusLabel({ active: false, deleted: false }), 'موقوف');
-  assert.equal(U.userStatusLabel({ active: true, deleted: false }), 'نشط');
-  // الزر: المحذوف لا يظهر له زر تبديل أصلًا في renderUsersList.
+  // الشارة: المحذوف يُعرض «محذوف» لا «موقوف» في renderUsersList.
   const usersSection = appSrc.slice(appSrc.indexOf('function renderUsersList()'));
+  assert.match(usersSection, /pill-bad">محذوف/, 'شارة «محذوف» للمحذوف لا «موقوف»');
+  // الزر: المحذوف لا يظهر له زر تبديل أصلًا في renderUsersList.
   assert.match(usersSection, /!deleted \? `<button class="btn \$\{active \? 'btn-danger' : 'btn-outline'\} btn-sm" data-toggleuser=/,
     'زر التفعيل/الإيقاف مخفي عن المحذوف');
   assert.match(usersSection, /المستخدم محذوف — التفعيل لا يعيده/,

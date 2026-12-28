@@ -98,19 +98,6 @@ test('إغلاق 4-5: قيد مردود بلا وردية أصلية يُخصم�
   assert.equal(U.shiftCashSummary(shift, [todaySale], [], 2000, [], outside, false).cashReturnsOtherShift, 0);
 });
 
-/* ---------- عدّادات عميل نصية ---------- */
-
-test('عميل 4-6: عدّاد نصي/عربي يُقرأ بقيمته لا يُصفَّر', () => {
-  const U = loadUtils();
-  assert.deepEqual(plain(U.customerCounterBase({ ordersCount: '٣', totalSpent: '٣٥٥' })), { ordersCount: 3, totalSpent: 355 });
-  assert.deepEqual(plain(U.customerCounterBase({ ordersCount: '3', totalSpent: '355.5' })), { ordersCount: 3, totalSpent: 355.5 });
-  assert.deepEqual(plain(U.customerCounterBase({ ordersCount: 2.5, totalSpent: -10 })), { ordersCount: 2, totalSpent: 0 });
-  assert.deepEqual(plain(U.customerCounterBase({})), { ordersCount: 0, totalSpent: 0 });
-  assert.equal(U.customerCountersNeedHeal({ ordersCount: 3, totalSpent: 100 }), false);
-  assert.equal(U.customerCountersNeedHeal({ ordersCount: '٣', totalSpent: 100 }), true);
-  assert.equal(U.customerCountersNeedHeal({ ordersCount: 3, totalSpent: '١٠٠' }), true);
-  assert.equal(U.customerCountersNeedHeal({ ordersCount: 2.5, totalSpent: 100 }), true);
-});
 
 /* ---------- دفتر الخزينة والآجل ---------- */
 

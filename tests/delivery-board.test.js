@@ -97,5 +97,5 @@ test('المطبخ وسجل المبيعات وآخر الفواتير: سطر �
   assert.match(app, /🚴 \$\{esc\(MatgarUtils\.deliveryCustomerSummary\(sale\)\.name\)\}/);
   // الدوال مصدّرة من الوحدة (دفعة ب أضافت بينها: فحص الرسوم
   // والطلبات القديمة وبطاقة المطبخ ورسالة الوردية الأوفلاين).
-  assert.match(read('src/shared-utils.js'), /isDeliverySale, openDeliveryOrders, staleDeliveryOrders, deliveryOrderAgeGroup, isKitchenBoardSale, deliveryCustomerSummary/);
+  assert.match(read('src/shared-utils.js'), /isDeliverySale, openDeliveryOrders, staleDeliveryOrders, isKitchenBoardSale, deliveryCustomerSummary/);
 });

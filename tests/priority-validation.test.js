@@ -1,3 +1,4 @@
+// تحقق الأولويات: حمولة النسخة الاحتياطية ومخطط v2 والمفاتيح المطلوبة، ووجود printSale وimportBackup، وvalidatePayment في حاسبة البيع.
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

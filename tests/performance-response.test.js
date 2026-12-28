@@ -1,3 +1,4 @@
+// ميزانيات زمن الاستجابة: الكاشير والمستودع والطابور دون اتصال تحت عتبات p95 — أفضل جولة من ثلاث لعزل ضجيج الحمل المتوازي.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');

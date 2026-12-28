@@ -1,6 +1,6 @@
 // ES module: was the inline <script> in index.html (IIFE removed;
 // module scope replaces it). No logic changes, only import/export.
-import { cart, toast, openModal, closeModal, setModalCloseOverride, renderPosChips, renderPosList, renderCart, renderParkedSection, resumeParkedInvoice, printSale, printKitchenTicket, restoreRestaurantOrder, getRestaurantOrderSnapshot, openBarcodeScanner, barcodeSuccessFeedback, openOfflineSalesViewer, retryOfflineQueue, setCart, receiptCustomerLines, receiptTotalsLines } from './cashier.js';
+import { cart, toast, openModal, closeModal, renderPosChips, renderPosList, renderCart, renderParkedSection, resumeParkedInvoice, printSale, printKitchenTicket, restoreRestaurantOrder, openBarcodeScanner, barcodeSuccessFeedback, openOfflineSalesViewer, retryOfflineQueue, setCart, receiptCustomerLines, receiptTotalsLines } from './cashier.js';
 
 
 /* ---------------- storage layer ---------------- */
@@ -608,7 +608,8 @@ async function storageSet(key, value){
     }
   }
   if(hasClaudeStorage){
-    const result = await window.storage.set(key, value).then(() => true);
+    await window.storage.set(key, value);
+    const result = true;
     storageReadCache.set(key, { value, at: Date.now() });
     return result;
   }
@@ -617,6 +618,7 @@ async function storageSet(key, value){
   return result;
 }
 
+/* ================= الكتابة الحساسة والطابور دون اتصال ================= */
 function requireCloudForSensitiveWrite(){
   if(!navigator.onLine) return true;
   // وجود Firestore هو معيار السماح بمحاولة البيع؛ وضع firebase-fallback
@@ -767,7 +769,7 @@ async function loadAll(){
     if(!p) await save('products');
     if(!c) await save('categories');
     // لا نحاول إنشاء مستند إعدادات محمي بقواعد قديمة؛ الإعداد الافتراضي
-    // المحلي يكفي مؤقتًا ولا يجب أن يوقف مزامنة البيانات التشغيلية.
+    // المحلي يكفي ولا يجب أن يوقف مزامنة البيانات التشغيلية.
   }catch(e){
     // ح-13: فشل متأخر من جلسة سابقة لا يصفّر حالة المستخدم
     // الحالي ولا يعلّم تحميله فاشلًا — الجلسة الجديدة تحكم.
@@ -940,6 +942,7 @@ let lastSaveError = null;
 // ح-12: سلسلة كتابة لكل مفتاح — حفظة ثانية لا تبدأ كتابتها قبل
 // انتهاء الأولى، فلا تكتب لقطة أقدم فوق الأحدث عند بطء الشبكة.
 const saveChains = new Map();
+/* ================= الحفظ المتسلسل والمزامنة اللحظية ================= */
 function save(which){
   if(!storageOK){
     recordHealthError(`حفظ البيانات (${which})`, 'التخزين غير متاح — لم يُحفظ التعديل');
@@ -957,11 +960,12 @@ function save(which){
     try{
       const previous = saveChains.get(which);
       let releaseChain;
+      let result;
       saveChains.set(which, new Promise(resolve => { releaseChain = resolve; }));
       try{
         if(previous) await previous;
         const value = JSON.stringify(state[which]);
-        var result = COLLECTIONS_BACKEND_ENABLED
+        result = COLLECTIONS_BACKEND_ENABLED
           ? await MatgarCollections.writeState(which, state[which])
           : await storageSet(KEYS[which], value);
       }finally{ releaseChain(); }
@@ -1255,6 +1259,7 @@ async function migrateLegacyProductCosts(){
    1MB وتفشل بصمت، وتقليمها يقرأ كل النسخ. الآن ينشئها المدير بزر صريح:
    يُجلب التاريخ الكامل وقتها فقط، ويُفحص الحجم قبل الكتابة، والفشل
    مُعلن برسالة واضحة لا صامت. */
+/* ================= النسخة السحابية ================= */
 function backupsCollection(){
   return (typeof MatgarCollections !== 'undefined' && MatgarCollections.collection)
     ? MatgarCollections.collection('backups')
@@ -1439,6 +1444,7 @@ async function loadAutoBackups(limit){
 const WEEKLY_BACKUP_KEY = 'matgar-weekly-backup-v1';
 let weeklyBackupAttemptedThisSession = false;
 let weeklyBackupInProgress = false;
+/* ---------------- النسخة الأسبوعية التلقائية ---------------- */
 function weeklyBackupState(){
   try{ return JSON.parse(localStorage.getItem(WEEKLY_BACKUP_KEY) || '{}') || {}; }catch(_e){ return {}; }
 }
@@ -1594,7 +1600,7 @@ function weeklyBackupBannerHtml(){
 
 /* ---------------- helpers ---------------- */
 function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,7); }
-    // واجهات توافق مؤقتة: المنطق المشترك موجود الآن في src/shared-utils.js.
+    // واجهات توافق: المنطق المشترك موجود الآن في src/shared-utils.js.
     function money(n){ return MatgarUtils.formatMoney(n, state.settings.currency || 'ج.م'); }
     function daysToExpiry(dateStr){ return MatgarUtils.daysToExpiry(dateStr); }
     function todayStr(){ return MatgarUtils.todayArabic(); }
@@ -1627,7 +1633,7 @@ function debounce(fn, ms){
 }
 
 /* ---------------- bulk CSV import ---------------- */
-    // واجهات توافق مؤقتة: منطق CSV والأرقام معزول في src/shared-utils.js.
+    // واجهات توافق: منطق CSV والأرقام معزول في src/shared-utils.js.
     function parseCSV(text){ return MatgarUtils.parseCSV(text); }
     function importNumber(value, fallback=0){ return MatgarUtils.importNumber(value, fallback); }
 function downloadCsvTemplate(){
@@ -1682,6 +1688,7 @@ function normalizePrintSettings(input){
 let xlsxLoadPromise = null;
 // مهلة تحميل مكوّن Excel: شبكة معلّقة لا تعلّق الاستيراد بلا نهاية.
 const XLSX_LOAD_TIMEOUT_MS = 20000;
+/* ---------------- مكتبة Excel الكسولة ---------------- */
 function ensureXlsx(){
   if(typeof XLSX !== 'undefined') return Promise.resolve(XLSX);
   if(xlsxLoadPromise) return xlsxLoadPromise;
@@ -2194,6 +2201,7 @@ function parseMenuJson(value, label, requirePositivePrice){
   }).filter(item => item.name);
 }
 
+/* ---------------- نموذج إضافة/تعديل صنف ---------------- */
 function openProductForm(p, overrides){
   const editing = !!p;
   const v = overrides || {
@@ -2872,6 +2880,7 @@ document.getElementById('openMoveBtn').addEventListener('click', () => {
    الشاشة داخل تبويب المكونات (مدير فقط أصلًا)، والبيانات من مجموعات
    لا يقرأها الكاشير. الاستلام والتسوية عبر المستودع بمعاملة واحدة
    وحركات موثقة؛ الوضع المحلي القديم يحاكي نفس المنطق محليًا. */
+/* ---------------- أوامر الشراء ---------------- */
 function docDateMs(doc){
   return Number(doc?.date || 0)
     || (doc?.createdAt?.toMillis ? doc.createdAt.toMillis() : 0)
@@ -2907,6 +2916,7 @@ function renderPurchaseOrders(){
     </div>`;
   }).join('');
 }
+/* ---------------- الجرد ---------------- */
 function renderStockCounts(){
   const wrap = document.getElementById('stockCountsList');
   if(!wrap) return;
@@ -3650,6 +3660,7 @@ document.getElementById('openCustomersBtn')?.addEventListener('click', () => sel
 const MONTHLY_SUMMARY_SEEN_KEY = 'matgar-monthly-summary-seen-v1';
 let periodReportDays = 7;
 let periodReportMonth = null; // { monthsAgo, key } أو null للتقرير الدوري بالأيام
+/* ---------------- التقرير الدوري والملخصات الشهرية ---------------- */
 function isHistoryCompleteFromMs(fromMs) {
   if (!COLLECTIONS_BACKEND_ENABLED || !db) return true;
   // الاكتمال فواتير ومصاريف وورديات معًا: مصروفات أقدم من نافذة
@@ -4512,6 +4523,7 @@ document.getElementById('kitchenBoard')?.addEventListener('click', e => {
   const btn = e.target.closest('[data-kitchen-next]');
   if(btn) advanceKitchenOrder(btn.getAttribute('data-kitchen-next'));
 });
+/* ---------------- الطاولات ---------------- */
 function configuredTables(){
   const list = state.settings && Array.isArray(state.settings.tables)
     ? state.settings.tables.map(n => String(n || '').trim()).filter(Boolean) : [];
@@ -4756,6 +4768,7 @@ document.addEventListener('input', e => {
     refocusSearchInput('deliverySearchInput', deliverySearchTerm);
   }
 });
+/* ---------------- لوحة التوصيل ---------------- */
 function renderDeliveryBoard(){
   const wrap = document.getElementById('deliveryBoard');
   if(!wrap) return;
@@ -4920,6 +4933,7 @@ async function renderLedgerCard(){
     }
   });
 }
+/* ---------------- العملاء ---------------- */
 function customerRowHtml(customer){
   return `<div class="row between" style="padding:9px 0;border-bottom:1px solid var(--line-soft);gap:10px;flex-wrap:wrap;">
     <div style="min-width:0;">
@@ -5211,6 +5225,7 @@ function overviewWaitLabel(minutes){
   const rest = minutes % 60;
   return rest ? `منذ ${hours} ساعة و${rest} دقيقة` : `منذ ${hours} ساعة`;
 }
+/* ---------------- نظرة عامة ---------------- */
 function renderOverview(){
   const wrap = document.getElementById('overviewContent');
   if(!wrap || !currentUser) return;
@@ -5342,7 +5357,7 @@ const PAGE_CONTEXT = {
   customers: ['العملاء','بحث بالتليفون وسجل طلبات كل عميل']
 };
 function updatePageContext(view){
-  // د-11: العنوان والوصف من مصدر واحد (SCREEN_NAMES) — لا اسمين
+  // د-11: العنوان والوصف من مصدر واحد (PAGE_CONTEXT) — لا اسمين
   // لشاشة واحدة في موضعين. الإنجليزية من قاموس الترجمة نفسه.
   const context = PAGE_CONTEXT[view] || PAGE_CONTEXT.cashier;
   const title = document.getElementById('pageTitle');
@@ -5646,6 +5661,7 @@ function logout(reason){
    طبقة حماية تلقائية من جهته ضد المحاولات المكثفة. */
 const LOGIN_ATTEMPT_LIMIT = 5;
 const LOGIN_LOCKOUT_MS = 5 * 60 * 1000;
+/* ---------------- محاولات الدخول والقفل المؤقت ---------------- */
 function attemptsKey(username){ return 'loginAttempts_' + username.toLowerCase().trim(); }
 function getAttemptInfo(username){
   try{ return JSON.parse(localStorage.getItem(attemptsKey(username))) || { count: 0, lockUntil: 0 }; }
@@ -6112,6 +6128,7 @@ function updateShiftBadge(){
 }
 // دفعة C م-8: نفس مرشح shiftCloseSummary (نشطة، معرّف نصي/رقمي)
 // حتى لا تختلف شاشات الوردية عن ملخص إغلاقها.
+/* ---------------- حراس إغلاق الوردية ---------------- */
 function shiftSales(shift){ return (state.sales||[]).filter(s => s && s.shiftId != null && String(s.shiftId) === String(shift.id) && MatgarUtils.isActiveSale(s)); }
 // م-6: منع إغلاق وردية وفواتيرها في طابور الأوفلاين — النقد
 // المتوقع سيكون ناقصًا، وعند المزامنة تُعاد نسبتها لوردية أخرى.
@@ -6404,7 +6421,6 @@ function printShift(shift){
 }
 document.getElementById('shiftBadge').addEventListener('click', openShiftManager);
 
-/* ================= SETTINGS ================= */
 function storageModeLabel(){
   if(storageMode === 'firebase') return { text:'☁️ متصل بقاعدة بيانات سحابية — نفس البيانات على أي جهاز', cls:'pill-ok' };
   if(storageMode === 'browser-offline') return { text:'📴 وضع العمل دون إنترنت — سيُزامن تلقائيًا عند عودة الشبكة', cls:'pill-warn' };
@@ -6459,6 +6475,7 @@ document.addEventListener('click', event => {
   if(!button.closest('#loginScreen')) toast(`تم تفعيل سمة ${THEME_LABELS[mode]}`);
 });
 applyTheme();
+/* ================= النسخة الاحتياطية وصحة النظام ================= */
 function backupUser(user){
   return { id:user.id, name:user.name, username:user.username, role:user.role, authEmail:user.authEmail || '', active: MatgarUtils.isActiveFlag(user.active) };
 }
@@ -7261,6 +7278,7 @@ function readDeliveryZoneRows(){
     fee: row.querySelector('.delivery-zone-fee')?.value ?? ''
   }));
 }
+/* ================= SETTINGS ================= */
 function openSettings(){
   const isAdmin = currentUser && currentUser.role === 'admin';
   const initial = esc((currentUser.name||'?').trim().charAt(0));
@@ -7774,6 +7792,7 @@ document.getElementById('settingsBtn').addEventListener('click', openSettings);
 document.getElementById('aiBubbleBtn')?.addEventListener('click', openAiAssistant);
 document.getElementById('storeNameBtn').addEventListener('click', openSettings);
 
+/* ---------------- إدارة المستخدمين ---------------- */
 function renderUsersList(){
   const wrap = document.getElementById('usersList');
   if(!wrap) return;
@@ -8327,6 +8346,7 @@ let normalizeRecordsInProgress = false;
 // ت-14: طبقات تأكيد متداخلة — معرفات فريدة وبحث داخل الطبقة نفسها،
 // وEscape/Enter للطبقة العليا فقط.
 let confirmOverlayStack = [];
+/* ---------------- التأكيد داخل المنصة ---------------- */
 function confirmOverlay(title, message, confirmLabel, withInput, inputLabel){
   return new Promise(resolve => {
     let settled = false;
@@ -8435,6 +8455,7 @@ async function normalizeRecordsFlow(){
     normalizeRecordsInProgress = false;
   }
 }
+/* ---------------- استيراد نسخة احتياطية ---------------- */
 function importBackup(e){
   const file = e.target.files[0];
   if(!file) return;
@@ -8600,6 +8621,7 @@ function updateBranding(){
   document.title = name;
   updateWelcomeContact();
 }
+/* ---------------- الترحيب واللغة ---------------- */
 function getWelcomeLanguage(){
   try{ return localStorage.getItem('matgarWelcomeLanguage') === 'en' ? 'en' : (state.settings?.welcomeLanguage === 'en' ? 'en' : 'ar'); }catch(_e){ return state.settings?.welcomeLanguage === 'en' ? 'en' : 'ar'; }
 }

@@ -1,3 +1,4 @@
+// إجهاد مزامنة الأوفلاين: 5000 فاتورة في الطابور، وسقف p95 للإدخال وخطوة المزامنة 25ms، وسقف زيادة الذاكرة 128MB.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');

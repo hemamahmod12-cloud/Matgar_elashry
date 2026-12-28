@@ -172,18 +172,25 @@ test('فترة 60 يومًا: حدود شاملة وتفصيل 60 يومًا', (
 
 test('الشيت من نفس كائن الشاشة: الأرقام متطابقة والجزئية معلَّمة', () => {
   const result = report();
-  const rows = MatgarUtils.periodReportCsvRows(result, {
+  const sheets = MatgarUtils.periodReportXlsxSheets(result, {
     title: 'تقرير المحل الدوري', storeName: 'العشري', periodLabel: 'آخر 7 أيام',
     generatedLabel: '17 ديسمبر 2026', partial: true
   });
-  const flat = rows.map(row => row.join('|'));
-  assert.ok(flat.includes('حالة البيانات|بيانات جزئية — لم تُجلب كل فواتير الفترة'));
-  assert.ok(flat.includes(`إجمالي الإيرادات|${result.totals.revenue}`));
-  assert.ok(flat.includes(`الصافي (إيرادات - مصاريف)|${result.totals.net}`));
-  const itemRow = rows.find(row => row[0] === 'كابتشينو');
-  assert.equal(itemRow[3], result.items[0].qty);
-  assert.equal(itemRow[4], result.items[0].revenue);
-  const dayRow = rows.find(row => row[0] === '2026-12-11');
+  const val = c => (c && typeof c === 'object' ? c.v : c);
+  const summary = plain(sheets[0].rows.map(row => row.map(val)));
+  assert.deepEqual(summary.find(row => row[0] === 'حالة البيانات'),
+    ['حالة البيانات', 'بيانات جزئية — لم تُجلب كل فواتير الفترة']);
+  assert.deepEqual(summary.find(row => row[0] === 'إجمالي الإيرادات'),
+    ['إجمالي الإيرادات', result.totals.revenue]);
+  assert.deepEqual(summary.find(row => row[0] === 'الصافي (إيرادات - مصاريف)'),
+    ['الصافي (إيرادات - مصاريف)', result.totals.net]);
+  const menu = sheets.find(s => s.name === 'تحليل المنيو');
+  const itemRow = menu.rows.map(row => row.map(val)).find(row => row[0] === 'كابتشينو');
+  const item = result.items.find(i => i.name === 'كابتشينو');
+  assert.equal(itemRow[3], item.qty);
+  assert.equal(itemRow[4], item.revenue);
+  const daily = sheets.find(s => s.name === 'التفصيل اليومي');
+  const dayRow = daily.rows.map(row => row.map(val)).find(row => row[0] === '2026-12-11');
   assert.deepEqual(plain(dayRow), ['2026-12-11', 200, 50, 150, 1, 0]);
 });
 

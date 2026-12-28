@@ -1,3 +1,4 @@
+// دفعة الفجوات الأخيرة: خلية CSV مقتبسة فارغة تبقى فارغة، والاستيراد بخلايا فارغة لا يمسح حقول صنف موجود، ومعامل حجم الوصفة يبقى، ونص خطير في CSV يُعطَّل، وتقريب التقرير والشيت بلا 0.30000000000000004.
 'use strict';
 /* الدفعة الأخيرة: فجوات التحقق الكامل المتبقية — CSV مقتبس فارغ،
    خلايا استيراد فارغة لا تمسح، معامل الحجم، حماية صيغ Excel، تقريب
@@ -99,8 +100,6 @@ test('تقريب التقرير والشيت: لا 0.30000000000000004 في أي
   const sheets = U.periodReportXlsxSheets(report, { partial: false });
   const xml = Buffer.from(U.buildStyledXlsx(sheets)).toString('latin1');
   assert.ok(!xml.includes('0.30000000000000004'));
-  const csv = U.toCsvRows(U.periodReportCsvRows(report, { partial: false }));
-  assert.ok(!csv.includes('0.30000000000000004'));
 });
 
 test('شيت المقارنة الجزئية لا يقول «بيانات مكتملة» وحدها', () => {
@@ -113,10 +112,6 @@ test('شيت المقارنة الجزئية لا يقول «بيانات مكت
   const sheets = U.periodReportXlsxSheets(report, { partial: false, comparisonPartial: true });
   const statusRow = sheets[0].rows.flat().map(c => (c && typeof c === 'object' ? c.v : c)).join(' ');
   assert.match(statusRow, /المقارنة بالفترة السابقة جزئية/);
-  const csvRows = U.periodReportCsvRows(report, { partial: false, comparisonPartial: true });
-  assert.match(csvRows.flat().join(' '), /المقارنة بالفترة السابقة جزئية/);
-  const complete = U.periodReportCsvRows(report, { partial: false, comparisonPartial: false });
-  assert.match(complete.flat().join(' '), /بيانات مكتملة/);
 });
 
 test('كاش التقارير: نفس المدخلات نفس الكائن وأي تغيّر يعيد الحساب', () => {

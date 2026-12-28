@@ -173,12 +173,7 @@
     if (next.length === list.length) return false;
     return savePrintIntents(storage, next);
   }
-  function takePrintIntent(storage, id) {
-    const found = listPrintIntents(storage).find(intent => intent.id === String(id)) || null;
-    if (!found) return null;
-    clearPrintIntent(storage, id);
-    return found;
-  }
+
 
   // عرض منطقة الطباعة الفعلية داخل الورق (الهامش الآمن للطابعة).
   function printableWidthMm(paperWidth) {
@@ -456,6 +451,6 @@
     normalizeSettings, printableWidthMm, orderTypeLabel,
     receiptDocument, kitchenDocument,
     PRINT_INTENT_STORAGE, PRINT_INTENT_MAX, printSaleSnapshot,
-    queuePrintIntent, listPrintIntents, clearPrintIntent, takePrintIntent
+    queuePrintIntent, listPrintIntents, clearPrintIntent
   });
 }(window));

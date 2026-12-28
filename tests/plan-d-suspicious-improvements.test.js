@@ -80,9 +80,8 @@ test('شيت التقرير: تفصيل قيود المردود وتواريخ �
   const adj = sheets.find(sheet => sheet.name === 'قيود المردود');
   assert.ok(adj, 'ورقة تفصيل قيود المردود موجودة');
   assert.match(JSON.stringify(adj.rows), /1005/);
-  const rows = utils.periodReportCsvRows(report, {});
-  const flat = JSON.stringify(rows);
-  assert.match(flat, /تفصيل قيود مردود/);
+  const flat = JSON.stringify(sheets);
+  assert.match(flat, /قيود المردود/);
   assert.doesNotMatch(flat, /Invalid Date/);
   assert.doesNotMatch(flat, /T\d\d:\d\d:\d\d\.\d+Z/, 'لا تواريخ ISO في القوائم');
 });

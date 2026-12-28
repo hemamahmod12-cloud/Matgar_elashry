@@ -28,6 +28,7 @@
   // («١٤٫٥» = 14.5): Number/parseFloat عليها NaN فيصفّرانها
   // بصمت (ضريبة «١٤» كانت تصبح صفرًا عند كل حفظ). يرجع رقمًا
   // أو null إن لم تُقرأ كرقم إطلاقًا — لا صفرًا مخترعًا.
+  /* ================= الأرقام العربية والمصاريف والمورّدون ================= */
   function parseArabicNumber(value) {
     if (typeof value === 'number') return Number.isFinite(value) ? value : null;
     if (typeof value !== 'string') return null;
@@ -266,6 +267,7 @@
     }
     return '';
   }
+  /* ================= الأعلام وصيغ البيانات القديمة ================= */
   function normalizeRole(role) {
     const value = String(role == null ? '' : role).trim().toLowerCase();
     if (value === 'admin' || value === 'administrator'
@@ -293,12 +295,10 @@
   // ونص 'true' مرتجعة/محذوفة.
   function isReturned(value) { return isTrueFlag(value); }
   // كود موحّد لخطأ «الفاتورة مرتجعة بالفعل»: المستودع يرميه بالكود
-  // والواجهة تميّزه بالكود أو بالرسالة القديمة (توافق) — قبل التوحيد
-  // كانت الواجهة تفحص رسالة 'already-returned' لا يرميها أحد فمات
-  // الفرع، وكانت إعادة استرجاع مكتمل تضاعف المخزون محليًا.
+  // والواجهة تميّزه بالكود وحده.
   function isAlreadyReturnedError(error) {
     if (!error) return false;
-    return error.code === 'already-returned' || error.message === 'already-returned';
+    return error.code === 'already-returned';
   }
   function isDeletedFlag(value) { return isTrueFlag(value); }
   // فاتورة حية في التقارير: ليست مرتجعة ولا محذوفة ناعمًا بأي صيغة
@@ -380,6 +380,7 @@
      مفتوحة للكاشير وبلا قراءات جماعية على حصة Spark. الصيغ المصرية
      +20/0020/01 تتوحد على الصيغة المحلية 01…، وأي رقم آخر 8–15
      رقمًا يُقبل كما هو. غير الصالح يرجع نصًا فارغًا. */
+  /* ================= أرقام العملاء والتوصيل ================= */
   function normalizeCustomerPhone(value) {
     let text = arabicDigitsToLatin(String(value || '').trim())
       .replace(/[\s\-().]/g, '');
@@ -508,12 +509,6 @@
       const at = overviewTimestamp(sale.date);
       return !(at > 0 && now - at <= DELIVERY_BOARD_MAX_AGE_MS);
     }).sort((a, b) => overviewTimestamp(b.date) - overviewTimestamp(a.date));
-  }
-  function deliveryOrderAgeGroup(sale, nowMs) {
-    const now = Number(nowMs) || Date.now();
-    const at = overviewTimestamp(sale && sale.date);
-    if (!(at > 0)) return 'undated';
-    return now - at <= DELIVERY_BOARD_MAX_AGE_MS ? 'fresh' : 'old';
   }
 
   // دفعة ب (1): بطاقة مطبخ أم توصيل؟ طلب التوصيل كان يظهر
@@ -655,6 +650,7 @@
     'أكل': 'أطباق رئيسية', 'وجبات': 'أطباق رئيسية', 'طعام': 'أطباق رئيسية',
     'عصائر': 'مشروبات باردة', 'عصائر فريش': 'مشروبات باردة', 'عصير': 'مشروبات باردة'
   };
+  /* ================= المنيو: الفئات والأقسام ================= */
   function normalizeMenuCategory(category) {
     const text = String(category || '').trim().replace(/[-_]+/g, ' ').replace(/\s+/g, ' ');
     if (!text) return 'عام';
@@ -712,10 +708,6 @@
     if (section === 'food') return 'food';
     const type = String((product && product.type) || '').trim().toLowerCase();
     return type === 'addon' || type === 'other' ? type : 'other';
-  }
-  function menuSectionLabel(key) {
-    const found = MENU_SECTIONS.find(section => section.key === key);
-    return found ? found.label : '📦 أخرى';
   }
   // تجميع قائمة أصناف في أقسامها بالترتيب الثابت، مع إسقاط الأقسام
   // الفارغة — حتى لا يظهر عنوان قسم بلا أصناف تحته.
@@ -1015,6 +1007,7 @@
   // بلا حد يبقى حده صفرًا (لا تنبيه إلا عند النفاد الفعلي) فلا
   // تُعاد كتابة بيانات قديمة بصمت.
   const DEFAULT_MIN_QTY_DEFAULT = 5;
+  /* ================= المطبخ: التأخير والتعليق ================= */
   function defaultMinQtySettings(settings) {
     const s = settings || {};
     const number = Number(s.defaultMinQty);
@@ -1161,10 +1154,6 @@
   function userLastLoginText(value) {
     const ms = userLastLoginMs(value);
     return ms ? `آخر دخول: ${formatDateShort(ms)}` : '';
-  }
-  function userStatusLabel(user) {
-    if (user && isDeletedFlag(user.deleted)) return 'محذوف';
-    return user && isActiveFlag(user.active) ? 'نشط' : 'موقوف';
   }
   // طلبات المطبخ المعلقة المؤهلة للتسليم الجماعي: غير مرتجعة بكل
   // صيغ returned القديمة، حالة معلقة، وعمر معروف فوق 12 ساعة.
@@ -1402,6 +1391,7 @@
     return [...fresh, ...kept];
   }
 
+  /* ================= تنسيق المال والتاريخ ================= */
   function formatMoney(value, currency = 'ج.م') {
     return roundMoney(value).toFixed(2) + ' ' + String(currency);
   }
@@ -1418,18 +1408,6 @@
     } catch (_) {
       return null;
     }
-  }
-
-  // د-تحسين: تنبيه صلاحية صريح لصنف بتاريخ فاسد — يعرض في شاشة
-  // المخزون وبطاقة الصنف بدل الصمت. null = بلا تاريخ صلاحية أصلًا.
-  function expiryWarning(product, now = new Date()) {
-    if (!product || typeof product !== 'object') return null;
-    if (!product.expiryDate) return null;
-    const days = daysToExpiry(product.expiryDate, now);
-    if (days === null) return 'تاريخ صلاحية غير صالح — راجع التاريخ';
-    if (days < 0) return 'انتهت الصلاحية';
-    if (days <= 7) return `تنتهي الصلاحية خلال ${days} يوم`;
-    return null;
   }
 
   // تاريخ اليوم بالعربية بتوقيت القاهرة (يوم المحل) لا الجهاز.
@@ -1485,6 +1463,7 @@
   // فقط في أول الخلية، و"" داخل المقتبسة علامة حرفية، و"" وحدها خلية
   // فارغة (الكود القديم كان يحوّلها إلى علامة تنصيص واحدة فيمسح بها
   // باركودًا/وصفًا عند الاستيراد بدل تركه كما هو).
+  /* ================= ملفات CSV والاستيراد ================= */
   function csvCells(line, delimiter) {
     const cells = [];
     let cell = '';
@@ -1871,11 +1850,6 @@
     return `"${text.replace(/"/g, '""')}"`;
   }
 
-  // بناء نص CSV من صفوف (كل صف مصفوفة خلايا) بفاصل ; كما في قوالب المنصة.
-  function toCsvRows(rows) {
-    return rows.map(row => row.map(csvCell).join(';')).join('\r\n') + '\r\n';
-  }
-
   // كشف تكرار صنف في نموذج المنيو قبل الحفظ: نفس الاسم أو نفس الباركود
   // غير الفارغ (بغض النظر عن حالة الأحرف والمسافات)، باستثناء الصنف
   // الجاري تعديله. يرجع {field:'name'|'barcode', existing} أو null.
@@ -1917,6 +1891,7 @@
      مقروءة ([]) فلا يدخل مبلغها درجًا ولا تقرير طريقة. */
   const PAYMENT_METHODS = ['نقدي', 'بطاقة', 'محفظة'];
   const CORRUPT_PAYMENT_LABEL = 'دفع فاسد — راجع الفاتورة';
+  /* ================= أجزاء الدفع ================= */
   function validPaymentParts(sale) {
     const total = parseArabicNumber(sale && sale.total) || 0;
     const raw = sale && Array.isArray(sale.paymentParts) ? sale.paymentParts : null;
@@ -2138,6 +2113,7 @@
   // بصمت). الخزينة = قبض − صرف؛ ودين كل طرف = دين − سداد.
   const LEDGER_KINDS = ['treasury-in', 'treasury-out', 'supplier-debt',
     'supplier-payment', 'customer-debt', 'customer-payment'];
+  /* ================= دفتر الخزينة والمخزون ================= */
   function ledgerBalances(moves) {
     const balances = { treasury: 0, suppliers: {}, customers: {}, totalSupplierDebt: 0, totalCustomerDebt: 0 };
     (Array.isArray(moves) ? moves : []).forEach(move => {
@@ -2173,24 +2149,6 @@
     if ((m.kind.startsWith('supplier-') || m.kind.startsWith('customer-'))
         && !String(m.partyName || '').trim()) return 'اكتب اسم الطرف (مورّد/عميل)';
     return '';
-  }
-
-  // المرحلة 4 — عدّادا عميل: الأساس المقروء بقيمته (عربي/نصي/
-  // كسري) بدل أساس «صحيح وإلا صفر» الذي كان يصفّر تاريخ عميل
-  // قديم عند أول بيع/استرجاع تالٍ. القواعد نفسها تشترط الأساس
-  // العددي في المعاملة، فالشفاء يكون بكتابة مستقلة سابقة لها
-  // (في المستودع) لا داخلها.
-  function customerCounterBase(customer) {
-    const c = (customer && typeof customer === 'object') ? customer : {};
-    return {
-      ordersCount: Math.max(0, Math.floor(legacyNum(c.ordersCount))),
-      totalSpent: roundMoney(Math.max(0, legacyNum(c.totalSpent)))
-    };
-  }
-  function customerCountersNeedHeal(customer) {
-    const c = (customer && typeof customer === 'object') ? customer : {};
-    return !Number.isInteger(c.ordersCount) || c.ordersCount < 0
-      || !(typeof c.totalSpent === 'number' && Number.isFinite(c.totalSpent) && c.totalSpent >= 0);
   }
 
   // ملخص «متابعة المحل» على الفون: حساب نقي من البيانات المحمّلة أصلًا في
@@ -2287,6 +2245,7 @@
     return overviewTimestamp(shift.openedAt) || overviewTimestamp(shift.date)
       || overviewTimestamp(shift.createdAt) || 0;
   }
+  /* ================= ملخص المحل ================= */
   function storeOverviewSummary(input) {
     const data = input || {};
     const user = data.currentUser || {};
@@ -2443,6 +2402,7 @@
   // على TZ الجهاز ولا على DST. en-CA تعطي YYYY-MM-DD مباشرة.
   const CAIRO_TIME_ZONE = 'Africa/Cairo';
   let cairoDateFormatter = null;
+  /* ================= توقيت القاهرة ================= */
   function cairoFormatter() {
     if (!cairoDateFormatter) {
       cairoDateFormatter = new Intl.DateTimeFormat('en-CA', {
@@ -2506,6 +2466,7 @@
       days: Math.round((end - start) / 86400000)
     };
   }
+  /* ================= تقرير الفترة ================= */
   function storePeriodReport(input) {
     const data = input || {};
     const startMs = Number(data.startMs) || 0;
@@ -3153,117 +3114,6 @@
     return report;
   }
 
-  // صفوف شيت التقرير من نفس كائن الحساب الذي تعرضه الشاشة — مصدر واحد
-  // للأرقام، فلا يختلف الشيت عن الشاشة. الأرقام خام لتُحسب في Excel.
-  function periodReportCsvRows(report, meta) {
-    const info = meta || {};
-    const statusLabel = { active: 'ظاهر', hidden: 'مخفي', deleted: 'محذوف', unknown: 'غير موجود في المنيو الحالية' };
-    const percent = value => value === null || value === undefined ? '' : Math.round(value * 10) / 10;
-    const rows = [
-      [info.title || 'تقرير المحل الدوري'],
-      ['المحل', info.storeName || ''],
-      ['الفترة', info.periodLabel || ''],
-      ['من', reportDateKey(report.startMs)],
-      ['إلى', reportDateKey(report.endMs - 1)],
-      ['تاريخ إنشاء التقرير', info.generatedLabel || ''],
-      ['حالة البيانات', info.partial
-        ? 'بيانات جزئية — لم تُجلب كل فواتير الفترة'
-        : info.comparisonPartial
-          ? 'بيانات الفترة مكتملة — لكن المقارنة بالفترة السابقة جزئية (لم تُجلب كل فواتيرها)'
-          : 'بيانات مكتملة'],
-      [],
-      ['الملخص'],
-      ['البند', 'القيمة'],
-      ['إجمالي الإيرادات', report.totals.revenue],
-      ['المصاريف', report.totals.expenses],
-      ['الصافي (إيرادات - مصاريف)', report.totals.net],
-      ['هامش الربح قبل المصاريف', report.totals.margin],
-      ['صافي الربح (هامش - مصاريف)', report.totals.netProfit],
-      ['أسطر بلا تكلفة معروفة (الهامش تقديري)', report.totals.unknownCostItems || 0],
-      ['عدد الفواتير', report.totals.invoiceCount],
-      ['متوسط الفاتورة', Math.round(report.totals.averageInvoice * 100) / 100],
-      ['عدد المرتجعات', report.totals.returnsCount],
-      ['إجمالي المرتجعات', report.totals.returnsTotal],
-      // ح-3: قيود مردود ورديات مغلقة — للظهور لا للخصم (المرتجعة
-      // مستبعدة من الإيراد أصلًا)، فلا تُجمع فوق إجمالي المرتجعات.
-      ['قيود مردود ورديات مغلقة (عدد)', (report.returnAdjustments && report.returnAdjustments.count) || 0],
-      ['قيود مردود ورديات مغلقة (إجمالي)', (report.returnAdjustments && report.returnAdjustments.total) || 0],
-      ['إجمالي الخصومات', report.totals.discountTotal],
-      ['إجمالي الضريبة', report.totals.taxTotal],
-      ['رسوم التوصيل', report.totals.deliveryFees || 0],
-      ['طلبات التوصيل', report.totals.deliveryCount || 0],
-      ['خصم نقاط تاريخي', report.totals.loyaltyDiscountTotal || 0],
-      [],
-      ['المقارنة بالفترة السابقة المماثلة'],
-      ['البند', 'الفترة الحالية', 'الفترة السابقة', 'نسبة التغير %'],
-      ['الإيرادات', report.totals.revenue, report.comparison.previous.revenue, percent(report.comparison.revenueChangePercent)],
-      ['المصاريف', report.totals.expenses, report.comparison.previous.expenses, percent(report.comparison.expensesChangePercent)],
-      ['الصافي', report.totals.net, report.comparison.previous.net, percent(report.comparison.netChangePercent)],
-      ['عدد الفواتير', report.totals.invoiceCount, report.comparison.previous.invoiceCount, percent(report.comparison.invoiceChangePercent)],
-      [],
-      ['طرق الدفع'],
-      ['طريقة الدفع', 'عدد الفواتير', 'الإجمالي', 'النسبة %'],
-      ...report.payments.map(payment => [payment.method, payment.count, payment.total, percent(payment.share)]),
-      [],
-      ['تفصيل كل يوم'],
-      ['اليوم', 'الإيرادات', 'المصاريف', 'الصافي', 'عدد الفواتير', 'المرتجعات'],
-      ...report.daily.map(day => [day.dateKey, day.revenue, day.expenses, day.net, day.invoiceCount, day.returnsCount]),
-      [],
-      ['الورديات'],
-      ['رقم الوردية', 'الحالة', 'فتحها', 'وقت الفتح', 'وقت الإغلاق', 'عدد الفواتير', 'إجمالي المبيعات', 'مبيعات نقدية', 'مصاريف الوردية', 'رصيد الافتتاح', 'النقد المتوقع', 'النقد الفعلي', 'الفارق'],
-      ...report.shifts.map(shift => [
-        shift.shiftNo ?? '',
-        shift.status === 'open' ? 'مفتوحة' : 'مغلقة',
-        shift.openedByName,
-        // دفعة D: تاريخ عربي مقروء لا ISO، ووردية قديمة بلا
-        // openedAt لا ترمي RangeError فينهار الشيت كله.
-        Number(shift.openedAt) > 0
-          ? new Date(shift.openedAt).toLocaleString('ar-EG') : 'بلا تاريخ',
-        Number(shift.closedAt) > 0
-          ? new Date(shift.closedAt).toLocaleString('ar-EG') : '',
-        shift.invoiceCount,
-        shift.salesTotal,
-        shift.cashSales,
-        shift.shiftExpenses,
-        shift.openingCash,
-        shift.expectedCash,
-        shift.actualCash ?? '',
-        shift.cashDifference ?? ''
-      ]),
-      ['إجمالي الورديات المغلقة', report.shiftTotals.closedCount, '', '', '', '', '', '', '', '', report.shiftTotals.expectedCash, report.shiftTotals.actualCash, report.shiftTotals.cashDifference],
-      [],
-      // دفعة D: تفصيل قيود المردود لا عددها وإجماليها فقط.
-      ['تفصيل قيود مردود الورديات المغلقة'],
-      ['رقم الفاتورة', 'رقم الوردية الأصلية', 'الإجمالي', 'نقدي', 'التاريخ'],
-      ...((report.returnAdjustments && report.returnAdjustments.items) || []).map(adj => [
-        adj.invoiceNo ?? '—', adj.shiftNo ?? '—', adj.total, adj.cash,
-        adj.createdAt > 0 ? new Date(adj.createdAt).toLocaleString('ar-EG') : 'بلا تاريخ'
-      ]),
-      [],
-      ['تحليل المنيو — كل الأصناف'],
-      ['الصنف', 'الفئة', 'الحالة', 'الكمية المباعة', 'الإيراد', 'نسبة الكمية %', 'نسبة الإيراد %', 'عدد الفواتير'],
-      ...report.items.map(item => [
-        item.name,
-        item.category,
-        statusLabel[item.status] || item.status,
-        item.qty,
-        Math.round(item.revenue * 100) / 100,
-        percent(item.qtyShare),
-        percent(item.revenueShare),
-        item.invoiceCount
-      ]),
-      [],
-      ['المصاريف بالفئة'],
-      ['الفئة', 'العدد', 'الإجمالي'],
-      ...report.expensesByCategory.map(entry => [entry.category, entry.count, entry.total]),
-      [],
-      ['تفصيل المصاريف'],
-      ['اليوم', 'الفئة', 'ملاحظة', 'المبلغ', 'سجلها'],
-      ...report.expenses.map(expense => [expense.dateKey, expense.category, expense.note, expense.amount, expense.byUserName])
-    ];
-    return rows;
-  }
-
   /* ===== ملفات Excel احترافية منظمة =====
      مكتبة xlsx الكسولة (SheetJS المجانية) تتجاهل الألوان والحدود فعليًا،
      فالشيتات كانت تنزل خامًا غير منظمة. هذا مولّد XLSX صغير يبني ملفًا
@@ -3616,6 +3466,7 @@
   }
 
   // أوراق تقرير المحل الدوري/الملخص الشهري من نفس كائن حساب الشاشة.
+  /* ================= شيتات التقرير والنسخة الاحتياطية ================= */
   function periodReportXlsxSheets(report, meta) {
     const info = meta || {};
     // ح-8: سجلات بلا تاريخ لا تدخل أرقام التقرير — الشيت يعلّم ذلك
@@ -4059,9 +3910,6 @@
     if (by === String(uid || '')) return { state: 'mine' };
     return { state: 'theirs', byName: String(o.resumedByName || o.createdByName || 'كاشير آخر') };
   }
-  function parkedClaimPatch(uid, nowMs) {
-    return { resumedById: String(uid || ''), resumedAtMs: Number(nowMs) || Date.now() };
-  }
 
   // حدود حجم النسخة الاحتياطية السحابية: مستند Firestore حدّه 1MB، والنسخة
   // الكاملة في مستند واحد كانت تفشل بصمت عند تجاوزه. القرار هنا نقي قابل
@@ -4069,6 +3917,7 @@
   // الحد تحذير قبل الكتابة.
   const CLOUD_BACKUP_WARN_BYTES = 750000;
   const CLOUD_BACKUP_MAX_BYTES = 950000;
+  /* ================= النسخ الاحتياطي السحابي والمُجزأ ================= */
   function estimateJsonBytes(value) {
     const text = JSON.stringify(value) || '';
     return typeof TextEncoder !== 'undefined'
@@ -4264,6 +4113,7 @@
      الفحوص حساب نقي من الحالة المحمّلة والقياسات الموجودة — صفر قراءات
      Firestore إضافية؛ فحص الاتصال الحي بزر صريح عند المستدعي فقط. */
   const HEALTH_ERROR_LOG_MAX = 50;
+  /* ================= صحة النظام ================= */
   function sanitizeHealthMessage(value) {
     let text = String(value === null || value === undefined ? '' : value);
     text = text.replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '[بريد مخفي]');
@@ -4632,6 +4482,7 @@
   // تطبيع رقم واتساب إلى صيغة دولية بالأرقام فقط كما يطلب wa.me:
   // يقبل +20… أو 0020… أو المحلي المصري 01… (11 رقمًا) فيحوّله،
   // ويرفض ما عداه (طول 8–15 رقمًا ولا يبدأ بصفر بعد التطبيع).
+  /* ================= واتساب ================= */
   function normalizeWhatsappNumber(value) {
     let text = arabicDigitsToLatin(String(value || '').trim())
       .replace(/[\s\-().]/g, '');
@@ -4798,6 +4649,7 @@
   // رقم عربي قديم («٥٠») يُقرأ بقيمته لا يُصفَّر: Number عليه
   // NaN فيصفّره؛ التحويل العربي أولًا، وNumber احتياطًا لصيغ
   // يقبلها هو وحده («1e3»).
+  /* ================= الوصفات والتكاليف ================= */
   function roundQty(value) {
     const parsed = parseArabicNumber(value);
     const number = parsed === null ? Number(value) : parsed;
@@ -5160,6 +5012,7 @@
   // م-25: دمج سطور شراء مكررة لنفس الصنف — الكمية مجموع،
   // والتكلفة متوسط مرجح، والمستلم مجموع مقصوص على المطلوب المدمج.
   // بلا دمج كان كل سطر مكرر يأخذ كامل المستلم فيتضاعف الاستلام.
+  /* ================= الشراء والجرد ================= */
   function mergePurchaseLines(lines) {
     const byId = new Map();
     (Array.isArray(lines) ? lines : []).forEach(line => {
@@ -5428,6 +5281,7 @@
   // النسخة الاحتياطية الأسبوعية التلقائية: تُستحق بعد 7 أيام كاملة منذ
   // آخر نسخة ناجحة. بلا آخر نسخة تُستحق فورًا. منطق نقي قابل للاختبار.
   const WEEKLY_BACKUP_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
+  /* ================= النسخة الأسبوعية والدخول ================= */
   function weeklyBackupDue(lastSuccessMs, nowMs) {
     const now = Number(nowMs) || Date.now();
     const last = Number(lastSuccessMs) || 0;
@@ -5730,12 +5584,6 @@
     // الفئة القديمة كانت تجعل المسح مستحيلًا.
     return String(selectedValue ?? '').trim();
   }
-  // د-4: حجم بسعر صفر/غائب كان يُحفظ بصمت ثم يُرفض عند البيع.
-  function validateMenuSizes(sizes) {
-    return (Array.isArray(sizes) ? sizes : [])
-      .filter(s => s && String(s.name || '').trim() && !(Number(s.price) > 0))
-      .map(s => String(s.name));
-  }
   // د-6: تغيّرات الكمية من الاستيراد — تُسجَّل حركة مخزون لكل
   // صنف موجود تغيّرت كميته، لا تغيير صامت بلا أثر.
   function importQtyChanges(oldProducts, newProducts) {
@@ -5754,19 +5602,6 @@
     });
     return out;
   }
-  // د-5: صنف الوصفة لا يُخزَّن مباشرة — شراؤه كان يزيد كمية لا
-  // تُستخدم أبدًا. أرجع أسماء المرفوضة؛ [] = الكل صالح للشراء.
-  function validatePurchaseItems(items, products) {
-    const byId = new Map((Array.isArray(products) ? products : [])
-      .filter(p => p && p.id).map(p => [String(p.id), p]));
-    return (Array.isArray(items) ? items : [])
-      .filter(item => item && hasRecipe(byId.get(String(item.productId))))
-      .map(item => String((byId.get(String(item.productId)) || {}).name || item.productId || ''));
-  }
-  // د-7: deleted/active موحّدة — نص 'false' ليست محذوفة، ونص
-  // 'true' محذوفة، والغائب نشط. نفس قاعدة القواعد flagOn.
-  function isDeletedDoc(doc) { return isDeletedFlag(doc && doc.deleted); }
-  function isActiveDoc(doc) { return !!doc && isActiveFlag(doc.active) && !isDeletedFlag(doc.deleted); }
   // د-8: عدّادات الأقسام من القائمة الكاملة لا المعروض فقط.
   function menuSectionTotals(products) {
     const totals = { all: 0 };
@@ -5798,24 +5633,6 @@
   }
   // د-10: «المزيد» يظهر فقط حين يوجد المزيد فعلًا.
   function shouldShowMore(total, shown) { return Number(total) > Number(shown); }
-  // د-11: اسم واحد لكل شاشة من مصدر واحد — لا «شاشة المطبخ KDS»
-  // هنا و«المطبخ» هناك. العنوان من الخريطة والوصف من خريطة الوصف.
-  const SCREEN_NAMES = Object.freeze({
-    overview: 'نظرة عامة', cashier: 'الكاشير', stock: 'المخزون', products: 'المنيو',
-    kitchen: 'المطبخ', tables: 'الطاولات', reports: 'التقارير', customers: 'العملاء'
-  });
-  const SCREEN_SUBTITLES = Object.freeze({
-    overview: 'حال المحل الآن في نظرة سريعة',
-    cashier: 'استقبال طلبات الصالة والسفري والتوصيل والاستلام',
-    stock: 'متابعة الكميات والإضافات والنواقص',
-    products: 'إضافة وتعديل واستيراد أصناف المطعم والكافيه',
-    kitchen: 'طلبات الصالة والتوصيل المفتوحة — كل طلب بطاقة بمرحلته، والأقدم أولًا',
-    tables: 'متابعة إشغال طاولات الصالة',
-    reports: 'قراءة أداء المطعم والمبيعات',
-    customers: 'بحث بالتليفون وسجل طلبات كل عميل'
-  });
-  function screenTitle(view) { return SCREEN_NAMES[view] || SCREEN_NAMES.cashier; }
-  function screenSubtitle(view) { return SCREEN_SUBTITLES[view] || SCREEN_SUBTITLES.cashier; }
   // د-13: شرح شاشة المطبخ (KDS) بالعربي — ماذا تعرض والشارات ماذا تعني.
   function kdsExplanation() {
     return 'شاشة عرض المطبخ: تعرض طلبات الصالة والتوصيل المفتوحة فقط، كل طلب بطاقة بمرحلته (جديد ثم قيد التحضير ثم جاهز ثم تم التسليم). الأقدم أولًا؛ والطلب الذي يتجاوز حد التأخير يظهر بشارة «متأخر». الشارات أعلى الشاشة إحصاءات للحالة الحالية، لا أزرار تصفية.';
@@ -5829,16 +5646,6 @@
   function kitchenBoardLimitLabel(shown, total) {
     if (!(total > shown)) return '';
     return `يُعرض أقدم ${shown} طلب من ${total} مفتوحًا.`;
-  }
-  // د-14: شريط الحالة يعرض الحالة الحقيقية — لا صمت عند الفشل
-  // ولا طمأنة كاذبة «مزامنة محدثة» بلا مزامنة فعلية.
-  function statusBarState(input) {
-    const s = input || {};
-    if (s.lastError) return { tone: 'bad', text: `تعذرت المزامنة: ${String(s.lastError)} — البيانات المعروضة قد تكون قديمة.` };
-    if (!s.online) return { tone: 'warn', text: 'بلا اتصال — التغييرات تُحفظ محليًا وتُزامَن عند عودة الاتصال.' };
-    if (Number(s.pendingSync) > 0) return { tone: 'warn', text: `مبيعات بانتظار المزامنة: ${Number(s.pendingSync)} — لم تُرسل بعد.` };
-    if (s.lastSyncMs) return { tone: 'ok', text: `مزامنة محدثة — آخر مزامنة ${formatDateShort(s.lastSyncMs)}.` };
-    return { tone: 'muted', text: 'لم تتم المزامنة بعد — الحالة غير مؤكدة.' };
   }
   // د-17: أكواد auth/... والرسائل التقنية تُعرض عربية مفهومة.
   function friendlyAuthError(error) {
@@ -5930,22 +5737,17 @@
       return typeof navigator !== 'undefined' && Number(navigator.maxTouchPoints || 0) > 0;
     } catch (_) { return false; }
   }
-  // د-تحسين: نوع «إضافة» كان يُعرض «أخرى» في مواضع — التسمية
-  // هنا واحدة: إضافة = إضافة، أخرى = أخرى.
-  function addonTypeLabel(type) {
-    return type === 'addon' ? 'إضافة' : (type === 'other' ? 'أخرى' : '');
-  }
 
   global.MatgarUtils = Object.freeze({
     escapeHtml, isAdminRole, normalizeRole, internalEmailForUsername, usernameEmailProblem, isAdminUser, sameId, findById, mergeSettingsForm, validateSettingsForm, auditTimeMs, expensesInRange, isTrueFlag, isFalseFlag, isReturned, isDeletedFlag, isActiveFlag, isActiveSale, normalizeReturnedFlag, parseArabicNumber, expenseAmount, expenseCategory, normalizeExpenseRecord, normalizeBarcode, barcodeKey, roundMoney, sumMoneyField, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
     csvCells, mapCsvHeader, parseCSV, parseCSVWithMeta, prepareMenuImport, importNumber,
-    csvCell, toCsvRows, findDuplicateProduct, shiftCashSummary, shiftCloseSummary, expenseBelongsToShift, expenseShiftIdFor, storeOverviewSummary, lowStockProducts, currentStockRows, isAlreadyReturnedError,
+    csvCell, findDuplicateProduct, shiftCashSummary, shiftCloseSummary, expenseBelongsToShift, expenseShiftIdFor, storeOverviewSummary, lowStockProducts, currentStockRows, isAlreadyReturnedError,
     PAYMENT_METHODS, paymentPartsOf, paymentPartsCorrupt, paymentAmountOf, paymentCashAmount, paymentLabel,
     normalizeWhatsappNumber, dailyWhatsappSummary, whatsappDailyLink, whatsappExcelSharePlan,
-    normalizeCustomerPhone, createSearchRateLimiter, deliverySettings, deliveryFeeForZone, deliveryFeeCheck, isDeliverySale, openDeliveryOrders, staleDeliveryOrders, deliveryOrderAgeGroup, isKitchenBoardSale, deliveryCustomerSummary, ORDER_TYPES, orderTypeMeta,
+    normalizeCustomerPhone, createSearchRateLimiter, deliverySettings, deliveryFeeForZone, deliveryFeeCheck, isDeliverySale, openDeliveryOrders, staleDeliveryOrders, isKitchenBoardSale, deliveryCustomerSummary, ORDER_TYPES, orderTypeMeta,
     normalizeSupplierName, hasSupplierName,
-    normalizeOrderType, orderLabelForSale, TABLE_STATUS, tablePickerOptions, normalizeTableReference, ownOpenShifts, otherOpenShifts, kitchenOrderAge, staleKitchenOrders, isStuckKitchenSale, stuckTableSales, kitchenStuckReleasePlan, findZeroPriceSaleLines, zeroPriceSaleMessage, kitchenOrderGroups, KITCHEN_WARN_MS, KITCHEN_BULK_SERVE_MS, kitchenLateSettings, kitchenSimpleModeSettings, kitchenAdvancePlan, canChangeKitchenSimpleMode, applyKitchenSimpleModeSetting, kitchenOrderLate, kitchenStageStartMs, KITCHEN_LATE_DEFAULT_MINUTES, userRoleLabel, userLastLoginMs, userLastLoginText, userStatusLabel, defaultMinQtySettings, DEFAULT_MIN_QTY_DEFAULT, nextShiftNo, offlineShiftMessage, mergeOwnShifts, mergeSalesById, resolveOfflineShiftId, queuedInvoicesForShift,
-    MENU_SECTIONS, MENU_CATEGORIES, normalizeMenuCategory, menuCategoryOrder, sortProductsByMenuCategory, menuSectionOf, menuTypeOf, menuSectionLabel, groupMenuBySection, rankProductsBySales,
+    normalizeOrderType, orderLabelForSale, TABLE_STATUS, tablePickerOptions, normalizeTableReference, ownOpenShifts, otherOpenShifts, kitchenOrderAge, staleKitchenOrders, isStuckKitchenSale, stuckTableSales, kitchenStuckReleasePlan, findZeroPriceSaleLines, zeroPriceSaleMessage, kitchenOrderGroups, KITCHEN_WARN_MS, KITCHEN_BULK_SERVE_MS, kitchenLateSettings, kitchenSimpleModeSettings, kitchenAdvancePlan, canChangeKitchenSimpleMode, applyKitchenSimpleModeSetting, kitchenOrderLate, kitchenStageStartMs, KITCHEN_LATE_DEFAULT_MINUTES, userRoleLabel, userLastLoginMs, userLastLoginText, defaultMinQtySettings, DEFAULT_MIN_QTY_DEFAULT, nextShiftNo, offlineShiftMessage, mergeOwnShifts, mergeSalesById, resolveOfflineShiftId, queuedInvoicesForShift,
+    MENU_SECTIONS, MENU_CATEGORIES, normalizeMenuCategory, menuCategoryOrder, sortProductsByMenuCategory, menuSectionOf, menuTypeOf, groupMenuBySection, rankProductsBySales,
     receiptPreviewData, lastSuccessfulSale,
     describeFirestoreError,
     withTimeout, OPERATION_TIMEOUT_MS, loadScriptOnce, createKeyedHistoryLoader,
@@ -5957,22 +5759,22 @@
     PURCHASE_STATUS_LABELS, purchaseOrderTotals,
     applyPurchaseReceipt, mergePurchaseLines, validatePurchaseLines, stockCountLines, stockCountSkippedRecipes, stockCountTotals, prepareStockCountSettlement, stockCountXlsxSheets,
     nextCalendarDayMs, cairoDateKey, cairoDayStartMs, cairoNextDayStartMs, reportDayStart, reportDateKey, storePeriodReport, storePeriodReportCached, periodReportFingerprint,
-    periodReportCsvRows, periodReportXlsxSheets, backupXlsxSheets, buildStyledXlsx, monthSummaryRange,
+    periodReportXlsxSheets, backupXlsxSheets, buildStyledXlsx, monthSummaryRange,
     createPasswordVerifier, verifyPasswordVerifier,
     createSessionSignature, verifySessionSignature,
     estimateJsonBytes, cloudBackupDecision, CLOUD_BACKUP_WARN_BYTES, CLOUD_BACKUP_MAX_BYTES, splitBackupText, joinBackupChunks, BACKUP_CHUNK_MAX_BYTES, backupRestoreSummary, backupCompleteness, mergeLocalBackupRestore, overviewTimestamp,
-    parkedClaimStatus, parkedClaimPatch, PARKED_CLAIM_TTL_MS,
+    parkedClaimStatus, PARKED_CLAIM_TTL_MS,
     weeklyBackupDue, WEEKLY_BACKUP_INTERVAL_MS,
     sanitizeHealthMessage, addHealthError, healthErrorSummary, healthErrorFreshness, healthAgeLabel,
     systemHealthChecks, HEALTH_ERROR_LOG_MAX,
     loginRecordDecision, attemptLoginCandidates, loginEmailCandidates, loginFailureMessage,
-    ledgerBalances, ledgerMoveProblem, customerCounterBase, customerCountersNeedHeal,
+    ledgerBalances, ledgerMoveProblem,
     PENDING_ONLINE_SALE_KEY, readPendingOnlineSaleOperation, writePendingOnlineSaleOperation, clearPendingOnlineSaleOperation,
-    expiryWarning, categoryForEditForm, categoryForSave, validateMenuSizes, importQtyChanges, validatePurchaseItems,
-    isDeletedDoc, isActiveDoc, menuSectionTotals, filterMenuSectionSearch, customersBackTarget, shouldShowMore,
-    SCREEN_NAMES, SCREEN_SUBTITLES, screenTitle, screenSubtitle, kdsExplanation,
+    categoryForEditForm, categoryForSave, importQtyChanges,
+    menuSectionTotals, filterMenuSectionSearch, customersBackTarget, shouldShowMore,
+    kdsExplanation,
     createViewHistory,
-    deliveryBoardLimitLabel, kitchenBoardLimitLabel, statusBarState, friendlyAuthError, returnResultMessage,
-    resolveTabId, customerSearchResults, addonTypeLabel, isTouchDevice
+    deliveryBoardLimitLabel, kitchenBoardLimitLabel, friendlyAuthError, returnResultMessage,
+    resolveTabId, customerSearchResults, isTouchDevice
   });
 }(window));

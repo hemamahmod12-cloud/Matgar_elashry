@@ -55,13 +55,10 @@ test('تقرير 7 أيام: مجموع يدوي والشيت مطابق وال�
   assert.deepEqual(plain(report.expenses.map(e => e.amount).sort()), [0.1, 0.2]);
   assert.equal(report.shifts[0].shiftExpenses, 0.3);
   assert.equal(report.shifts[0].expectedCash, 130.1); // 0.1 افتتاح + 130.3 نقدي - 0.3 مصاريف
-  const rows = U.periodReportCsvRows(report, { partial: false });
-  const flat = rows.map(row => row.join('|'));
-  assert.ok(flat.includes('إجمالي الإيرادات|130.3'));
-  assert.ok(flat.includes('أسطر بلا تكلفة معروفة (الهامش تقديري)|1'));
   const sheets = U.periodReportXlsxSheets(report, {});
   const summaryText = JSON.stringify(sheets[0].rows);
   assert.ok(summaryText.includes('130.3'));
+  assert.ok(summaryText.includes('إجمالي الإيرادات'));
   assert.ok(summaryText.includes('أسطر بلا تكلفة معروفة'));
 });
 
@@ -195,9 +192,11 @@ test('بيع جديد يتجاهل حقول نقاط قديمة، وتقرير �
   assert.equal(report.totals.margin, 50); // هامش أصناف 60 − خصم نقاط تاريخي 10
   assert.equal('loyaltyEarned' in report.totals, false);
   assert.equal('loyaltyRedeemed' in report.totals, false);
-  const rows = U.periodReportCsvRows(report, {});
-  assert.ok(rows.some(row => row[0] === 'خصم نقاط تاريخي' && row[1] === 10));
-  assert.ok(!rows.some(row => row[0] === 'نقاط ولاء مكتسبة' || row[0] === 'نقاط ولاء مستبدلة'));
+  const sheets = U.periodReportXlsxSheets(report, {});
+  const summaryText = JSON.stringify(sheets[0].rows);
+  assert.ok(summaryText.includes('خصم نقاط تاريخي'));
+  assert.ok(!summaryText.includes('نقاط ولاء مكتسبة'));
+  assert.ok(!summaryText.includes('نقاط ولاء مستبدلة'));
 });
 
 /* ---------- شراء: استلام جزئي/كامل وسطور مكررة ---------- */

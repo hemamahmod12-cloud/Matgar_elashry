@@ -1,3 +1,4 @@
+// دخان المستودع: قراءة وكتابة واشتراك عبر مستندات Firestore وهمية — أبسط مسار يثبت أن المستودع يعمل قبل اختباراته التفصيلية.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');

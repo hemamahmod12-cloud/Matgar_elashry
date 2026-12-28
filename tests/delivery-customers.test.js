@@ -446,10 +446,11 @@ test('تقرير الفترة: رسوم توصيل وخصم نقاط تاريخ�
   assert.equal('loyaltyRedeemed' in report.totals, false);
   assert.equal(report.totals.loyaltyDiscountTotal, 10);
   assert.equal(report.totals.margin, 140); // 120 هامش أصناف − 10 خصم تاريخي + 30 رسوم
-  const rows = MatgarUtils.periodReportCsvRows(report, {});
-  assert.ok(rows.some(row => row[0] === 'رسوم التوصيل' && row[1] === 30));
-  assert.ok(rows.some(row => row[0] === 'خصم نقاط تاريخي' && row[1] === 10));
-  assert.ok(!rows.some(row => row[0] === 'نقاط ولاء مكتسبة'));
+  const sheets = MatgarUtils.periodReportXlsxSheets(report, {});
+  const summaryText = JSON.stringify(sheets[0].rows);
+  assert.ok(summaryText.includes('رسوم التوصيل'));
+  assert.ok(summaryText.includes('خصم نقاط تاريخي'));
+  assert.ok(!summaryText.includes('نقاط ولاء مكتسبة'));
 });
 
 /* ---------- القواعد والواجهة (فحص مصدر — لا محاكي قواعد) ---------- */

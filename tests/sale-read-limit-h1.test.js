@@ -67,7 +67,7 @@ const count = (body, re) => (body.match(re) || []).length;
 
 /* قراءة مستند الموظف (users/{uid}) واحدة لكل طلب عمليًا: نفس
    المستند ونفس الاستدعاء في كل عملية — انظر نموذج العدّ أعلاه. */
-const STAFF_FNS = new Set(['isStaff', 'isAdmin', 'staffData', 'staffDoc',
+const STAFF_FNS = new Set(['isStaff', 'isAdmin', 'staffData',
   'signedIn', 'flagOn', 'staffRole']);
 
 /* وصولات getAfter/existsAfter لدالة دخول مع إغلاقها المتعدي. */

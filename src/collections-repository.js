@@ -203,6 +203,7 @@
   }
 
   // اسم المجموعة في Firestore مقابل اسمها في حالة التطبيق.
+  /* ================= أسماء المجموعات ================= */
   function collectionNameFor(name) {
     return name === 'moves' ? 'stockMoves' : name === 'parked' ? 'parkedOrders' : name;
   }
@@ -326,6 +327,7 @@
     }
   }
 
+  /* ================= لقطة البذرة والاستعلامات ================= */
   function seedSnapshot(name, items) {
     const snapshot = new Map();
     (Array.isArray(items) ? items : []).forEach((item, index) => {
@@ -1172,6 +1174,7 @@
     return result;
   }
 
+  /* ================= كتابة الحالة والحذف الناعم ================= */
   function normalizeCategoryId(value, index) {
     return String(value || '')
       .trim()
@@ -2043,6 +2046,7 @@
     return true;
   }
 
+  /* ================= الاشتراكات اللحظية ================= */
   function subscribeCollection(name, onChange, onError) {
     return collection(name).onSnapshot(snapshot => {
       const items = snapshot.docs.map(item => withDate({ ...item.data(), id: item.id }));
@@ -2198,6 +2202,7 @@
 
   const LOYALTY_SETTING_KEYS = ['loyaltyEnabled', 'loyaltyEarnPerAmount',
     'loyaltyPointValue', 'loyaltyMaxPercent', 'loyaltyRedeemRole'];
+  /* ================= العملاء ================= */
   function stripLoyaltySettings(settings) {
     const clean = { ...(settings || {}) };
     LOYALTY_SETTING_KEYS.forEach(key => delete clean[key]);
@@ -2529,6 +2534,7 @@
     return true;
   }
 
+  /* ================= المنتجات والمستخدمون ================= */
   function subscribeProducts(onChange, onError) {
     return subscribeCollection('products', items => {
       const visible = items.filter(item => !isDeletedFlag(item.deleted))
@@ -3134,6 +3140,7 @@
     return closed;
   }
 
+  /* ================= إحياء قيم النسخة الاحتياطية ================= */
   function reviveBackupValue(value) {
     if (Array.isArray(value)) return value.map(reviveBackupValue);
     if (value && typeof value === 'object') {
@@ -3763,6 +3770,7 @@
     return requestId;
   }
 
+  /* ================= الحساب والأرقام القديمة ================= */
   function currentUid() {
     const auth = global.firebase && global.firebase.auth ? global.firebase.auth() : null;
     return auth && auth.currentUser ? auth.currentUser.uid : '';
@@ -3891,6 +3899,7 @@
   }
 
   // ت-6: تقريب عشري آمن لنصف القرش (إزاحة نصية لا ضرب عائم).
+  /* ================= المدفوعات وتسعير السطور ================= */
   function roundCents(value) {
     const num = numberOrZero(value);
     const sign = num < 0 ? -1 : 1;
@@ -4740,6 +4749,7 @@
   // الحارس المحلي (الطابور) وحده. نسخة محلية من
   // MatgarUtils.parkedClaimStatus حتى يبقى المستودع مكتفيًا بذاته.
   const PARKED_CLAIM_TTL_MS = 30 * 60 * 1000;
+  /* ================= الطلبات المعلّقة والمهلات ================= */
   function parkedClaimState(order, uid, nowMs) {
     const o = order && typeof order === 'object' ? order : {};
     if (isDeletedFlag(o.deleted)) return { state: 'gone' };

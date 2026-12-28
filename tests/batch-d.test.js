@@ -263,10 +263,8 @@ test('2) formatDateShort: مفقود/صفر/نص فاسد «بلا تاريخ»�
   assert.equal(U.formatDateShort('1766600000000'), good, 'رقم نصي صالح يُقبل');
   assert.equal(U.daysToExpiry('not-a-date'), null, 'تاريخ صلاحية فاسد لا يعطي NaN');
   assert.equal(U.daysToExpiry(''), null, 'بلا تاريخ صلاحية = null');
-  assert.equal(U.expiryWarning({ expiryDate: 'not-a-date' }), 'تاريخ صلاحية غير صالح — راجع التاريخ', 'فساد الصلاحية يُنبَّه');
-  assert.equal(U.expiryWarning({}), null, 'بلا تاريخ صلاحية = بلا تنبيه');
   // التنبيه نفسه معروض في شاشة المخزون (بانر) وبطاقة الصنف (شارة)
-  // بفحص daysToExpiry المباشر؛ الدالة expiryWarning موحّدة للاستخدام.
+  // بفحص daysToExpiry المباشر.
   assert.match(fnBody(appSrc, 'renderStockView'), /corruptExpiry/, 'شاشة المخزون تجمع أصناف الصلاحية الفاسدة');
   assert.match(fnBody(appSrc, 'renderStockView'), /تاريخ صلاحية غير صالح/, 'بانر الصلاحية الفاسدة معروض');
   assert.match(appSrc, /تاريخ صلاحية غير صالح/, 'شارة الصلاحية الفاسدة على بطاقة الصنف');
@@ -297,25 +295,18 @@ test('4) علامة needsPrice قديمة مع سعر حي صالح لا تمن�
     id => (id === 'tea' ? { ...product, needsPrice: true } : { id: 'cake', sellPrice: 0 }));
   assert.equal(JSON.stringify(zero.map(l => l.productId)), JSON.stringify(['cake']),
     'سطر بسعر حي صالح يمر رغم العلامة القديمة');
-  assert.deepEqual(U.validateMenuSizes([{ name: 'كبير', price: 0 }, { name: 'وسط', price: 15 }]), ['كبير'],
-    'حجم بسعر صفر يُرفض عند الحفظ');
-  assert.deepEqual(U.validateMenuSizes([{ name: 'وسط', price: 15 }]), [], 'أحجام صالحة تمر');
   assert.match(fnBody(appSrc, 'parseMenuJson'), /requirePositivePrice/, 'حفظ المنيو يرفض سعر حجم صفر');
   assert.match(cashierSrc, /currentSaleLinePrice/, 'الكاشير يفحص السعر الحي عند الإضافة');
 });
 
 /* ---------- 5) الوصفة: لا شراء مباشر، وحصص متداخلة ---------- */
-test('5) صنف الوصفة مرفوض في الشراء؛ وحصص الوصفة المتداخلة من المكونات', () => {
+test('5) حصص الوصفة المتداخلة من المكونات؛ والمحذوف صفر حصة', () => {
   const U = loadUtils();
   const products = [
     { id: 'soup', name: 'شوربة', recipe: [{ productId: 'lentil', qty: 2 }] },
     { id: 'lentil', name: 'عدس', qty: 5 },
     { id: 'tea', name: 'شاي', qty: 10 }
   ];
-  assert.deepEqual(U.validatePurchaseItems([{ productId: 'soup', qty: 1 }], products), ['شوربة'],
-    'شراء صنف وصفة مرفوض');
-  assert.deepEqual(U.validatePurchaseItems([{ productId: 'tea', qty: 1 }], products), [],
-    'شراء صنف عادي مسموح');
   // وصفة متداخلة: شوربة مميزة من شوربة (وصفة) + شاي؛ الشوربة حصصها
   // 2 من العدس (5÷2)، فالمميزة حصتان لا صفر.
   const nested = { id: 'special', name: 'شوربة مميزة', recipe: [{ productId: 'soup', qty: 1 }, { productId: 'tea', qty: 1 }] };
@@ -362,14 +353,7 @@ test('6) importQtyChanges يكشف تغيّر الكمية؛ وrecordStockMove �
 });
 
 /* ---------- 7) deleted/active موحّدة ---------- */
-test('7) deleted نصية «false» ليست محذوفة و«true» محذوفة؛ والغائب نشط', () => {
-  const U = loadUtils();
-  assert.equal(U.isDeletedDoc({ deleted: 'false' }), false, 'نص false ليست محذوفة');
-  assert.equal(U.isDeletedDoc({ deleted: 'true' }), true, 'نص true محذوفة');
-  assert.equal(U.isDeletedDoc({}), false, 'غائب = ليست محذوفة');
-  assert.equal(U.isActiveDoc({ active: 'true', deleted: 'false' }), true, 'نشط نصي');
-  assert.equal(U.isActiveDoc({ active: true, deleted: 'true' }), false, 'محذوف ليس نشطًا');
-  assert.equal(U.isActiveDoc({ deleted: false }), true, 'بلا active = نشط (بيانات قديمة)');
+test('7) القاعدة الموحدة deleted/active تُستخدم في سلة المحذوفات والمعلّقات', () => {
   assert.match(fnBody(appSrc, 'trashProducts'), /isDeletedFlag/, 'سلة المحذوفات تستخدم القاعدة الموحدة');
   assert.match(cashierSrc, /isDeletedFlag\(o\.deleted\)/, 'المعلّقات تخفي المحذوفة نصيًا');
 });
@@ -416,17 +400,9 @@ test('10) shouldShowMore يخفي الزر حين القائمة قصيرة؛ و
 });
 
 /* ---------- 11) اسم واحد لكل شاشة ---------- */
-test('11) screenTitle/screenSubtitle من مصدر واحد؛ والصفحات تستخدمهما', () => {
-  const U = loadUtils();
-  assert.equal(U.screenTitle('products'), 'المنيو', 'شاشة المنتجات اسمها المنيو');
-  assert.equal(U.screenTitle('kitchen'), 'المطبخ', 'شاشة المطبخ اسمها المطبخ');
-  assert.equal(U.screenTitle('no-such-view'), 'الكاشير', 'قيمة غريبة = الكاشير');
-  assert.ok(U.screenSubtitle('kitchen').length > 10, 'للمطبخ وصف يشرحها');
-  assert.match(appSrc, /SCREEN_NAMES/, 'أسماء الشاشات من الخريطة الموحدة');
-  // عناوين PAGE_CONTEXT قيمها مطابقة لقيم SCREEN_NAMES (حرفيًا لا
-  // مرجعًا — الانحراف المستقبلي ممكن؛ يُذكر في التقرير).
+test('11) اسم واحد لكل شاشة: PAGE_CONTEXT مصدر العناوين في الواجهة', () => {
   assert.match(appSrc, /products: \['المنيو'/, 'عنوان شاشة المنتجات = المنيو في PAGE_CONTEXT');
-  assert.equal(U.screenTitle('products'), 'المنيو', 'عنوان المنيو في الخريطة يطابق PAGE_CONTEXT');
+  assert.match(appSrc, /kitchen: \['المطبخ'/, 'عنوان شاشة المطبخ = المطبخ في PAGE_CONTEXT');
 });
 
 /* ---------- 12) ترجمة EN للتنقل والدخول ---------- */
@@ -456,13 +432,7 @@ test('13) شرح KDS بالعربي؛ «أحدث» للتوصيل و«أقدم»
 });
 
 /* ---------- 14) شريط الحالة صادق ---------- */
-test('14) statusBarState: فشل يُعرض؛ وبلا مزامنة ناجحة لا «متزامن»', () => {
-  const U = loadUtils();
-  assert.equal(U.statusBarState({ lastError: 'انقطع الاتصال' }).tone, 'bad', 'خطأ مزامنة = نبرة سيئة');
-  assert.match(U.statusBarState({ lastError: 'انقطع الاتصال' }).text, /تعذرت المزامنة/, 'نص الفشل صريح');
-  assert.equal(U.statusBarState({ online: false }).tone, 'warn', 'بلا اتصال = تحذير');
-  assert.match(U.statusBarState({ online: true }).text, /لم تتم المزامنة بعد/, 'متصل بلا مزامنة ناجحة لا يُطمئن');
-  assert.equal(U.statusBarState({ online: true, lastSyncMs: 1766600000000 }).tone, 'ok', 'بعد مزامنة ناجحة = متزامن');
+test('14) شريط المزامنة الحي: بلا مزامنة ناجحة لا «متزامن»', () => {
   const syncBar = loadSyncBarState();
   assert.equal(syncBar({ online: true, queued: 0, lastSyncMs: 0 }).text,
     'متصل — لم تتم مزامنة ناجحة بعد في هذه الجلسة', 'الشريط لا يقول «متزامن» بلا مزامنة');
@@ -539,14 +509,12 @@ test('تحسين/لمس) isTouchDevice يُكشف؛ والكاشير يتخطى 
 });
 
 /* ---------- تحسين: قسم «إضافات» مستقل لا «أخرى» ---------- */
-test('تحسين/أقسام) الإضافة قسمها «إضافات»؛ والتسمية موحدة', () => {
+test('تحسين/أقسام) الإضافة قسمها «إضافات»', () => {
   const U = loadUtils();
   assert.ok(U.MENU_SECTIONS.some(s => s.key === 'addons' && s.label.includes('إضافات')), 'قسم إضافات موجود');
   assert.equal(U.menuSectionOf({ type: 'addon', category: '' }), 'addons', 'نوع إضافة → قسم إضافات');
   assert.equal(U.menuSectionOf({ type: 'other', category: '' }), 'other', 'نوع أخرى يبقى أخرى');
   assert.equal(U.menuTypeOf({ type: 'addon' }), 'addon', 'نوع الإضافة يُستنتج من القسم');
-  assert.equal(U.addonTypeLabel('addon'), 'إضافة', 'تسمية الإضافة');
-  assert.equal(U.addonTypeLabel('other'), 'أخرى', 'تسمية الأخرى');
   assert.match(appSrc, /menuSectionOf\(/, 'المنيو تستخدم menuSectionOf');
 });
 

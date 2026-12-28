@@ -264,9 +264,6 @@ test('2) staleDeliveryOrders: قديم وبلا تاريخ فقط، والطاز
   assert.deepEqual([...stale.map(s => s.id)], ['d2', 'd5', 'd3', 'd4'], 'قديم (أحدث أولًا) ثم بلا تاريخ');
   assert.deepEqual([...U.openDeliveryOrders([fresh, old, undated], NOW).map(s => s.id)], ['d1'],
     'openDeliveryOrders كما هي: الطازج وحده (اختبار م-24 لم يتغير)');
-  assert.equal(U.deliveryOrderAgeGroup(fresh, NOW), 'fresh');
-  assert.equal(U.deliveryOrderAgeGroup(old, NOW), 'old');
-  assert.equal(U.deliveryOrderAgeGroup(undated, NOW), 'undated');
   assert.equal(U.staleDeliveryOrders(null, NOW).length, 0);
 });
 

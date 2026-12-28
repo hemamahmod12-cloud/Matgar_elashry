@@ -213,7 +213,6 @@ test('مفتاح قديم محلي فقط ما زال يعمل بالدوال ا
   assert.equal(ai.getKey(), 'legacy-key');
   assert.equal(ai.clearKey(), true);
   assert.equal(store.has(ai.KEY_STORAGE), false);
-  assert.equal(ai.CLOUD_KEY_DOC, 'aiKey');
 });
 
 /* ---------- الربط: القواعد والتطبيق والاستثناءات ---------- */

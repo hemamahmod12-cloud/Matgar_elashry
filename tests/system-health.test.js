@@ -1,3 +1,4 @@
+// صحة النظام: سجل الأخطاء يجمّع التكرار بعدّاد والأحدث أولًا بحد 50، وملخصه يعدّ المميز — فحص نقي بلا واجهة.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');

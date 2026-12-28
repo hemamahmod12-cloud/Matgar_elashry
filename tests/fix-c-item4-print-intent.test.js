@@ -88,19 +88,17 @@ test('بند 4: الطابور سقف 5 والأحدث أولًا، والتخز
   assert.equal(print.listPrintIntents(noSale).length, 0, 'نية بلا بيع تُحذف من العرض');
 });
 
-test('بند 4: مسح نية واحدة وأخذ نية يزيلها', () => {
+test('بند 4: مسح نية واحدة يزيلها', () => {
   const print = loadPrint();
   const storage = memStorage();
   const a = print.queuePrintIntent(storage, sale, 'receipt');
   const b = print.queuePrintIntent(storage, { ...sale, invoiceNo: 1008 }, 'kitchen');
   assert.equal(print.listPrintIntents(storage).length, 2);
-  const taken = print.takePrintIntent(storage, a.id);
-  assert.equal(taken.sale.invoiceNo, 1007);
+  assert.equal(print.clearPrintIntent(storage, a.id), true);
   assert.equal(print.listPrintIntents(storage).length, 1);
   assert.equal(print.clearPrintIntent(storage, b.id), true);
   assert.equal(print.listPrintIntents(storage).length, 0);
   assert.equal(print.clearPrintIntent(storage, 'غير-موجود'), false);
-  assert.equal(print.takePrintIntent(storage, 'غير-موجود'), null);
 });
 
 test('بند 4: لقطة قديمة بلا حقول تُحفظ وتُطبع بلا كسر', () => {

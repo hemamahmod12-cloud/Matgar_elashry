@@ -1244,6 +1244,7 @@ const SPLIT_PART_FIELDS = [
   ['بطاقة', 'splitCardAmount'],
   ['محفظة', 'splitWalletAmount']
 ];
+/* ---------------- نافذة الدفع وتقسيمه ---------------- */
 function readSplitPartsFromModal(){
   return SPLIT_PART_FIELDS.map(([method, id]) => ({
     method,
@@ -1558,6 +1559,7 @@ let pendingOnlineSaleOperation = null;
 // واحدة. إعادة تحميل التبويب نفسه ما زالت تستعيد معرّفه (ح-8)،
 // وتبويب آخر لا يراها أبدًا. بلا sessionStorage يبقى المعرّف في
 // الذاكرة فقط — آمن (لا مشاركة) لكن إعادة التحميل تبني جديدًا.
+/* ---------------- البيع أونلاين والتبويب الحالي ---------------- */
 function pendingOnlineSaleStorage(){
   try{ return typeof sessionStorage !== 'undefined' ? sessionStorage : null; }
   catch(_e){ return null; }
@@ -1818,6 +1820,7 @@ function saleCustomerFields(orderMeta, payment, result){
 
 // لقطة بيع للطابور المحلي — مسار واحد للبيع الأوفلاين (م-5:
 // وللفشل الشبكي أثناء «متصل شكليًا» بنفس operationId).
+/* ---------------- البيع دون اتصال والمزامنة ---------------- */
 async function enqueueOfflineSaleSnapshot({ cartLines, payment, orderMeta, customer, shiftId, clientOperationId, nextAttemptAt, parkedId }){
   return window.MatgarOfflineQueue.enqueue({
     clientOperationId,
