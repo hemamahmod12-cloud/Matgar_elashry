@@ -1428,6 +1428,12 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
       shiftNo: 21, status: 'open', openingCash: 0, deleted: false,
       totalSales: 0, cashSales: 0, cardSales: 0, walletSales: 0, salesCount: 0
     });
+    // 11: المؤشر لليتيمة نفسها قبل إغلاقها (كما closeShift الحقيقي)
+    // — مسحه ووردية أخرى مفتوحة صار مرفوضًا.
+    await seed('stores/main/users/' + CASHIER_UID, {
+      name: 'Cashier', username: 'ahmed', role: 'cashier', active: true,
+      activeShiftId: 'shift-orphan-close'
+    });
     const orphanClose = writeBatch(cashier);
     orphanClose.set(doc(cashier, 'stores/main/shifts', 'shift-orphan-close'), {
       status: 'closed', closedAt: 1700003600000, closingCash: 0, expectedCash: 0,
