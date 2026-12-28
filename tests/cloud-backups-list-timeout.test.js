@@ -8,7 +8,7 @@ const app = fs.readFileSync(path.resolve(__dirname, '..', 'src/app.js'), 'utf8')
 
 test('استعلام نسخ معلّق يرجع null بمهلة لا تحميلًا لا نهائيًا', async () => {
   const start = app.indexOf('async function loadAutoBackups(');
-  const src = app.slice(start, app.indexOf('\n/* ---------------- نسخة احتياطية أسبوعية', start));
+  const src = app.slice(start, app.indexOf('\n/* ---------------- نسخة احتياطية يدوية', start));
   const ctx = {
     db: {}, console, recordHealthError: () => {},
     // مهلة الاختبار قصيرة: نفس سلوك withTimeout الحقيقي بزمن مصغّر.

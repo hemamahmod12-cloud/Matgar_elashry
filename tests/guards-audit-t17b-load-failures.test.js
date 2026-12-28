@@ -13,7 +13,7 @@ function extract(name, nextMarker) {
 }
 
 test('ت-17ب: loadAutoBackups يرجع null عند الفشل لا قائمة فارغة', async () => {
-  const src = extract('loadAutoBackups', '\n/* ---------------- نسخة احتياطية أسبوعية');
+  const src = extract('loadAutoBackups', '\n/* ---------------- نسخة احتياطية يدوية');
   const failing = { db: {}, MatgarUtils: { withTimeout: p => p }, backupsCollection: () => { throw new Error('down'); }, recordHealthError: () => {}, console };
   vm.createContext(failing);
   vm.runInContext(src + '\nthis.fn = loadAutoBackups;', failing);

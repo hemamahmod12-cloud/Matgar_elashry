@@ -1435,19 +1435,11 @@ async function loadAutoBackups(limit){
   }catch(e){ recordHealthError('auto-backups-load', e); return null; }
 }
 
-/* ---------------- نسخة احتياطية أسبوعية على جهاز المدير ----------------
-   التنزيل التلقائي متوقف افتراضيًا بأمر صاحب المنصة: لا يُنزَّل أي ملف
-   عند الدخول ما لم يفعّله المدير صراحة من الإعدادات على هذا الجهاز.
-   عند التفعيل فقط، تُنزَّل نسخة كاملة عند دخول المدير إن مرّت 7 أيام
-   منذ آخر نسخة ناجحة (محلية أو سحابية). التنزيل محلي فقط — لا كتابات
-   Firestore جديدة — ويتم من سياق الدخول نفسه حتى لا يحجبه المتصفح.
-   الفشل يُسجَّل ويُعلَن ببانر ثابت بزر تنزيل يدوي، ولا يُسجَّل نجاحًا
-   بصمت. الكاشير لا يشمله هذا إطلاقًا، وبدون إنترنت يُؤجَّل لأول دخول
-   متصل. أزرار التنزيل اليدوي تعمل دائمًا سواء كان التلقائي مفعّلًا أم لا. */
+/* ---------------- نسخة احتياطية يدوية على جهاز المدير ----------------
+   بأمر صاحب المنصة: لا تنزيل تلقائي أبدًا — المدير ينزّل النسخة
+   يدويًا من الإعدادات حسب حاجته فقط. */
 const WEEKLY_BACKUP_KEY = 'matgar-weekly-backup-v1';
-let weeklyBackupAttemptedThisSession = false;
 let weeklyBackupInProgress = false;
-/* ---------------- النسخة الأسبوعية التلقائية ---------------- */
 function weeklyBackupState(){
   try{ return JSON.parse(localStorage.getItem(WEEKLY_BACKUP_KEY) || '{}') || {}; }catch(_e){ return {}; }
 }
@@ -1457,17 +1449,10 @@ function saveWeeklyBackupState(patch){
     return true;
   }catch(_e){ return false; }
 }
-function weeklyAutoBackupEnabled(){
-  // غياب الإعداد أو أي قيمة غير true تعني الإيقاف — لا تفعيل ضمني
-  // من حالة قديمة أو تالفة أو من مجرد وجود نسخة سابقة.
-  return weeklyBackupState().autoEnabled === true;
-}
 function weeklyBackupStatusText(){
   const st = weeklyBackupState();
   const last = Number(st.lastSuccessAt) || 0;
-  const mode = st.autoEnabled === true
-    ? 'التنزيل التلقائي مفعّل على هذا الجهاز'
-    : 'التنزيل التلقائي متوقف على هذا الجهاز';
+  const mode = 'التنزيل يدوي فقط من الإعدادات';
   if(!last) return `${mode} · لم تُنزَّل أي نسخة احتياطية بعد على هذا الجهاز`;
   const size = st.lastSizeBytes ? ` · ${(Number(st.lastSizeBytes)/1024).toFixed(0)} كيلوبايت` : '';
   return `${mode} · آخر نسخة احتياطية ناجحة: ${new Date(last).toLocaleDateString('ar-EG')}${size}`;
@@ -1530,33 +1515,6 @@ async function runWeeklyBackupDownload(){
   recordWeeklyBackupSuccess(backup, downloadedBytes);
   return 'ok';
 }
-async function maybeAutoWeeklyBackup(){
-  if(!currentUser || currentUser.role !== 'admin') return;
-  if(!weeklyAutoBackupEnabled()) return; // الافتراضي إيقاف — لا تنزيل بلا تفعيل صريح
-  if(weeklyBackupAttemptedThisSession) return;
-  if(!navigator.onLine) return; // بدون إنترنت يُؤجَّل لأول دخول متصل
-  if(!MatgarUtils.weeklyBackupDue(weeklyBackupState().lastSuccessAt, Date.now())) return;
-  weeklyBackupAttemptedThisSession = true;
-  saveWeeklyBackupState({ lastAttemptAt: Date.now() });
-  const result = await runWeeklyBackupDownload();
-  if(result === 'ok'){
-    toast(`تم تنزيل نسخة احتياطية Excel بتاريخ ${new Date().toLocaleDateString('ar-EG')} — ملف يفتح مباشرة، تحقق من مجلد التنزيلات`);
-    await maybeAutoMonthlySheet();
-    renderAll();
-  }else if(result === 'partial'){
-    saveWeeklyBackupState({ lastFailureAt: Date.now() });
-    toast('النسخة الاحتياطية الأسبوعية جزئية (بلا اتصال كامل) — لم تُسجَّل كنسخة أسبوعية؛ نزّلها كاملة من الإعدادات عند عودة الاتصال');
-    renderAll();
-  }else if(result === 'cancelled'){
-    saveWeeklyBackupState({ lastFailureAt: Date.now() });
-    toast('لم تُنزَّل النسخة الاحتياطية الأسبوعية — نزّلها من الإعدادات أو من بانر المتابعة');
-    renderAll();
-  }else{
-    saveWeeklyBackupState({ lastFailureAt: Date.now() });
-    toast('تعذّر تنزيل النسخة الاحتياطية الأسبوعية — جرّب من الإعدادات أو من بانر المتابعة');
-    renderAll();
-  }
-}
 async function downloadWeeklyBackupNow(){
   if(!currentUser || currentUser.role !== 'admin') return;
   if(weeklyBackupInProgress){ toast('جاري تجهيز النسخة الاحتياطية...'); return; }
@@ -1571,36 +1529,6 @@ async function downloadWeeklyBackupNow(){
     renderAll();
   }finally{ weeklyBackupInProgress = false; }
 }
-async function maybeAutoMonthlySheet(){
-  // مع أول نسخة أسبوعية في شهر جديد، يُنزَّل شيت الشهر المنتهي إن كانت
-  // بياناته محمّلة وكاملة؛ وإلا يُكتفى بنسخة JSON ولا يُنزَّل شيت ناقص.
-  const latest = latestMonthlySummary();
-  if(!latest.hasActivity || latest.partial || latest.comparisonPartial) return;
-  if(weeklyBackupState().monthSheetDownloadedFor === latest.key) return;
-  try{
-    await downloadReportSheet(latest.report, { ...latest.range, label: monthLabel(latest.range.startMs) }, `ملخص شهر ${monthLabel(latest.range.startMs)}`, false, 'ملخص-شهري');
-    saveWeeklyBackupState({ monthSheetDownloadedFor: latest.key });
-  }catch(e){ console.warn('monthly sheet auto download failed', e); recordHealthError('تنزيل شيت الملخص الشهري', e); }
-}
-function weeklyBackupBannerHtml(){
-  if(!currentUser || currentUser.role !== 'admin') return '';
-  if(!weeklyAutoBackupEnabled()) return ''; // الإيقاف يعني لا تنزيل ولا بانر إلحاح
-  const st = weeklyBackupState();
-  const last = Number(st.lastSuccessAt) || 0;
-  const failed = Number(st.lastFailureAt || 0) > last;
-  const overdue = MatgarUtils.weeklyBackupDue(last, Date.now());
-  if(!overdue && !failed) return '';
-  return `<div class="card" style="margin-bottom:12px;border-color:var(--accent);">
-    <div class="row between" style="gap:10px;flex-wrap:wrap;align-items:center;">
-      <div>
-        <div class="h2" style="margin:0;">💾 النسخة الاحتياطية الأسبوعية ${failed ? 'تعذّر تنزيلها' : 'مستحقة'}</div>
-        <div class="muted" style="font-size:13px;margin-top:3px;">${esc(weeklyBackupStatusText())} · تُنزَّل تلقائيًا عند دخول المدير كل 7 أيام.</div>
-      </div>
-      <button class="btn btn-primary btn-sm" data-weekly-backup-now="1">تنزيل النسخة الآن</button>
-    </div>
-  </div>`;
-}
-
 /* ---------------- helpers ---------------- */
 function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,7); }
     // واجهات توافق: المنطق المشترك موجود الآن في src/shared-utils.js.
@@ -5263,7 +5191,6 @@ function renderOverview(){
         <div><strong class="num">${money(summary.today.average)}</strong><span>متوسط الفاتورة</span></div>
       </div>
     </section>
-    ${weeklyBackupBannerHtml()}
     ${monthlySummaryBannerHtml()}
 
     <div class="overview-grid">
@@ -5515,8 +5442,6 @@ window.addEventListener('popstate', () => {
 });
 document.getElementById('overviewContent')?.addEventListener('click', async e => {
   if(e.target.closest('[data-whatsapp-daily]')){ openWhatsappDailySummary(); return; }
-  const backupBtn = e.target.closest('[data-weekly-backup-now]');
-  if(backupBtn){ downloadWeeklyBackupNow(); return; }
   const btn = e.target.closest('button[data-overview-nav]');
   if(btn) { selectView(btn.getAttribute('data-overview-nav')); return; }
   const openBtn = e.target.closest('[data-monthly-open]');
@@ -5620,10 +5545,6 @@ function showApp(){
     restoreStashedCart();
   }
   syncAiKeyCloudStore();
-  // نسخة أسبوعية على جهاز المدير: التنزيل التلقائي متوقف افتراضيًا،
-  // ولا يعمل عند هذا الدخول إلا إن فعّله المدير صراحة من الإعدادات
-  // ومرّت 7 أيام منذ آخر نسخة ناجحة. لا بيانات تُرفع للسحابة هنا.
-  maybeAutoWeeklyBackup().catch(e => { console.error('weekly auto backup failed', e); recordHealthError('النسخة الاحتياطية التلقائية', e); });
   // مزامنة الطابور عند فتح التطبيق/الدخول، لا انتظار حدث online فقط.
   window.dispatchEvent(new Event('matgar:sync-offline-queue'));
 }
@@ -7387,7 +7308,7 @@ function openSettings(){
     <div id="usersList"></div>
     <hr class="line">
     <div class="h2" style="margin:12px 0 8px;">النسخ الاحتياطي</div>
-    <div class="muted" style="margin-bottom:8px;">ثلاثة أزرار مختلفة — اختر حسب حاجتك: <b>ملف Excel</b> للقراءة والمراجعة فقط (يفتح مباشرة على ويندوز ولا يصلح للاستعادة)، و<b>ملف JSON</b> للاستعادة فقط (الاستيراد لا يقبل ملف Excel)، و<b>النسخة الأسبوعية</b> هي نفس ملف Excel لكن تُنزَّل الآن يدويًا بدل انتظار موعدها الأسبوعي. النسخة كاملة فقط إن اكتمل تحميل التاريخ كله؛ إن ظهر وسم «جزئية» فالنسخة آخر 90 يومًا فقط وليست كاملة.</div>
+    <div class="muted" style="margin-bottom:8px;">ثلاثة أزرار مختلفة — اختر حسب حاجتك: <b>ملف Excel</b> للقراءة والمراجعة فقط (يفتح مباشرة على ويندوز ولا يصلح للاستعادة)، و<b>ملف JSON</b> للاستعادة فقط (الاستيراد لا يقبل ملف Excel)، و<b>النسخة الأسبوعية</b> هي نفس ملف Excel تُنزَّل يدويًا متى احتجتها — لا تنزيل تلقائي أبدًا. النسخة كاملة فقط إن اكتمل تحميل التاريخ كله؛ إن ظهر وسم «جزئية» فالنسخة آخر 90 يومًا فقط وليست كاملة.</div>
     <button class="btn btn-outline btn-block" id="exportBtn" style="margin-bottom:4px;">تنزيل نسخة احتياطية (Excel)</button>
     <div class="muted" style="font-size:12px;margin-bottom:8px;">للقراءة والمراجعة فقط — لا تُستعاد.</div>
     <button class="btn btn-ghost btn-block" id="exportBackupJsonBtn" style="margin-bottom:4px;">📥 تنزيل نسخة الاستعادة (JSON)</button>
@@ -7398,17 +7319,9 @@ function openSettings(){
       <button class="btn btn-outline btn-block" id="normalizeRecordsBtn" type="button">🧹 تنظيف وتطبيع السجلات الآن</button>
       <div class="muted" id="normalizeRecordsStatus" style="margin-top:8px;font-size:13px;line-height:1.7;"></div>
     </div>
-    <div class="field">
-      <label for="weeklyAutoBackupEnabled">التنزيل التلقائي للنسخة الأسبوعية على هذا الجهاز</label>
-      <select id="weeklyAutoBackupEnabled">
-        <option value="0" ${weeklyAutoBackupEnabled() ? '' : 'selected'}>إيقاف (الافتراضي)</option>
-        <option value="1" ${weeklyAutoBackupEnabled() ? 'selected' : ''}>تشغيل — تنزيل عند دخول المدير كل 7 أيام</option>
-      </select>
-      <div class="muted" style="font-size:12px;margin-top:4px;">يُحفظ اختيارك فورًا على هذا الجهاز ويُحترم بعد إعادة التحميل والدخول. الإيقاف لا يمنع التنزيل اليدوي بالأزرار.</div>
-    </div>
     <div class="muted" style="margin-bottom:8px;" id="weeklyBackupStatus"></div>
     <button class="btn btn-outline btn-block" id="weeklyBackupNowBtn" style="margin-bottom:4px;">💾 تنزيل نسخة أسبوعية الآن</button>
-    <div class="muted" style="font-size:12px;margin-bottom:8px;">نفس ملف Excel للقراءة — تُنزَّل الآن يدويًا بدل انتظار موعدها الأسبوعي.</div>
+    <div class="muted" style="font-size:12px;margin-bottom:8px;">نفس ملف Excel للقراءة — تُنزَّل يدويًا متى احتجتها.</div>
     <label class="btn btn-ghost btn-block" style="text-align:center; margin-bottom:8px;">
       استيراد نسخة احتياطية
       <input type="file" id="importFile" accept="application/json" style="display:none;">
@@ -7706,22 +7619,6 @@ function openSettings(){
     document.getElementById('normalizeRecordsBtn')?.addEventListener('click', normalizeRecordsFlow);
     const weeklyStatus = document.getElementById('weeklyBackupStatus');
     if(weeklyStatus) weeklyStatus.textContent = weeklyBackupStatusText();
-    document.getElementById('weeklyAutoBackupEnabled')?.addEventListener('change', e => {
-      const enabled = e.target.value === '1';
-      const saved = saveWeeklyBackupState({ autoEnabled: enabled });
-      // قراءة تحقق فورية: لا نعلن حفظ الإيقاف/التشغيل إن لم يثبت في
-      // التخزين، حتى لا يعود التنزيل بعد إعادة التحميل على وهم الحفظ.
-      if(!saved || weeklyAutoBackupEnabled() !== enabled){
-        e.target.value = weeklyAutoBackupEnabled() ? '1' : '0';
-        toast('تعذّر حفظ اختيار النسخة التلقائية على هذا الجهاز — لم يتغير الإعداد');
-        return;
-      }
-      if(weeklyStatus) weeklyStatus.textContent = weeklyBackupStatusText();
-      toast(enabled
-        ? 'تم تشغيل التنزيل التلقائي للنسخة الأسبوعية على هذا الجهاز'
-        : 'تم إيقاف التنزيل التلقائي للنسخة الأسبوعية على هذا الجهاز');
-      renderAll();
-    });
     document.getElementById('weeklyBackupNowBtn')?.addEventListener('click', downloadWeeklyBackupNow);
     document.getElementById('importFile').addEventListener('change', importBackup);
     const auditBtn = document.getElementById('auditLogBtn');

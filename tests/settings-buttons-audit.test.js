@@ -37,7 +37,7 @@ test('قالب الإعدادات يحوي منطقتي مدير', () => {
 const ADMIN_ONLY_IDS = [
   's_name', 'saveSettingsBtn', 'saveLogoBtn', 'removeLogoBtn', 'cancelLogoBtn',
   'refreshAppVersionBtn', 'addUserBtn', 'openCustomersSettingsBtn',
-  'exportBtn', 'exportBackupJsonBtn', 'weeklyAutoBackupEnabled', 'weeklyBackupNowBtn', 'importFile',
+  'exportBtn', 'exportBackupJsonBtn', 'weeklyBackupNowBtn', 'importFile',
   'createCloudBackupBtn', 'viewBackupsBtn', 'auditLogBtn', 'resetAllBtn'
 ];
 test('أزرار المدير فقط داخل منطقة مدير في قالب الإعدادات', () => {

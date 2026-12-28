@@ -92,7 +92,7 @@ test('الصحة: المشاكل أولًا وشارة معلومة محايدة
 
 test('المتابعة: مبيعات اليوم قبل البانرات وبطاقة الوردية فيها المبيعات والعدد', () => {
   const heroAt = app.indexOf('overview-hero card');
-  const bannerAt = app.indexOf('${weeklyBackupBannerHtml()}', heroAt);
+  const bannerAt = app.indexOf('${monthlySummaryBannerHtml()}', heroAt);
   assert.ok(heroAt > -1 && bannerAt > heroAt, 'البانرات بعد hero مبيعات اليوم');
   assert.match(app, /مبيعات الوردية<\/span><strong class="num">\$\{money\(shift\.salesTotal\)\}/);
   assert.match(app, /عدد فواتير الوردية/);
@@ -158,6 +158,6 @@ test('بحث الكاشير لا يبيع المخفي والإدارة تراه
   assert.match(cashier, /هذا الصنف مخفي عن البيع أو محذوف/);
   assert.match(cashier, /capturePayDraft/);
   const sw = fs.readFileSync('sw.js', 'utf8');
-  assert.match(sw, /matgar-elashry-shell-v94/);
+  assert.match(sw, /matgar-elashry-shell-v95/);
   assert.match(sw, /status: 504/);
 });
