@@ -169,7 +169,7 @@ assert.match(css, /\.health-check\{/);
 assert.match(css, /\.health-gear-dot\{/);
 
 // كاش SW رُفع لأن ملفات مخزنة تغيّرت، وأقواس CSS متوازنة.
-assert.match(sw, /matgar-elashry-shell-v98/);
+assert.match(sw, /matgar-elashry-shell-v99/);
 assert.equal((css.match(/\{/g) || []).length, (css.match(/\}/g) || []).length);
 
 console.log('system-health: ok');

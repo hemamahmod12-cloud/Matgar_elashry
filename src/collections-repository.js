@@ -90,8 +90,9 @@
       || (typeof value === 'string' && ['true', '1'].includes(value.trim().toLowerCase()));
   }
   function isFalseFlag(value) {
-    return value === false || value === 0 || value === '0'
-      || (typeof value === 'string' && value.trim().toLowerCase() === 'false');
+    // دفعة 3 (30): ' 0 ' بمسافات لا — القصّ قبل مقارنة '0'/'false' معًا.
+    return value === false || value === 0
+      || (typeof value === 'string' && ['0', 'false'].includes(value.trim().toLowerCase()));
   }
   function isDeletedFlag(value) { return isTrueFlag(value); }
   // مرتجعة بصيغها القديمة كلها ('true'/1/حالة 'returned'/
@@ -485,16 +486,21 @@
           .map(query => query.get()));
       // ح-4: فواتير صاحبها الأصلي التي زامَنها المدير عنه.
       const originals = isCashier ? await readOriginalCashierSales(currentUser) : [];
-      return historyResult(
+      const result = historyResult(
         mergeById(...snapshots.map(docsFromSnapshot), originals),
         SALES_HISTORY_LIMIT,
         startMs,
         snapshots.some(snapshot => snapshot.size > SALES_HISTORY_LIMIT));
+      // دفعة 3 (31): تُمرَّر لـ readOpenShiftSales فلا يُعاد الاستعلام.
+      result.originals = originals;
+      return result;
     } catch (err) {
       if (!isCashier || !isIndexError(err)) throw err;
       const own = await readFiltered('sales', 'cashierId', '==', String(currentUser.id));
       const originals = await readOriginalCashierSales(currentUser);
-      return historyResult(mergeById(own, originals), SALES_HISTORY_LIMIT, startMs, false);
+      const result = historyResult(mergeById(own, originals), SALES_HISTORY_LIMIT, startMs, false);
+      result.originals = originals;
+      return result;
     }
   }
 
@@ -521,7 +527,7 @@
   // صحيحًا دون تمديد نافذة القراءة كلها لبدايتها (وردية منسية منذ شهور
   // كانت ستسحب مبيعات الشهور كلها). للكاشير فهرس مركب cashierId+shiftId
   // مع بديل قراءة مبيعاته وتصفيتها إن لم يُبنَ بعد.
-  async function readOpenShiftSales(currentUser, shifts) {
+  async function readOpenShiftSales(currentUser, shifts, prefetchedOriginals) {
     const openShifts = (Array.isArray(shifts) ? shifts : [])
       .filter(shift => !isDeletedFlag(shift.deleted) && shift.status === 'open'
         && (!currentUser || String(shift.openedById || '') === String(currentUser.id)
@@ -530,7 +536,10 @@
     const isCashier = normalizeRole(currentUser && currentUser.role) === 'cashier';
     // ح-4: فواتير وردية مفتوحة زامَنها المدير عن صاحبها (cashierId
     // المدير) تدخل في حساب نقد وردية صاحبها وإلا نقص متوقعها.
-    const originals = isCashier ? await readOriginalCashierSales(currentUser) : [];
+    // دفعة 3 (31): تُمرَّر جاهزة من readSalesWindow فلا تُقرأ مرتين.
+    const originals = isCashier
+      ? (Array.isArray(prefetchedOriginals) ? prefetchedOriginals : await readOriginalCashierSales(currentUser))
+      : [];
     const lists = await Promise.all(openShifts.map(async shift => {
       if (!isCashier) {
         const snapshot = await collection('sales').where('shiftId', '==', String(shift.id)).get();
@@ -837,7 +846,12 @@
       isCashier ? Promise.resolve(null) : readCollection('shifts'),
       isCashier ? Promise.resolve(null) : readCollection('parkedOrders'),
       // ح-3: قيود المردود سجلات محاسبية — النسخة بلا إكمالها تفقدها.
-      isCashier ? readFiltered('returnAdjustments', 'cashierId', '==', String(currentUser.id))
+      // دفعة 3 (6): الكاشير قيوده هو + ما استرجعه هو (returnedBy).
+      isCashier ? Promise.all([
+          readFiltered('returnAdjustments', 'cashierId', '==', String(currentUser.id)),
+          readFiltered('returnAdjustments', 'returnedBy', '==', String(currentUser.id))
+            .catch(err => { if (isIndexError(err)) return []; throw err; })
+        ]).then(([own, returned]) => mergeById(own, returned))
         : readCollection('returnAdjustments'),
       // المرحلة 3-3: لقطات تكلفة وقت البيع (مدير فقط) — كاملة
       // في النسخة كما المبيعات، لا مقصوصة بسقف النافذة.
@@ -1065,8 +1079,16 @@
       };
     };
     const returnAdjustmentsPromise = isCashier
-      ? readFiltered('returnAdjustments', 'cashierId', '==', String(currentUser.id))
-          .then(items => ({ items, truncated: false, totalKnown: items.length }))
+      // دفعة 3 (6): الكاشير يقرأ قيوده هو (cashierId) + ما استرجعه
+      // هو (returnedBy) — مرتجع أمس لبائع آخر كان يختفي عنه.
+      ? Promise.all([
+          readFiltered('returnAdjustments', 'cashierId', '==', String(currentUser.id)),
+          readFiltered('returnAdjustments', 'returnedBy', '==', String(currentUser.id))
+            .catch(err => { if (isIndexError(err)) return []; throw err; })
+        ]).then(([own, returned]) => {
+          const items = mergeById(own, returned);
+          return { items, truncated: false, totalKnown: items.length };
+        })
       : readReturnAdjustmentsAdmin();
     const [products, categories, settings, users, suppliers, parkedResult, expensesResult, shiftsResult,
       productCosts, purchaseOrdersResult, stockCountsResult, returnAdjustmentsResult] = await Promise.all([
@@ -1092,16 +1114,13 @@
       items: [], limit: MOVES_HISTORY_LIMIT, truncated: false,
       loadedFromMs: windowStart, completeFromMs: windowStart
     };
-    const [salesHistory, movesHistory, operationalSales, saleCosts] = await Promise.all([
+    const [salesHistory, movesHistory, saleCosts] = await Promise.all([
       readSalesWindow(currentUser, windowStart),
       // المرحلة 3-8: حركات المخزون لا تُقرأ عند الدخول أصلًا —
       // كانت قراءتين × 6001 (createdAt + date) لكل مدير، ولا
       // تحتاجها إلا شاشة المخزون؛ maybeRefreshMoves تجلبها عند
       // فتحها (تحديث تزايدي). الدخول يوفّر حتى 12002 قراءة.
       Promise.resolve(emptyMoves),
-      // مطبخ/توصيل مفتوحان لكل موظف مهما كان عمرهما؛ للكاشير في
-      // قائمة تشغيلية منفصلة، وللمدير تُدمج في مبيعاته كالسابق.
-      readOperationalSales(),
       // المرحلة 3-3: لقطات تكلفة وقت البيع في النافذة (مدير فقط).
       isCashier ? Promise.resolve([]) : readSaleCostsWindow(windowStart)
     ]);
@@ -1121,8 +1140,15 @@
         || (Number(shift.salesCount || 0) > 0
           && (loadedShiftCounts.get(String(shift.id)) || 0) < Number(shift.salesCount || 0))));
     const openShiftSales = shiftsNeedingSales.length
-      ? await readOpenShiftSales(currentUser, shiftsNeedingSales)
+      ? await readOpenShiftSales(currentUser, shiftsNeedingSales, salesHistory.originals)
       : [];
+    // دفعة 3 (31): المدير لا يدفع 4 استعلامات تشغيلية عند الدخول —
+    // طلبات المطبخ/التوصيل المفتوحة تُشتق من مبيعات النافذة
+    // المحمّلة أصلًا (قيد: طلب مفتوح أقدم من نافذة 90 يومًا لا
+    // يظهر للمدير عند الدخول؛ للكاشير تُجلب من الخادم كما كانت).
+    const operationalSales = isCashier
+      ? await readOperationalSales()
+      : operationalOnly(mergeById(salesHistory.items, openShiftSales));
     const sales = isCashier
       ? mergeById(salesHistory.items, openShiftSales)
       : mergeById(salesHistory.items, operationalSales, openShiftSales);
@@ -1152,9 +1178,11 @@
       deletedProducts: products.filter(item => isDeletedFlag(item.deleted))
         .sort((a, b) => Number(b.deletedAt || 0) - Number(a.deletedAt || 0)),
       sales: sortByDateDesc(sales),
-      // تشغيلية الكاشير فقط (مطبخ/طاولات/توصيل الزملاء المفتوحة)؛
-      // المدير مبيعاته شاملة أصلًا فلا قائمة ثانية تكررها.
-      operationalSales: isCashier ? sortByDateDesc(operationalSales) : [],
+      // تشغيلية الكاشير من الخادم، والمدير مشتقة من مبيعاته
+      // المحمّلة (دفعة 3/31) — operationalSalesList تدمجها بمعرّفها
+      // فلا تكرار؛ والقائمة المنفصلة تبقي طلب المطبخ المفتوح
+      // ظاهرًا للمدير ولو خرج من نافذة مبيعاته لاحقًا.
+      operationalSales: sortByDateDesc(operationalSales),
       moves: sortByDateDesc(movesHistory.items),
       categories: categories.filter(item => !isDeletedFlag(item.deleted)).map(item => String(item.name || '')).filter(Boolean),
       settings: settings.exists ? stripLoyaltySettings(settings.data()) : {},
@@ -1594,12 +1622,34 @@
       if (existing && Array.isArray(existing.items)) {
         const receivedById = new Map(existing.items.map(line =>
           [String(line.productId), Math.max(0, numberOrZero(line.receivedQty))]));
+        const oldCostById = new Map(existing.items.map(line =>
+          [String(line.productId), numberOrZero(line.unitCost)]));
         receivedById.forEach((receivedQty, productId) => {
           if (receivedQty <= 0) return;
           const line = items.find(item => item.productId === productId);
           if (!line) throw new Error('لا يمكن حذف صنف استُلم منه بالفعل من أمر الشراء');
           if (line.qty < receivedQty) throw new Error('الكمية المطلوبة أقل من المستلمة بالفعل');
           line.receivedQty = receivedQty;
+        });
+        // دفعة 3 (24): تغيير سعر سطر مستلم جزئيًا يُصحَّح دفتريًا —
+        // فرق القيمة المستلمة حركة تصحيحية في المعاملة نفسها.
+        const now = serverTimestamp();
+        receivedById.forEach((receivedQty, productId) => {
+          if (receivedQty <= 0) return;
+          const line = items.find(item => item.productId === productId);
+          if (!line) return;
+          const delta = roundCents(receivedQty * (numberOrZero(line.unitCost) - (oldCostById.get(productId) || 0)));
+          if (delta === 0) return;
+          tx.set(collection('ledgerMoves').doc(createId()), {
+            kind: delta > 0 ? 'supplier-debt' : 'supplier-payment',
+            partyType: 'supplier',
+            partyName: String(supplierName || '').slice(0, 200),
+            partyId: String(input.supplierId || ''),
+            amount: roundCents(Math.abs(delta)),
+            note: `تصحيح سعر أمر شراء ${orderId} (${line.name || productId}): ${receivedQty} × ${numberOrZero(line.unitCost)} بدل ${oldCostById.get(productId) || 0}`,
+            relatedId: orderId, relatedType: 'purchase-price-correction',
+            createdAt: now, createdBy: uid, shiftId: ''
+          });
         });
       }
       // أسماء الأصناف من مستنداتها الحالية لا من إدخال الواجهة.
@@ -2355,7 +2405,16 @@
     // احتياطي: مستند قديم بمعرّف غير مطبَّع (فراغات/أرقام عربية)
     // لا يجده الجلب المباشر بالمفتاح — يُمسح بالقراءة الكاملة
     // مرة واحدة عند الفقد فقط.
-    const all = await collection('customers').limit(500).get().then(docsFromSnapshot);
+    // دفعة 3 (21): رفض الصلاحية على القائمة (مدير فقط بالقواعد)
+    // يعني «لا مستند قديم يُطابِق» لا خطأ اتصال — يُرجع null.
+    let all;
+    try {
+      all = await collection('customers').limit(500).get().then(docsFromSnapshot);
+    } catch (err) {
+      if (err && (err.code === 'permission-denied'
+          || /permission-denied/i.test(String(err.message || '')))) return null;
+      throw err;
+    }
     const match = (all || []).find(item => normalizeCustomerDoc(item).id === key);
     return match ? normalizeCustomerDoc(match) : null;
   }
@@ -2497,14 +2556,25 @@
     if (!uid) throw new Error('يجب تسجيل الدخول أولًا');
     const raw = String(customerId || '').trim();
     const key = customerPhoneKey(raw);
-    const ids = [...new Set([key, raw].filter(Boolean))];
+    // دفعة 3 (22): جرّب أيضًا المعرّف كما ورد تمامًا — مستند
+    // قديم معرّفه بفراغات لا يجده المطبَّع ولا المقصوص.
+    const ids = [...new Set([key, raw, String(customerId || '')].filter(Boolean))];
     if (!ids.length) throw new Error('معرّف العميل غير صالح');
     const patch = archived
       ? { deleted: true, deletedAt: serverTimestamp(), updatedAt: serverTimestamp(), updatedBy: uid }
       : { deleted: false, deletedAt: null, updatedAt: serverTimestamp(), updatedBy: uid };
-    await Promise.all(ids.map(id => withTimeout(
+    // دفعة 3 (22): update على مستند غائب يرمي not-found — نجاح
+    // أحد المعرّفين يكفي، وإن فشل الكل بغياب المستندات يُرفض
+    // برسالة «العميل غير موجود» لا بفشل صامت جزئي.
+    const results = await Promise.all(ids.map(id => withTimeout(
       collection('customers').doc(id).update(patch), 30000,
-      'انتهت مهلة أرشفة العميل — تحقق من الاتصال وحاول مرة أخرى')));
+      'انتهت مهلة أرشفة العميل — تحقق من الاتصال وحاول مرة أخرى')
+      .then(() => true)
+      .catch(err => {
+        if (err && (err.code === 'not-found' || /not-found|NOT_FOUND/i.test(String(err.message || '')))) return false;
+        throw err;
+      })));
+    if (!results.some(Boolean)) throw new Error('العميل غير موجود');
     return true;
   }
   async function archiveCustomer(customerId) {
@@ -3863,7 +3933,10 @@
     const text = value.trim()
       .replace(/[٠-٩]/g, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
       .replace(/[۰-۹]/g, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
-      .replace(/٫/g, '.');
+      .replace(/٫/g, '.')
+      // دفعة 3 (32): فواصل آلاف «1,000»/«١٬٠٠٠» تُحذف كالقواعد —
+      // بلا ذلك يُقرأ الإجمالي النصي صفرًا فيُمحى عند أول بيع.
+      .replace(/,/g, '').replace(/٬/g, '');
     return /^-?[0-9]+(\.[0-9]+)?$/.test(text) ? Number(text) : 0;
   }
   // 8: رقم فاتورة قديم كما تكتبه القواعد (oldNum): صحيح كما هو،
@@ -4036,6 +4109,16 @@
         && saleRequest.walletBalance !== null
         && centsOf(saleRequest.walletBalance) < centsOf(walletAmount)) {
       throw new Error('رصيد المحفظة أقل من جزء المحفظة');
+    }
+    // دفعة 3 (15): تأكيد رصيد المحفظة مفروض خادميًا — جزء محفظة
+    // بلا walletBalanceVerified يُرفض (كان التحقق عميلًا فقط).
+    // لقطة أوفلاين قديمة بلا الحقل أصلًا تُزامَن (بيع تم وقُبض).
+    // دفعة 3 (15): مصدر «manual-verified» تأكيد أيضًا — حمولات
+    // قديمة تحمل المصدر بلا الحقل البولياني.
+    if (walletAmount > 0 && saleRequest.walletBalanceVerified !== true
+        && saleRequest.walletBalanceSource !== 'manual-verified'
+        && !(saleRequest.offlineSnapshot && saleRequest.walletBalanceVerified === undefined)) {
+      throw new Error('unverified-wallet-balance');
     }
     const change = roundCents(cashReceived - cashAmount);
     return {
@@ -4355,7 +4438,9 @@
           if (!productSnap.exists) throw new Error('أحد المنتجات غير موجود');
           const product = productSnap.data();
           if (isDeletedFlag(product.deleted)) throw new Error('أحد المنتجات محذوف');
-          if (product.active === false) throw new Error('المنتج غير متاح للبيع: ' + String(product.name || ''));
+          // دفعة 3 (10): active نصي 'false'/'0' موقوف أيضًا — الفحص
+          // الصارم === false كان يبيعه.
+          if (!isActiveFlag(product.active)) throw new Error('المنتج غير متاح للبيع: ' + String(product.name || ''));
           // صنف قديم بلا اسم: القواعد تتسامح معه الآن، لكن بيعه
           // بلا اسم يخفي الخطأ — ارفضه برسالة صريحة تحدد الصنف.
           if (typeof product.name !== 'string' || !product.name.trim()) {

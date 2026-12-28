@@ -58,7 +58,10 @@ test('ح-4: أساس مجاميع العميل oldNumValue يطابق oldNum ف�
   assert.equal(repo.oldNumValue('٨٠٠'), 800);
   assert.equal(repo.oldNumValue(' ٨٠٠٫٥٠ '), 800.5);
   assert.equal(repo.oldNumValue('-٣٠'), -30);
-  for (const v of ['1e3', '+800', '800 ج.م', '1,000', '.5', '5.', '', 'abc', null, undefined, true, {}]) {
+  // دفعة 3 (32): فاصلة آلاف تُقرأ بقيمتها عند الطرفين معًا.
+  assert.equal(repo.oldNumValue('1,000'), 1000);
+  assert.equal(repo.oldNumValue('١٬٠٠٠'), 1000);
+  for (const v of ['1e3', '+800', '800 ج.م', '.5', '5.', '', 'abc', null, undefined, true, {}]) {
     assert.equal(repo.oldNumValue(v), 0, JSON.stringify(v));
   }
   // القواعد نفسها: قصّ وتحويل أرقام عربية داخل oldNum لا خارجه.

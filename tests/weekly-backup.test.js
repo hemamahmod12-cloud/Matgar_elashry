@@ -31,7 +31,8 @@ assert.doesNotMatch(app, /maybeAutoWeeklyBackup|weeklyAutoBackupEnabled|weeklyBa
 assert.doesNotMatch(app, /id="weeklyAutoBackupEnabled"/);
 assert.doesNotMatch(app, /data-weekly-backup-now/);
 assert.match(app, /لا تنزيل تلقائي أبدًا/);
-assert.match(app, /تم تنزيل النسخة الاحتياطية Excel بتاريخ/);
+// دفعة 3 (25): الأسبوعية JSON قابل للاستعادة لا Excel.
+assert.match(app, /تم تنزيل النسخة الاحتياطية JSON بتاريخ/);
 
 // حالة آخر نسخة محفوظة محليًا فقط، وتظهر في الإعدادات مع زر يدوي.
 assert.match(app, /WEEKLY_BACKUP_KEY = 'matgar-weekly-backup-v1'/);
@@ -48,4 +49,4 @@ assert.match(app, /النسخة السحابية نسخة ناجحة أيضًا 
 assert.doesNotMatch(app, /weeklyBackup[\s\S]{0,80}collection\('backups'\)\.add/);
 
 // الكاش رُفع لأن ملفات مخزنة تغيّرت.
-assert.match(sw, /matgar-elashry-shell-v98/);
+assert.match(sw, /matgar-elashry-shell-v99/);

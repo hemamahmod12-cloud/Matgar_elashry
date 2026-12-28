@@ -89,8 +89,12 @@ test('ح-4: oldNumValue — نص رقمي بقيمته بعد قصّ وتحوي�
   // دفعة A ح-4: مسافات وأرقام عربية بقيمتها عند الطرفين.
   assert.equal(repo.oldNumValue(' 800 '), 800);
   assert.equal(repo.oldNumValue('٨٠٠'), 800);
-  // نفس رفض regex القواعد: أسّي/زائد/عملة/فاصلة آلاف.
-  for (const v of ['1e3', '+800', '800 ج.م', '1,000', '.5', '5.', '', 'abc', null, undefined, true, {}]) {
+  // دفعة 3 (32): فاصلة آلاف تُقرأ بقيمتها عند الطرفين معًا
+  // (عميل + قواعد oldNumString) — لم تعد مرفوضة.
+  assert.equal(repo.oldNumValue('1,000'), 1000);
+  assert.equal(repo.oldNumValue('١٬٠٠٠'), 1000);
+  // نفس رفض regex القواعد: أسّي/زائد/عملة.
+  for (const v of ['1e3', '+800', '800 ج.م', '.5', '5.', '', 'abc', null, undefined, true, {}]) {
     assert.equal(repo.oldNumValue(v), 0, JSON.stringify(v));
   }
 });

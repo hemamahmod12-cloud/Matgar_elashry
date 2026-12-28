@@ -600,7 +600,8 @@ label{display:block;margin-bottom:6px;color:var(--muted);font-size:13px;font-wei
   .page-context strong{font-size:15px}
   .page-context span{font-size:12px}
   .shift-badge{padding-inline:9px;font-size:12px}
-  #platformLangBtn{display:none}
+  /* دفعة 3 (33): زر اللغة لا يُخفى على الهاتف — كان ميتًا
+     للعربية أصلًا في getWelcomeLanguage، فلا يُخفى أيضًا. */
   .offline-status-bar,#startupNotice{width:calc(100% - 24px);margin-top:10px}
   main{padding:20px 14px 190px}
   #app.overview-active main{padding-bottom:104px}

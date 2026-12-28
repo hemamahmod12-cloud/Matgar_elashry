@@ -17,7 +17,7 @@ test('لا بقايا للميت المحذوف ولا وثائق منتهية',
   assert.doesNotMatch(read('src/cashier.js'), /saleItemName/);
   assert.deepEqual(fs.readdirSync(path.join(root, 'docs')).sort(),
     ['DATA-SCHEMA.md', 'DESIGN.md', 'LEGACY-DATA-CLEANUP.md', 'OFFLINE-SYNC.md', 'PLATFORM-MAP.md', 'PRE-PUSH-GATE.md']);
-  assert.match(read('sw.js'), /matgar-elashry-shell-v98/);
+  assert.match(read('sw.js'), /matgar-elashry-shell-v99/);
 });
 
 test('التكرار الموحّد: مساعد واحد لكل نمط', () => {
@@ -78,6 +78,10 @@ test('تطبيع كل المجموعات: ناقص وخاطئ النوع وكس�
   assert.equal(healed.users[0].role, undefined, 'دور غائب لا يُختم «كاشير» بصمت — يبقى غائبًا ويُبلَّغ');
   assert.ok(first.report.collections.users.unfixable.some(u => u.id === 'u1' && /دور/.test(u.reason)),
     'دور غائب يُبلَّغ في unfixable ليُحدَّد صراحةً');
-  assert.equal('password' in healed.users[0], false);
+  // دفعة 3 (29): مستخدم بلا Auth يُبقي كلمة مروره (اعتماده
+  // الوحيد) ويُبلَّغ — حذفها يقفل دخوله نهائيًا.
+  assert.equal('password' in healed.users[0], true);
+  assert.ok(first.report.collections.users.unfixable.some(u => u.id === 'u1' && /Auth/.test(u.reason)),
+    'بلا Auth يُبلَّغ في unfixable');
   assert.equal(healed.sales[0].total, 10, 'المبلغ الحقيقي لا يتغير');
 });

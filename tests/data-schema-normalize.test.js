@@ -110,7 +110,10 @@ assert.deepEqual(byId('products', 'p2').recipe, [{ productId: 'p1', qty: 1 }], '
 assert.equal(byId('products', 'p3').deleted, true, 'المحذوف يبقى محذوفًا');
 assert.equal(byId('users', 'admin1').active, true);
 assert.equal(byId('users', 'admin1').name, 'manager1');
-assert.ok(!('passwordHash' in byId('users', 'admin1')), 'هاش قديم يُحذف فعليًا');
+// دفعة 3 (29): مستخدم قديم بلا Auth يُبقي هاشه ويُبلَّغ
+// unfixable — حذفه يقفل دخوله نهائيًا.
+assert.ok('passwordHash' in byId('users', 'admin1'), 'بلا Auth يُبقي الهاش');
+assert.ok(report.collections.users.unfixable.some(e => e.id === 'admin1'), 'بلا Auth يُبلَّغ في unfixable');
 assert.equal(byId('users', 'u2').role, undefined, 'دور غائب لا يُختم «كاشير» بصمت — يبقى غائبًا ويُبلَّغ ليحدّده المدير صراحةً');
 assert.equal(byId('users', 'u3').active, false, 'الإيقاف الصريح يبقى');
 assert.equal(byId('customers', '01009998877').phone, '01009998877', 'الهاتف يساوي المعرّف');
@@ -232,7 +235,7 @@ assert.match(repo, /normalizeAllRecords\s*\n?\s*\}\);/, 'مصدَّرة من ا�
 assert.match(repo, /schemaVersion: global\.MatgarSchema\.SCHEMA_VERSION/, 'ختم إصدار المخطط');
 assert.match(repo, /withDefaults\(schemaName/, 'إنشاء/حفظ يمر بالمخطط في entryFor');
 assert.match(indexHtml, /src\/data-schema\.min\.js/, 'وحدة المخطط محملة في الصفحة');
-assert.match(sw, /matgar-elashry-shell-v98/);
+assert.match(sw, /matgar-elashry-shell-v99/);
 assert.match(sw, /data-schema\.min\.js/, 'وحدة المخطط في كاش العمل دون إنترنت');
 assert.ok(fs.existsSync(path.join(root, 'docs/DATA-SCHEMA.md')), 'توثيق المخطط موجود');
 

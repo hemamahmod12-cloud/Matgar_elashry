@@ -1506,7 +1506,8 @@ test('مدير: لا تنزيل تلقائي أبدًا واليدوية تعم�
   downloadsBefore = p.downloads.length;
   p.click('weeklyBackupNowBtn'); await p.tick(60);
   assert.equal(p.downloads.length, downloadsBefore + 1, 'النسخة اليدوية لم تُنزَّل');
-  assert.match(p.downloads.at(-1).filename, /\.xlsx$/);
+  // دفعة 3 (25): الأسبوعية JSON قابل للاستعادة لا Excel.
+  assert.match(p.downloads.at(-1).filename, /\.json$/);
   if (p.modalOpen()) p.click(p.document.querySelector('#modalBody [data-close]'));
   p.click('settingsBtn'); await p.tick(25);
   downloadsBefore = p.downloads.length;

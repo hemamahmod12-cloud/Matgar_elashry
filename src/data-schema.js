@@ -368,10 +368,17 @@
       if (has(data, 'authEmail') && typeof data.authEmail !== 'string') p.set('authEmail', DELETE_FIELD);
       if (has(data, 'activeShiftId') && data.activeShiftId !== null
         && typeof data.activeShiftId !== 'string') p.set('activeShiftId', null);
-      // هاش كلمة مرور قديم لا مكان له في السجل الموحد (الدخول عبر
-      // Firebase Auth) — يُحذف فعليًا لا يُترك نائمًا.
-      if (has(data, 'password')) p.set('password', DELETE_FIELD);
-      if (has(data, 'passwordHash')) p.set('passwordHash', DELETE_FIELD);
+      // دفعة 3 (29): الهاش يُحذف فقط لمن له حساب Auth (authEmail
+      // أو معرّف 28 حرفًا) — مستخدم قديم وحيد بلا Auth يدخل
+      // بهاشه فقط، وحذفه يقفل دخوله نهائيًا.
+      const hasAuth = (typeof data.authEmail === 'string' && data.authEmail.trim() !== '')
+        || (typeof id === 'string' && id.length === 28);
+      if (hasAuth) {
+        if (has(data, 'password')) p.set('password', DELETE_FIELD);
+        if (has(data, 'passwordHash')) p.set('passwordHash', DELETE_FIELD);
+      } else if (has(data, 'password') || has(data, 'passwordHash')) {
+        unfixable.push('مستخدم قديم بلا حساب Auth — أُبقي هاش كلمة المرور؛ أنشئ له حساب Auth أولًا ثم احذف الهاش');
+      }
     },
     shifts(id, data, ctx, p, unfixable) {
       const shiftNoRaw = num(data.shiftNo);

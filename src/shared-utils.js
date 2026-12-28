@@ -288,8 +288,9 @@
       || (typeof value === 'string' && ['true', '1'].includes(value.trim().toLowerCase()));
   }
   function isFalseFlag(value) {
-    return value === false || value === 0 || value === '0'
-      || (typeof value === 'string' && value.trim().toLowerCase() === 'false');
+    // دفعة 3 (30): ' 0 ' بمسافات لا — القصّ قبل مقارنة '0'/'false' معًا.
+    return value === false || value === 0
+      || (typeof value === 'string' && ['0', 'false'].includes(value.trim().toLowerCase()));
   }
   // مرتجعة/محذوفة صارمة: نص 'false' ليست مرتجعة ولا محذوفة،
   // ونص 'true' مرتجعة/محذوفة.
@@ -1399,15 +1400,37 @@
   function daysToExpiry(dateStr, now = new Date()) {
     if (!dateStr) return null;
     try {
-      const expiry = new Date(dateStr).setHours(0, 0, 0, 0);
-      // د-تحسين: تاريخ فاسد (نص لا يُحوَّل) كان يعطي NaN لا null،
-      // فيمرّ بصمت بلا أي تنبيه صلاحية. NaN هنا = فاسد لا «بلا تاريخ».
-      if (!Number.isFinite(expiry)) return null;
-      const today = new Date(now).setHours(0, 0, 0, 0);
-      return Math.round((expiry - today) / 86400000);
+      // دفعة 3 (26): أيام القاهرة لا الجهاز — تاريخ نصي كان يُحوَّل
+      // لمنتصف ليل UTC ثم لمنتصف ليل الجهاز فينقص يومًا عند أبو.
+      const expiryMs = Date.parse(String(dateStr));
+      if (!Number.isFinite(expiryMs)) return null;
+      const expiryKey = cairoDateKey(expiryMs);
+      const todayKey = cairoDateKey(Number(new Date(now)));
+      if (!expiryKey || !todayKey) return null;
+      const toDayNumber = key => {
+        const [y, m, d] = key.split('-').map(Number);
+        return Math.round(Date.UTC(y, m - 1, d) / 86400000);
+      };
+      return toDayNumber(expiryKey) - toDayNumber(todayKey);
     } catch (_) {
       return null;
     }
+  }
+  // دفعة 3 (26): أصناف تنبيه الصلاحية — نفس قاعدة lowStockProducts
+  // (نشط أو مكوّن وصفة) فالخامة المخفية تدخل، وبتقويم القاهرة.
+  function expiryAlertProducts(products, now = new Date()) {
+    const list = (Array.isArray(products) ? products : []).filter(p => p && !isDeletedFlag(p.deleted));
+    const ingredientIds = new Set();
+    list.forEach(product => {
+      normalizeRecipe(product.recipe, product.id)
+        .forEach(entry => ingredientIds.add(entry.productId));
+    });
+    return list
+      .filter(product => isActiveFlag(product.active) || ingredientIds.has(String(product.id)))
+      .filter(product => {
+        const d = daysToExpiry(product.expiryDate, now);
+        return d !== null && d <= 7;
+      });
   }
 
   // تاريخ اليوم بالعربية بتوقيت القاهرة (يوم المحل) لا الجهاز.
@@ -1953,19 +1976,41 @@
   // صراحةً بـ shiftId لورديته مهما كان تاريخه؛ والقديم بلا ربط
   // يُنسب حتميًا لأقدم وردية متداخلة واحدة (لا يُخصم من كل
   // المتداخلات)، وبغياب قائمة الورديات يبقى داخل نافذة الزمن كما كان.
+  // دفعة 3 (7/12): وردية بلا تاريخ لا تبتلع التاريخ (openedAt>0
+  // شرط للنسبة الزمنية)؛ والمربوط بوردية خارج نافذتها لا يُخصم
+  // منها؛ ومصروف منشئ آخر لا ينتمي لوردية صاحب مختلف (القديم
+  // بلا منشئ يبقى كما كان).
   function expenseBelongsToShift(expense, shift, allShifts, nowMs) {
     if (!expense || isDeletedFlag(expense.deleted) || !shift) return false;
     const bound = expense.shiftId !== null && expense.shiftId !== undefined
       && String(expense.shiftId).trim() !== '';
-    if (bound) return String(expense.shiftId) === String(shift.id ?? '');
+    if (bound) {
+      if (String(expense.shiftId) !== String(shift.id ?? '')) return false;
+      const at = overviewTimestamp(expense.date);
+      const openedAt = overviewTimestamp(shift.openedAt);
+      if (at > 0 && openedAt > 0) {
+        // دفعة 3 (12): مربوط بعد إغلاق ورديته مرفوض؛ وردية
+        // مفتوحة بلا حد أعلى (م-18: ربط صريح يبقى لورديته ولو
+        // كان تاريخه بعد «الآن» — الربط الصريح قرار لا تخمين).
+        if (at < openedAt) return false;
+        const closedAt = shift.closedAt ? overviewTimestamp(shift.closedAt) : 0;
+        if (closedAt > 0 && at > closedAt) return false;
+      }
+      return true;
+    }
     const at = overviewTimestamp(expense.date);
     const openedAt = overviewTimestamp(shift.openedAt);
+    if (!(openedAt > 0)) return false;
     const closedAt = shift.closedAt ? overviewTimestamp(shift.closedAt)
       : (Number(nowMs) || Date.now());
     if (!(at >= openedAt && at <= closedAt)) return false;
+    const expenseOwner = String(expense.byUserId || '').trim();
+    const shiftOwner = String(shift.openedById || '').trim();
+    if (expenseOwner && shiftOwner && expenseOwner !== shiftOwner) return false;
     if (!Array.isArray(allShifts) || !allShifts.length) return true;
     const candidates = allShifts
       .filter(item => item && !isDeletedFlag(item.deleted)
+        && overviewTimestamp(item.openedAt) > 0
         && overviewTimestamp(item.openedAt) <= at
         && at <= (item.closedAt ? overviewTimestamp(item.closedAt)
           : (Number(nowMs) || Date.now())))
@@ -1977,13 +2022,36 @@
   // ختم مصروف جديد بورديته: وردية المنشئ المفتوحة، وإلا الوردية
   // المفتوحة الوحيدة في المحل، وإلا بلا ربط (نسبة حتمية عند القراءة)
   // بدل تخمين وردية كاشير آخر عند تعدد المفتوحات.
-  function expenseShiftIdFor(shifts, userId) {
+  // دفعة 3 (13): المدير بلا وردية لا يُربط بوردية كاشير — مصروفه
+  // بلا ربط (يظهر في التقرير الدوري لا في درج كاشير).
+  function expenseShiftIdFor(shifts, userId, userRole) {
     const open = (Array.isArray(shifts) ? shifts : [])
       .filter(shift => shift && shift.status === 'open' && !isDeletedFlag(shift.deleted));
     const own = open.find(shift => userId
       && String(shift.openedById || '') === String(userId));
     if (own) return String(own.id);
-    return open.length === 1 ? String(open[0].id) : '';
+    if (userRole === 'admin' || normalizeRole(userRole) === 'admin') return '';
+    // دفعة 3 (13): وردية زميل وحيدة لا تُؤخذ — الوريث الوحيد
+    // وردية يتيمة بلا صاحب (قديمة بلا openedById).
+    const orphan = open.find(shift => !String(shift.openedById || '').trim());
+    return open.length === 1 && orphan ? String(open[0].id) : '';
+  }
+
+  // دفعة 3 (14): قيد مردود صالح للمجاميع — محذوف/بلا فاتورة/سالب/
+  // نقد فوق الإجمالي/حالة غير «recorded» فاسد لا يُخصم ولا يُعدّ.
+  // الحالة الغائبة (قيود قديمة) تُقبل؛ والمبالغ غير المقروءة
+  // تُقرأ صفرًا كسابقها (legacyNum) فلا تُسقط القيد وحدها.
+  function validReturnAdjustment(adj) {
+    if (!adj || typeof adj !== 'object') return false;
+    if (isDeletedFlag(adj.deleted)) return false;
+    if (adj.saleId === undefined || adj.saleId === null || String(adj.saleId).trim() === '') return false;
+    if (adj.status !== undefined && adj.status !== null && String(adj.status) !== '' && adj.status !== 'recorded') return false;
+    const cash = legacyNum(adj.cash);
+    const total = legacyNum(adj.total);
+    if (!(cash >= 0) || !(total >= 0)) return false;
+    if (total > 0 && cash > total) return false;
+    if (legacyNum(adj.card) < 0 || legacyNum(adj.wallet) < 0) return false;
+    return true;
   }
 
   // ملخص نقد الوردية: رصيد الافتتاح + مبيعات نقدية غير مرتجعة للوردية
@@ -2039,10 +2107,20 @@
     // (وردية فاتورتها نفسها مستبعدة من مبيعاتها أصلًا فلا خصم
     // مكرر) وحين وقع القيد داخل نافذة الوردية. قيود بلا وردية
     // أصلية تُخصم أيضًا: مالها لم يدخل أي وردية.
+    // دفعة 3 (7/14): وردية بلا تاريخ لا تبتلع قيود التاريخ كله؛
+    // والقيد الفاسد/المكرر لا يُخصم (انظر validReturnAdjustment).
+    const seenReturnSales = new Set();
     const cashReturnsOtherShift = roundMoney((Array.isArray(returnAdjustments) ? returnAdjustments : [])
-      .filter(adj => adj && String(adj.originalShiftId ?? '') !== String(shift.id ?? '')
+      .filter(adj => adj && openedAt > 0 && String(adj.originalShiftId ?? '') !== String(shift.id ?? '')
         && overviewTimestamp(adj.createdAt || adj.date) >= openedAt
         && overviewTimestamp(adj.createdAt || adj.date) <= closedAt)
+      .filter(adj => {
+        if (!validReturnAdjustment(adj)) return false;
+        const key = String(adj.saleId ?? '');
+        if (seenReturnSales.has(key)) return false;
+        seenReturnSales.add(key);
+        return true;
+      })
       .reduce((sum, adj) => sum + legacyNum(adj.cash), 0));
     // فواتير قديمة بلا shiftId ضمن زمن الوردية: لا تُنسب لها، لكن
     // تُحسب وتُعرض كتحذير عند الإغلاق بدل إسقاطها بصمت من النقد
@@ -2115,20 +2193,29 @@
     'supplier-payment', 'customer-debt', 'customer-payment'];
   /* ================= دفتر الخزينة والمخزون ================= */
   function ledgerBalances(moves) {
-    const balances = { treasury: 0, suppliers: {}, customers: {}, totalSupplierDebt: 0, totalCustomerDebt: 0 };
+    const balances = { treasury: 0, suppliers: {}, customers: {}, totalSupplierDebt: 0, totalCustomerDebt: 0, supplierNames: {}, customerNames: {} };
+    // دفعة 3 (23): هوية الطرف معرّفه لا اسمه الحر — اسمان
+    // متماثلان لا يندمجان، وإعادة التسمية لا تقسم الطرف.
+    const partyKey = move => {
+      const id = String(move.partyId || '').trim();
+      return id || String(move.partyName || '').trim();
+    };
     (Array.isArray(moves) ? moves : []).forEach(move => {
       if (!move || !LEDGER_KINDS.includes(move.kind)) return;
       const amount = legacyNum(move.amount);
       if (!(amount > 0)) return;
-      const party = String(move.partyName || '').trim();
+      const party = partyKey(move);
+      const displayName = String(move.partyName || '').trim();
       if (move.kind === 'treasury-in') balances.treasury = roundMoney(balances.treasury + amount);
       else if (move.kind === 'treasury-out') balances.treasury = roundMoney(balances.treasury - amount);
       else if (move.kind === 'supplier-debt' || move.kind === 'supplier-payment') {
         const signed = move.kind === 'supplier-debt' ? amount : -amount;
         balances.suppliers[party] = roundMoney((balances.suppliers[party] || 0) + signed);
+        if (displayName) balances.supplierNames[party] = displayName;
       } else {
         const signed = move.kind === 'customer-debt' ? amount : -amount;
         balances.customers[party] = roundMoney((balances.customers[party] || 0) + signed);
+        if (displayName) balances.customerNames[party] = displayName;
       }
     });
     balances.totalSupplierDebt = roundMoney(Object.values(balances.suppliers)
@@ -2299,7 +2386,9 @@
       .sort((a, b) => overviewTimestamp(b.openedAt) - overviewTimestamp(a.openedAt));
     const openShift = openShifts[0] || null;
     const shiftCash = openShift
-      ? shiftCashSummary(openShift, visibleSales, data.expenses, nowMs, data.shifts)
+      // دفعة 3 (18): مرتجع أمس يمرَّر هنا — بلا قيود كان المتوقع
+      // يتجاهلها فيتجاهلها ملخص اليوم أيضًا.
+      ? shiftCashSummary(openShift, visibleSales, data.expenses, nowMs, data.shifts, data.returnAdjustments)
       : null;
 
     const kitchenStatuses = ['new', 'preparing', 'ready'];
@@ -2362,6 +2451,9 @@
         expectedCash: shiftCash.expectedCash,
         cashSales: shiftCash.cashSales,
         shiftExpenses: shiftCash.shiftExpenses,
+        // دفعة 3 (18): مردود وردية أخرى يظهر في الملخص لا في
+        // المتوقع فقط — وإلا اختفى المال المُرجع من الشاشة.
+        cashReturnsOtherShift: shiftCash.cashReturnsOtherShift,
         openShiftCount: openShifts.length
       } : null,
       kitchen: {
@@ -2513,7 +2605,7 @@
       // فاتورة قديمة بلقطة لا يتغير هامشها إن تغيّرت التكلفة بعدها.
       // بلا لقطة وبلا تكلفة معروفة يُعلَّم السطر تقديريًا في التقرير.
       const costKnown = (item, snapLines) => {
-        if (snapLines && snapLines.has(String(item.productId || ''))) return true;
+        if (snapLines && snapLines.some(line => line.productId === String(item.productId || ''))) return true;
         if (item.buyPrice !== undefined && item.buyPrice !== null && item.buyPrice !== '') return true;
         if (Array.isArray(item.recipe) && item.recipe.length) {
           return normalizeRecipe(item.recipe)
@@ -2521,16 +2613,17 @@
         }
         return costValueOf(data.productCosts, item.productId) > 0;
       };
-      // خريطة لقطات التكلفة: saleId ← (productId ← unitCost وقت البيع).
+      // خريطة لقطات التكلفة: saleId ← سطور اللقطة بترتيب الفاتورة.
+      // دفعة 3 (16): الخريطة القديمة (productId ← unitCost) كانت
+      // تنهار حجمي صنف واحد بتكلفتين مختلفتين في واحدة (الأخيرة
+      // تفوز) — السطر يُطابَق بفهرسه أولًا، وبـ productId احتياطًا
+      // للقطات أُعيد ترتيب سطورها.
       const costSnapshotBySale = new Map();
       (Array.isArray(data.saleCosts) ? data.saleCosts : []).forEach(entry => {
         if (!entry || typeof entry !== 'object' || entry.saleId === undefined) return;
-        const lines = new Map();
-        (Array.isArray(entry.lines) ? entry.lines : []).forEach(line => {
-          if (line && line.productId !== undefined && line.unitCost !== undefined) {
-            lines.set(String(line.productId), Number(line.unitCost));
-          }
-        });
+        const lines = (Array.isArray(entry.lines) ? entry.lines : [])
+          .filter(line => line && line.productId !== undefined && line.unitCost !== undefined)
+          .map(line => ({ productId: String(line.productId), unitCost: Number(line.unitCost) }));
         costSnapshotBySale.set(String(entry.saleId), lines);
       });
       let deliveryFees = 0, deliveryCount = 0, loyaltyDiscountTotal = 0;
@@ -2549,13 +2642,15 @@
         taxTotal += legacyNum(sale.tax);
         let itemsMargin = 0, itemsDiscount = 0;
         const snapLines = costSnapshotBySale.get(String(sale.id || ''));
-        for (const item of (Array.isArray(sale.items) ? sale.items : [])) {
+        const saleItems = Array.isArray(sale.items) ? sale.items : [];
+        for (let lineIndex = 0; lineIndex < saleItems.length; lineIndex += 1) {
+          const item = saleItems[lineIndex];
           if (!item || typeof item !== 'object') continue;
           const lineDiscount = legacyNum(item.discount ?? item.lineDiscount);
           // التكلفة: لقطة قديمة إن وُجدت، وإلا من مجموعة المدير
           // السرية (وصفة السطر أو buyPrice) — فاتورة الكاشير
           // الجديدة لا تحمل أي تكلفة أصلًا.
-          const snapCost = snapLines ? snapLines.get(String(item.productId || '')) : undefined;
+          const snapCost = snapshotLineCost(snapLines, item, lineIndex);
           itemsMargin += ((legacyNum(item.price ?? item.unitPrice))
             - saleItemUnitCost(item, data.productCosts, snapCost))
             * (legacyNum(item.qty)) - lineDiscount;
@@ -2727,7 +2822,19 @@
       bucketFor(expense._reportTime).expenses += legacyNum(expense.amount);
     }
     const daily = [];
-    for (let dayMs = reportDayStart(startMs); dayMs < endMs;) {
+    // دفعة 3 (14/16): بداية بلا تاريخ (startMs=0 لنطاق «كل
+    // الفترات») كانت reportDayStart=0 وnextCalendarDayMs(0)=0
+    // فيدور التقرير للأبد ويعلّق التطبيق. تُقصر الأيام على أول
+    // بيانات فعلية، وحارس يقطع أي تقدم صفر.
+    let dayMs = reportDayStart(startMs);
+    if (dayMs <= 0) {
+      const firstMs = Math.min(
+        ...allSales.map(sale => sale._reportTime).filter(t => t > 0),
+        ...allExpenses.map(expense => expense._reportTime).filter(t => t > 0),
+        endMs);
+      dayMs = reportDayStart(firstMs > 0 ? firstMs : endMs);
+    }
+    for (; dayMs < endMs;) {
       const bucket = dailyBuckets.get(dayMs) || { revenue: 0, expenses: 0, invoiceCount: 0, returnsCount: 0 };
       daily.push({
         dateMs: dayMs,
@@ -2738,7 +2845,9 @@
         invoiceCount: bucket.invoiceCount,
         returnsCount: bucket.returnsCount
       });
-      dayMs = nextCalendarDayMs(dayMs);
+      const nextDayMs = nextCalendarDayMs(dayMs);
+      if (!(nextDayMs > dayMs)) break;
+      dayMs = nextDayMs;
     }
 
     // الورديات المتداخلة مع الفترة (فتحت قبلها وأُغلقت فيها تُحسب).
@@ -2824,9 +2933,18 @@
     // المرتجعة مستبعدة من الإيراد أصلًا (activeSales)، فالقيد هنا
     // للظهور والمطابقة لا للخصم مرة ثانية: إجمالي الفترة + نصيب
     // كل وردية أصلية، حتى لا يختفي المال المُرجع من حساب الورديات.
-    const periodAdjustments = (Array.isArray(data.returnAdjustments) ? data.returnAdjustments : [])
+    const periodAdjustmentsRaw = (Array.isArray(data.returnAdjustments) ? data.returnAdjustments : [])
       .filter(adj => adj && overviewTimestamp(adj.createdAt || adj.date) > 0
-        && inPeriod(overviewTimestamp(adj.createdAt || adj.date), startMs, endMs));
+        && inPeriod(overviewTimestamp(adj.createdAt || adj.date), startMs, endMs)
+        && validReturnAdjustment(adj));
+    // دفعة 3 (14): قيد مكرر لنفس الفاتورة يُعدّ مرة واحدة (أول قيد).
+    const seenAdjustmentSales = new Set();
+    const periodAdjustments = periodAdjustmentsRaw.filter(adj => {
+      const key = String(adj.saleId ?? '');
+      if (seenAdjustmentSales.has(key)) return false;
+      seenAdjustmentSales.add(key);
+      return true;
+    });
     const adjustmentsByShift = new Map();
     periodAdjustments.forEach(adj => {
       const key = adj.originalShiftId === undefined || adj.originalShiftId === null
@@ -3053,6 +3171,16 @@
           num(item.qty), num(item.price ?? item.unitPrice),
           num(item.discount ?? item.lineDiscount), item.buyPrice ?? '',
           JSON.stringify(normalizeRecipe(item.recipe))].join('|'));
+      }
+    }
+    // دفعة 3 (17): لقطات saleCosts تدخل البصمة — وصول لقطة بعد
+    // البيع كان يعيد هامشًا قديمًا من الكاش.
+    for (const snap of (Array.isArray(data.saleCosts) ? data.saleCosts : [])) {
+      if (!snap) { mix('saleCost:null'); continue; }
+      mix(['saleCost', snap.saleId, snap.soldAtMs].join('|'));
+      for (const line of (Array.isArray(snap.lines) ? snap.lines : [])) {
+        if (!line) { mix('saleCostLine:null'); continue; }
+        mix(['saleCostLine', line.productId, num(line.unitCost)].join('|'));
       }
     }
     for (const expense of (Array.isArray(data.expenses) ? data.expenses : [])) {
@@ -3690,6 +3818,20 @@
     const shifts = Array.isArray(data.shifts) ? data.shifts : [];
     const expenses = Array.isArray(data.expenses) ? data.expenses : [];
     const customers = Array.isArray(data.customers) ? data.customers : [];
+    const ledgerMoves = Array.isArray(data.ledgerMoves) ? data.ledgerMoves : [];
+    // دفعة 3 (25): ورقة دفتر في ملف المراجعة — كان ملف Excel بلا
+    // دفتر أصلًا رغم تسجيله «نسخة ناجحة».
+    const ledgerRows = [
+      [{ v: 'الدفتر (الخزينة والآجل)', style: 'title', span: 5 }],
+      header(['التاريخ', 'النوع', 'الطرف', 'المبلغ', 'ملاحظة']),
+      ...(ledgerMoves.length ? ledgerMoves.map(move => [
+        { v: dateVal(move.createdAt || move.date), style: 'datetime' },
+        { v: String(move.kind || ''), style: 'text' },
+        { v: String(move.partyName || ''), style: 'text' },
+        { v: moneyVal(move.amount), style: 'money' },
+        { v: String(move.note || ''), style: 'text' }
+      ]) : [emptyRow('لا توجد حركات دفتر', 5)])
+    ];
     // ح-7: وسم الجزئية في الملف المقروء نفسه — نسخة نافذة بلا هذا
     // السطر تُقرأ كاملة في Excel فيُظن أن التاريخ كله فيها.
     const completeness = backupCompleteness(data);
@@ -3716,6 +3858,7 @@
       [{ v: 'عدد حركات المخزون', style: 'label' }, { v: moves.length, style: 'int' }],
       [{ v: 'عدد الورديات', style: 'label' }, { v: shifts.length, style: 'int' }],
       [{ v: 'عدد المصروفات', style: 'label' }, { v: expenses.length, style: 'int' }],
+      [{ v: 'عدد حركات الدفتر', style: 'label' }, { v: ledgerMoves.length, style: 'int' }],
       [{ v: 'إجمالي المصروفات', style: 'label' }, { v: moneyVal(totalExpenses), style: 'money' }],
       [{ v: 'عدد العملاء', style: 'label' }, { v: customers.length, style: 'int' }]
     ];
@@ -3792,7 +3935,8 @@
       { name: 'المبيعات', rows: saleRows, colWidths: [20, 16, 16, 16, 18, 14], freezeRows: 2, printTitleRows: 2, landscape: true },
       { name: 'حركات المخزون', rows: moveRows, colWidths: [20, 30, 14, 12, 34], freezeRows: 2, printTitleRows: 2, landscape: true },
       { name: 'الورديات', rows: shiftRows, colWidths: [20, 20, 18, 16, 16, 12], freezeRows: 2, printTitleRows: 2, landscape: true },
-      { name: 'المصروفات', rows: expenseRows, colWidths: [20, 18, 16, 34], freezeRows: 2, printTitleRows: 2 }
+      { name: 'المصروفات', rows: expenseRows, colWidths: [20, 18, 16, 34], freezeRows: 2, printTitleRows: 2 },
+      { name: 'الدفتر', rows: ledgerRows, colWidths: [20, 20, 26, 16, 34], freezeRows: 2, printTitleRows: 2 }
     ];
     if (customers.length) {
       sheets.push({
@@ -4714,7 +4858,10 @@
   }
   function costValueOf(productCosts, productId) {
     const entry = costMapOf(productCosts)[String(productId || '')];
-    const value = entry && typeof entry === 'object' ? Number(entry.buyPrice) : Number(entry);
+    const raw = entry && typeof entry === 'object' ? entry.buyPrice : entry;
+    // دفعة 3 (19): تكلفة عربية «١٢» تُقرأ لا تُصفَّر بـ Number().
+    const parsed = parseArabicNumber(raw);
+    const value = parsed !== null ? parsed : (Number(raw) || 0);
     return Number.isFinite(value) && value > 0 ? roundMoney(value) : 0;
   }
   // تكلفة وصفة وحدة واحدة من تكاليف مكوناتها الحالية (للمدير فقط).
@@ -4728,7 +4875,9 @@
     if (!product) return 0;
     if (hasRecipe(product)) return recipeUnitCost(product.recipe, productCosts);
     const secret = costValueOf(productCosts, product.id);
-    return secret || roundMoney(Math.max(0, Number(product.buyPrice) || 0));
+    // دفعة 3 (19): buyPrice عربية على المنتج تُقرأ لا تُصفَّر.
+    const legacy = parseArabicNumber(product.buyPrice);
+    return secret || roundMoney(Math.max(0, legacy !== null ? legacy : (Number(product.buyPrice) || 0)));
   }
   // تكلفة وحدة سطر فاتورة للهامش: لقطة buyPrice القديمة أولًا (رقم
   // تاريخي دقيق)، ثم وصفة السطر المجمدة بتكاليف اليوم، ثم تكلفة
@@ -4742,12 +4891,35 @@
       return roundMoney(snapshotCost);
     }
     if (item.buyPrice !== undefined && item.buyPrice !== null && item.buyPrice !== '') {
-      return roundMoney(Math.max(0, Number(item.buyPrice) || 0));
+      // دفعة 3 (19): buyPrice عربية «١٢» تُقرأ لا تُصفَّر بـ Number().
+      const parsed = parseArabicNumber(item.buyPrice);
+      return roundMoney(Math.max(0, parsed !== null ? parsed : (Number(item.buyPrice) || 0)));
     }
     if (Array.isArray(item.recipe) && item.recipe.length) {
       return recipeUnitCost(item.recipe, productCosts);
     }
     return costValueOf(productCosts, item.productId);
+  }
+  // دفعة 3 (16/18): تكلفة سطر من لقطة saleCosts — بفهرس السطر
+  // أولًا (حجمان لصنف واحد بتكلفتين)، وبـ productId احتياطًا.
+  // buildSaleCostSnapshots يبني الخريطة مرة واحدة للتقرير العلوي
+  // والدوري معًا بدل بنائها لكل سطر.
+  function buildSaleCostSnapshots(saleCosts) {
+    const map = new Map();
+    (Array.isArray(saleCosts) ? saleCosts : []).forEach(entry => {
+      if (!entry || typeof entry !== 'object' || entry.saleId === undefined) return;
+      map.set(String(entry.saleId), (Array.isArray(entry.lines) ? entry.lines : [])
+        .filter(line => line && line.productId !== undefined && line.unitCost !== undefined)
+        .map(line => ({ productId: String(line.productId), unitCost: Number(line.unitCost) })));
+    });
+    return map;
+  }
+  function snapshotLineCost(snapLines, item, index) {
+    if (!Array.isArray(snapLines) || !snapLines.length) return undefined;
+    const byIndex = snapLines[index];
+    if (byIndex && byIndex.productId === String(item && item.productId || '')) return byIndex.unitCost;
+    const byProduct = snapLines.find(line => line.productId === String(item && item.productId || ''));
+    return byProduct ? byProduct.unitCost : undefined;
   }
   // تكلفة سطر بيع من خريطة تكاليف {productId: buyPrice} لحظة البيع
   // (تُستخدم في معاملة البيع، مدير فقط — الكاشير لا يقرأ التكاليف):
@@ -4756,12 +4928,15 @@
   function saleLineUnitCost(line, costById) {
     const costs = costById && typeof costById === 'object' ? costById : {};
     const costOf = id => {
-      const value = Number(costs[String(id || '')]);
+      // دفعة 3 (19): تكلفة نصية عربية تُقرأ لا تُصفَّر.
+      const raw = costs[String(id || '')];
+      const parsed = parseArabicNumber(raw);
+      const value = parsed !== null ? parsed : (Number(raw) || 0);
       return Number.isFinite(value) && value > 0 ? value : 0;
     };
     if (line && Array.isArray(line.recipe) && line.recipe.length) {
       return roundMoney(line.recipe.reduce(
-        (sum, ingredient) => sum + (Number(ingredient.qty) || 0) * costOf(ingredient.productId), 0));
+        (sum, ingredient) => sum + ((parseArabicNumber(ingredient.qty) ?? (Number(ingredient.qty) || 0))) * costOf(ingredient.productId), 0));
     }
     return roundMoney(costOf(line && line.productId));
   }
@@ -5326,8 +5501,20 @@
     }
   }
 
+  // دفعة 3 (5): أعطال البنية ليست محاولات كلمة مرور فاشلة —
+  // شبكة/مهلة/no-auth/خنق Firebase لا تُحتسب نحو قفل المحاولات.
+  function isInfraLoginError(error) {
+    const code = String((error && error.code) || '');
+    const message = String((error && error.message) || '');
+    if (message.includes('مهلة') || message.toLowerCase().includes('timeout')) return true;
+    return ['auth/network-request-failed', 'no-auth', 'auth/too-many-requests',
+      'auth/network-error', 'operation-timeout', 'timeout'].includes(code);
+  }
+
   // قرار سجل المتجر عند الدخول: غياب active يعني نشط (سجل قديم)،
   // والإيقاف/الحذف صريحان فقط. يُستخدم لكل بريد مرشح على حدة.
+  // دفعة 3 (1): كتابة البريد نفسه تُقبل — المقارنة مع username
+  // وحدها كانت ترفض بريد السجل دائمًا بـ username-changed.
   function loginRecordDecision(recordData, username) {
     if (!recordData) return 'missing';
     // boolean قديم نصي/رقمي: 'true'/1 حذف، و'false'/0 إيقاف.
@@ -5336,8 +5523,12 @@
     if (isTrueFlag(recordData.deleted)) return 'deleted';
     if (recordData.active !== undefined && !isTrueFlag(recordData.active)) return 'inactive';
     const recordUsername = String(recordData.username || '').trim().toLowerCase();
+    const recordEmail = String(recordData.authEmail || '').trim().toLowerCase();
     const wanted = String(username || '').trim().toLowerCase();
-    if (recordUsername && wanted && recordUsername !== wanted) return 'username-changed';
+    if (recordUsername && wanted && recordUsername !== wanted) {
+      const emailMatch = wanted.includes('@') && recordEmail && recordEmail === wanted;
+      if (!emailMatch) return 'username-changed';
+    }
     // سجل قديم بلا role: الدخول كان ينجح ثم تُرفض كل قراءة سحابية
     // بـ permission-denied فيرى المستخدم متجرًا فارغًا برسالة عامة
     // مضللة — ارفضه هنا برسالة تحدد السبب. بعد فحص الاسم حتى لا
@@ -5735,7 +5926,7 @@
   global.MatgarUtils = Object.freeze({
     escapeHtml, isAdminRole, normalizeRole, internalEmailForUsername, usernameEmailProblem, isAdminUser, sameId, findById, mergeSettingsForm, validateSettingsForm, auditTimeMs, expensesInRange, isTrueFlag, isFalseFlag, isReturned, isDeletedFlag, isActiveFlag, isActiveSale, normalizeReturnedFlag, parseArabicNumber, expenseAmount, expenseCategory, normalizeExpenseRecord, normalizeBarcode, barcodeKey, roundMoney, sumMoneyField, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
     csvCells, mapCsvHeader, parseCSV, parseCSVWithMeta, prepareMenuImport, importNumber,
-    csvCell, findDuplicateProduct, shiftCashSummary, shiftCloseSummary, expenseBelongsToShift, expenseShiftIdFor, storeOverviewSummary, lowStockProducts, currentStockRows, isAlreadyReturnedError,
+    csvCell, findDuplicateProduct, shiftCashSummary, shiftCloseSummary, expenseBelongsToShift, expenseShiftIdFor, storeOverviewSummary, lowStockProducts, currentStockRows, isAlreadyReturnedError, validReturnAdjustment, expiryAlertProducts,
     PAYMENT_METHODS, paymentPartsOf, paymentPartsCorrupt, paymentAmountOf, paymentCashAmount, paymentLabel,
     normalizeWhatsappNumber, dailyWhatsappSummary, whatsappDailyLink, whatsappExcelSharePlan,
     normalizeCustomerPhone, createSearchRateLimiter, deliverySettings, deliveryFeeForZone, deliveryFeeCheck, isDeliverySale, openDeliveryOrders, staleDeliveryOrders, isKitchenBoardSale, deliveryCustomerSummary, ORDER_TYPES, orderTypeMeta,
@@ -5747,6 +5938,7 @@
     withTimeout, OPERATION_TIMEOUT_MS, loadScriptOnce, createKeyedHistoryLoader,
     normalizeRecipe, hasRecipe, validateRecipeLines, recipeDeductions, costMapOf, costValueOf, roundQty, legacyNum,
     recipeUnitCost, productUnitCost, saleItemUnitCost, saleLineUnitCost, saleItemLabel,
+    buildSaleCostSnapshots, snapshotLineCost,
     checkLocalSaleStock, queuedReservedQuantities, productsWithQueuedReservations,
     isPermanentSyncError, isNetworkSyncError, nextOfflineRetryDelayMs, availableServings,
     currentSaleLinePrice, parkedPriceDrift, mergeShiftSales, parkedOrderMeta, deliverySearchMatches, shiftOpenedMs,
@@ -5761,7 +5953,7 @@
     weeklyBackupDue, WEEKLY_BACKUP_INTERVAL_MS,
     sanitizeHealthMessage, addHealthError, healthErrorSummary, healthErrorFreshness, healthAgeLabel,
     systemHealthChecks, HEALTH_ERROR_LOG_MAX,
-    loginRecordDecision, attemptLoginCandidates, loginEmailCandidates, loginFailureMessage,
+    loginRecordDecision, attemptLoginCandidates, loginEmailCandidates, loginFailureMessage, isInfraLoginError,
     ledgerBalances, ledgerMoveProblem,
     PENDING_ONLINE_SALE_KEY, readPendingOnlineSaleOperation, writePendingOnlineSaleOperation, clearPendingOnlineSaleOperation,
     categoryForEditForm, categoryForSave, importQtyChanges,

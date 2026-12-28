@@ -53,13 +53,14 @@ const backup = {
 const sheets = utils.backupXlsxSheets(backup, { storeName: 'مطعم وكافيه العشري', generatedLabel: 'اختبار' });
 assert.equal(
   sheets.map((s) => s.name).join(','),
-  'الملخص,الإعدادات,المنتجات,المبيعات,حركات المخزون,الورديات,المصروفات,العملاء');
+  // دفعة 3 (25): ورقة «الدفتر» في Excel للمراجعة.
+  'الملخص,الإعدادات,المنتجات,المبيعات,حركات المخزون,الورديات,المصروفات,الدفتر,العملاء');
 assert.ok(sheets.every((s) => s.freezeRows === 2), 'كل الأوراق تجمّد عناوينها');
 
 // بلا عملاء: ورقة العملاء لا تظهر (ولا قائمة فارغة تمسح عند الاستعادة).
 const noCustomers = utils.backupXlsxSheets({ ...backup, customers: undefined });
 assert.equal(noCustomers.some((s) => s.name === 'العملاء'), false);
-assert.equal(noCustomers.length, 7);
+assert.equal(noCustomers.length, 8); // 9 أوراق ناقص العملاء (الدفتر دفعة 3/25)
 
 // --- 2) توليد XLSX فعلي وفك ضغطه (zip مخزّن بلا ضغط) والتحقق ---
 const bytes = utils.buildStyledXlsx(sheets);
@@ -83,7 +84,7 @@ assert.doesNotMatch(zipText, /password|كلمة المرور/i); // لا كلم�
 
 // مجموعات فارغة: الورقة تبقى بعنوانها وصف «لا توجد بيانات» بدل ملف ناقص.
 const emptySheets = utils.backupXlsxSheets({ schemaVersion: 2, exportedAt: Date.now(), products: [], sales: [], moves: [], shifts: [], expenses: [], settings: {} });
-assert.equal(emptySheets.length, 7);
+assert.equal(emptySheets.length, 8); // 7 + ورقة الدفتر (دفعة 3/25)
 assert.match(Buffer.from(utils.buildStyledXlsx(emptySheets)).toString('utf8'), /لا توجد مبيعات/);
 
 // --- 3) الربط في التطبيق: Excel هو التنزيل الافتراضي، وJSON زر صريح ---
@@ -151,6 +152,6 @@ assert.match(app, /نسخة الكاش/);
 assert.match(app, /function refreshAppVersion\(\)/);
 assert.match(app, /registration\.update\(\)/);
 assert.match(app, /نسختك أحدث نسخة متاحة/);
-assert.match(sw, /matgar-elashry-shell-v98/);
+assert.match(sw, /matgar-elashry-shell-v99/);
 assert.doesNotMatch(sw, /matgar-elashry-shell-v43/);
 assert.match(app, /refreshAppVersionBtn.*refreshAppVersion/s);

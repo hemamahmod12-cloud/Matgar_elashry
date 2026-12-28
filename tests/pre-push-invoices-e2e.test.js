@@ -312,6 +312,9 @@ test('11 فاتورة محاكاة كاملة على بيانات قديمة ن�
       total: payment.total, paymentMethod: payment.paymentMethod,
       paymentParts: payment.paymentParts, cashReceived: payment.cashReceived,
       received: payment.received, walletBalance: spec.walletBalance || 0,
+      // دفعة 3 (15): الحاسبة وثّقت الرصيد — الطلب يحمل التأكيد
+      // كما يرسله الكاشير فعلًا، وإلا رفضه الخادم.
+      walletBalanceVerified: true,
       restaurantOrder: spec.order,
       customer: spec.customer || { name: '', phone: '', address: '' },
       deliveryFee: payment.deliveryFee,

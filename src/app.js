@@ -460,7 +460,10 @@ function normalizeUsername(username){
 }
 function findStoreUser(username){
   const normalized = normalizeUsername(username);
-  return state.users.find(u => normalizeUsername(u.username) === normalized);
+  // دفعة 3 (1): البحث ببريده أيضًا — كتابة البريد كانت لا تجد
+  // المستخدم فتضيع مرشحات بريد السجل.
+  return state.users.find(u => normalizeUsername(u.username) === normalized
+    || (normalized.includes('@') && normalizeUsername(u.authEmail) === normalized));
 }
 
 // ت-10: نسخة storeData الأخيرة التي قرأناها/كتبناها لكل مفتاح؛
@@ -1184,9 +1187,13 @@ function availableServingsFor(product){
     return MatgarUtils.availableServings(product, all);
   }
   const adjusted = all.map(item => {
-    if(!item || typeof item.qty !== 'number' || !Number.isFinite(item.qty)) return item;
+    // دفعة 3 (9): كمية نصية عربية تُقرأ لا تُتخطى — تخطيها كان
+    // يبقي المتاح كاملًا فتُباع آخر قطعة مرتين أوفلاين.
+    if(!item) return item;
+    const qty = MatgarUtils.parseArabicNumber(item.qty);
+    if(qty === null || !Number.isFinite(qty)) return item;
     const held = offlineReservedCache.get(String(item.id)) || 0;
-    return held > 0 ? { ...item, qty: item.qty - held } : item;
+    return held > 0 ? { ...item, qty: qty - held } : { ...item, qty };
   });
   const self = product && adjusted.find(item => item && String(item.id) === String(product.id));
   return MatgarUtils.availableServings(self || product, adjusted);
@@ -1207,7 +1214,8 @@ function returnGroupsOf(items){
       MatgarUtils.recipeDeductions([{ qty: item.qty, recipe }]).forEach(deduction =>
         add(deduction.productId, deduction.qty, findProduct(deduction.productId)?.name || deduction.productId));
     } else {
-      add(item.productId, Number(item.qty) || 0, saleItemName(item));
+      // دفعة 3 (19): كمية عربية «١.٥» تُقرأ لا تُصفَّر بـ Number().
+      add(item.productId, MatgarUtils.parseArabicNumber(item.qty) ?? 0, saleItemName(item));
     }
   });
   return groups;
@@ -1507,7 +1515,9 @@ async function runWeeklyBackupDownload(){
     return 'failed';
   }
   let downloadedBytes = 0;
-  try{ downloadedBytes = downloadBackupFile(backup); }catch(e){
+  // دفعة 3 (25): الأسبوعية JSON قابل للاستعادة (Excel للعرض فقط
+  // لا يُستعاد ولا يحمل الدفتر) — تنزيل JSON لا Excel.
+  try{ downloadedBytes = downloadBackupJsonFile(backup); }catch(e){
     console.error('weekly backup download failed', e);
     recordHealthError('تنزيل النسخة الاحتياطية الأسبوعية', e);
     return 'failed';
@@ -1522,7 +1532,7 @@ async function downloadWeeklyBackupNow(){
   try{
     toast('جاري تجهيز النسخة الاحتياطية الكاملة...');
     const result = await runWeeklyBackupDownload();
-    if(result === 'ok') toast(`تم تنزيل النسخة الاحتياطية Excel بتاريخ ${new Date().toLocaleDateString('ar-EG')} — ملف يفتح مباشرة، تحقق من مجلد التنزيلات`);
+    if(result === 'ok') toast(`تم تنزيل النسخة الاحتياطية JSON بتاريخ ${new Date().toLocaleDateString('ar-EG')} — ملف يُستعاد من الإعدادات، تحقق من مجلد التنزيلات`);
     else if(result === 'partial') toast('النسخة الاحتياطية جزئية (بلا اتصال كامل) — لم تُسجَّل كنسخة أسبوعية؛ نزّلها كاملة عند عودة الاتصال');
     else if(result === 'cancelled') toast('أُلغي تنزيل النسخة الاحتياطية');
     else toast('تعذّر تنزيل النسخة الاحتياطية — تحقق من الاتصال وحاول مرة أخرى');
@@ -2538,9 +2548,11 @@ function openProductForm(p, overrides){
 let stockMovesShown = 25; // د-3: حركات المخزون تُعرض 25 أولًا ثم المزيد
 function renderStockView(){
   const low = MatgarUtils.lowStockProducts(state.products);
-  const expiring = activeProducts().filter(p => { const d = daysToExpiry(p.expiryDate); return d !== null && d <= 7; });
+  // دفعة 3 (26): تنبيه الصلاحية بقاعدة النشط/المكوّن وتقويم
+  // القاهرة — activeProducts() كان يستبعد الخامات المخفية.
+  const expiring = MatgarUtils.expiryAlertProducts(state.products).filter(p => { const d = MatgarUtils.daysToExpiry(p.expiryDate); return d !== null && d <= 7; });
   // د-تحسين: تاريخ صلاحية فاسد (نص لا يُحوَّل) كان يمرّ بصمت بلا تنبيه.
-  const corruptExpiry = activeProducts().filter(p => p.expiryDate && daysToExpiry(p.expiryDate) === null);
+  const corruptExpiry = MatgarUtils.expiryAlertProducts(state.products).filter(p => p.expiryDate && MatgarUtils.daysToExpiry(p.expiryDate) === null);
   const banner = document.getElementById('lowStockBanner');
   let bannerHtml = movesRefreshFailed ? '<div class="card" style="background:var(--amber-soft); border-color:var(--line); margin-bottom:8px;">⚠️ تعذر تحديث حركات المخزون من السحابة — المعروض قد يكون قديمًا.</div>' : '';
   if(low.length){
@@ -2647,7 +2659,8 @@ document.getElementById('openMoveBtn').addEventListener('click', () => {
     const type = document.getElementById('m_type').value;
     const value = MatgarUtils.parseArabicNumber(document.getElementById('m_qty').value) || 0;
     // كمية قديمة بلا qty كانت تعرض «الرصيد بعد الحركة: NaN».
-    const liveQty = Number(p.qty) || 0;
+    // دفعة 3 (20): رصيد نصي عربي «٥٠» يُقرأ لا يُصفَّر.
+    const liveQty = MatgarUtils.parseArabicNumber(p.qty) ?? 0;
     const after = type === 'in' ? liveQty + value : type === 'out' ? Math.max(0, liveQty - value) : value;
     summaryWrap.style.display='block';
     summaryWrap.innerHTML = `<b>ملخص الحركة</b><div class="muted" style="margin-top:4px;">${esc(p.name)} · ${type==='in'?'وارد':type==='out'?'منصرف':'تسوية جرد'} · الكمية: <b>${value}</b> · الرصيد بعد الحركة: <b>${after}</b> ${esc(p.unit||'')}</div>`;
@@ -2742,7 +2755,8 @@ document.getElementById('openMoveBtn').addEventListener('click', () => {
           if(!prodSnap.exists) throw new Error('product-not-found');
           const p = prodSnap.data();
           productName = p.name;
-          const liveQty = Number(p.qty) || 0;
+          // دفعة 3 (20): رصيد نصي عربي «٥٠» يُقرأ لا يُصفَّر.
+          const liveQty = MatgarUtils.parseArabicNumber(p.qty) ?? 0;
           if(type === 'in'){ newQty = liveQty + val; moveQty = val; moveType = 'in'; }
           else if(type === 'out'){
             if(val > liveQty) throw new Error('insufficient-stock:' + liveQty);
@@ -2777,7 +2791,8 @@ document.getElementById('openMoveBtn').addEventListener('click', () => {
         productName = p.name;
         let moveQty = val;
         // كمية قديمة بلا qty (أو نصية) كانت تُحوَّل إلى NaN هنا.
-        const liveQty = Number(p.qty) || 0;
+        // دفعة 3 (20): رصيد نصي عربي «٥٠» يُقرأ لا يُصفَّر.
+        const liveQty = MatgarUtils.parseArabicNumber(p.qty) ?? 0;
         if(type === 'in') p.qty = liveQty + val;
         else if(type === 'out'){
           if(val > liveQty) throw new Error('insufficient-stock:' + liveQty);
@@ -3290,7 +3305,8 @@ document.getElementById('rangeChips').addEventListener('click', async e => {
 });
 function rangeStart(){
   const d = new Date();
-  if(currentRange === 'today'){ d.setHours(0,0,0,0); return d.getTime(); }
+  // دفعة 3 (18): «اليوم» بيوم القاهرة لا منتصف ليل الجهاز.
+  if(currentRange === 'today'){ return MatgarUtils.cairoDayStartMs(Date.now()); }
   if(currentRange === 'week'){ return Date.now() - 7*24*3600*1000; }
   if(currentRange === 'month'){ return Date.now() - 30*24*3600*1000; }
   return 0;
@@ -3311,7 +3327,8 @@ function renderDailySummaryCard(){
   const nowMs = Date.now();
   const summary = MatgarUtils.storeOverviewSummary({
     sales: state.sales, products: state.products, shifts: state.shifts,
-    expenses: state.expenses, currentUser, nowMs
+    expenses: state.expenses, currentUser, nowMs,
+    returnAdjustments: state.returnAdjustments
   });
   const today = summary.today;
   const best = summary.topItems[0] || null;
@@ -3354,10 +3371,14 @@ function renderReports(){
   const saleTime = s => MatgarUtils.overviewTimestamp(s.date || s.createdAt);
   const sales = (state.sales || []).filter(s => s && saleTime(s) > 0 && saleTime(s) >= start && saleTime(s) <= Date.now() + 300000);
   const activeSales = sales.filter(s => s && MatgarUtils.isActiveSale(s));
-  const revenue = activeSales.reduce((s,x)=>s+(Number(x.total) || 0),0);
+  // دفعة 3 (18): أرقام عربية تُقرأ (legacyNum لا Number())، والربح
+  // من لقطة saleCosts بفهرس السطر لا من تكلفة اليوم.
+  const costSnapshots = MatgarUtils.buildSaleCostSnapshots(state.saleCosts);
+  const revenue = activeSales.reduce((s,x)=>s+MatgarUtils.legacyNum(x.total),0);
   const profit = activeSales.reduce((s,x)=> {
-    const itemsProfit = (Array.isArray(x.items) ? x.items : []).reduce((s2,i)=> s2 + ( (Number(i.price ?? i.unitPrice) || 0)-MatgarUtils.saleItemUnitCost(i, state.productCosts))*(Number(i.qty) || 0) - (Number(i.discount ?? i.lineDiscount) || 0), 0);
-    return s + itemsProfit - (Number(x.discount) || 0) - (Number(x.loyaltyDiscount) || 0) + (Number(x.deliveryFee) || 0);
+    const snapLines = costSnapshots.get(String(x.id || ''));
+    const itemsProfit = (Array.isArray(x.items) ? x.items : []).reduce((s2,i,lineIndex)=> s2 + ( (MatgarUtils.legacyNum(i.price ?? i.unitPrice))-MatgarUtils.saleItemUnitCost(i, state.productCosts, MatgarUtils.snapshotLineCost(snapLines, i, lineIndex)))*(MatgarUtils.legacyNum(i.qty)) - (MatgarUtils.legacyNum(i.discount ?? i.lineDiscount)), 0);
+    return s + itemsProfit - (MatgarUtils.legacyNum(x.discount)) - (MatgarUtils.legacyNum(x.loyaltyDiscount)) + (MatgarUtils.legacyNum(x.deliveryFee));
   }, 0);
   const periodExpenses = (state.expenses||[]).filter(ex => !MatgarUtils.isDeletedFlag(ex.deleted) && MatgarUtils.overviewTimestamp(ex.date) > 0 && MatgarUtils.overviewTimestamp(ex.date) >= start && MatgarUtils.overviewTimestamp(ex.date) <= Date.now() + 300000).reduce((s,e)=>{ const amount = MatgarUtils.expenseAmount(e.amount); return s + (amount !== null ? amount : 0); },0);
   const netProfit = profit - periodExpenses;
@@ -3395,7 +3416,7 @@ function renderReports(){
     const next = MatgarUtils.cairoNextDayStartMs(dayStart); // ت-15: يوم تقويمي لا +24 ساعة (DST)
     // الاتجاه آخر 7 أيام دائمًا من كل المبيعات المحمّلة، لا من شريحة
     // الفترة — وإلا صار عمود اليوم وحده عند اختيار «اليوم».
-    const total = (state.sales || []).filter(s => !MatgarUtils.isReturned(s.returned) && MatgarUtils.overviewTimestamp(s.date || s.createdAt) >= dayStart && MatgarUtils.overviewTimestamp(s.date || s.createdAt) < next).reduce((sum, s) => sum + (Number(s.total) || 0), 0);
+    const total = (state.sales || []).filter(s => !MatgarUtils.isReturned(s.returned) && MatgarUtils.overviewTimestamp(s.date || s.createdAt) >= dayStart && MatgarUtils.overviewTimestamp(s.date || s.createdAt) < next).reduce((sum, s) => sum + (MatgarUtils.legacyNum(s.total)), 0);
     return { label: new Date(dayStart).toLocaleDateString('ar-EG', { weekday:'short', timeZone:'Africa/Cairo' }), total };
   });
   const maxTrend = Math.max(1, ...trendDays.map(day => day.total));
@@ -3480,10 +3501,14 @@ async function exportReportsCsv(){
   const saleTime = s => MatgarUtils.overviewTimestamp(s.date || s.createdAt);
   const sales = (state.sales || []).filter(s => s && saleTime(s) > 0 && saleTime(s) >= start && saleTime(s) <= Date.now() + 300000);
   const activeSales = sales.filter(s => s && MatgarUtils.isActiveSale(s));
-  const revenue = activeSales.reduce((s,x)=>s+(Number(x.total) || 0),0);
+  // دفعة 3 (18): كما في renderReports — legacyNum والربح من لقطة
+  // saleCosts بفهرس السطر.
+  const costSnapshots = MatgarUtils.buildSaleCostSnapshots(state.saleCosts);
+  const revenue = activeSales.reduce((s,x)=>s+MatgarUtils.legacyNum(x.total),0);
   const profit = activeSales.reduce((s,x)=> {
-    const itemsProfit = (Array.isArray(x.items) ? x.items : []).reduce((s2,i)=> s2 + ( (Number(i.price ?? i.unitPrice) || 0)-MatgarUtils.saleItemUnitCost(i, state.productCosts))*(Number(i.qty) || 0) - (Number(i.discount ?? i.lineDiscount) || 0), 0);
-    return s + itemsProfit - (Number(x.discount) || 0) - (Number(x.loyaltyDiscount) || 0) + (Number(x.deliveryFee) || 0);
+    const snapLines = costSnapshots.get(String(x.id || ''));
+    const itemsProfit = (Array.isArray(x.items) ? x.items : []).reduce((s2,i,lineIndex)=> s2 + ( (MatgarUtils.legacyNum(i.price ?? i.unitPrice))-MatgarUtils.saleItemUnitCost(i, state.productCosts, MatgarUtils.snapshotLineCost(snapLines, i, lineIndex)))*(MatgarUtils.legacyNum(i.qty)) - (MatgarUtils.legacyNum(i.discount ?? i.lineDiscount)), 0);
+    return s + itemsProfit - (MatgarUtils.legacyNum(x.discount)) - (MatgarUtils.legacyNum(x.loyaltyDiscount)) + (MatgarUtils.legacyNum(x.deliveryFee));
   }, 0);
   const periodExpenses = (state.expenses||[]).filter(ex => !MatgarUtils.isDeletedFlag(ex.deleted) && MatgarUtils.overviewTimestamp(ex.date) > 0 && MatgarUtils.overviewTimestamp(ex.date) >= start && MatgarUtils.overviewTimestamp(ex.date) <= Date.now() + 300000);
   const expensesTotal = periodExpenses.reduce((s,e)=>{ const amount = MatgarUtils.expenseAmount(e.amount); return s + (amount !== null ? amount : 0); },0);
@@ -3998,7 +4023,7 @@ document.getElementById('addExpenseBtn').addEventListener('click', () => {
     const saveExpenseBtn = document.getElementById('saveExpenseBtn');
     if(saveExpenseBtn.disabled) return;
     saveExpenseBtn.disabled = true;
-    const exp = { id: uid(), date: Date.now(), amount, category, note, byUserName: currentUser ? currentUser.name : '', byUserId: currentUser ? String(currentUser.id) : '', shiftId: MatgarUtils.expenseShiftIdFor(state.shifts, currentUser?.id), deleted: false };
+    const exp = { id: uid(), date: Date.now(), amount, category, note, byUserName: currentUser ? currentUser.name : '', byUserId: currentUser ? String(currentUser.id) : '', shiftId: MatgarUtils.expenseShiftIdFor(state.shifts, currentUser?.id, currentUser?.role), deleted: false };
     state.expenses = [exp, ...(state.expenses||[])];
     const expensesSaved = await save('expenses');
     if(!expensesSaved){
@@ -4171,7 +4196,9 @@ function openSaleDetail(saleId){
           closeModal();
           renderReports();
         } else {
-          toast('تعذر استرجاع الفاتورة، تأكد من الاتصال وحاول تاني');
+          // دفعة 3 (11): السبب المحدد لا رسالة عامة — فشل بلا سبب
+          // كان يخفي مرتجع عربي/كسري من غير تفسير.
+          toast('تعذر استرجاع الفاتورة: ' + (MatgarUtils.describeFirestoreError(e) || e.message || 'تأكد من الاتصال وحاول تاني'));
         }
       }finally{
         returnInProgress = false;
@@ -4831,7 +4858,7 @@ async function renderLedgerCard(){
       <div class="stat-box"><div class="v num">${money(balances.totalSupplierDebt)}</div><div class="l">دين المورّدين</div></div>
       <div class="stat-box"><div class="v num">${money(balances.totalCustomerDebt)}</div><div class="l">دين العملاء (آجل)</div></div>
     </div>
-    ${(topSuppliers.length || topCustomers.length) ? `<div class="muted" style="font-size:12.5px;margin-bottom:10px;">${topSuppliers.map(([name, v]) => `مورّد ${esc(name)}: ${money(v)}`).join(' · ')}${topSuppliers.length && topCustomers.length ? ' — ' : ''}${topCustomers.map(([name, v]) => `عميل ${esc(name)}: ${money(v)}`).join(' · ')}</div>` : ''}
+    ${(topSuppliers.length || topCustomers.length) ? `<div class="muted" style="font-size:12.5px;margin-bottom:10px;">${topSuppliers.map(([key, v]) => `مورّد ${esc(balances.supplierNames[key] || key)}: ${money(v)}`).join(' · ')}${topSuppliers.length && topCustomers.length ? ' — ' : ''}${topCustomers.map(([key, v]) => `عميل ${esc(balances.customerNames[key] || key)}: ${money(v)}`).join(' · ')}</div>` : ''}
     ${state.ledgerMovesTruncated ? '<div class="partial-banner"><b>⚠️ حركات الدفتر مقصوصة عند 500:</b> الأرصدة أعلاه من أحدث 500 حركة فقط.</div>' : ''}
     <div class="row" style="gap:8px;flex-wrap:wrap;align-items:end;margin-bottom:10px;">
       <div class="field" style="flex:1;min-width:140px;margin:0;"><label for="ledgerKind">نوع الحركة</label><select id="ledgerKind">${Object.entries(LEDGER_KIND_LABELS).map(([value, label]) => `<option value="${esc(value)}">${esc(label)}</option>`).join('')}</select></div>
@@ -5166,7 +5193,8 @@ function renderOverview(){
     shifts: state.shifts,
     expenses: state.expenses,
     currentUser,
-    nowMs: Date.now()
+    nowMs: Date.now(),
+    returnAdjustments: state.returnAdjustments
   });
   const subtitle = document.getElementById('overviewSubtitle');
   if(subtitle) subtitle.textContent = summary.isAdmin
@@ -5666,6 +5694,15 @@ async function handleLoginSubmit(event){
       return;
     }
     if(localUser) currentUser = withNormalizedRole(localUser);
+    // دفعة 3 (4): مسار الأوفلاين أيضًا — سجل بلا دور يُرفض برسالة
+    // لا دخول صامت بلا صلاحيات.
+    if(MatgarUtils.loginRecordDecision(currentUser, username) === 'role-missing'){
+      clearOfflineSession(username);
+      currentUser = null;
+      errEl.textContent = 'هذا الحساب بلا صلاحية محددة. اطلب من المدير تحديد صلاحيتك من شاشة المستخدمين.';
+      errEl.style.display = 'block';
+      return;
+    }
     // جلسة قديمة بالهاش الضعيف تُرقّى إلى PBKDF2 دون تمديد مدتها.
     if(offlineSession.needsUpgrade) await cacheOfflineSession(username, password, currentUser, offlineSession.savedAt);
     recordLastLogin(currentUser);
@@ -5829,7 +5866,9 @@ async function handleLoginSubmit(event){
   }catch(e){
     // الإيقاف/الحذف/تغيير الاسم/غياب الدور ليست محاولات كلمة مرور فاشلة، فلا
     // تُحتسب ضمن قفل المحاولات.
-    if(!['auth/user-inactive','auth/user-record-missing','auth/username-changed','auth/user-role-missing','auth/record-check-failed'].includes(e.code)){
+    // دفعة 3 (5): أعطال البنية (شبكة/مهلة/no-auth/خنق) ليست محاولات أيضًا.
+    if(!['auth/user-inactive','auth/user-record-missing','auth/username-changed','auth/user-role-missing','auth/record-check-failed'].includes(e.code)
+      && !MatgarUtils.isInfraLoginError(e)){
       recordFailedAttempt(username);
     }
     errEl.textContent = MatgarUtils.loginFailureMessage(e);
@@ -7175,7 +7214,7 @@ async function executeAiProposal(proposal){
     category: EXPENSE_CATEGORIES.includes(MatgarUtils.expenseCategory(proposal.category)) ? MatgarUtils.expenseCategory(proposal.category) : 'أخرى',
     note: proposal.note || '', byUserName: currentUser ? currentUser.name : '',
     byUserId: currentUser ? String(currentUser.id) : '',
-    shiftId: MatgarUtils.expenseShiftIdFor(state.shifts, currentUser?.id), deleted: false
+    shiftId: MatgarUtils.expenseShiftIdFor(state.shifts, currentUser?.id, currentUser?.role), deleted: false
   };
   state.expenses = [exp, ...(state.expenses || [])];
   if(!await save('expenses')){
@@ -8527,7 +8566,10 @@ function updateBranding(){
 }
 /* ---------------- الترحيب واللغة ---------------- */
 function getWelcomeLanguage(){
-  try{ return localStorage.getItem('matgarWelcomeLanguage') === 'en' ? 'en' : (state.settings?.welcomeLanguage === 'en' ? 'en' : 'ar'); }catch(_e){ return state.settings?.welcomeLanguage === 'en' ? 'en' : 'ar'; }
+  // دفعة 3 (33): اختيار الجهاز المحلي ('ar' أو 'en') يغلب إعداد
+  // الترحيب — كان 'ar' المحلي يُتجاهل فيفوز الإنجليزي دائمًا.
+  try{ const local = localStorage.getItem('matgarWelcomeLanguage'); if(local === 'ar' || local === 'en') return local; }catch(_e){}
+  return state.settings?.welcomeLanguage === 'en' ? 'en' : 'ar';
 }
 function contactPhoneHref(value){
   const raw = String(value || '').trim();
@@ -8708,6 +8750,12 @@ async function tryRestoreAuthSession(){
     }
     const record = { id: snap.id, ...snap.data() };
     if(!isActiveUser(record)){
+      try{ await auth.signOut(); }catch(_e){}
+      return false;
+    }
+    // دفعة 3 (4): قرار الدور يُفحص هنا أيضًا — سجل بلا دور كان
+    // يُستعاد فيدخل متجرًا فارغًا بلا صلاحيات.
+    if(MatgarUtils.loginRecordDecision(record, record.username) === 'role-missing'){
       try{ await auth.signOut(); }catch(_e){}
       return false;
     }

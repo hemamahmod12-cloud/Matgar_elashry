@@ -47,12 +47,16 @@ test('م-18: مصروف مربوط خارج نافذة الزمن يبقى لو�
 });
 
 test('م-18: ختم المصروف الجديد — وردية مفتوحة واحدة أو وردية المنشئ', () => {
-  assert.equal(U.expenseShiftIdFor([shiftB], 'admin-1'), 'shB');
-  assert.equal(U.expenseShiftIdFor(both, 'cashier-2'), 'shB');
-  assert.equal(U.expenseShiftIdFor(both, 'admin-1'), '');
-  assert.equal(U.expenseShiftIdFor([], 'admin-1'), '');
+  // دفعة 3 (13): الدور يُمرَّر صراحةً — مدير بلا وردية لا يأخذ
+  // وردية كاشير (مصروفه يظهر في التقرير الدوري لا في درج كاشير)؛
+  // كاشير على ورديته كما كان، ووردية يتيمة وحيدة تُورث.
+  assert.equal(U.expenseShiftIdFor([shiftB], 'admin-1', 'admin'), '');
+  assert.equal(U.expenseShiftIdFor([shiftB], 'cashier-2', 'cashier'), 'shB');
+  assert.equal(U.expenseShiftIdFor(both, 'cashier-2', 'cashier'), 'shB');
+  assert.equal(U.expenseShiftIdFor(both, 'admin-1', 'admin'), '');
+  assert.equal(U.expenseShiftIdFor([], 'admin-1', 'admin'), '');
   assert.equal(U.expenseShiftIdFor(
-    [{ ...shiftA, status: 'closed' }, { ...shiftB, deleted: true }], 'cashier-1'), '');
+    [{ ...shiftA, status: 'closed' }, { ...shiftB, deleted: true }], 'cashier-1', 'cashier'), '');
 });
 
 /* ---------- الكاشير يقرأ مصروفات ورديته عند الدخول ---------- */

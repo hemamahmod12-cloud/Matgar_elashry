@@ -1232,7 +1232,9 @@ document.addEventListener('keydown', e => {
 });
 document.getElementById('posSearch').addEventListener('keydown', e => {
   if(e.key !== 'Enter') return;
-  const term = posSearchTerm.trim();
+  // دفعة 3 (28): قيمة الحقل الحية لا posSearchTerm — الـ debounce
+  // 150ms كان يجعل باركود + Enter سريعًا يقرأ قيمة قديمة.
+  const term = String((e.target && e.target.value) || '').trim();
   if(!term) return;
   const match = activeProducts().find(p => MatgarUtils.barcodeKey(p.barcode) && MatgarUtils.barcodeKey(p.barcode) === MatgarUtils.barcodeKey(term));
   if(match){
@@ -2804,7 +2806,9 @@ function queueBlockedPrint(sale, kind){
   }else{
     toast('اسمح بالنوافذ المنبثقة لطباعة الفاتورة على الطابعة الحرارية');
   }
-  return queued;
+  // دفعة 3 (27): return !!queuedIntent لا queued — المعرّف
+  // الثاني غير معرّف فيرمِ ReferenceError فيمنع تذكرة المطبخ.
+  return !!queuedIntent;
 }
 // قسم «طباعة معلّقة» في شاشة الكاشير: نوايا محجوبة بلا طباعة.
 // الزر ضغطة مستخدم مباشرة فلا حجب؛ نجاح الفتح يمسح النية،
