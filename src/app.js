@@ -228,6 +228,12 @@ let firestoreRepository = null;
 try{
   if(typeof firebase !== 'undefined'){
     firebase.initializeApp(firebaseConfig);
+    // auth أولًا: فشل firestore لا يحجب الدخول.
+    auth = firebase.auth();
+    auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(err => {
+      console.warn('تعذر تثبيت جلسة Firebase محليًا:', err.code || err.message);
+      recordHealthError('جلسة تسجيل الدخول', err);
+    });
     db = firebase.firestore();
     // تفعيل التخزين المحلي المدمج في Firestore (IndexedDB داخلي): بيخلي القراءة
     // شغالة حتى من غير إنترنت من آخر نسخة وصلت، وأي كتابة وإنت أوفلاين بتتصف
@@ -236,11 +242,6 @@ try{
       // failed-precondition = فاتح أكتر من تاب لنفس الموقع؛ unimplemented = متصفح قديم مش بيدعمها
       console.warn('Offline persistence غير مفعّلة:', err.code);
       recordHealthError('التخزين المحلي لقاعدة البيانات', err);
-    });
-    auth = firebase.auth();
-    auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(err => {
-      console.warn('تعذر تثبيت جلسة Firebase محليًا:', err.code || err.message);
-      recordHealthError('جلسة تسجيل الدخول', err);
     });
     // تطبيق ثانوي منفصل: بيستخدم بس لحظة إنشاء مستخدم جديد من شاشة الإعدادات
     // عشان إنشاء حساب Firebase Auth لموظف جديد ميعملش تسجيل خروج تلقائي للمدير الحالي

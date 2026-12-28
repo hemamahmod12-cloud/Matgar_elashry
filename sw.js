@@ -1,4 +1,4 @@
-const CACHE_NAME = 'matgar-elashry-shell-v91';
+const CACHE_NAME = 'matgar-elashry-shell-v92';
 const CACHE_PREFIX = 'matgar-elashry-shell-';
 // نواة لا تعمل المنصة بدونها: فشل تخزين أيٍّ منها يُفشل التثبيت كله
 // فيبقى الـ SW القديم خادمًا بدل نسخة نصف مخزنة تفتح مكسورة أوفلاين.
@@ -62,8 +62,10 @@ const CACHED_NAVIGATION_ASSET_WINDOW_MS = 60000;
 
 async function cacheRequest(cache, url, options) {
   const response = await fetch(url, { cache: 'reload', ...(options || {}) });
-  if (!response.ok && response.type !== 'opaque') {
-    throw new Error(`precache failed: ${url} (${response.status})`);
+  // رد opaque (no-cors) لا يصلح لطلب crossorigin+SRI: المتصفح يرفضه
+  // فيبقى firebase غير معرّف. gstatic يرسل ACAO:* فـ cors يعمل.
+  if (!response.ok || response.type === 'opaque') {
+    throw new Error(`precache failed: ${url} (${response.status}/${response.type})`);
   }
   await cache.put(url, response);
 }
@@ -75,7 +77,7 @@ self.addEventListener('install', event => {
     // جهد حتى لا يمنع خط أو أيقونة تعذّرا تثبيت منصة تعمل.
     await Promise.all([
       ...CORE_SHELL.map(url => cacheRequest(cache, url)),
-      ...THIRD_PARTY_SHELL.map(url => cacheRequest(cache, url, { mode: 'no-cors' }))
+      ...THIRD_PARTY_SHELL.map(url => cacheRequest(cache, url, { mode: 'cors', credentials: 'omit' }))
     ]);
     const settled = await Promise.allSettled(
       SAME_ORIGIN_SHELL.map(url => cacheRequest(cache, url))
@@ -176,9 +178,10 @@ self.addEventListener('fetch', event => {
     event.respondWith((async () => {
       const cache = await caches.open(CACHE_NAME);
       const cached = await cache.match(request, { ignoreSearch: true });
-      if (cached) return cached;
+      // كاش قديم مسموم برد opaque: تجاهله واجلب cors طازجًا يستبدله.
+      if (cached && cached.type !== 'opaque') return cached;
       const response = await fetch(request);
-      if (response.ok || response.type === 'opaque') {
+      if (response.ok && response.type !== 'opaque') {
         event.waitUntil(cache.put(request, response.clone()));
       }
       return response;

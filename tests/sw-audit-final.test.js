@@ -132,7 +132,7 @@ test('ت-9: فشل تخزين Firebase يُفشل التثبيت (يبقى SW ا
 });
 
 test('ت-9: تثبيت ناجح يخزّن سكربتات Firebase الثلاثة في الكاش الحالي', async () => {
-  const sw = loadSw({ fetchImpl: async () => fakeResponse('ok', 200, 'opaque') });
+  const sw = loadSw({ fetchImpl: async () => fakeResponse('ok', 200, 'cors') });
   await sw.lifecycle('install');
   const map = sw.stores.get(sw.currentCacheName());
   for (const name of ['firebase-app-compat.js', 'firebase-firestore-compat.js', 'firebase-auth-compat.js']) {
