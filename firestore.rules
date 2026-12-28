@@ -493,7 +493,7 @@ service cloud.firestore {
               && data.openedAt is number && data.openedAt > 0)
             || (o.get('openedAt', 0) is timestamp
               && data.openedAt == o.openedAt.toMillis()))
-        && (o.get('openedById', '') is string && o.openedById.trim().size() > 0
+        && (o.get('openedById', null) is string && o.openedById.trim().size() > 0
             ? (data.get('openedById', '') == o.openedById
                 || (data.get('openedById', '') == o.openedById.trim()
                   && data.openedById == request.auth.uid))
