@@ -242,7 +242,8 @@ test('عيب 4: مسار الأوفلاين في confirmSale يفحص المخز
     cashierSrc.indexOf("if(!fromOfflineQueue && !navigator.onLine){"),
     cashierSrc.indexOf('const clientOperationId = createClientOperationId();'));
   assert.match(offlineBranch, /MatgarUtils\.checkLocalSaleStock\(/);
-  assert.match(offlineBranch, /recipe: frozenRecipeFor\(line\), factor: 1/);
+  // 23: المعامل من السطر لبلا وصفة، وواحد مع الوصفة المجمدة
+  assert.match(offlineBranch, /factor: offlineLineFactor\(line, recipe\)/);
   assert.match(offlineBranch, /\[\.\.\.state\.products, \.\.\.\(state\.deletedProducts \|\| \[\]\)\]/);
   assert.match(offlineBranch, /if\(offlineStockError\)\{\s*toast\(offlineStockError\);\s*return null;\s*\}/);
   // الفحص قبل enqueue لا بعده.

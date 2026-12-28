@@ -414,6 +414,15 @@ function frozenRecipeFor(line){
     qty: Math.round(entry.qty * factor * 1000000) / 1000000
   }));
 }
+// 23: معامل سطر للقطة/طابور الأوفلاين — الوصفة المجمدة مضروبة
+// في المعامل أصلًا (frozenRecipeFor) فمعاملها 1 حتى لا تُضاعف،
+// وبلا وصفة يُحمل معامل الحجم نفسه ليخصم الخادم qty×factor من
+// مخزون الصنف (كان ثابتًا بواحد فيضيع خصم الحجم الكبير).
+function offlineLineFactor(line, recipe){
+  if(Array.isArray(recipe) && recipe.length) return 1;
+  const factor = MatgarUtils.parseArabicNumber(line && line.factor);
+  return factor > 0 ? factor : 1;
+}
 function saleItemsFromCart(cartLines){
   return cartLines.map(c => {
     const recipe = frozenRecipeFor(c);
@@ -445,7 +454,9 @@ function stockDeductionsForCart(cartLines){
         add(deduction.productId, deduction.qty, findProduct(deduction.productId)?.name || deduction.productId);
       });
     } else {
-      add(c.productId, Number(c.qty) || 0, c.baseName || c.name);
+      // 23: بلا وصفة يخصم معامل الحجم من مخزون الصنف نفسه.
+      add(c.productId, (Number(c.qty) || 0) * offlineLineFactor(c, recipe),
+        c.baseName || c.name);
     }
   });
   return totals;
@@ -550,7 +561,16 @@ function lineTotal(c){ return Math.max(0, (Number(c.price)||0)*(Number(c.qty)||0
 // إجمالي سطر فاتورة محفوظة بعد خصم السطر نفسه (سعر الوحدة قد يكون في
 // price أو unitPrice للفواتير القديمة). سطور الإيصال كانت تعرض
 // السعر × الكمية وتتجاهل خصم السطر فلا تجمع للإجمالي.
-function saleLineTotal(i){ return Math.max(0, saleItemPrice(i) * Number(i.qty || 0) - Number(i.discount ?? i.lineDiscount ?? 0)); }
+// 25: حساب سطر موحّد للمعلّقة والإيصال — unitPrice بديل price،
+// وخصم lineDiscount بديل discount، وأرقام عربية بقيمتها. سعر
+// السطر يشمل الإضافات أصلًا (addConfiguredLine) والمعامل للمخزون
+// لا للسعر، فلا يُضاف أيٌّ منهما هنا ثانية.
+function saleLineTotal(i){
+  const price = MatgarUtils.parseArabicNumber(i && (i.price ?? i.unitPrice)) || 0;
+  const qty = MatgarUtils.parseArabicNumber(i && i.qty) || 0;
+  const discount = MatgarUtils.parseArabicNumber(i && (i.discount ?? i.lineDiscount)) || 0;
+  return Math.max(0, price * qty - discount);
+}
 function cartTotal(){ return cart.reduce((s,c) => s + lineTotal(c), 0); }
 
 /* ---------------- toast ---------------- */
@@ -829,8 +849,11 @@ function renderParkedSection(){
         // معلّقة زميل تظهر تشغيليًا (طاولتها بتنتظر الحساب) لكن
         // استرجاعها/حذفها لصاحبها أو المدير فقط — القواعد تفرضه
         // والواجهة لا تعرض زرًا سيفشل.
-        const mine = !o.createdById || String(o.createdById) === String(currentUser?.id || '')
-          || currentUser?.role === 'admin';
+        // 24: معلّقة قديمة بلا مالك للمدير فقط — غياب createdById
+        // كان يجعلها «لي» عند كل كاشير فيسترجعها/يحذفها أيٌّ منهم.
+        const mine = currentUser?.role === 'admin'
+          || (Boolean(o.createdById)
+            && String(o.createdById) === String(currentUser?.id || ''));
         // 5: معلّقة مفتوحة في السلة (أو بيعها في طابور المزامنة):
         // بلا زر استرجاع ثانٍ يكرر سطورها في السلة.
         const resumed = String(o.id) === String(resumedParkedId || '');
@@ -838,7 +861,7 @@ function renderParkedSection(){
         <div class="row between" style="padding:6px 0; border-bottom:1px solid var(--line-soft);">
           <div>
             <div style="font-weight:700; font-size:13.5px;">${esc(o.name || 'طلب معلّق')}${mine ? '' : ` <span class="muted">· ${esc(o.createdByName || 'كاشير آخر')}</span>`}${resumed ? ' <span class="pill pill-warn">مفتوحة في السلة</span>' : ''}</div>
-            <div class="muted">${items.length} صنف · ${money(items.reduce((sum,i)=>sum+(MatgarUtils.parseArabicNumber(i.price)||0)*(MatgarUtils.parseArabicNumber(i.qty)||0)-(MatgarUtils.parseArabicNumber(i.discount)||0),0))} · ${fmtDateShort(o.date)}</div>
+            <div class="muted">${items.length} صنف · ${money(items.reduce((sum,i)=>sum+saleLineTotal(i),0))} · ${fmtDateShort(o.date)}</div>
           </div>
           <div class="row">
             ${mine && !resumed ? `<button class="btn btn-primary btn-sm" data-resume="${esc(o.id)}">استرجاع</button>` : ''}
@@ -890,30 +913,18 @@ async function resumeParkedInvoice(id){
     toast('تعذّر التحقق من طابور المزامنة — لم تُسترجع المعلّقة؛ تحقق من الاتصال وحاول مرة أخرى');
     return false;
   }
-  if(order.createdById && String(order.createdById) !== String(currentUser?.id || '')
-    && currentUser?.role !== 'admin'){
-    toast(`الفاتورة المعلّقة دي بتاعة ${order.createdByName || 'كاشير آخر'} — هو أو المدير يسترجعها`);
+  // 24: بلا مالك (قديمة) للمدير فقط، ومالك آخر لصاحبه أو المدير.
+  if(currentUser?.role !== 'admin'
+    && (!order.createdById
+      || String(order.createdById) !== String(currentUser?.id || ''))){
+    toast(order.createdById
+      ? `الفاتورة المعلّقة دي بتاعة ${order.createdByName || 'كاشير آخر'} — هو أو المدير يسترجعها`
+      : 'الفاتورة المعلّقة دي قديمة بلا صاحب مسجّل — المدير يسترجعها');
     return false;
   }
-  // المرحلة 3-4: حجز ذري عبر الأجهزة قبل بناء السلة — استرجاع
-  // جهازين لنفس المعلّقة كان يبيعها مرتين. أوفلاين لا حجز (لا
-  // اتصال) فيبقى الحارس المحلي (الطابور) وحده مع تحذير صريح.
-  if(typeof MatgarCollections !== 'undefined' && MatgarCollections.claimParkedOrder
-      && COLLECTIONS_BACKEND_ENABLED && typeof navigator !== 'undefined' && navigator.onLine !== false){
-    try{
-      await MatgarCollections.claimParkedOrder(order.id, currentUser?.id, currentUser?.name);
-    }catch(claimError){
-      if(claimError && claimError.code === 'parked-claimed'){
-        toast(claimError.message);
-        return false;
-      }
-      // حرجة5: فشل الحجز أونلاين يوقف الاسترجاع — إكماله يبيع مرتين.
-      toast('تعذّر تأكيد حجز الفاتورة المعلّقة — لم تُسترجع؛ تحقق من الاتصال وحاول مرة أخرى');
-      return false;
-    }
-  }else if(typeof navigator !== 'undefined' && navigator.onLine === false){
-    toast('بلا اتصال: لا يمكن التأكد أن جهازًا آخر لم يسترجع هذه الفاتورة — تحقق قبل الدفع');
-  }
+  // 22: الحجز الذري بعد كل الفحوص والتأكيدات وبناء السلة (أسفل) —
+  // حجزه هنا كان يحبس المعلّقة عند أي إلغاء/رفض لاحق حتى مهلة
+  // الحجز، فيتعطل الزميل بلا ذنب.
   const orderItems = (Array.isArray(order.items) ? order.items : [])
     .filter(i => i && typeof i === 'object' && i.productId != null);
   if(!orderItems.length){ toast('الفاتورة المعلّقة بلا أصناف صالحة'); return false; }
@@ -998,6 +1009,26 @@ async function resumeParkedInvoice(id){
     restoreRestaurantOrder(previousOrder);
     toast('كل أصناف الفاتورة المعلّقة غير متاحة بأسعار المنيو الحالية — بقيت المعلّقة كما هي');
     return false;
+  }
+  // 22: الحجز الذري عبر الأجهزة الآن فقط — بعد الفحوص والتأكيدات
+  // وبناء سلة صالحة، فلا إلغاء بعده يحبس المعلّقة. جهازان وصلا
+  // هنا معًا يحسمهما الحجز: الخاسر يرجع بسلته السابقة كما هي.
+  // أوفلاين لا حجز (لا اتصال) فيبقى حارس الطابور مع تحذير صريح.
+  if(typeof MatgarCollections !== 'undefined' && MatgarCollections.claimParkedOrder
+      && COLLECTIONS_BACKEND_ENABLED && typeof navigator !== 'undefined' && navigator.onLine !== false){
+    try{
+      await MatgarCollections.claimParkedOrder(order.id, currentUser?.id, currentUser?.name);
+    }catch(claimError){
+      cart = previousCart;
+      restoreRestaurantOrder(previousOrder);
+      // حرجة5: فشل الحجز أونلاين يوقف الاسترجاع — إكماله يبيع مرتين.
+      toast(claimError && claimError.code === 'parked-claimed'
+        ? claimError.message
+        : 'تعذّر تأكيد حجز الفاتورة المعلّقة — لم تُسترجع؛ تحقق من الاتصال وحاول مرة أخرى');
+      return false;
+    }
+  }else if(typeof navigator !== 'undefined' && navigator.onLine === false){
+    toast('بلا اتصال: لا يمكن التأكد أن جهازًا آخر لم يسترجع هذه الفاتورة — تحقق قبل الدفع');
   }
   restoreRestaurantOrder(MatgarUtils.parkedOrderMeta(order));
   // 5: لا حذف قبل البيع — المعلّقة تبقى في القائمة (معلَمة
@@ -1470,7 +1501,10 @@ function renderPayModal(){
   document.getElementById('payOrderReference').addEventListener('click', () => {
     if(document.getElementById('payOrderType').value === 'dine_in') openTablePicker('pay');
   });
-      function recalc(){
+  function recalc(){
+    // 25: خطأ حساب الدفع لا يقطع النافذة بصمت — رسالة عربية
+    // وتعطيل التأكيد حتى يصحَّح الإدخال.
+    try{
       const payment = calculateModalPayment(cart);
         document.getElementById('sumDiscount').textContent = money(payment.discount);
         document.getElementById('sumDelivery').textContent = money(payment.deliveryFee);
@@ -1503,6 +1537,13 @@ function renderPayModal(){
             : 'var(--danger)';
         }
         return payment;
+    }catch(error){
+      const confirmEl = document.getElementById('confirmSaleBtn');
+      if(confirmEl) confirmEl.disabled = true;
+      toast(paymentErrorMessage(error)
+        || 'تعذّر حساب الدفع — راجع المبالغ المدخلة');
+      return null;
+    }
   }
   document.getElementById('payOrderType').addEventListener('change', () => { syncDeliveryFeeField('pay'); syncReferenceField('pay'); recalc(); });
   document.getElementById('payDeliveryFee').addEventListener('input', recalc);
@@ -1522,6 +1563,8 @@ function renderPayModal(){
   document.getElementById('discountInput').addEventListener('input', recalc);
   document.getElementById('cashReceived').addEventListener('input', recalc);
   document.getElementById('walletBalance').addEventListener('input', recalc);
+  // بسيط: تغيير تأكيد رصيد المحفظة يعيد الحساب فورًا كالمبلغ نفسه.
+  document.getElementById('walletBalanceVerified')?.addEventListener('change', recalc);
   SPLIT_PART_FIELDS.forEach(([, id]) => {
     document.getElementById(id)?.addEventListener('input', recalc);
   });
@@ -1604,9 +1647,15 @@ try{
     try{ if(tabInstanceId) localStorage.setItem('matgar-tab-live-' + tabInstanceId, String(Date.now())); }catch(_e){}
   }, 2000);
   if(tabHeartbeat && typeof tabHeartbeat.unref === 'function') tabHeartbeat.unref();
-  window.addEventListener('beforeunload', () => {
+  // 29: pagehide أيضًا — إعادة تحميل خلال 5 ثوانٍ (خصوصًا على
+  // الهاتف حيث beforeunload لا يُطلق دائمًا) كانت تترك علامة
+  // «حية» فيفقد التبويب معرّفه وعمليته المعلقة. التكرار الحقيقي
+  // لا يمر بـ pagehide في التبويب الأصل فيبقى مكشوفًا.
+  const clearTabLiveMarker = () => {
     try{ if(tabInstanceId) localStorage.removeItem('matgar-tab-live-' + tabInstanceId); }catch(_e){}
-  });
+  };
+  window.addEventListener('beforeunload', clearTabLiveMarker);
+  window.addEventListener('pagehide', clearTabLiveMarker);
 }catch(_e){}
 function onlineSaleOperationId(payment, shiftId){
   // ح-8: بصمة جوهر البيع فقط (مستخدم/وردية/أصناف/إجمالي) —
@@ -1677,15 +1726,18 @@ async function confirmSaleViaCollections(payment, shiftId, payload){
     // حتى يُكمل بنفس إجماليه؛ البيع الجديد لا يحملها.
     ...(Number(payload.loyaltyRedeemPoints) > 0 && payload.loyaltySettings
       ? { loyaltySettings: payload.loyaltySettings } : {}),
-    items: cart.map(line => ({
-      productId: line.productId,
-      qty: line.qty,
-      unitPrice: Number(line.price || 0),
+    items: cart.map(line => {
       // وصفة مجمدة لحظة البيع الأوفلاين بلا تكلفة وبلا ازدواج.
-      recipe: Array.isArray(line.recipe) && line.recipe.length
-        ? line.recipe : frozenRecipeFor(line),
-      factor: 1
-    }))
+      const recipe = Array.isArray(line.recipe) && line.recipe.length
+        ? line.recipe : frozenRecipeFor(line);
+      return {
+        productId: line.productId,
+        qty: line.qty,
+        unitPrice: Number(line.price || 0),
+        recipe,
+        factor: offlineLineFactor(line, recipe)
+      };
+    })
   } : null;
   // رسالة محددة بالمرحلة بدل permission-denied العامة: إنشاء طلب
   // البيع مرحلة، وحفظ الفاتورة داخل المعاملة مرحلة أخرى، ولكل
@@ -1840,7 +1892,10 @@ async function enqueueOfflineSaleSnapshot({ cartLines, payment, orderMeta, custo
     // ح-8: معرّف المعلّقة في السجل حارس استرجاعها بعد إعادة
     // تحميل، وحذفها عند نجاح المزامنة تأكيد أخير.
     ...(parkedId ? { parkedId } : {}),
-    items: cartLines.map(line => ({ ...line, recipe: frozenRecipeFor(line), factor: 1 })),
+    items: cartLines.map(line => {
+      const recipe = frozenRecipeFor(line);
+      return { ...line, recipe, factor: offlineLineFactor(line, recipe) };
+    }),
     subtotal: payment.subtotal,
     discount: payment.discount,
     tax: payment.tax,
@@ -1952,7 +2007,10 @@ async function confirmSale(options = {}){
     let queuedRecords = [];
     try{ queuedRecords = await window.MatgarOfflineQueue.list(); }catch(e){ queuedRecords = []; }
     const offlineStockError = MatgarUtils.checkLocalSaleStock(
-      cartLines.map(line => ({ ...line, recipe: frozenRecipeFor(line), factor: 1 })),
+      cartLines.map(line => {
+        const recipe = frozenRecipeFor(line);
+        return { ...line, recipe, factor: offlineLineFactor(line, recipe) };
+      }),
       MatgarUtils.productsWithQueuedReservations(
         [...state.products, ...(state.deletedProducts || [])], queuedRecords));
     if(offlineStockError){

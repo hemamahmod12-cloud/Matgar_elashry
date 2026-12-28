@@ -2171,10 +2171,10 @@
       .map(product => ({
         id: product.id,
         name: String(product.name || ''),
-        qty: Number(product.qty) || 0,
+        qty: parseArabicNumber(product.qty) || 0,
         servings: availableServings(product, list),
         hasRecipe: hasRecipe(product),
-        minQty: Number(product.minQty) || 0,
+        minQty: parseArabicNumber(product.minQty) || 0,
         unit: String(product.unit || '')
       }))
       .filter(product => product.servings <= product.minQty)
@@ -4687,8 +4687,9 @@
   function recipeDeductions(lines) {
     const totals = new Map();
     (Array.isArray(lines) ? lines : []).forEach(line => {
-      const soldQty = Number(line && line.qty) || 0;
-      const factor = Number(line && line.factor) > 0 ? Number(line.factor) : 1;
+      const soldQty = parseArabicNumber(line && line.qty) || 0;
+      const rawFactor = parseArabicNumber(line && line.factor);
+      const factor = rawFactor > 0 ? rawFactor : 1;
       normalizeRecipe(line && line.recipe).forEach(ingredient => {
         const need = roundQty(ingredient.qty * factor * soldQty);
         if (need > 0) {
@@ -4813,12 +4814,14 @@
       if (product.active === false) return 'المنتج غير متاح للبيع: ' + String(product.name || '');
       const soldName = String((line && (line.baseName || line.name)) || product.name || '');
       const recipe = normalizeRecipe(line && line.recipe);
+      const rawFactor = parseArabicNumber(line && line.factor);
+      const factor = rawFactor > 0 ? rawFactor : 1;
       if (recipe.length) {
-        const factor = Number(line && line.factor) > 0 ? Number(line.factor) : 1;
         recipeDeductions([{ qty, recipe, factor }])
           .forEach(deduction => add(deduction.productId, deduction.qty, soldName, true));
       } else {
-        add(productId, qty, '', false);
+        // 23: بلا وصفة يخصم معامل الحجم من مخزون الصنف نفسه.
+        add(productId, roundQty(qty * factor), '', false);
       }
     }
     for (const [id, entry] of deductions) {
@@ -4871,14 +4874,16 @@
       const items = record && record.payload && Array.isArray(record.payload.items)
         ? record.payload.items : [];
       items.forEach(line => {
-        const qty = Number(line && line.qty) || 0;
+        // 27: كمية/معامل عربي في الطابور يُحجز بقيمته لا صفرًا.
+        const qty = parseArabicNumber(line && line.qty) || 0;
         if (!(qty > 0)) return;
         const recipe = normalizeRecipe(line && line.recipe);
         if (recipe.length) {
           recipeDeductions([{ qty, recipe, factor: line.factor }])
             .forEach(d => add(d.productId, d.qty));
         } else if (line && line.productId) {
-          const factor = Number(line.factor) > 0 ? Number(line.factor) : 1;
+          const rawFactor = parseArabicNumber(line.factor);
+          const factor = rawFactor > 0 ? rawFactor : 1;
           add(line.productId, roundQty(qty * factor));
         }
       });
@@ -4892,9 +4897,12 @@
     const reserved = queuedReservedQuantities(records);
     if (!reserved.size) return Array.isArray(products) ? products : [];
     return (Array.isArray(products) ? products : []).map(product => {
-      if (!product || typeof product.qty !== 'number' || !Number.isFinite(product.qty)) return product;
+      // 27: مخزون نصي/عربي قديم تُخصم منه الحجوزات بقيمته؛
+      // الفاسد فعلًا يبقى كما هو ليُبلَّغ سببه الصحيح.
+      const qty = product ? parseArabicNumber(product.qty) : null;
+      if (!product || qty === null) return product;
       const held = reserved.get(String(product.id)) || 0;
-      return held > 0 ? { ...product, qty: roundQty(product.qty - held) } : product;
+      return held > 0 ? { ...product, qty: roundQty(qty - held) } : product;
     });
   }
   // أخطاء مزامنة دائمة: إعادة المحاولة لن تصلحها (5 محاولات بلا
@@ -4968,7 +4976,7 @@
   // من مكوناته هو، والحارس seen يمنع حلقة وصفة تستدعي نفسها.
   function availableServings(product, products, seen) {
     if (!product) return 0;
-    if (!hasRecipe(product)) return Number(product.qty) || 0;
+    if (!hasRecipe(product)) return parseArabicNumber(product.qty) || 0;
     const byId = Array.isArray(products)
       ? new Map(products.map(item => [String(item && item.id), item]))
       : products;
@@ -4985,7 +4993,7 @@
       // مكون متداخل: حصصه من وصفته، لا كميته المخزنة (صفر).
       const available = hasRecipe(stock)
         ? availableServings(stock, products, new Set(visited))
-        : Math.max(0, Number(stock.qty) || 0);
+        : Math.max(0, parseArabicNumber(stock.qty) || 0);
       servings = Math.min(servings, Math.floor(available / ingredient.qty));
     });
     return Number.isFinite(servings) ? Math.max(0, servings) : 0;
@@ -5189,7 +5197,9 @@
     if (!dedupedLines.length) throw new Error('جلسة الجرد بلا سطور');
     const lines = [];
     for (const line of dedupedLines) {
-      if (typeof line.countedQty !== 'number' || !Number.isFinite(line.countedQty)) {
+      // 26: عدّ عربي نصي في مسودة قديمة بقيمته لا مرفوضًا.
+      const countedParsed = parseArabicNumber(line.countedQty);
+      if (countedParsed === null) {
         throw new Error('سطر جرد بلا عدّ فعلي: ' + String(line.name || line.productId));
       }
       const product = byId.get(String(line.productId));
@@ -5197,12 +5207,12 @@
         throw new Error('صنف الجرد غير موجود: ' + String(line.name || line.productId));
       }
       if (hasRecipe(product)) continue;
-      if (line.countedQty < 0) {
+      if (countedParsed < 0) {
         throw new Error('عدّ سالب أو غير رقمي في سطر الجرد: '
           + String(line.name || line.productId));
       }
       const systemQty = roundQty(product.qty);
-      const countedQty = roundQty(line.countedQty);
+      const countedQty = roundQty(countedParsed);
       const diff = roundQty(countedQty - systemQty);
       const healedNegativeQty = diff > 0
         ? Math.min(diff, Math.max(0, -systemQty)) : 0;
@@ -5568,16 +5578,19 @@
   // د-6: تغيّرات الكمية من الاستيراد — تُسجَّل حركة مخزون لكل
   // صنف موجود تغيّرت كميته، لا تغيير صامت بلا أثر.
   function importQtyChanges(oldProducts, newProducts) {
+    // 28: مخزون عربي/نصي بقيمته — Number كان يصفّره فيُسجَّل
+    // فرق حركة وهمي (من صفر أو إلى صفر) عند كل استيراد.
+    const qtyOf = p => parseArabicNumber(p && p.qty) || 0;
     const before = new Map((Array.isArray(oldProducts) ? oldProducts : [])
-      .filter(p => p && p.id).map(p => [String(p.id), Number(p.qty) || 0]));
+      .filter(p => p && p.id).map(p => [String(p.id), qtyOf(p)]));
     const out = [];
     (Array.isArray(newProducts) ? newProducts : []).forEach(p => {
       if (!p || !p.id || !before.has(String(p.id))) return;
-      const delta = Math.round(((Number(p.qty) || 0) - before.get(String(p.id))) * 1000000) / 1000000;
+      const delta = Math.round((qtyOf(p) - before.get(String(p.id))) * 1000000) / 1000000;
       if (delta !== 0) {
         out.push({
           productId: String(p.id), productName: String(p.name || ''),
-          delta, previousQty: before.get(String(p.id)), newQty: Number(p.qty) || 0
+          delta, previousQty: before.get(String(p.id)), newQty: qtyOf(p)
         });
       }
     });

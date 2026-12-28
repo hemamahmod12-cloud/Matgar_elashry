@@ -41,6 +41,9 @@ const NORMALIZE_QTY_SRC = sliceTopFunction('normalizeCartQtys');
    في المحاكاة بـ ReferenceError. النبضة (setInterval) ليست هنا. */
 const TAB_ID_SRC = 'let tabInstanceId = null;\n' + [sliceTopFunction('currentTabId'), sliceTopFunction('storageFingerprint')]
   .filter(Boolean).join('\n');
+/* 23: لقطة/طابور الأوفلاين يستدعيان offlineLineFactor — تُضمَّن
+   دائمًا حتى لا يرمي الاستخراج ReferenceError فيعلق اختبار مزامنة. */
+const OFFLINE_FACTOR_SRC = sliceTopFunction('offlineLineFactor');
 
 function stubElement(id) {
   return {
@@ -236,7 +239,7 @@ function createCashier(options = {}) {
       ${(options.extract || []).map(name => `${name}`).join(', ')}
     };
   `;
-  vm.runInContext(preamble + extracted + '\n' + extraSrc + '\n' + CART_GUARD_SRC + '\n' + FRESH_SHIFT_SRC + '\n' + NORMALIZE_QTY_SRC + '\n' + TAB_ID_SRC + epilogue, context);
+  vm.runInContext(preamble + extracted + '\n' + extraSrc + '\n' + CART_GUARD_SRC + '\n' + FRESH_SHIFT_SRC + '\n' + NORMALIZE_QTY_SRC + '\n' + TAB_ID_SRC + '\n' + OFFLINE_FACTOR_SRC + epilogue, context);
   return { api: context.__api, calls, context, elements };
 }
 

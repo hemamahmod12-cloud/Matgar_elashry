@@ -75,9 +75,13 @@ test('ح-6: سطور مكررة لنفس الصنف — آخر عدّ واحد �
   assert.equal(result.moves[0].newQty, 7);
 });
 
-test('ح-6: عدّ مفقود/نصي/سالب في مسودة قديمة يُرفض مسمّيًا', () => {
+test('ح-6+26: عدّ مفقود/فاسد/سالب يُرفض مسمّيًا، والنصي الرقمي بقيمته', () => {
   const products = [{ id: 'p1', name: 'قهوة', qty: 3 }];
-  for (const countedQty of [null, undefined, '5', -1, NaN]) {
+  // 26: '5' و'٥' عدّ حقيقي بقيمته لا مرفوضًا بنوعه
+  assert.equal(settle(
+    [{ productId: 'p1', name: 'قهوة', countedQty: '٥', unitCost: 10 }], products
+  ).lines[0].countedQty, 5);
+  for (const countedQty of [null, undefined, 'abc', -1, NaN]) {
     assert.throws(() => settle(
       [{ productId: 'p1', name: 'قهوة', countedQty, unitCost: 10 }], products
     ), /قهوة/, `countedQty=${String(countedQty)}`);

@@ -745,20 +745,30 @@
     const parts = [];
     try {
       if (opts.fullHistory) {
-        // عدّ المجموعات كاملة للنسخة الاحتياطية، بما فيها أي مستند قديم
-        // بلا createdAt ولا date.
+        // عدّ كل ما يجلبه fetchFullHistory فعلًا (+ دفتر النسخة) —
+        // مجموعات ناقصة كانت تجعل التقدير أقل من القراءات الحقيقية
+        // فيمرّ جلب ضخم بلا تحذير. للكاشير ما يقرأه وحده: عدّ
+        // مجموعة للمدير في القواعد يفشل فيُفسد التقدير كله (18).
+        const isCashier = currentUser
+          && normalizeRole(currentUser.role) === 'cashier';
         parts.push(await countQueries([salesBaseQuery(currentUser)]));
-        // 18: الحركات والمصروفات للمدير في القواعد؛ عدّها للكاشير
-        // يفشل فيُفسد التقدير كله.
-        if (!currentUser || normalizeRole(currentUser.role) !== 'cashier') {
-          parts.push(await countQueries([collection('stockMoves')]));
-          parts.push(await countQueries([collection('expenses')]));
-        }
-        parts.push(await countQueries([collection('customers')]));
-        if (!currentUser || normalizeRole(currentUser.role) !== 'cashier') {
-          parts.push(await countQueries([collection('productCosts')]));
-          parts.push(await countQueries([collection('purchaseOrders')]));
-          parts.push(await countQueries([collection('stockCounts')]));
+        if (isCashier) {
+          parts.push(await countQueries([collection('returnAdjustments')
+            .where('cashierId', '==', String(currentUser.id))]));
+        } else {
+          for (const name of ['stockMoves', 'expenses', 'customers',
+            'productCosts', 'purchaseOrders', 'stockCounts', 'shifts',
+            'parkedOrders', 'returnAdjustments', 'saleCosts']) {
+            parts.push(await countQueries([collection(name)]));
+          }
+          // التدقيق والدفتر يُجلَبان بسقف 5000 (+1 لكشف القصّ).
+          for (const name of ['auditLog', 'ledgerMoves']) {
+            const counted = await countQueries([collection(name)]);
+            parts.push(counted && {
+              documents: Math.min(counted.documents, 5001),
+              aggregationReads: counted.aggregationReads
+            });
+          }
         }
       } else if (opts.includeSales !== false) {
         parts.push(await countQueries(salesHistoryQueries(currentUser, startMs, beforeMs, 0)));
@@ -1938,7 +1948,8 @@
       // يُعامل صفرًا فيُصفّر مخزون المنتج بصمت عند التسوية.
       if (!dedupedLines.length) throw new Error('جلسة الجرد بلا سطور');
       for (const line of dedupedLines) {
-        if (typeof line.countedQty !== 'number' || !Number.isFinite(line.countedQty)) {
+        // 26: عدّ عربي نصي في مسودة قديمة بقيمته لا مرفوضًا.
+        if (parseArabicNumber(line.countedQty) === null) {
           throw new Error('سطر جرد بلا عدّ فعلي: ' + String(line.name || line.productId));
         }
         const snap = await tx.get(collection('products').doc(String(line.productId)));
@@ -1951,8 +1962,8 @@
         const systemQty = roundQty(snap.data().qty);
         // عدّ سالب قديم في سطر مسودة لا يُصفَّر بصمت: يُرفض مسمّيًا
         // السطر كما في إنشاء الجلسة — تصفيره كان يقلب العجز فائضًا.
-        const countedRaw = Number(line.countedQty);
-        if (!Number.isFinite(countedRaw) || countedRaw < 0) {
+        const countedRaw = parseArabicNumber(line.countedQty);
+        if (countedRaw === null || countedRaw < 0) {
           throw new Error('عدّ سالب أو غير رقمي في سطر الجرد: '
             + String(line.name || line.productId));
         }
@@ -2977,9 +2988,11 @@
           throw new Error('توجد وردية مفتوحة بالفعل لهذا المستخدم');
         }
       }
+      // بسيط: ceil لا floor — عدّاد كسري 5.7 يعني 5 مستعملة،
+      // وأرضيته تعيد رقم وردية (الشفاء قبل المعاملة أفضل جهد).
       const shiftNo = counterSnap.exists
-        ? Math.max(1, Math.floor(numberOrZero(counterSnap.data().nextShiftNo) || 1))
-        : Math.max(1, Math.floor(numberOrZero(shift.shiftNo) || 1));
+        ? Math.max(1, Math.ceil(numberOrZero(counterSnap.data().nextShiftNo) || 1))
+        : Math.max(1, Math.ceil(numberOrZero(shift.shiftNo) || 1));
       // رصيد افتتاحي غير رقمي يُرفض صراحة بدل تصفيره بصمت؛
       // الفارغ/الغائب صفر شرعي (وردية بلا نقد افتتاحي).
       if (shift.openingCash !== undefined && shift.openingCash !== null
@@ -3313,7 +3326,9 @@
         doc.productName = String(doc.productName || 'صنف').slice(0, 200);
         doc.reason = String(doc.reason || 'استعادة نسخة احتياطية').slice(0, 300);
         doc.byUserId = String(doc.byUserId || uid);
-        if (!doc.createdAt) doc.createdAt = timestampFromMillis(timestampMillis(doc.date) || 0);
+        // بسيط: تاريخ مبعوج (رقمي/ISO) يصبح Timestamp لا كما وصل.
+        doc.createdAt = timestampFromMillis(
+          timestampMillis(doc.createdAt) || timestampMillis(doc.date) || 0);
       }),
       categories: (data.categories || []).map((name, index) => ({
         id: normalizeCategoryId(name, index),
@@ -3546,7 +3561,7 @@
         if (!kinds.includes(doc.kind)) throw new Error('حركة دفتر بنوع غير معروف في النسخة');
         doc.partyType = doc.kind.startsWith('supplier-') ? 'supplier'
           : doc.kind.startsWith('customer-') ? 'customer' : 'treasury';
-        doc.partyName = String(doc.partyName || '').slice(0, 200);
+        doc.partyName = String(doc.partyName || '').trim().slice(0, 200);
         if ((doc.kind.startsWith('supplier-') || doc.kind.startsWith('customer-')) && !doc.partyName) {
           throw new Error('حركة دفتر بلا طرف في النسخة');
         }
@@ -3561,7 +3576,10 @@
           doc.restoredFromCreatedBy = String(doc.createdBy);
         }
         doc.createdBy = uid;
-        if (!doc.createdAt) doc.createdAt = timestampFromMillis(0);
+        // بسيط: createdAt رقمي/نصي من نسخة قديمة يصبح Timestamp
+        // كغيره، لا رقمًا يخلط ترتيب الدفتر وقواعده.
+        doc.createdAt = timestampFromMillis(
+          timestampMillis(doc.createdAt) || timestampMillis(doc.date) || 0);
       });
     }
     // سجل التدقيق في النسخة (المرحلة 3-6): يُفحص شكله فقط ولا
@@ -3602,7 +3620,7 @@
     const shiftCounterRef = collection('invoiceCounters').doc('shift');
     const shiftCounterSnap = await shiftCounterRef.get();
     const currentNextShift = shiftCounterSnap.exists
-      ? Math.floor(numberOrZero(shiftCounterSnap.data().nextShiftNo)) : 1;
+      ? Math.ceil(numberOrZero(shiftCounterSnap.data().nextShiftNo)) : 1;
     const maxShiftNo = prepared.shifts.reduce(
       (max, item) => Math.max(max, Math.floor(numberOrZero(item.data.shiftNo))), 0);
     const nextShiftNo = Math.max(1, currentNextShift, maxShiftNo + 1);
@@ -4408,7 +4426,9 @@
                 addDeduction(deduction.productId, deduction.qty,
                   String(product.name || ''), true));
             } else {
-              addDeduction(productId, qty, '', false);
+              // 23: بلا وصفة يخصم معامل الحجم من مخزون الصنف
+              // نفسه (أونلاين من الحجم، وأوفلاين من اللقطة).
+              addDeduction(productId, roundQty(qty * factor), '', false);
             }
             const lineDiscount = roundCents(Math.max(0, Math.min(numberOrZero(requested.lineDiscount), unitPrice * qty)));
             // كل سطر يُقرَّب للقرش قبل الجمع (المرحلة 3-2) كما في
@@ -4416,7 +4436,8 @@
             subtotal = roundCents(subtotal + roundCents(unitPrice * qty - lineDiscount));
             items.push({
               ref: productRef, product, qty, unitPrice, lineDiscount,
-              size: priced.size, modifiers: priced.modifiers, recipe: frozenRecipe
+              size: priced.size, modifiers: priced.modifiers, recipe: frozenRecipe,
+              factor
             });
           }
         }
@@ -4627,7 +4648,10 @@
             lineDiscount: item.lineDiscount,
             size: item.size || '',
             modifiers: item.modifiers || [],
-            recipe: item.recipe || []
+            recipe: item.recipe || [],
+            // 23: المعامل على السطر ليرجع الاسترجاع ما خُصم فعلًا
+            // لصنف بلا وصفة (الوصفة المجمدة تحمل معاملها أصلًا).
+            factor: item.factor > 0 ? item.factor : 1
           })),
           subtotal,
           discount,
@@ -4963,7 +4987,8 @@
           const productId = String(soldItem.productId || '');
           // دفعة ب (7): المباع يُطبَّع بالقاعدة نفسها — فاتورة
           // قديمة بكمية 1.5000001 تُقارن بـ 1.5 لا بغبارها العشري.
-          soldQuantities.set(productId, roundQty((soldQuantities.get(productId) || 0) + Number(soldItem.qty || 0)));
+          soldQuantities.set(productId, roundQty((soldQuantities.get(productId) || 0)
+            + (parseArabicNumber(soldItem.qty) || 0)));
         }
         const requestedQuantities = new Map();
         for (const requestedItem of requestedItems) {
@@ -4973,7 +4998,7 @@
           // فاتورة مباعة بـ 1.5 كان استرجاعها يموت بشرط العدد
           // الصحيح رغم أن البيع نفسه قُبل. الصفر/السالب/غير
           // الرقمي مرفوض كما هو.
-          const qty = roundQty(Number(requestedItem.qty));
+          const qty = roundQty(requestedItem.qty); // بسيط: عربي بقيمته
           if (!productId || !Number.isFinite(qty) || qty <= 0) {
             throw new Error('بيانات الاسترجاع غير صالحة');
           }
@@ -4999,14 +5024,19 @@
         const restockById = new Map();
         (Array.isArray(sale.items) ? sale.items : []).forEach(item => {
           const recipe = normalizeRecipe(item && item.recipe, item && item.productId);
+          const itemQty = parseArabicNumber(item && item.qty) || 0;
           if (recipe.length) {
-            recipeDeductions([{ qty: Number(item.qty) || 0, recipe }])
+            recipeDeductions([{ qty: itemQty, recipe }])
               .forEach(deduction => restockById.set(deduction.productId,
                 roundQty((restockById.get(deduction.productId) || 0) + deduction.qty)));
           } else if (item && item.productId) {
+            // 23: يرجع qty×factor كما خُصم لصنف بلا وصفة؛ فاتورة
+            // قديمة بلا factor ترجع كميتها كما كانت.
+            const rawFactor = parseArabicNumber(item.factor);
+            const factor = rawFactor > 0 ? rawFactor : 1;
             restockById.set(String(item.productId),
               roundQty((restockById.get(String(item.productId)) || 0)
-                + (Number(item.qty) || 0)));
+                + roundQty(itemQty * factor)));
           }
         });
         const restocks = [];
