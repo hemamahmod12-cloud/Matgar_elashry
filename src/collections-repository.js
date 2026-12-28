@@ -398,7 +398,10 @@
     try {
       return await readFiltered('sales', 'originalCashierId', '==', String(currentUser.id));
     } catch (err) {
-      return [];
+      // 16: خطأ الفهرس وحده يُبتلع؛ غيره (صلاحية/شبكة) يُرمى فلا
+      // تختفي فواتير الكاشير من التقارير بصمت.
+      if (isIndexError(err)) return [];
+      throw err;
     }
   }
 
@@ -745,8 +748,12 @@
         // عدّ المجموعات كاملة للنسخة الاحتياطية، بما فيها أي مستند قديم
         // بلا createdAt ولا date.
         parts.push(await countQueries([salesBaseQuery(currentUser)]));
-        parts.push(await countQueries([collection('stockMoves')]));
-        parts.push(await countQueries([collection('expenses')]));
+        // 18: الحركات والمصروفات للمدير في القواعد؛ عدّها للكاشير
+        // يفشل فيُفسد التقدير كله.
+        if (!currentUser || normalizeRole(currentUser.role) !== 'cashier') {
+          parts.push(await countQueries([collection('stockMoves')]));
+          parts.push(await countQueries([collection('expenses')]));
+        }
         parts.push(await countQueries([collection('customers')]));
         if (!currentUser || normalizeRole(currentUser.role) !== 'cashier') {
           parts.push(await countQueries([collection('productCosts')]));
@@ -795,11 +802,19 @@
   async function fetchFullHistory(currentUser) {
     const isCashier = normalizeRole(currentUser && currentUser.role) === 'cashier';
     const [sales, moves, expenses, customers, productCosts, purchaseOrders, stockCounts, shifts, parkedOrders, returnAdjustments, saleCosts, auditLog] = await Promise.all([
+      // 18: فواتير الكاشير تشمل ما زامنه المدير عنه
+      // (originalCashierId)؛ والحركات والمصروفات للمدير في
+      // القواعد — قراءتها بلا فلتر كانت تفشل نسخة الكاشير كلها
+      // بـ permission-denied. null لا [] حتى لا تمسح حالة الجهاز
+      // عند بناء النسخة (buildBackupPayload يقع لحالة الجهاز).
       isCashier
-        ? readFiltered('sales', 'cashierId', '==', String(currentUser.id))
+        ? Promise.all([
+            readFiltered('sales', 'cashierId', '==', String(currentUser.id)),
+            readOriginalCashierSales(currentUser)
+          ]).then(([own, originals]) => mergeById(own, originals))
         : readCollection('sales'),
-      readCollection('stockMoves'),
-      readCollection('expenses'),
+      isCashier ? Promise.resolve(null) : readCollection('stockMoves'),
+      isCashier ? Promise.resolve(null) : readCollection('expenses'),
       // قائمة العملاء والتكلفة وأوامر الشراء والجرد للمدير فقط في
       // القواعد؛ الكاشير لا يقرأها أصلًا.
       isCashier ? Promise.resolve([]) : readCollection('customers'),
@@ -825,8 +840,8 @@
     ]);
     return {
       sales: sortByDateDesc(sales),
-      moves: sortByDateDesc(moves),
-      expenses: expenses.filter(item => !isDeletedFlag(item.deleted)),
+      ...(moves ? { moves: sortByDateDesc(moves) } : {}),
+      ...(expenses ? { expenses: expenses.filter(item => !isDeletedFlag(item.deleted)) } : {}),
       customers,
       productCosts,
       purchaseOrders: sortByDateDesc(purchaseOrders),
@@ -1197,7 +1212,7 @@
       // تحميل) كانت تعيد بعث الحقل المكرر في Firestore بعد حذفه
       // بالتطبيع. قبل حذفه نهائيًا يُرفع العدّاد الرئيسي فوق
       // قيمته الحالية في المستند حتى لا يضيع حد أدنى تاريخي.
-      const legacyCounter = Math.floor(numberOrZero(data.invoiceCounter));
+      const legacyCounter = Math.ceil(numberOrZero(data.invoiceCounter)); // 19: ceil لا floor
       delete data.invoiceCounter;
       let counterFloorSafe = legacyCounter <= 0;
       if (legacyCounter > 0) {
@@ -1209,11 +1224,11 @@
             counterRef.get(), collection('settings').doc('main').get()
           ]), 30000, 'انتهت مهلة حفظ الإعدادات — تحقق من الاتصال وحاول مرة أخرى');
           const storedLegacy = settingsSnap.exists
-            ? Math.floor(numberOrZero(settingsSnap.data().invoiceCounter)) : 0;
-          const currentNext = counterSnap.exists
-            ? Math.floor(numberOrZero(counterSnap.data().nextInvoiceNo)) : 0;
-          const target = Math.max(currentNext, storedLegacy, 1000);
-          if (!counterSnap.exists || target > currentNext) {
+            ? Math.ceil(numberOrZero(settingsSnap.data().invoiceCounter)) : 0;
+          const rawNext = counterSnap.exists
+            ? numberOrZero(counterSnap.data().nextInvoiceNo) : 0;
+          const target = Math.max(Math.ceil(rawNext), storedLegacy, 1000);
+          if (!counterSnap.exists || target > rawNext) {
             await withTimeout(counterRef.set({ nextInvoiceNo: target, updatedAt: serverTimestamp() },
               { merge: true }), 30000, 'انتهت مهلة حفظ الإعدادات — تحقق من الاتصال وحاول مرة أخرى');
           }
@@ -1422,7 +1437,8 @@
     const uid = currentUid();
     if (!uid) throw new Error('يجب تسجيل الدخول أولًا');
     const userSnap = await collection('users').doc(uid).get();
-    if (!userSnap.exists || normalizeRole(userSnap.data().role) !== 'admin') {
+    if (!userSnap.exists || normalizeRole(userSnap.data().role) !== 'admin'
+        || !accountActive(userSnap.data())) { // 17: مدير معطّل لا يرحّل
       throw new Error('ترحيل التكلفة للمدير فقط');
     }
     const [products, costs] = await Promise.all([
@@ -1609,7 +1625,10 @@
         createdAt: existing && existing.createdAt ? existing.createdAt : now,
         createdBy: existing && existing.createdBy ? existing.createdBy : uid,
         createdByName: existing && existing.createdByName
-          ? existing.createdByName : String(actor.name || '')
+          ? existing.createdByName : String(actor.name || ''),
+        // 15: آخر استلام تاريخ لا يمسحه تعديل الأمر (set بلا merge)
+        ...(existing && existing.lastReceivedAt
+          ? { lastReceivedAt: existing.lastReceivedAt } : {})
       };
       tx.set(ref, saved, { merge: false });
       return { id: orderId, ...saved, date: Date.now() };
@@ -1725,7 +1744,7 @@
         tx.set(collection('ledgerMoves').doc(createId()), {
           kind: 'supplier-debt', partyType: 'supplier',
           partyName: String(order.supplierName || 'مورد').slice(0, 200),
-          partyId: '', amount: receivedCost,
+          partyId: String(order.supplierId || ''), amount: receivedCost, // 14
           note: `استلام أمر شراء ${id}`,
           relatedId: id, relatedType: 'purchaseOrder',
           createdAt: now, createdBy: uid, shiftId: ''
@@ -3054,6 +3073,11 @@
       }
       const closingCash = Math.max(0, numberOrZero(patch && patch.closingCash));
       const expectedCash = numberOrZero(patch && patch.expectedCash);
+      // 10: مكوّنا المعادلة يُحفظان مع الإغلاق فتشترط القواعد
+      // expectedCash = الافتتاحي + النقدي − المصروفات − مردود سابق.
+      const expensesTotal = Math.max(0, numberOrZero(patch && patch.expensesTotal));
+      const cashReturnsOtherShift = Math.max(0,
+        numberOrZero(patch && patch.cashReturnsOtherShift));
       // سبب الفارق (patch.cashDifferenceNote): يُكتب هنا منذ 2026-12-21
       // بعد أن سمحت القواعد بالحقل في قائمة حقول الإغلاق (نص ≤200 حرف،
       // وإجباري عند فرق غير صفر). يُقصّ دفاعيًا قبل الكتابة.
@@ -3070,6 +3094,8 @@
         closedAt: closedAtMs,
         closingCash,
         expectedCash,
+        expensesTotal,
+        cashReturnsOtherShift,
         cashDifference: roundCents(closingCash - expectedCash),
         ...(patch && patch.cashDifferenceNote
           ? { cashDifferenceNote: String(patch.cashDifferenceNote).slice(0, 200) } : {}),
@@ -3567,9 +3593,9 @@
     const counterRef = collection('invoiceCounters').doc('main');
     const counterSnap = await counterRef.get();
     const currentNext = counterSnap.exists
-      ? Math.floor(numberOrZero(counterSnap.data().nextInvoiceNo)) : 1000;
+      ? Math.ceil(numberOrZero(counterSnap.data().nextInvoiceNo)) : 1000; // 19
     const maxInvoice = prepared.sales.reduce((max, item) => Math.max(max, item.data.invoiceNo), 999);
-    const backupCounter = Math.floor(numberOrZero(data.settings && data.settings.invoiceCounter));
+    const backupCounter = Math.ceil(numberOrZero(data.settings && data.settings.invoiceCounter));
     const nextInvoiceNo = Math.max(1000, currentNext, backupCounter, maxInvoice + 1);
     // عدّاد الورديات يُرفع فوق أعلى رقم مستعاد حتى لا يتكرر رقم
     // وردية بعد استعادة على متجر عدّاده أقل.
@@ -4861,6 +4887,7 @@
     }
     await ref.set({
       ...payload,
+      cashierId: currentUid(), // 21: مربوط بالجلسة لا بما أُرسل
       status: 'pending',
       createdAt: global.firebase.firestore.FieldValue.serverTimestamp()
     });
@@ -4950,7 +4977,7 @@
           if (!productId || !Number.isFinite(qty) || qty <= 0) {
             throw new Error('بيانات الاسترجاع غير صالحة');
           }
-          requestedQuantities.set(productId, (requestedQuantities.get(productId) || 0) + qty);
+          requestedQuantities.set(productId, roundQty((requestedQuantities.get(productId) || 0) + qty)); // 20
         }
         for (const [productId, qty] of requestedQuantities) {
           if (!soldQuantities.has(productId) || qty > soldQuantities.get(productId)) {
@@ -5215,17 +5242,16 @@
       settingsReadOk = true;
       if (settingsSnap.exists) {
         legacySettingsCounter = Math.max(0,
-          Math.floor(numberOrZero(settingsSnap.data().invoiceCounter)));
+          Math.ceil(numberOrZero(settingsSnap.data().invoiceCounter))); // 19
       }
     } catch (_e) { legacySettingsCounter = 0; }
     if (legacySettingsCounter > 0) {
       const mainCounter = (docsByCollection.invoiceCounters || [])
         .find(doc => String(doc.id) === 'main');
-      const currentNext = mainCounter
-        ? Math.floor(numberOrZero(mainCounter.nextInvoiceNo)) : 0;
-      const targetNext = Math.max(currentNext, legacySettingsCounter,
+      const rawNext = mainCounter ? numberOrZero(mainCounter.nextInvoiceNo) : 0;
+      const targetNext = Math.max(Math.ceil(rawNext), legacySettingsCounter,
         maxInvoiceNo + 1, 1000);
-      if (mainCounter && targetNext > currentNext) {
+      if (mainCounter && targetNext > rawNext) {
         // دمج في رقعة موجودة لنفس المستند بدل رقعتين في دفعة
         // واحدة وحساب التغيير مرتين في التقرير.
         const existing = patches.find(entry => entry.collection === 'invoiceCounters'

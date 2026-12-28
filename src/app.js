@@ -6248,6 +6248,8 @@ async function openShiftManager(){
         if(COLLECTIONS_BACKEND_ENABLED){
           const closed = await MatgarCollections.closeShift(shift.id, {
             closedAt: Date.now(), closingCash, expectedCash: freshExpectedCash,
+            expensesTotal: summary.shiftExpenses,
+            cashReturnsOtherShift: summary.cashReturnsOtherShift,
             ...(cashDifferenceNote ? { cashDifferenceNote } : {})
           });
           Object.assign(shift, closed);
@@ -6255,7 +6257,7 @@ async function openShiftManager(){
           return closed;
         }
         const previousShift = { ...shift };
-        shift.status = 'closed'; shift.closedAt = Date.now(); shift.closingCash = closingCash; shift.expectedCash = freshExpectedCash; shift.cashDifference = closingCash - freshExpectedCash;
+        shift.status = 'closed'; shift.closedAt = Date.now(); shift.closingCash = closingCash; shift.expectedCash = freshExpectedCash; shift.expensesTotal = summary.shiftExpenses; shift.cashReturnsOtherShift = summary.cashReturnsOtherShift; shift.cashDifference = closingCash - freshExpectedCash;
         if(cashDifferenceNote) shift.cashDifferenceNote = cashDifferenceNote;
         if(!await save('shifts')){
           Object.assign(shift, previousShift); // تبقى مفتوحة وقابلة لإعادة المحاولة
@@ -6310,13 +6312,15 @@ async function closeOtherCashierShift(shiftId, afterClose){
     const closedShift = await MatgarUtils.withTimeout((async () => {
       if(COLLECTIONS_BACKEND_ENABLED){
         const closed = await MatgarCollections.closeShift(shift.id, {
-          closedAt: Date.now(), closingCash: expectedCash, expectedCash
+          closedAt: Date.now(), closingCash: expectedCash, expectedCash,
+          expensesTotal: otherSummary.shiftExpenses,
+          cashReturnsOtherShift: otherSummary.cashReturnsOtherShift
         });
         Object.assign(shift, closed);
         return closed;
       }
       const previousShift = { ...shift };
-      shift.status = 'closed'; shift.closedAt = Date.now(); shift.closingCash = expectedCash; shift.expectedCash = expectedCash; shift.cashDifference = 0;
+      shift.status = 'closed'; shift.closedAt = Date.now(); shift.closingCash = expectedCash; shift.expectedCash = expectedCash; shift.expensesTotal = otherSummary.shiftExpenses; shift.cashReturnsOtherShift = otherSummary.cashReturnsOtherShift; shift.cashDifference = 0;
       if(!await save('shifts')){
         Object.assign(shift, previousShift);
         throw new Error('تعذر حفظ إغلاق الوردية');

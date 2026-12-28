@@ -292,7 +292,7 @@ test('20: معالج الإغلاق يعيد حساب المتوقع لحظة ا
   assert.match(handler, /const summary = MatgarUtils\.shiftCloseSummary\(shift, state\.sales, state\.expenses, closingCash, Date\.now\(\), state\.shifts, state\.returnAdjustments, state\.returnAdjustmentsTruncated\);/);
   assert.match(handler, /const freshExpectedCash = summary\.expectedCash;/);
   assert.match(handler, /closeShift\(shift\.id, \{\s*closedAt: Date\.now\(\), closingCash, expectedCash: freshExpectedCash/);
-  assert.match(handler, /shift\.expectedCash = freshExpectedCash; shift\.cashDifference = closingCash - freshExpectedCash/);
+  assert.match(handler, /shift\.expectedCash = freshExpectedCash; shift\.expensesTotal = summary\.shiftExpenses; shift\.cashReturnsOtherShift = summary\.cashReturnsOtherShift; shift\.cashDifference = closingCash - freshExpectedCash/);
   assert.match(handler, /أُعيد حساب النقد المتوقع لحظة الإغلاق/);
   // إثبات الفرق عدديًا: بيع وصل بعد فتح النافذة يغيّر المتوقع
   const shift = { id: 's1', openingCash: 100, openedAt: TODAY - HOUR };

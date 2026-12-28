@@ -1,21 +1,11 @@
 rules_version = '2';
 
-// مطعم وكافيه العشري — قواعد Firestore (Spark، بلا دوال سحابية). المبدأ: الكاشير لا يكتب فاتورة/كمية/حركة/وردية مباشرة؛ البيع والاسترجاع معاملة واحدة تربط
-// الطلب والفاتورة والعدّاد والمخزون والحركة والوردية والتدقيق، والقواعد تتحقق من الصورة بعد المعاملة بـ getAfter/existsAfter. v58: تبسيط تعبيرات بعد أن كشف
-// محاكي GitHub تجاوز حد Firestore الأقصى (1000 تعبير) في تحديث الوردية أثناء معاملة البيع. خُفف: فحص حقول كسب/رصيد النقاط في الفاتورة وفرق عدّادي نقاط الوردية
-// (لا يكتبها بيع جديد بعد إلغاء النقاط، بلا أثر مالي). لم يُخفف: منع التزوير، العدّاد، الخصم اليدوي للمدير، الملكية، معادلة الإجمالي، فروق مجاميع الوردية
-// النقدية/البطاقة/المحفظة/التوصيل. v60: طلب جديد بخصم نقاط مرفوض (باب الكاشير للخصم باسم آخر)، عدّاد المدير لا يرجع للخلف (المسح يصفّر بحذف+إنشاء)، وإغلاق
-// الوردية بأرقام ملزمة ومتوقع مربوط بالافتتاحي + مبيعات النقدي. 2026-12-21: سبب فرق الوردية (cashDifferenceNote) مسموح في الإغلاق نصًا قصيرًا (≤200 حرف)
-// وإجباريًا عند فرق غير صفر؛ وحُذفت دالة مسح المتصفح wipeTestData من الكود — المسح عند الحاجة من Firebase Console فقط (حذف+إنشاء للعدّاد)، لا من التطبيق. 2أ
-// (2026-12-27): بنود الطلب تطابق الفرعي (أول 12 سطرًا صراحةً، لغة القواعد بلا حلقات) والضريبة تطابق نسبة الإعدادات — فتزوير إجمالي بتغيير رقم واحد صار
-// مرفوضًا؛ والفاتورة مربوطة بمالية طلبها. 2أ-نقل في اليوم نفسه: الفحص كان في الفاتورة أولًا فتجاوز إنشاؤها حد 1000 تعبير ورفض بيعًا شرعيًا كاملًا في محاكي
-// GitHub بعد رفع v89 (والقواعد المنشورة حية) — نُقل الفحص لإنشاء الطلب وربطت الفاتورة بماليته؛ و2ب: لا تعديل حر لفاتورة بيد مدير (شكل استعادة متسق فقط)،
-// ولا تعديل/حذف لسجل التدقيق (إلحاقي) ولا حذف لعدّاد. حدود Spark الصريحة: لا يمكن حساب
-// مجموع أصناف فاتورة داخل القواعد، ولا منع مدير شرعي من إساءة صلاحياته؛ لذلك تُحسب الأسعار/الضريبة/الخصم في معاملة العميل من مستندات المنتج والإعدادات،
-// وتمنع القواعد المسارات المباشرة والتلاعب بفاتورة/وردية الغير والقراءات المالية للكاشير. حدود 2أ/2ب الباقية (مصرّح بها لا مخفية): سعر وحدة السطر لا يُقارَن
-// بسعر المنتج (قراءة مستند لكل صنف تتجاوز حد 10 قراءات، والمقاسات/الإضافات تغيّر السعر شرعًا) — فاتورة بأسعار سطور مخفّضة متسقة داخليًا تمرّ، ويظهر التزوير
-// في أصنافها نفسها عند المراجعة؛ وسلة فوق 12 صنفًا لا يُفحص مجموعها؛ وحذف المدير لفاتورة/حركة/قيد مردود يبقى ممكنًا لأنه مسار الاستعادة الكاملة نفسه؛
-// ورسوم التوصيل حرة (أسعار مناطق يدخلها الكاشير) يربطها الإجمالي فقط؛ ومزامنة أوفلاين بضريبة لقطتها قد تُرفض إن تغيّرت النسبة قبل المزامنة.
+// مطعم وكافيه العشري — قواعد Firestore (Spark، بلا دوال سحابية). المبدأ: الكاشير لا يكتب فاتورة/كمية/حركة/وردية مباشرة؛ البيع والاسترجاع معاملة واحدة تربط الطلب
+// والفاتورة والعدّاد والمخزون والحركة والوردية والتدقيق، والقواعد تتحقق من الصورة بعد المعاملة بـ getAfter/existsAfter. حدود Spark الصريحة: لا حساب لمجموع أصناف
+// فاتورة داخل القواعد ولا منع لمدير شرعي من إساءة صلاحياته؛ الأسعار/الضريبة/الخصم تُحسب في معاملة العميل من مستندات المنتج والإعدادات، والقواعد تمنع المسارات
+// المباشرة والتلاعب بفاتورة/وردية الغير والقراءات المالية للكاشير. حدود باقية موثقة: سعر وحدة السطر لا يُقارَن بسعر المنتج (قراءة لكل صنف تتجاوز حد الوصولات
+// والمقاسات/الإضافات تغيّر السعر شرعًا) ففاتورة بأسعار مخفّضة متسقة تمرّ ويظهر التزوير في أصنافها؛ سلة فوق 12 صنفًا لا يُفحص مجموعها؛ حذف المدير لفاتورة/حركة/
+// قيد مردود يبقى ممكنًا لأنه مسار الاستعادة الكاملة؛ رسوم التوصيل حرة يربطها الإجمالي فقط. التاريخ التفصيلي في CHANGELOG.md وLESSONS.md.
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() {
@@ -107,8 +97,10 @@ service cloud.firestore {
       return v is number ? v : (v is string ? oldNumString(v) : 0);
     }
     function deltaEq(data, old, key, expected) {
-      return !(key in data)
-        || math.abs(data[key] - oldNum(old, key) - expected) <= 0.011;
+      // 13: المفتاح إجباري — حذف مجموع من تحديث الوردية كان يمرّ
+      // فلا يُضاف البيع للمجاميع. العميل يكتب المجاميع كلها دائمًا.
+      return key in data && data[key] is number
+        && math.abs(data[key] - oldNum(old, key) - expected) <= 0.011;
     }
     function bootstrapReady(storeId) {
       return signedIn()
@@ -160,6 +152,28 @@ service cloud.firestore {
             || (!('active' in data) && !('active' in resource.data)))
         && (!('authEmail' in data) || data.authEmail is string)
         && (!('activeShiftId' in data) || data.activeShiftId == null || data.activeShiftId is string);
+    }
+    // 11: مؤشر الوردية لا يُمسح/يُبدَّل وورديته القديمة مفتوحة (تبقى يتيمة)، ولا يُضبط إلا لوردية مفتوحة لصاحب السجل أو يتيمة؛ getAfter يرى صورة المعاملة.
+    // المدير مستثنى من هذا الحارس (إصلاح يدوي للمؤشر).
+    function activeShiftPointerOk(storeId, userId) {
+      let oldId = resource.data.get('activeShiftId', null);
+      let newId = request.resource.data.get('activeShiftId', null);
+      let oldShift = oldId is string && oldId != ''
+          && existsAfter(docRef(storeId, 'shifts', oldId))
+        ? getAfter(docRef(storeId, 'shifts', oldId)).data : {};
+      let newShift = newId is string && newId != ''
+          && existsAfter(docRef(storeId, 'shifts', newId))
+        ? getAfter(docRef(storeId, 'shifts', newId)).data : {};
+      return newId == oldId
+        || ((!(oldId is string) || oldId == '' || oldShift.size() == 0
+              || oldShift.get('status', '') == 'closed'
+              || flagOn(oldShift.get('deleted', false)))
+          && (newId == null || newId == ''
+            || (newShift.get('status', '') == 'open'
+              && !flagOn(newShift.get('deleted', false))
+              && (!(newShift.get('openedById', '') is string)
+                || newShift.get('openedById', '').trim() == userId
+                || newShift.get('openedById', '').trim() == ''))));
     }
     function changedOnly(fields) {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields);
@@ -234,14 +248,9 @@ service cloud.firestore {
         && data.deleted is bool;
     }
     function productQtyChangeHasMove(storeId, productId) {
-      // ح-1: بلا أي وصول مستند — كل صنف مخصوم كان يضيف وصولين (قراءتان على الفاتورة بعد المعاملة) هنا ووصولين في إنشاء حركته، فبيع 12 صنفًا = 48 وصولًا فوق
-      // أساس المعاملة 12 > حد 20 وصولًا للمعاملة فيُرفض بـ permission-denied (لقطة 235/300 الحية). الربط الآن بحقول الطلب نفسه وحده: معرّف حركة حتمي
-      // saleId_productId للبيع وsaleId_return_ productId للاسترجاع (اتجاه الكمية من اللاحقة)، وlastSaleId غير فارغ، ومعرّف حركة مختلف عن سابقه (لا إعادة تشغيل
-      // نفس الحركة لتضخيم المخزون)، والفاعل updatedBy. التنازل: لم يعد يُتحقق هنا من وجود الفاتورة ولا أنها للكاشير نفسه — الفاتورة نفسها ما زالت تُتحقق كاملةً
-      // في validSale (طلب+عدّاد)، والعدّاد والطلب والوردية والعميل والتدقيق ما زالت تقرأ الفاتورة بعد المعاملة؛ خصم بلا فاتورة يترك حركة يتيمة وlastSaleId يشير
-      // لغير موجود، قابل للكشف في التدقيق، لكنه لم يعد مستحيلًا قواعديًا. مقدار الخصم لم يكن مربوطًا بأصناف الفاتورة أصلًا (القواعد لا تجمع قائمة)، فلا حماية
-      // مالية تُفقد هنا. وفحص عضوية المنتج في stockProductIds (خطة D) لا يُجرى هنا لأنه يقرأ الفاتورة لكل صنف فيعيد كسر حد الوصولات؛ الحقل يُكتب على الفاتورة
-      // للتدقيق فقط.
+      // ح-1: بلا أي وصول مستند — قراءة الفاتورة لكل صنف كانت تتجاوز حد 20 وصولًا في بيع 12 صنفًا (لقطة 235/300). الربط بحقول الطلب وحده: معرّف حركة حتمي
+      // saleId_productId / saleId_return_productId، وlastSaleId غير فارغ، ومعرّف حركة مختلف عن سابقه، والفاعل updatedBy. التنازل: لا تحقق هنا من وجود الفاتورة
+      // أو ملكيتها — validSale والعدّاد والطلب والوردية والعميل والتدقيق ما زالت تقرأها بعد المعاملة؛ خصم بلا فاتورة يترك حركة يتيمة قابلة للكشف في التدقيق.
       let oldQty = ('qty' in resource.data) && resource.data.qty is number
         ? resource.data.qty : 0;
       let saleId = request.resource.data.get('lastSaleId', '');
@@ -326,17 +335,8 @@ service cloud.firestore {
         ? paymentWalletAmount(data)
         : (data.get('paymentMethod', '') == 'محفظة' ? oldNum(data, 'total') : 0);
     }
-    // 2أ (2026-12-27): سطر طلب كما يكتبه العميل: كمية موجبة
-    // وسعر وحدة غير سالب وخصم سطر لا يتجاوز قيمته. الكمية
-    // كسرية مسموحة (مواد بالوزن). سعر السطر unitPrice في
-    // الفاتورة وprice في الطلب، فيُفحص الشكلان هنا مرة واحدة.
-    // قيمة السطر بعد فحصه في مرور واحد (-1 للمرفوض): خصم أكبر
-    // من قيمة السطر يجعلها سالبة فيرفضه فحص النصفين، فلا حاجة
-    // لمقارنة d <= qty*p. لا سقف منفصل لكمية/سعر السطر ولا
-    // فحص معرّف منتج: سقف money في الفاتورة وخصم المخزون
-    // يربطان المال والكمية، وسطر بلا معرّف لا يخصم مخزونًا
-    // فيظهر في الفاتورة. لا فحوص نوع منفصلة: نوع خاطئ يجعل
-    // المقارنة تُخطئ فيُرفض الطلب كما يجب.
+    // 2أ: سطر طلب: كمية موجبة (كسرية للوزن) وسعر وحدة غير سالب وخصم لا يتجاوز قيمة السطر؛ unitPrice في الفاتورة وprice في الطلب فيُفحص الشكلان مرة واحدة.
+    // قيمة السطر بعد فحصه في مرور واحد (-1 للمرفوض): خصم أكبر من القيمة يجعلها سالبة فيرفضه فحص النصفين. نوع خاطئ يجعل المقارنة تُخطئ فيُرفض الطلب.
     function saleLineValue(line) {
       let unit = line.get('unitPrice', null);
       let p = unit is number ? unit : line.get('price', -1);
@@ -346,13 +346,8 @@ service cloud.firestore {
         && p >= 0
         ? qty * p - d : -1;
     }
-    // مجموع بنود الطلب: لغة القواعد بلا حلقات، فيُفكّ أول 12 سطرًا
-    // صراحةً (لقطة البيع الحي 235/300 كانت 12 صنفًا) على دالتين
-    // لأن سقف المتغيرات في الدالة الواحدة 10. سلة أكبر من 12
-    // تُفحص سطورها الأولى ولا يُفحص مجموعها هنا — ثغرة موثقة:
-    // معادلة الإجمالي والدفع والوردية والعدّاد ما زالت مربوطة،
-    // والتزوير يظهر في أصناف الفاتورة نفسها. السماح 0.011 +
-    // 0.005×عدد الأصناف يغطي تقريب العميل لكل سطر (roundCents).
+    // مجموع بنود الطلب: بلا حلقات فيُفكّ أول 12 سطرًا على دالتين (سقف 10 متغيرات). سلة أكبر لا يُفحص مجموعها — ثغرة موثقة، ومعادلة الإجمالي والدفع والوردية
+    // والعدّاد مربوطة. السماح 0.011 + 0.005×عدد الأصناف يغطي تقريب العميل لكل سطر (roundCents).
     function saleItemsFirstSum(items, n) {
       let v0 = saleLineValue(items[0]);
       let v1 = n > 1 ? saleLineValue(items[1]) : 0;
@@ -382,12 +377,7 @@ service cloud.firestore {
         && (n > 12 || math.abs(data.subtotal - (first + next))
           <= 0.011 + 0.005 * n);
     }
-    // 2ب (2026-12-27): شكل فاتورة الاستعادة (مدير): معادلة إجمالي +
-    // حقول مالية سليمة، بلا ربط طلب/عدّاد (أرقام تاريخية قد تكون 0)
-    // وبلا فحص بنود (سطور نسخة قديمة قد تحمل price/total بدل
-    // unitPrice؛ رفضها يكسر استعادة شرعية). المدير يبقى قادرًا على
-    // كتابة فاتورة متسقة المظهر — حدّ موثق: Spark لا يفرّق الاستعادة
-    // عن التعديل بلا خادم، فالمدير الشرعي يبقى موضع ثقة في الاستعادة.
+    // 2ب: شكل فاتورة الاستعادة (مدير): معادلة إجمالي وحقول مالية سليمة، بلا ربط طلب/عدّاد وبلا فحص بنود (سطور قديمة بـ price/total). المدير موضع ثقة هنا.
     function adminSaleShape(data) {
       return data.invoiceNo is int && data.invoiceNo >= 0
         && data.items is list && data.items.size() <= 200
@@ -449,16 +439,8 @@ service cloud.firestore {
         && math.abs(data.total - (data.subtotal - data.discount
             - oldNum(data, 'loyaltyDiscount')
             + data.tax + oldNum(data, 'deliveryFee'))) <= 0.011
-        // 2أ-نقل (2026-12-27): بنود الطلب والضريبة تُفحص عند إنشاء
-        // الطلب (validRequest)؛ والفاتورة مربوطة بإجمالي طلبها هنا
-        // فقط — الربط الخماسي (فرعي/ضريبة/خصم/توصيل/إجمالي) تجاوز
-        // حد 1000 تعبير في معاملة بيع الطاولة فرفض بيعًا شرعيًا
-        // في المحاكي (run 52131136196). الربط بالإجمالي وحده كافٍ
-        // للمال: معادلة الإجمالي أعلاه تربط الفرعي والخصم والنقاط
-        // والضريبة والتوصيل بالإجمالي، فلا يتحرك مال دون الإجمالي.
-        // بقية موثقة: مزوّر عبر API قد يسمّي مكوّنات مخالفة بنفس
-        // الإجمالي (فرعي أعلى وضريبة أقل) بلا تحريك مال — تظهر في
-        // أصناف الفاتورة عند المراجعة، كما سطور الفاتورة نفسها.
+        // 2أ-نقل: البنود والضريبة عند إنشاء الطلب، والفاتورة مربوطة بإجمالي طلبها فقط — الربط الخماسي تجاوز حد 1000 تعبير ورفض بيعًا شرعيًا في المحاكي.
+        // معادلة الإجمالي تربط الفرعي والخصم والنقاط والضريبة والتوصيل بالإجمالي فلا يتحرك مال دونه؛ مكوّنات مخالفة بنفس الإجمالي تظهر في أصناف الفاتورة.
         && math.abs(data.total - oldNum(req, 'total')) <= 0.011
         && data.get('deliveryStatus', 'new') in ['new', 'on_way', 'delivered', null]
         && (data.get('customerId', null) == null
@@ -497,8 +479,11 @@ service cloud.firestore {
       // حقل قديم ناقص/خاطئ النوع لا يكتبه التحديث يمرّ كما هو، وأي تغيير فعلي صحيح النوع — اشتراطه كان يرفض بيعًا/إغلاقًا شرعيًا.
       let o = resource.data;
       return data.get('status', '') in ['open', 'closed']
-        && (data.get('shiftNo', o.get('shiftNo', 1)) == o.get('shiftNo', 1)
-            || (data.shiftNo is int && data.shiftNo >= 1))
+        // 12: هوية الوردية (رقم/مالك/افتتاحي) مساواة فقط، والشفاء
+        // لقديم غير صالح/فارغ وحده — لا تغيير لقيمة صالحة قائمة.
+        && (o.get('shiftNo', null) is int && o.shiftNo >= 1
+            ? data.get('shiftNo', null) == o.shiftNo
+            : (!('shiftNo' in data) || (data.shiftNo is int && data.shiftNo >= 1)))
         && (data.get('openedAt', o.get('openedAt', 0)) == o.get('openedAt', 0)
             // شفاء فقط: غائب/خاطئ النوع يصبح رقمًا موجبًا، وTimestamp قديم يصبح مللي ثانيته نفسها — تاريخ صالح لا يُعاد كتابته.
             || (!(o.get('openedAt', 0) is number && o.get('openedAt', 0) > 0)
@@ -506,13 +491,15 @@ service cloud.firestore {
               && data.openedAt is number && data.openedAt > 0)
             || (o.get('openedAt', 0) is timestamp
               && data.openedAt == o.openedAt.toMillis()))
-        && (data.get('openedById', o.get('openedById', '')) == o.get('openedById', '')
-            // شفاء المالك: غائب/غير نصي/فارغ/بمسافات يصبح معرّف المتصل نفسه — فرع الموظف يقيّدها أصلًا بورديته أو بلا مالك، فمقارنتا trim المكررتان لا تضيفان حماية.
-            || (data.openedById is string
-                && (!(o.get('openedById', '') is string)
-                  || data.openedById == request.auth.uid)))
-        && (!('openingCash' in data) || money(data.openingCash)
-            || data.openingCash == o.get('openingCash', 0))
+        && (o.get('openedById', '') is string && o.openedById.trim().size() > 0
+            ? (data.get('openedById', '') == o.openedById
+                || (data.get('openedById', '') == o.openedById.trim()
+                  && data.openedById == request.auth.uid))
+            : (!('openedById' in data) || data.openedById is string))
+        && (o.get('openingCash', null) is number
+            ? data.get('openingCash', null) == o.openingCash
+            : (!('openingCash' in data) || money(data.openingCash)
+                || data.openingCash == o.get('openingCash', null)))
         && (!('deleted' in data) || data.deleted is bool
             || data.deleted == o.get('deleted', false));
     }
@@ -936,7 +923,8 @@ service cloud.firestore {
                     in ['admin', 'administrator', 'manager', 'مدير'])
                 || !flagOn(request.resource.data.get('active', true)))))
             || (isStaff(storeId) && userId == request.auth.uid
-              && changedOnly(['activeShiftId', 'name', 'lastLoginAt'])) // الاسم المعروض مسموح للموظف بنفسه (مسار تعديل الحساب الشخصي بلا تغيير اسم المستخدم/البريد)؛ username وauthEmail مقفلان — إرجاع name بعدما كسرته د-تحسين بحذفه، فرفض فحص المحاكي «cashier still changes own display name» عند L757
+              && changedOnly(['activeShiftId', 'name', 'lastLoginAt'])
+              && activeShiftPointerOk(storeId, userId)) // الاسم المعروض مسموح للموظف بنفسه (مسار تعديل الحساب الشخصي بلا تغيير اسم المستخدم/البريد)؛ username وauthEmail مقفلان — إرجاع name بعدما كسرته د-تحسين بحذفه، فرفض فحص المحاكي «cashier still changes own display name» عند L757
           );
         allow delete: if isAdmin(storeId) && userId != request.auth.uid;
       }
@@ -1338,7 +1326,7 @@ service cloud.firestore {
             && (
               // إغلاق ورديته فقط مع إخلاء مؤشره ومعادلة فارق الكاش.
               (resource.data.get('status', '') == 'open' && request.resource.data.get('status', '') == 'closed'
-                && changedOnly(['status', 'closedAt', 'closingCash', 'expectedCash', 'cashDifference', 'cashDifferenceNote', 'updatedAt', 'deleted', 'openedById', 'openedAt'])
+                && changedOnly(['status', 'closedAt', 'closingCash', 'expectedCash', 'expensesTotal', 'cashReturnsOtherShift', 'cashDifference', 'cashDifferenceNote', 'updatedAt', 'deleted', 'openedById', 'openedAt'])
                 // القيم الثلاث أرقام إجباريًا ومعادلة الفارق ملزمة — النوع غير الرقمي كان يمرّ من الثغرة فيمرّ الإغلاق.
                 && ('cashDifference' in request.resource.data)
                 && request.resource.data.cashDifference is number
@@ -1347,10 +1335,14 @@ service cloud.firestore {
                 && math.abs(request.resource.data.cashDifference
                     - (request.resource.data.closingCash
                         - request.resource.data.expectedCash)) <= 0.011
-                // المتوقع مربوط من أعلى: لا يتجاوز الافتتاحي + مبيعات النقدي (المصروفات تطرح منه فقط، وقد تجعله سالبًا شرعًا — ح-4)؛ كاشير كان يكتب أي متوقع
-                // يساوي الدرج فيظهر الفارق صفرًا.
-                && request.resource.data.expectedCash
-                    <= oldNum(resource.data, 'openingCash') + oldNum(resource.data, 'cashSales')
+                // 10: معادلة المتوقع كاملة بمكوّنيها المحفوظين — كان مربوطًا من أعلى فقط فكتب الكاشير متوقعًا يساوي الدرج وظهر الفارق صفرًا. السالب شرعي (ح-4).
+                && money(request.resource.data.get('expensesTotal', 0))
+                && money(request.resource.data.get('cashReturnsOtherShift', 0))
+                && math.abs(request.resource.data.expectedCash
+                    - (oldNum(resource.data, 'openingCash')
+                      + oldNum(resource.data, 'cashSales')
+                      - oldNum(request.resource.data, 'expensesTotal')
+                      - oldNum(request.resource.data, 'cashReturnsOtherShift'))) <= 0.011
                 // سبب الفارق (2026-12-21): نص قصير فقط (≤200 حرف)، وإجباري حين يكون الفارق غير صفر — لا يُغلق الفرق بصمت. changedOnly أعلاه يمنع الكاشير من
                 // كتابة أي حقل آخر مع الإغلاق، فالسبب هو وحده المسموح إضافته.
                 && (!('cashDifferenceNote' in request.resource.data)

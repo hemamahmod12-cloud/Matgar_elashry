@@ -14,7 +14,7 @@ const {
 } = require('@firebase/rules-unit-testing');
 const {
   doc, getDoc, setDoc, deleteDoc, collection, getDocs, query, where,
-  writeBatch, serverTimestamp
+  writeBatch, serverTimestamp, updateDoc, deleteField
 } = require('firebase/firestore');
 
 const PROJECT_ID = process.env.FIRESTORE_TEST_PROJECT || 'demo-matgar-staging';
@@ -530,9 +530,14 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     await ok('legacy arabic-role cashier minimal lastLoginAt succeeds',
       assertSucceeds(setDoc(doc(ctx('flag-cashier-uid'), 'stores/main/users', 'flag-cashier-uid'),
         { lastLoginAt: 1700000000000 }, { merge: true })));
+    await ok('admin creates orphan open shift for pointer heal',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/shifts', 'shift-orphan-flag'), {
+        shiftNo: 15, status: 'open', openedAt: 1700000000000, openedById: '',
+        openingCash: 0, deleted: false
+      })));
     await ok('legacy arabic-role cashier minimal activeShiftId succeeds',
       assertSucceeds(setDoc(doc(ctx('flag-cashier-uid'), 'stores/main/users', 'flag-cashier-uid'),
-        { activeShiftId: 'shift-legacy' }, { merge: true })));
+        { activeShiftId: 'shift-orphan-flag' }, { merge: true })));
 
     // ح-2: تصحيح هاتف العميل القديم إلى معرّفه يمرّ.
     await ok('legacy customer phone corrected to doc id',
@@ -572,7 +577,7 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     const negClose = writeBatch(cashier);
     negClose.set(doc(cashier, 'stores/main/shifts', 'shift-neg'), {
       status: 'closed', closedAt: serverTimestamp(), closingCash: 0,
-      expectedCash: -30, cashDifference: 30,
+      expectedCash: -30, cashDifference: 30, expensesTotal: 180,
       cashDifferenceNote: 'مصروفات فوق الدرج', updatedAt: serverTimestamp()
     }, { merge: true });
     negClose.set(doc(cashier, 'stores/main/users', CASHIER_UID),
@@ -1617,6 +1622,76 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
       { activeShiftId: 'shift-dup-old' }, { merge: true });
     await ok('3 closing newest repoints to oldest remaining open shift',
       assertSucceeds(dupClose.commit()));
+
+    // بنود dl.new 10-13: معادلة متوقع كاملة، مؤشر مربوط بالحالة،
+    // هوية وردية لا تتغير، ومجموع محذوف من تحديث المجاميع مرفوض.
+    await seed('stores/main/shifts/shift-eq', {
+      shiftNo: 41, status: 'open', openedAt: 1700000000000, openedById: CASHIER_UID,
+      openingCash: 500, cashSales: 100, deleted: false
+    });
+    await ok('10 close with expected ignoring claimed expenses is denied',
+      assertFails(setDoc(doc(cashier, 'stores/main/shifts', 'shift-eq'), {
+        status: 'closed', closedAt: 1700007200000, closingCash: 600,
+        expectedCash: 600, expensesTotal: 50, cashReturnsOtherShift: 0,
+        cashDifference: 0, deleted: false, updatedAt: serverTimestamp()
+      }, { merge: true })));
+    await ok('10 close with full expected equation succeeds',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/shifts', 'shift-eq'), {
+        status: 'closed', closedAt: 1700007200000, closingCash: 530,
+        expectedCash: 530, expensesTotal: 50, cashReturnsOtherShift: 20,
+        cashDifference: 0, deleted: false, updatedAt: serverTimestamp()
+      }, { merge: true })));
+    await ok('11 clearing pointer while shift open is denied',
+      assertFails(setDoc(doc(cashier, 'stores/main/users', CASHIER_UID),
+        { activeShiftId: null }, { merge: true })));
+    await ok('11 pointing to closed shift is denied',
+      assertFails(setDoc(doc(cashier, 'stores/main/users', CASHIER_UID),
+        { activeShiftId: 'shift-eq' }, { merge: true })));
+    await seed('stores/main/shifts/shift-other-open', {
+      shiftNo: 42, status: 'open', openedAt: 1700000000000,
+      openedById: OTHER_CASHIER_UID, openingCash: 0, deleted: false
+    });
+    await ok('11 pointing to colleague open shift is denied',
+      assertFails(setDoc(doc(cashier, 'stores/main/users', CASHIER_UID),
+        { activeShiftId: 'shift-other-open' }, { merge: true })));
+    await ok('12 admin cannot change valid openingCash',
+      assertFails(setDoc(doc(admin, 'stores/main/shifts', 'shift-dup-old'),
+        { openingCash: 999 }, { merge: true })));
+    await ok('12 admin cannot change valid shiftNo',
+      assertFails(setDoc(doc(admin, 'stores/main/shifts', 'shift-dup-old'),
+        { shiftNo: 99 }, { merge: true })));
+    await ok('12 admin cannot change valid openedById',
+      assertFails(setDoc(doc(admin, 'stores/main/shifts', 'shift-dup-old'),
+        { openedById: OTHER_CASHIER_UID }, { merge: true })));
+    await seed('stores/main/shifts/shift-heal', {
+      shiftNo: '5', status: 'open', openedAt: 1700000000000, openedById: '',
+      openingCash: '200', deleted: false
+    });
+    await ok('12 legacy identity fields heal to valid values',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/shifts', 'shift-heal'), {
+        shiftNo: 5, openedById: CASHIER_UID, openingCash: 200
+      }, { merge: true })));
+    await seed('stores/main/shifts/shift-delta', {
+      shiftNo: 43, status: 'open', openedAt: 1700000000000, openedById: CASHIER_UID,
+      openingCash: 0, deleted: false, totalSales: 0, cashSales: 0, cardSales: 0,
+      walletSales: 0, deliveryFees: 0, salesCount: 0, lastSaleId: ''
+    });
+    await seed('stores/main/sales/sale-delta', {
+      cashierId: CASHIER_UID, shiftId: 'shift-delta', total: 10,
+      paymentMethod: 'نقدي', returned: false
+    });
+    await ok('13 deleting totalSales from totals update is denied',
+      assertFails(updateDoc(doc(cashier, 'stores/main/shifts', 'shift-delta'), {
+        totalSales: deleteField(), cashSales: 10, cardSales: 0, walletSales: 0,
+        deliveryFees: 0, salesCount: 1, lastSaleId: 'sale-delta',
+        updatedAt: serverTimestamp()
+      })));
+    await ok('13 full totals update succeeds',
+      assertSucceeds(updateDoc(doc(cashier, 'stores/main/shifts', 'shift-delta'), {
+        totalSales: 10, cashSales: 10, cardSales: 0, walletSales: 0,
+        deliveryFees: 0, salesCount: 1, lastSaleId: 'sale-delta',
+        updatedAt: serverTimestamp()
+      })));
 
     // ح-1: بيع كاشير كامل من 12 صنفًا في معاملة واحدة (لقطة حية
     // 235/300) — قبل الإصلاح يُرفض بـ permission-denied لأن كل

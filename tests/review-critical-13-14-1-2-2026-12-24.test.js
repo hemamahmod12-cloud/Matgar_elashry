@@ -405,7 +405,7 @@ test('2: دمج تجديد الورديات يُسقط يتيمة مفتوحة �
 });
 
 test('2: قواعد إغلاق اليتيمة — شفاء مالك/openedAt داخل الإغلاق فقط', () => {
-  assert.match(rules, /changedOnly\(\['status', 'closedAt', 'closingCash', 'expectedCash', 'cashDifference', 'cashDifferenceNote', 'updatedAt', 'deleted', 'openedById', 'openedAt'\]\)/,
+  assert.match(rules, /changedOnly\(\['status', 'closedAt', 'closingCash', 'expectedCash', 'expensesTotal', 'cashReturnsOtherShift', 'cashDifference', 'cashDifferenceNote', 'updatedAt', 'deleted', 'openedById', 'openedAt'\]\)/,
     'قائمة حقول الإغلاق لا تسمح بشفاء المالك/openedAt');
 });
 
