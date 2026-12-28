@@ -1714,12 +1714,83 @@
         },
         createdAt: now
       });
+      // المرحلة 4 — أثر مالي للاستلام: دين مورّد بقيمة المستلم
+      // فقط (الاستلام الجزئي دين جزئي، والكامل دين كامل)، داخل
+      // المعاملة نفسها فلا استلام بلا دين ولا دين بلا استلام.
+      const receivedCost = roundCents(receivedNow.reduce((sum, line) => sum + line.qty * line.unitCost, 0));
+      if (receivedCost > 0) {
+        tx.set(collection('ledgerMoves').doc(createId()), {
+          kind: 'supplier-debt', partyType: 'supplier',
+          partyName: String(order.supplierName || 'مورد').slice(0, 200),
+          partyId: '', amount: receivedCost,
+          note: `استلام أمر شراء ${id}`,
+          relatedId: id, relatedType: 'purchaseOrder',
+          createdAt: now, createdBy: uid, shiftId: ''
+        });
+      }
       return { order: { id, ...order, items, status }, moves, status };
     });
     const snapshot = lastWritten.get('purchaseOrders') || new Map();
     snapshot.set(id, fingerprint(entryFor('purchaseOrders', result.order, 0).data));
     lastWritten.set('purchaseOrders', snapshot);
     return result;
+  }
+
+  // المرحلة 4 — دفتر الخزينة والآجل (مدير فقط): حركة واحدة
+  // بصيغة صارمة (النوع/الطرف/المبلغ)، بلا تعديل ولا حذف بعد
+  // كتابتها — التصحيح بحركة عكسية جديدة لا بمسح الأثر.
+  const LEDGER_KINDS = ['treasury-in', 'treasury-out', 'supplier-debt',
+    'supplier-payment', 'customer-debt', 'customer-payment'];
+  function ledgerKindPartyType(kind) {
+    return kind.startsWith('supplier-') ? 'supplier'
+      : kind.startsWith('customer-') ? 'customer' : 'treasury';
+  }
+  async function createLedgerMove(input) {
+    const uid = currentUid();
+    if (!uid) throw new Error('يجب تسجيل الدخول أولًا');
+    const userSnap = await collection('users').doc(uid).get();
+    if (!userSnap.exists || normalizeRole(userSnap.data().role) !== 'admin'
+        || !accountActive(userSnap.data())) {
+      throw new Error('دفتر الخزينة والآجل للمدير فقط');
+    }
+    const data = (input && typeof input === 'object') ? input : {};
+    const kind = String(data.kind || '');
+    if (!LEDGER_KINDS.includes(kind)) throw new Error('نوع حركة غير معروف');
+    const amount = roundCents(Math.max(0, numberOrZero(data.amount)));
+    if (!(amount > 0)) throw new Error('المبلغ يجب أن يكون رقمًا موجبًا');
+    if (amount > 100000000) throw new Error('المبلغ أكبر من الحد المسموح');
+    const partyName = String(data.partyName || '').trim().slice(0, 200);
+    if ((kind.startsWith('supplier-') || kind.startsWith('customer-')) && !partyName) {
+      throw new Error('اكتب اسم الطرف (مورّد/عميل)');
+    }
+    const id = createId();
+    const now = serverTimestamp();
+    await collection('ledgerMoves').doc(id).set({
+      kind, partyType: ledgerKindPartyType(kind), partyName,
+      partyId: String(data.partyId || '').slice(0, 200),
+      amount, note: String(data.note || '').slice(0, 300),
+      relatedId: String(data.relatedId || '').slice(0, 200),
+      relatedType: String(data.relatedType || '').slice(0, 100),
+      createdAt: now, createdBy: uid, shiftId: String(data.shiftId || '')
+    });
+    return id;
+  }
+  async function listLedgerMoves(limit) {
+    const uid = currentUid();
+    if (!uid) throw new Error('يجب تسجيل الدخول أولًا');
+    const capped = Math.min(5000, Math.max(1, Math.floor(Number(limit) || 500)));
+    const read = docs => docs.map(doc => ({ id: doc.id, ...doc.data() }));
+    try {
+      const snapshot = await collection('ledgerMoves')
+        .orderBy('createdAt', 'desc').limit(capped + 1).get();
+      const items = read(snapshot.docs);
+      return { items: items.slice(0, capped), truncated: items.length > capped };
+    } catch (err) {
+      if (!isIndexError(err)) throw err;
+      const snapshot = await collection('ledgerMoves').limit(capped + 1).get();
+      const items = read(snapshot.docs);
+      return { items: items.slice(0, capped), truncated: items.length > capped };
+    }
   }
 
   // إنشاء جلسة جرد مسودة (مدير فقط): عدّ فعلي لأصناف مختارة أو الكل،
@@ -2200,6 +2271,35 @@
     return patch;
   }
 
+  // المرحلة 4 — شفاء عدّادي عميل قديم قبل معاملة البيع/
+  // الاسترجاع: نصي/عربي/كسري يُكتب بقيمته المقروءة أولًا في
+  // كتابة مستقلة، لأن أساس القواعد في customerUpdatedBySale
+  // عددي صحيح — كتابة الشفاء داخل المعاملة نفسها تُرفض.
+  // أفضل جهد: فشل الشفاء لا يوقف البيع (يكمل كما قبل،
+  // والعدّادان يُصفَّران كما كان موثقًا). لا قراءة إضافية
+  // إلا لبيع/استرجاع بعميل معروف، ولا كتابة إلا عند حاجة.
+  async function healCustomerCountersIfNeeded(customerId) {
+    const id = String(customerId || '').trim();
+    if (!id) return false;
+    try {
+      const uid = currentUid();
+      if (!uid) return false;
+      const ref = collection('customers').doc(id);
+      const snap = await ref.get();
+      if (!snap.exists) return false;
+      const data = snap.data() || {};
+      const needsHeal = (!Number.isInteger(data.ordersCount) || data.ordersCount < 0)
+        || (!(typeof data.totalSpent === 'number'
+          && Number.isFinite(data.totalSpent) && data.totalSpent >= 0));
+      if (!needsHeal) return false;
+      const now = serverTimestamp();
+      const patch = customerBackfill(data, id, now, uid);
+      if (!Object.keys(patch).length) return false;
+      await ref.update({ ...patch, updatedAt: now, updatedBy: uid });
+      return true;
+    } catch (_e) { return false; }
+  }
+
   // معرّف عميل مطبَّع من سجل قديم: مفتاح التليفون من phone أو من
   // معرّف المستند نفسه، مع الاحتفاظ بالمعرّف الخام (docId) حتى
   // يصل الحذف/التعديل للمستند الفعلي لا لمفتاح موهوم. سجل قديم
@@ -2351,6 +2451,32 @@
         .limit(capped).get();
       return dedup(read(snapshot.docs).sort(byTime));
     }
+  }
+
+  // المرحلة 4 — أرشفة عميل بدل حذفه نهائيًا: السجل يبقى بكل
+  // حقوله وفواتيره، ويظهر في قسم «محذوفون» مع زر استعادة.
+  // الحذف النهائي باقٍ في deleteCustomer لمسح Console فقط،
+  // والواجهة لا تستدعيه بعد الآن.
+  async function setCustomerArchived(customerId, archived) {
+    const uid = currentUid();
+    if (!uid) throw new Error('يجب تسجيل الدخول أولًا');
+    const raw = String(customerId || '').trim();
+    const key = customerPhoneKey(raw);
+    const ids = [...new Set([key, raw].filter(Boolean))];
+    if (!ids.length) throw new Error('معرّف العميل غير صالح');
+    const patch = archived
+      ? { deleted: true, deletedAt: serverTimestamp(), updatedAt: serverTimestamp(), updatedBy: uid }
+      : { deleted: false, deletedAt: null, updatedAt: serverTimestamp(), updatedBy: uid };
+    await Promise.all(ids.map(id => withTimeout(
+      collection('customers').doc(id).update(patch), 30000,
+      'انتهت مهلة أرشفة العميل — تحقق من الاتصال وحاول مرة أخرى')));
+    return true;
+  }
+  async function archiveCustomer(customerId) {
+    return setCustomerArchived(customerId, true);
+  }
+  async function restoreCustomer(customerId) {
+    return setCustomerArchived(customerId, false);
   }
 
   async function deleteCustomer(customerId) {
@@ -3038,7 +3164,7 @@
     if (data.schemaVersion !== undefined && ![1, 2].includes(Number(data.schemaVersion))) {
       throw new Error('إصدار النسخة الاحتياطية غير مدعوم');
     }
-    const arrays = ['products', 'sales', 'moves', 'categories', 'suppliers', 'parked', 'expenses', 'shifts', 'customers', 'productCosts', 'purchaseOrders', 'stockCounts', 'returnAdjustments', 'saleCosts', 'auditLog'];
+    const arrays = ['products', 'sales', 'moves', 'categories', 'suppliers', 'parked', 'expenses', 'shifts', 'customers', 'productCosts', 'purchaseOrders', 'stockCounts', 'returnAdjustments', 'saleCosts', 'auditLog', 'ledgerMoves'];
     for (const key of arrays) {
       if (data[key] !== undefined && !Array.isArray(data[key])) throw new Error(`حقل ${key} في النسخة غير صالح`);
       if ((data[key] || []).length > 30000) throw new Error(`حقل ${key} أكبر من حد الاستعادة الآمن`);
@@ -3383,6 +3509,29 @@
         doc.byUserId = String(doc.byUserId || uid);
       });
     }
+    // المرحلة 4 — دفتر الخزينة والآجل: نسخة قديمة بلا الحقل لا
+    // تمس الحالية؛ النوع/المبلغ يُفحصان قبل الكتابة (القواعد
+    // ترفضهما)، والباقي يُطبَّع. لا حذف لزائد إلا بنسخة تحمل الحقل.
+    if (Array.isArray(data.ledgerMoves)) {
+      prepared.ledgerMoves = prepare(data.ledgerMoves, 'ledgerMoves', doc => {
+        const kinds = ['treasury-in', 'treasury-out', 'supplier-debt',
+          'supplier-payment', 'customer-debt', 'customer-payment'];
+        if (!kinds.includes(doc.kind)) throw new Error('حركة دفتر بنوع غير معروف في النسخة');
+        doc.partyType = doc.kind.startsWith('supplier-') ? 'supplier'
+          : doc.kind.startsWith('customer-') ? 'customer' : 'treasury';
+        doc.partyName = String(doc.partyName || '').slice(0, 200);
+        if ((doc.kind.startsWith('supplier-') || doc.kind.startsWith('customer-')) && !doc.partyName) {
+          throw new Error('حركة دفتر بلا طرف في النسخة');
+        }
+        doc.amount = roundCents(Math.max(0, numberOrZero(doc.amount)));
+        if (!(doc.amount > 0)) throw new Error('حركة دفتر بمبلغ غير موجب في النسخة');
+        doc.note = String(doc.note || '').slice(0, 300);
+        doc.relatedId = String(doc.relatedId || '').slice(0, 200);
+        doc.relatedType = String(doc.relatedType || '').slice(0, 100);
+        doc.createdBy = String(doc.createdBy || uid);
+        if (!doc.createdAt) doc.createdAt = timestampFromMillis(0);
+      });
+    }
     // سجل التدقيق في النسخة (المرحلة 3-6): يُفحص شكله فقط ولا
     // يُستعاد — قواعده تمنع الكتابة باسم غير الكاتب، فإعادة
     // كتابته بأسماء آخرين تزوير؛ يبقى في الملف مرجعًا، ويُعلن
@@ -3459,6 +3608,7 @@
       if (name === 'stockMoves') return hasMoves;
       if (name === 'productCosts') return Array.isArray(data.productCosts);
       if (name === 'saleCosts') return Array.isArray(data.saleCosts);
+      if (name === 'ledgerMoves') return data.ledgerMovesComplete === true;
       // 11: حذف قيود زائدة عن النسخة لنسخة أكملت قيودها فعلًا
       // فقط — جزئية تحمل قيود نافذتها تدمج ولا تحذف الأقدم.
       if (name === 'returnAdjustments') return data.returnAdjustmentsComplete === true;
@@ -3563,7 +3713,7 @@
       }
     }
     ['products', 'sales', 'moves', 'categories', 'suppliers', 'parked', 'expenses', 'shifts',
-      'productCosts', 'purchaseOrders', 'stockCounts', 'returnAdjustments', 'saleCosts']
+      'productCosts', 'purchaseOrders', 'stockCounts', 'returnAdjustments', 'saleCosts', 'ledgerMoves']
       .forEach(name => {
         const source = name === 'moves' ? prepared.stockMoves
           : name === 'parked' ? prepared.parkedOrders
@@ -3966,6 +4116,15 @@
     const uid = currentUid();
     if (!uid) throw new Error('يجب تسجيل الدخول أولًا');
     const requestRef = collection('saleRequests').doc(String(requestId));
+    // المرحلة 4: شفاء عدّادي عميل قديم قبل المعاملة (انظر
+    // healCustomerCountersIfNeeded) — قراءة واحدة للطلب.
+    try {
+      const preSnap = await requestRef.get();
+      if (preSnap.exists) {
+        const preCustomer = cleanCustomerProfile(preSnap.data().customer);
+        if (preCustomer && preCustomer.phone) await healCustomerCountersIfNeeded(preCustomer.phone);
+      }
+    } catch (_e) { /* الشفاء أفضل جهد — البيع يكمل كما قبل */ }
     try {
       return await db().runTransaction(async (tx) => {
         const requestSnap = await tx.get(requestRef);
@@ -4657,6 +4816,18 @@
     const uid = currentUid();
     if (!uid) throw new Error('يجب تسجيل الدخول أولًا');
     const requestRef = collection('returnRequests').doc(String(requestId));
+    // المرحلة 4: شفاء عدّادي عميل قديم قبل معاملة الاسترجاع
+    // (نفس سبب البيع) — قراءتان: الطلب ثم الفاتورة.
+    try {
+      const preReq = await requestRef.get();
+      if (preReq.exists) {
+        const saleId = String(preReq.data().saleId || '');
+        if (saleId) {
+          const preSale = await collection('sales').doc(saleId).get();
+          if (preSale.exists) await healCustomerCountersIfNeeded(preSale.data().customerId);
+        }
+      }
+    } catch (_e) { /* الشفاء أفضل جهد — الاسترجاع يكمل كما قبل */ }
     try {
       return await db().runTransaction(async (tx) => {
         const requestSnap = await tx.get(requestRef);
@@ -5164,6 +5335,10 @@
     saveCustomer,
     listCustomers,
     deleteCustomer,
+    archiveCustomer,
+    restoreCustomer,
+    createLedgerMove,
+    listLedgerMoves,
     listCustomerSales,
     updateDeliveryStatus,
     customerPhoneKey,

@@ -2014,7 +2014,7 @@
   // ملخص نقد الوردية: رصيد الافتتاح + مبيعات نقدية غير مرتجعة للوردية
   // − مصروفات الوردية (تاريخها داخل زمن الوردية). النقد المتوقع القديم
   // كان يتجاهل المصروفات فيضخّم الدرج.
-  function shiftCashSummary(shift, sales, expenses, nowMs, allShifts) {
+  function shiftCashSummary(shift, sales, expenses, nowMs, allShifts, returnAdjustments, returnAdjustmentsTruncated) {
     const openedAt = shiftOpenedMs(shift);
     const closedAt = shift.closedAt ? overviewTimestamp(shift.closedAt) : (Number(nowMs) || Date.now());
     // قيم قديمة غير مقروءة تُعلَن في invalidAmounts بدل تصفيرها
@@ -2057,6 +2057,18 @@
         invalidAmounts.push({ invoiceNo: label, field: 'deliveryFee', raw: sale.deliveryFee });
       }
     });
+    // المرحلة 4 — مرتجع أمس النقدي: فاتورة وردية سابقة مرتجعة
+    // نقدًا أثناء هذه الوردية تخرج من الدرج ولا تدخل مبيعاتها،
+    // فالمتوقع كان يُحسب بلا خصمها فيظهر عجزًا وهميًا بقيمتها.
+    // يُخصم نقد القيد فقط حين ورديته الأصلية ليست هذه الوردية
+    // (وردية فاتورتها نفسها مستبعدة من مبيعاتها أصلًا فلا خصم
+    // مكرر) وحين وقع القيد داخل نافذة الوردية. قيود بلا وردية
+    // أصلية تُخصم أيضًا: مالها لم يدخل أي وردية.
+    const cashReturnsOtherShift = roundMoney((Array.isArray(returnAdjustments) ? returnAdjustments : [])
+      .filter(adj => adj && String(adj.originalShiftId ?? '') !== String(shift.id ?? '')
+        && overviewTimestamp(adj.createdAt || adj.date) >= openedAt
+        && overviewTimestamp(adj.createdAt || adj.date) <= closedAt)
+      .reduce((sum, adj) => sum + legacyNum(adj.cash), 0));
     // فواتير قديمة بلا shiftId ضمن زمن الوردية: لا تُنسب لها، لكن
     // تُحسب وتُعرض كتحذير عند الإغلاق بدل إسقاطها بصمت من النقد
     // المتوقع (تظهر كفارق موجب في الدرج بلا تفسير).
@@ -2067,7 +2079,9 @@
       cashSales: roundMoney(cashSales),
       shiftExpenses: roundMoney(shiftExpenses),
       // السالب يظهر كما هو: قصّه لصفر كان يخفي عجز الدرج.
-      expectedCash: roundMoney((parseArabicNumber(shift.openingCash) ?? 0) + cashSales - shiftExpenses),
+      expectedCash: roundMoney((parseArabicNumber(shift.openingCash) ?? 0) + cashSales - shiftExpenses - cashReturnsOtherShift),
+      cashReturnsOtherShift,
+      returnAdjustmentsTruncated: returnAdjustmentsTruncated === true,
       unassignedCount: unassigned.length,
       unassignedTotal: roundMoney(unassigned.reduce((sum, sale) => sum + (parseArabicNumber(sale.total) || 0), 0)),
       unassignedCash: roundMoney(unassigned.reduce((sum, sale) => sum + paymentCashAmount(sale), 0)),
@@ -2082,8 +2096,8 @@
   // الوردية فقط (غير المرتجعة)؛ النقدي من أجزاء الدفع لا من الإجمالي
   // فالمقسّمة لا تدخل بكاملها؛ مبالغ نصية/ناقصة تُعامل كصفر؛ وردية
   // بلا فواتير = ملخص أصفار. الفارق يُقاس بتسامح نصف قرش كالواجهة.
-  function shiftCloseSummary(shift, sales, expenses, closingCash, nowMs, allShifts) {
-    const cash = shiftCashSummary(shift, sales, expenses, nowMs, allShifts);
+  function shiftCloseSummary(shift, sales, expenses, closingCash, nowMs, allShifts, returnAdjustments, returnAdjustmentsTruncated) {
+    const cash = shiftCashSummary(shift, sales, expenses, nowMs, allShifts, returnAdjustments, returnAdjustmentsTruncated);
     const ownSales = (Array.isArray(sales) ? sales : [])
       .filter(s => s && isActiveSale(s) && s.shiftId != null && String(s.shiftId) === String(shift.id ?? ''));
     const cardSales = ownSales.reduce((sum, s) => sum + paymentAmountOf(s, 'بطاقة'), 0);
@@ -2106,6 +2120,8 @@
       deliveryCount: cash.deliveryCount,
       openingCash: roundMoney(parseArabicNumber(shift.openingCash) ?? 0),
       shiftExpenses: cash.shiftExpenses,
+      cashReturnsOtherShift: cash.cashReturnsOtherShift,
+      returnAdjustmentsTruncated: cash.returnAdjustmentsTruncated,
       expectedCash: cash.expectedCash,
       actualCash: roundMoney(actualCash),
       cashDifference,
@@ -2114,6 +2130,67 @@
       unassignedTotal: cash.unassignedTotal,
       invalidAmounts
     };
+  }
+
+  // المرحلة 4 — دفتر الخزينة والآجل: مجموعة واحدة بسيطة
+  // `ledgerMoves` بدل ثلاث مجموعات منفصلة. الأنواع الستة فقط؛
+  // أي نوع آخر أو مبلغ غير موجب يُتجاهل في الأرصدة (لا يصفّرها
+  // بصمت). الخزينة = قبض − صرف؛ ودين كل طرف = دين − سداد.
+  const LEDGER_KINDS = ['treasury-in', 'treasury-out', 'supplier-debt',
+    'supplier-payment', 'customer-debt', 'customer-payment'];
+  function ledgerBalances(moves) {
+    const balances = { treasury: 0, suppliers: {}, customers: {}, totalSupplierDebt: 0, totalCustomerDebt: 0 };
+    (Array.isArray(moves) ? moves : []).forEach(move => {
+      if (!move || !LEDGER_KINDS.includes(move.kind)) return;
+      const amount = legacyNum(move.amount);
+      if (!(amount > 0)) return;
+      const party = String(move.partyName || '').trim();
+      if (move.kind === 'treasury-in') balances.treasury = roundMoney(balances.treasury + amount);
+      else if (move.kind === 'treasury-out') balances.treasury = roundMoney(balances.treasury - amount);
+      else if (move.kind === 'supplier-debt' || move.kind === 'supplier-payment') {
+        const signed = move.kind === 'supplier-debt' ? amount : -amount;
+        balances.suppliers[party] = roundMoney((balances.suppliers[party] || 0) + signed);
+      } else {
+        const signed = move.kind === 'customer-debt' ? amount : -amount;
+        balances.customers[party] = roundMoney((balances.customers[party] || 0) + signed);
+      }
+    });
+    balances.totalSupplierDebt = roundMoney(Object.values(balances.suppliers)
+      .reduce((sum, value) => sum + Math.max(0, value), 0));
+    balances.totalCustomerDebt = roundMoney(Object.values(balances.customers)
+      .reduce((sum, value) => sum + Math.max(0, value), 0));
+    return balances;
+  }
+
+  // فحص شكل حركة دفتر قبل كتابتها: رسالة عربية أو '' للصالح.
+  // الخزينة بلا طرف؛ والمورّد/العميل باسم طرف إجباري.
+  function ledgerMoveProblem(move) {
+    const m = (move && typeof move === 'object') ? move : {};
+    if (!LEDGER_KINDS.includes(m.kind)) return 'نوع حركة غير معروف';
+    const amount = (typeof m.amount === 'number') ? m.amount : parseArabicNumber(m.amount);
+    if (!(amount > 0)) return 'المبلغ يجب أن يكون رقمًا موجبًا';
+    if (amount > 100000000) return 'المبلغ أكبر من الحد المسموح';
+    if ((m.kind.startsWith('supplier-') || m.kind.startsWith('customer-'))
+        && !String(m.partyName || '').trim()) return 'اكتب اسم الطرف (مورّد/عميل)';
+    return '';
+  }
+
+  // المرحلة 4 — عدّادا عميل: الأساس المقروء بقيمته (عربي/نصي/
+  // كسري) بدل أساس «صحيح وإلا صفر» الذي كان يصفّر تاريخ عميل
+  // قديم عند أول بيع/استرجاع تالٍ. القواعد نفسها تشترط الأساس
+  // العددي في المعاملة، فالشفاء يكون بكتابة مستقلة سابقة لها
+  // (في المستودع) لا داخلها.
+  function customerCounterBase(customer) {
+    const c = (customer && typeof customer === 'object') ? customer : {};
+    return {
+      ordersCount: Math.max(0, Math.floor(legacyNum(c.ordersCount))),
+      totalSpent: roundMoney(Math.max(0, legacyNum(c.totalSpent)))
+    };
+  }
+  function customerCountersNeedHeal(customer) {
+    const c = (customer && typeof customer === 'object') ? customer : {};
+    return !Number.isInteger(c.ordersCount) || c.ordersCount < 0
+      || !(typeof c.totalSpent === 'number' && Number.isFinite(c.totalSpent) && c.totalSpent >= 0);
   }
 
   // ملخص «متابعة المحل» على الفون: حساب نقي من البيانات المحمّلة أصلًا في
@@ -4151,6 +4228,10 @@
       stockCounts: restoreList('stockCounts', complete && Array.isArray(backup.stockCounts), byId),
       // لقطات تكلفة وقت البيع (المرحلة 3-3): معرّفها معرّف فاتورتها.
       saleCosts: restoreList('saleCosts', complete && Array.isArray(backup.saleCosts), byId),
+      // دفتر الخزينة والآجل (المرحلة 4): يُستبدل في الكاملة
+      // المعلن اكتمالها فقط، وإلا يُدمج — نسخة مقصوصة لا تمسح.
+      ledgerMoves: restoreList('ledgerMoves',
+        complete && backup.ledgerMovesComplete === true, byId),
       // قيد المردود معرّفه حتمي من فاتورته كما تنشئه المعاملة:
       // مكرر لنفس الفاتورة أوله المعتمد، فلا يتضاعف المردود.
       returnAdjustments: (() => {
@@ -5355,6 +5436,51 @@
   }
 
 
+  // المرحلة 4 — دخول: اتحاد كل البريدات المعروفة لا أول فائز.
+  // قبلها كان `trusted || derived` يختار بريدًا واحدًا فقط، فبريد
+  // محفوظ قديم خاطئ (ذاكرة جهاز/سجل) كان يحجب المشتق الصحيح،
+  // فيفشل الدخول برسالة «كلمة المرور غلط» رغم كلمة سر صحيحة.
+  // الآن كل مصدر مرشح: المكتوب صراحةً، ثم بريد السجل، ثم ذاكرة
+  // الجهاز، ثم الاسم المستعار، ثم المشتق من الاسم، ثم admin2@
+  // القديم لـ manager1. التكرار يُحذف؛ والترتيب هو ترتيب التجربة.
+  function loginEmailCandidates(username, knownAuthEmail, cachedEmail, aliasEmail) {
+    const normalized = String(username || '').trim().toLowerCase();
+    const supplied = normalized.includes('@') ? normalized : '';
+    const candidates = [
+      supplied,
+      knownAuthEmail,
+      cachedEmail,
+      aliasEmail,
+      internalEmailForUsername(username)
+    ];
+    if (normalized === 'manager1') candidates.push('admin2@matgar-elashry.app');
+    return [...new Set(candidates.filter(Boolean)
+      .map(email => String(email).trim().toLowerCase()))];
+  }
+
+  // المرحلة 4 — دخول: رسالة عربية مميزة لكل سبب رفض، بدل ابتلاع
+  // كل شيء في «اسم المستخدم أو كلمة المرور غير صحيحة». التعطيل
+  // وانقطاع الشبكة وكثرة المحاولات وغياب التهيئة أسباب مختلفة عن
+  // كلمة سر خاطئة، وإظهارها يوجه الإصلاح الصحيح بدل إعادة كتابة
+  // كلمة سر صحيحة. الأكواد غير المذكورة تبقى الرسالة العامة.
+  function loginFailureMessage(error) {
+    const code = (error && error.code) || '';
+    const message = String((error && error.message) || '');
+    if (message.includes('مهلة')) return 'انتهت مهلة تحميل بيانات المحل — تحقق من الاتصال وحاول مرة أخرى.';
+    if (message === 'no-auth' || code === 'no-auth') return 'تعذّرت تهيئة الدخول — أعد تحميل الصفحة وحاول مرة أخرى.';
+    switch (code) {
+      case 'auth/username-changed': return 'اسم المستخدم القديم لم يعد صالحًا. استخدم اسم المستخدم الجديد.';
+      case 'auth/user-record-missing': return 'هذا الحساب محذوف من سجل المتجر. تواصل مع المدير.';
+      case 'auth/user-inactive': return 'هذا الحساب موقوف حاليًا. تواصل مع المدير.';
+      case 'auth/user-role-missing': return 'هذا الحساب بلا صلاحية محددة. اطلب من المدير تحديد صلاحيتك من شاشة المستخدمين.';
+      case 'auth/record-check-failed': return 'تعذر التحقق من سجل المتجر — تحقق من الاتصال وحاول مرة أخرى.';
+      case 'auth/user-disabled': return 'هذا الحساب معطّل في Firebase — اطلب من المدير إعادة تفعيله من Firebase Console.';
+      case 'auth/network-request-failed': return 'تعذّر الاتصال بخادم الدخول — تحقق من الإنترنت وحاول مرة أخرى.';
+      case 'auth/too-many-requests': return 'محاولات كثيرة فاشلة من هذا الجهاز — انتظر قليلًا ثم حاول مرة أخرى.';
+      default: return 'اسم المستخدم أو كلمة المرور غير صحيحة';
+    }
+  }
+
   // قرار سجل المتجر عند الدخول: غياب active يعني نشط (سجل قديم)،
   // والإيقاف/الحذف صريحان فقط. يُستخدم لكل بريد مرشح على حدة.
   function loginRecordDecision(recordData, username) {
@@ -5839,7 +5965,8 @@
     weeklyBackupDue, WEEKLY_BACKUP_INTERVAL_MS,
     sanitizeHealthMessage, addHealthError, healthErrorSummary, healthErrorFreshness, healthAgeLabel,
     systemHealthChecks, HEALTH_ERROR_LOG_MAX,
-    loginRecordDecision, attemptLoginCandidates,
+    loginRecordDecision, attemptLoginCandidates, loginEmailCandidates, loginFailureMessage,
+    ledgerBalances, ledgerMoveProblem, customerCounterBase, customerCountersNeedHeal,
     PENDING_ONLINE_SALE_KEY, readPendingOnlineSaleOperation, writePendingOnlineSaleOperation, clearPendingOnlineSaleOperation,
     expiryWarning, categoryForEditForm, categoryForSave, validateMenuSizes, importQtyChanges, validatePurchaseItems,
     isDeletedDoc, isActiveDoc, menuSectionTotals, filterMenuSectionSearch, customersBackTarget, shouldShowMore,

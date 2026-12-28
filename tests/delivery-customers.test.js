@@ -458,7 +458,10 @@ test('قواعد العملاء: قائمة وحذف للمدير، ونقاط �
   const rules = read('firestore.rules');
   assert.match(rules, /match \/customers\/\{customerId\}/);
   assert.match(rules, /allow get: if isStaff\(storeId\);\s*\n\s*allow list: if isAdmin\(storeId\);/);
-  assert.match(rules, /allow delete: if isAdmin\(storeId\);\s*\n\s*\}\s*\n\s*match \/auditLog/);
+  // المرحلة 4: match /ledgerMoves/ (دفتر الخزينة والآجل، مدير فقط) يجلس
+  // بين العملاء وسجل التدقيق — الحذف ما زال للمدير فقط.
+  assert.match(rules, /allow delete: if isAdmin\(storeId\);\s*\n\s*\}\s*\n\s*match \/ledgerMoves\/\{moveId\}/);
+  assert.match(rules, /match \/ledgerMoves\/\{moveId\}[\s\S]*?match \/auditLog/);
   assert.match(rules, /function customerUpdatedBySale\(storeId, customerId\)/);
   assert.match(rules, /function validCustomerCreate\(data, customerId\)/);
   assert.match(rules, /function customerPointsAfterSale\(sale\)/);

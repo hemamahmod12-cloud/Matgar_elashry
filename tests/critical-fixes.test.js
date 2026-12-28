@@ -273,7 +273,8 @@ test('UI critical guards are present', () => {
   assert.doesNotMatch(cashier, /فاتورة رقم #\$\{sale\.invoiceNo\}/);
   assert.match(app, /const remaining = lockoutRemainingMs\(username\);/);
   assert.doesNotMatch(app, /if\(hasUsers\)\{\s*const remaining = lockoutRemainingMs/);
-  assert.match(app, /admin2@matgar-elashry\.app/);
+  assert.match(read('src/shared-utils.js'), /admin2@matgar-elashry\.app/);
+  assert.match(app, /return MatgarUtils\.loginEmailCandidates\(username,/);
   assert.doesNotMatch(app, /manager@matgar-elashry\.app/);
   assert.match(cashier, /setSaleInProgress\(true\);[\s\S]*if\(!fromOfflineQueue && !navigator\.onLine\)/);
   assert.match(cashier, /payload\.cashierId[\s\S]*currentUser\.id/);

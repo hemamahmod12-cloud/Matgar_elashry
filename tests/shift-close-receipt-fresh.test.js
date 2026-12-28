@@ -36,7 +36,9 @@ test('إيصال الوردية: الحساب اللحظي يقتصر على م�
   // لو حُسب من state.sales مباشرة بلا ترشيح، الإيصال يخلط ورديات.
   assert.match(appSrc, /function shiftSales\(shift\)\{ return \(state\.sales\|\|\[\]\)\.filter\(s => s && s\.shiftId != null && String\(s\.shiftId\) === String\(shift\.id\) && MatgarUtils\.isActiveSale\(s\)\); \}/);
   // الملخص المؤكد ما زال يُحسب لحظة الإغلاق من أحدث حالة (لم يتغير).
-  assert.match(appSrc, /const summary = MatgarUtils\.shiftCloseSummary\(shift, state\.sales, state\.expenses, closingCash, Date\.now\(\), state\.shifts\);/);
+  // المرحلة 4: الاستدعاء نفسه يمرّر قيود المردود (مرتجع أمس النقدي
+  // يُخصم من المتوقع) — نص الاستدعاء تغيّر بالوسيطين الجديدين.
+  assert.match(appSrc, /const summary = MatgarUtils\.shiftCloseSummary\(shift, state\.sales, state\.expenses, closingCash, Date\.now\(\), state\.shifts, state\.returnAdjustments, state\.returnAdjustmentsTruncated\);/);
 });
 
 test('إيصال الوردية: بيانات قديمة — فاتورة بلا shiftId أو مرتجعة لا تدخل الإيصال', () => {

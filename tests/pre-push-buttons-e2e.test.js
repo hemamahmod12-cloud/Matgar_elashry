@@ -428,6 +428,17 @@ async function loadPlatform(){
       if (i >= 0) seedCustomers.splice(i, 1);
       return true;
     },
+    // المرحلة 4: الحذف أرشفة لا مسح — المحاكاة تطابق المستودع الحقيقي.
+    archiveCustomer: async id => {
+      const c = seedCustomers.find(x => x.id === id);
+      if (c) { c.deleted = true; c.deletedAt = Date.now(); }
+      return true;
+    },
+    restoreCustomer: async id => {
+      const c = seedCustomers.find(x => x.id === id);
+      if (c) { c.deleted = false; c.deletedAt = null; }
+      return true;
+    },
     createSaleRequest: async () => 'seed-request-' + (++seedInvoiceNo),
     processSaleRequest: async () => { const n = ++seedInvoiceNo; return { saleId: 'seed-sale-' + n, invoiceNo: n }; }
   };
@@ -494,7 +505,7 @@ const nav = async view => {
   assert.equal($('view-' + view).classList.contains('active'), true, `شاشة ${view} لم تُفتح`);
 };
 
-test('جرد الأزرار: 204 قالب زر + 3 عناصر role=button، وكل زر ثابت مربوط فعليًا', () => {
+test('جرد الأزرار: 210 قالب زر + 4 عناصر role=button، وكل زر ثابت مربوط فعليًا', () => {
   const counts = {};
   for (const f of ['index.html', 'src/app.js', 'src/cashier.js', 'src/thermal-print.js']) {
     counts[f] = (read(f).match(/<button\b/g) || []).length;
@@ -515,7 +526,8 @@ test('جرد الأزرار: 204 قالب زر + 3 عناصر role=button، وك
     // د-10 2026-12-24: -2 زرّا «المزيد» الثابتان المكرران في index.html (حركات المخزون + سجل الفواتير)
     // +2 زرّا «عرض المزيد» الديناميكيان في app.js (يظهران فقط عند وجود المزيد)
     // د-3 2026-12-24: +2 زرّا «عرض المزيد» إضافيان في app.js (حركات المخزون + سجل الفواتير)
-    'index.html': 66, 'src/app.js': 112, 'src/cashier.js': 30,
+    // +2 زرّا المرحلة 4 2026-12-28 (تسجيل حركة الدفتر + استعادة عميل مؤرشف)
+    'index.html': 66, 'src/app.js': 114, 'src/cashier.js': 30,
     'src/thermal-print.js': 0
   }, 'تغيّر جرد الأزرار — حدّث الجرد والاختبار معًا');
   const roleButtons = (read('src/app.js').match(/role="button"/g) || []).length;
@@ -569,7 +581,9 @@ test('أزرار عامة قبل الدخول: لغة/اتصال/كلمة مرو
   assert.match($('loginError').textContent, /أدخل اسم المستخدم وكلمة المرور/);
   $('l_username').value = 'manager1'; $('l_password').value = 'secret1';
   p.fire('loginForm', 'submit'); await p.tick(120);
-  assert.match($('loginError').textContent, /غير صحيحة/);
+  // بلا Firebase هنا: no-auth تُعرض كتعذّر تهيئة (رسالة مميزة من
+  // المرحلة 4) لا ككلمة مرور خاطئة — المهم خطأ صريح بلا دخول وهمي.
+  assert.match($('loginError').textContent, /(غير صحيحة|تعذّرت تهيئة الدخول)/);
   assert.equal(run('currentUser'), null, 'دخول وهمي بلا مصادقة');
 });
 
@@ -1247,11 +1261,13 @@ test('عملاء: فتح من التقارير والإعدادات، إضافة
   $('cu_name').value = 'عميل اختبار معدّل';
   p.click('saveCustomerBtn'); await p.tick(60);
   assert.equal(run("window.__seedCustomers.find(c => c.id === '01055554444')?.name"), 'عميل اختبار معدّل');
-  // حذف
+  // حذف — المرحلة 4: الحذف أرشفة لا مسح نهائي؛ العميل يبقى مؤرشفًا
+  // في قسم «محذوفون» مع زر استعادة، وسجله وفواتيره محفوظة.
   const delBtn = p.document.querySelector('[data-customer-delete="01055554444"]');
   assert.ok(delBtn, 'زر حذف العميل غائب');
   p.click(delBtn); await p.tick(60);
-  assert.equal(run("window.__seedCustomers.some(c => c.id === '01055554444')"), false);
+  assert.equal(run("window.__seedCustomers.find(c => c.id === '01055554444')?.deleted"), true, 'الحذف أرشف العميل بدل مسحه');
+  assert.match($('customersList').textContent, /محذوفون/, 'قسم المحذوفون يعرض العميل المؤرشف');
   // فتح من الإعدادات
   p.click('settingsBtn'); await p.tick(20);
   p.click('openCustomersSettingsBtn'); await p.tick(30);

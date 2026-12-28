@@ -58,6 +58,17 @@
 `totalSpent` مبلغ · `lastSaleId` نص · `createdBy`/`updatedBy`
 نص · `createdAt`/`updatedAt` Timestamp (يُكملان من
 `lastOrderAt`/`date` إن غابا) · `lastOrderAt` Timestamp أو null.
+
+### ledgerMoves — دفتر الخزينة والآجل (المرحلة 4، مدير فقط)
+سجل محاسبي ثابت: بلا تعديل ولا حذف (التصحيح بحركة عكسية).
+`kind` واحد من ستة (`treasury-in`/`treasury-out`/`supplier-debt`/
+`supplier-payment`/`customer-debt`/`customer-payment`) ·
+`partyName` نص ≤200 (إجباري للمورّد/العميل، فارغ للخزينة) ·
+`amount` مبلغ موجب ≤100,000,000 · `note` نص ≤300 ·
+`relatedId`/`relatedType` نص (مثل `purchaseOrder`) ·
+`createdBy` نص (المدير) · `createdAt` Timestamp.
+استلام أمر شراء يسجّل `supplier-debt` بقيمة المستلم داخل معاملة
+الاستلام نفسها. لا تُطبَّع كتابةً (سجل ثابت كحركات المخزون).
 نقاط الولاء ملغاة: العميل الجديد يُنشأ **بلا** `points`، و`points`
 التاريخية إن وُجدت على عميل قديم تبقى كما هي بلا حذف ولا تغيير
 ولا عرض (التطبيع يظبط نوعها فقط إن وُجدت).

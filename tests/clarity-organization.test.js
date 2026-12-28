@@ -158,6 +158,6 @@ test('بحث الكاشير لا يبيع المخفي والإدارة تراه
   assert.match(cashier, /هذا الصنف مخفي عن البيع أو محذوف/);
   assert.match(cashier, /capturePayDraft/);
   const sw = fs.readFileSync('sw.js', 'utf8');
-  assert.match(sw, /matgar-elashry-shell-v90/);
+  assert.match(sw, /matgar-elashry-shell-v91/);
   assert.match(sw, /status: 504/);
 });

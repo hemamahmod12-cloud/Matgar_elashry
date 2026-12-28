@@ -6,7 +6,7 @@ import { cart, toast, openModal, closeModal, setModalCloseOverride, renderPosChi
 /* ---------------- storage layer ---------------- */
 // توافق كامل مع قاعدة البيانات القديمة — لا تغيّر أسماء هذه المفاتيح أو مساراتها.
 // كل البيانات تظل داخل storeData/{key} كما هي في Firebase الحالي.
-const KEYS = { products:'products', sales:'sales', moves:'moves', categories:'categories', settings:'settings', users:'users', suppliers:'suppliers', parked:'parked', expenses:'expenses', shifts:'shifts', productCosts:'productCosts', purchaseOrders:'purchaseOrders', stockCounts:'stockCounts', customers:'customers', returnAdjustments:'returnAdjustments', saleCosts:'saleCosts' };
+const KEYS = { products:'products', sales:'sales', moves:'moves', categories:'categories', settings:'settings', users:'users', suppliers:'suppliers', parked:'parked', expenses:'expenses', shifts:'shifts', productCosts:'productCosts', purchaseOrders:'purchaseOrders', stockCounts:'stockCounts', customers:'customers', returnAdjustments:'returnAdjustments', saleCosts:'saleCosts', ledgerMoves:'ledgerMoves' };
 // productCosts/purchaseOrders/stockCounts للمدير فقط: الكاشير يستلمها
 // فارغة دائمًا ولا يقرأها من Firestore (القواعد تمنعها عنه).
 // القيم الافتراضية للإعدادات — مصدر واحد مجمّد: كانت مكررة حرفيًا في
@@ -16,7 +16,7 @@ const KEYS = { products:'products', sales:'sales', moves:'moves', categories:'ca
 // موضع نسخة الآخر — الكائن مجمّد والنسخ بنشر {...} أو Object.assign
 // على هدف جديد فارغ).
 const DEFAULT_SETTINGS = Object.freeze({ storeName: 'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, kitchenLateMinutes:15, kitchenSimpleMode:false, defaultMinQty:5, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false, assistantIncludeCosts:false });
-let state = { products: [], deletedProducts: [], sales: [], operationalSales: [], moves: [], categories: [], settings: { ...DEFAULT_SETTINGS }, users: [], suppliers: [], parked: [], expenses: [], shifts: [], customers: [], returnAdjustments: [], productCosts: [], purchaseOrders: [], stockCounts: [], saleCosts: [], purchaseOrdersTruncated: false, stockCountsTruncated: false, parkedOrdersTruncated: false };
+let state = { products: [], deletedProducts: [], sales: [], operationalSales: [], moves: [], categories: [], settings: { ...DEFAULT_SETTINGS }, users: [], suppliers: [], parked: [], expenses: [], shifts: [], customers: [], returnAdjustments: [], productCosts: [], purchaseOrders: [], stockCounts: [], saleCosts: [], ledgerMoves: [], ledgerMovesTruncated: false, purchaseOrdersTruncated: false, stockCountsTruncated: false, parkedOrdersTruncated: false };
 window.MatgarAppState = state;
 // مفاتيح نقاط الولاء في إعدادات تاريخية لا تدخل حالة التطبيق ولا
 // تُعاد كتابتها؛ حفظ الإعدادات التالي يحذفها من المستند نفسه.
@@ -445,22 +445,12 @@ async function revalidateOfflineSessionRole(){
   return true;
 }
 function loginEmailCandidates(username, knownUser){
-  const normalized = normalizeUsername(username);
-  const suppliedEmail = String(username || '').includes('@') ? String(username).trim().toLowerCase() : '';
-  const trusted = suppliedEmail
-    || (knownUser && knownUser.authEmail)
-    || cachedAuthEmail(username)
-    || authAliases[normalized]
-    || '';
-  const derived = usernameToEmail(username);
-  const candidates = [trusted || derived];
-  // manager1 أُعيدت تسميته من admin2 وبريده الداخلي ما زال admin2@...
-  // على جهاز نظيف لا توجد ذاكرة بريد، فنحتفظ بهذا المرشح الواحد الموثق
-  // فقط بدل تجربة أربعة بريدات بنفس كلمة المرور.
-  if(normalized === 'manager1' && !candidates.includes('admin2@matgar-elashry.app')){
-    candidates.push('admin2@matgar-elashry.app');
-  }
-  return [...new Set(candidates.filter(Boolean).map(email => String(email).trim().toLowerCase()))];
+  // المرحلة 4: اتحاد كل البريدات المعروفة (انظر shared-utils) —
+  // بريد محفوظ قديم خاطئ لا يحجب المشتق ولا admin2@ بعد الآن.
+  return MatgarUtils.loginEmailCandidates(username,
+    (knownUser && knownUser.authEmail) || '',
+    cachedAuthEmail(username),
+    authAliases[normalizeUsername(username)] || '');
 }
 // اسم المستخدم هو معرّف الدخول في الواجهة، لذلك توحّد المقارنة بين
 // شاشة الإضافة وشاشة الدخول وبيانات Firestore القديمة.
@@ -733,7 +723,7 @@ async function loadAll(){
     firebaseReadFailed = false;
     const results = await Promise.all(Object.values(KEYS).map(k => storageGet(k).catch(() => null)));
     if(loadSessionStale()) return;
-    const [p, s, m, c, st, u, sup, pk, ex, sh, pc, po, sc, cu, ra, scost] = results;
+    const [p, s, m, c, st, u, sup, pk, ex, sh, pc, po, sc, cu, ra, scost, lm] = results;
     const legacyProducts = p ? JSON.parse(p) : [];
     state.products   = legacyProducts.filter(item => !MatgarUtils.isDeletedFlag(item.deleted));
     state.deletedProducts = legacyProducts.filter(item => MatgarUtils.isDeletedFlag(item.deleted));
@@ -760,6 +750,8 @@ async function loadAll(){
     state.purchaseOrders = localAdmin && po ? JSON.parse(po) : [];
     state.stockCounts = localAdmin && sc ? JSON.parse(sc) : [];
     state.saleCosts = localAdmin && scost ? JSON.parse(scost) : [];
+    state.ledgerMoves = localAdmin && lm ? JSON.parse(lm) : [];
+    state.ledgerMovesTruncated = false;
     movesLoaded = true; // الوضع المحلي يقرأ المستندات كاملة فلا جلب كسول
     // الوضع المحلي يقرأ المستندات كاملة من التخزين المحلي فلا قصّ هنا.
     state.purchaseOrdersTruncated = false;
@@ -803,6 +795,8 @@ async function loadAll(){
     state.purchaseOrders = [];
     state.stockCounts = [];
     state.saleCosts = [];
+    state.ledgerMoves = [];
+    state.ledgerMovesTruncated = false;
     state.settings = { ...DEFAULT_SETTINGS };
     state.categories = [...MatgarUtils.MENU_CATEGORIES];
     state.purchaseOrdersTruncated = false;
@@ -3526,6 +3520,7 @@ function renderReports(){
   renderPeriodReport();
   renderMonthlySummaries();
   renderMonthlyBanner();
+  renderLedgerCard();
 }
 
 /* ---------------- تصدير تقرير الفترة (Excel) ----------------
@@ -4838,6 +4833,93 @@ async function loadCustomers(force){
   customersLoadedAt = Date.now();
   return customersCache;
 }
+/* ---------------- دفتر الخزينة والآجل (المرحلة 4) ----------------
+   مدير فقط، جلب كسول (لا قراءات عند الدخول — كالحركات في
+   المرحلة 3)، وتخزين مؤقت 60 ثانية كالعملاء. دين المورّد يظهر
+   تلقائيًا عند كل استلام شراء؛ والبيع الآجل للعميل يُسجَّل هنا
+   يدويًا (بيع آجل من الكاشير نفسه لم يُبنَ — يحتاج قرار أبو،
+   لأنه يغيّر معاملة البيع والقواعد). */
+const LEDGER_KIND_LABELS = {
+  'treasury-in': 'قبض خزينة', 'treasury-out': 'صرف خزينة',
+  'supplier-debt': 'دين مورّد', 'supplier-payment': 'سداد مورّد',
+  'customer-debt': 'دين عميل (آجل)', 'customer-payment': 'تحصيل من عميل'
+};
+let ledgerLoadedAt = 0;
+let ledgerLoadPromise = null;
+async function loadLedgerMoves(force){
+  if(!currentUser || currentUser.role !== 'admin') return [];
+  if(!force && ledgerLoadedAt && Date.now() - ledgerLoadedAt < 60000){
+    return state.ledgerMoves;
+  }
+  if(ledgerLoadPromise) return ledgerLoadPromise;
+  ledgerLoadPromise = (async () => {
+    try{
+      const result = await MatgarCollections.listLedgerMoves(500);
+      state.ledgerMoves = result.items || [];
+      state.ledgerMovesTruncated = result.truncated === true;
+      ledgerLoadedAt = Date.now();
+      return state.ledgerMoves;
+    }finally{
+      ledgerLoadPromise = null;
+    }
+  })();
+  return ledgerLoadPromise;
+}
+async function renderLedgerCard(){
+  const card = document.getElementById('ledgerCard');
+  const wrap = document.getElementById('ledgerContent');
+  if(!card || !wrap) return;
+  if(!currentUser || currentUser.role !== 'admin'){ card.style.display = 'none'; return; }
+  card.style.display = '';
+  try{
+    await loadLedgerMoves(false);
+  }catch(e){
+    wrap.innerHTML = '<div class="empty">تعذر تحميل الدفتر — تحقق من الاتصال وحاول مرة أخرى.</div>';
+    return;
+  }
+  const balances = MatgarUtils.ledgerBalances(state.ledgerMoves);
+  const moves = [...(state.ledgerMoves || [])].slice(0, 20);
+  const topSuppliers = Object.entries(balances.suppliers).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  const topCustomers = Object.entries(balances.customers).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  wrap.innerHTML = `
+    <div class="stat-grid" style="margin-bottom:10px;">
+      <div class="stat-box"><div class="v num">${money(balances.treasury)}</div><div class="l">رصيد الخزينة (قبض − صرف)</div></div>
+      <div class="stat-box"><div class="v num">${money(balances.totalSupplierDebt)}</div><div class="l">دين المورّدين</div></div>
+      <div class="stat-box"><div class="v num">${money(balances.totalCustomerDebt)}</div><div class="l">دين العملاء (آجل)</div></div>
+    </div>
+    ${(topSuppliers.length || topCustomers.length) ? `<div class="muted" style="font-size:12.5px;margin-bottom:10px;">${topSuppliers.map(([name, v]) => `مورّد ${esc(name)}: ${money(v)}`).join(' · ')}${topSuppliers.length && topCustomers.length ? ' — ' : ''}${topCustomers.map(([name, v]) => `عميل ${esc(name)}: ${money(v)}`).join(' · ')}</div>` : ''}
+    ${state.ledgerMovesTruncated ? '<div class="partial-banner"><b>⚠️ حركات الدفتر مقصوصة عند 500:</b> الأرصدة أعلاه من أحدث 500 حركة فقط.</div>' : ''}
+    <div class="row" style="gap:8px;flex-wrap:wrap;align-items:end;margin-bottom:10px;">
+      <div class="field" style="flex:1;min-width:140px;margin:0;"><label for="ledgerKind">نوع الحركة</label><select id="ledgerKind">${Object.entries(LEDGER_KIND_LABELS).map(([value, label]) => `<option value="${esc(value)}">${esc(label)}</option>`).join('')}</select></div>
+      <div class="field" style="flex:1;min-width:140px;margin:0;"><label for="ledgerParty">الطرف (مورّد/عميل)</label><input id="ledgerParty" placeholder="اسم المورّد أو العميل"></div>
+      <div class="field" style="flex:1;min-width:110px;margin:0;"><label for="ledgerAmount">المبلغ</label><input id="ledgerAmount" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></div>
+      <div class="field" style="flex:2;min-width:160px;margin:0;"><label for="ledgerNote">ملاحظة (اختياري)</label><input id="ledgerNote" placeholder="سبب الحركة"></div>
+      <button class="btn btn-primary btn-sm" id="ledgerAddBtn" type="button">تسجيل الحركة</button>
+    </div>
+    <div id="ledgerError" class="login-error" style="display:none;margin-bottom:8px;"></div>
+    ${moves.length ? `<div>${moves.map(m => `<div class="row between" style="padding:6px 0;border-bottom:1px solid var(--line-soft);font-size:13px;"><span>${esc(LEDGER_KIND_LABELS[m.kind] || m.kind)}${m.partyName ? ` · ${esc(m.partyName)}` : ''}${m.note ? ` <span class="muted">— ${esc(m.note)}</span>` : ''}</span><span class="muted">${fmtDateShort(m.createdAt)}</span><strong class="num">${money(m.amount)}</strong></div>`).join('')}</div>` : '<div class="empty">لا توجد حركات بعد — استلام الشراء يسجّل دين المورّد تلقائيًا.</div>'}
+  `;
+  document.getElementById('ledgerAddBtn')?.addEventListener('click', async () => {
+    const errEl = document.getElementById('ledgerError');
+    const input = {
+      kind: document.getElementById('ledgerKind')?.value || '',
+      partyName: document.getElementById('ledgerParty')?.value.trim() || '',
+      amount: MatgarUtils.parseArabicNumber(document.getElementById('ledgerAmount')?.value || ''),
+      note: document.getElementById('ledgerNote')?.value.trim() || ''
+    };
+    const problem = MatgarUtils.ledgerMoveProblem(input);
+    if(problem){ if(errEl){ errEl.textContent = problem; errEl.style.display = 'block'; } return; }
+    if(errEl) errEl.style.display = 'none';
+    try{
+      await MatgarCollections.createLedgerMove(input);
+      ledgerLoadedAt = 0;
+      toast('تم تسجيل الحركة في الدفتر');
+      renderLedgerCard();
+    }catch(e){
+      toast('تعذر تسجيل الحركة — ' + (e.message || 'حاول مرة أخرى'));
+    }
+  });
+}
 function customerRowHtml(customer){
   return `<div class="row between" style="padding:9px 0;border-bottom:1px solid var(--line-soft);gap:10px;flex-wrap:wrap;">
     <div style="min-width:0;">
@@ -4873,17 +4955,24 @@ async function renderCustomers(){
     if(seq !== customersRenderSeq) return; // بحث أحدث سبق هذا الرسم
     // د-تحسين: البحث مقصور على 20 نتيجة — عرض 500 عميل دفعة
     // واحدة كان تعدادًا يثقل الصفحة. بلا بحث: أول 20 من القائمة.
+    // المرحلة 4: المؤرشفون (deleted) خارج القائمة الرئيسية،
+    // في قسم «محذوفون» أسفلها مع زر استعادة — الحذف أرشفة لا مسح.
+    const activeList = list.filter(c => !MatgarUtils.isDeletedFlag(c.deleted));
+    const archivedList = list.filter(c => MatgarUtils.isDeletedFlag(c.deleted));
     const filtered = term
-      ? MatgarUtils.customerSearchResults(list, term, 20)
-      : list.slice(0, 20);
+      ? MatgarUtils.customerSearchResults(activeList, term, 20)
+      : activeList.slice(0, 20);
     if(meta){
       meta.textContent = term
-        ? `معروض ${filtered.length} عميل مطابق للبحث (حد العرض 20) من ${list.length} محمّلين. البحث برقم كامل يصل لأي عميل ولو خارج القائمة.`
-        : `معروض ${filtered.length} عميل من أحدث ${list.length} محمّلين (سقف العرض 20). ابحث بالاسم أو الرقم لتصل لأي عميل.`;
+        ? `معروض ${filtered.length} عميل مطابق للبحث (حد العرض 20) من ${activeList.length} محمّلين. البحث برقم كامل يصل لأي عميل ولو خارج القائمة.`
+        : `معروض ${filtered.length} عميل من أحدث ${activeList.length} محمّلين (سقف العرض 20). ابحث بالاسم أو الرقم لتصل لأي عميل.`;
     }
-    wrap.innerHTML = filtered.length
+    const archivedHtml = (!term && archivedList.length)
+      ? `<div class="card" style="padding:6px 14px;margin-top:12px;background:var(--surface);"><div class="muted" style="padding:8px 0;"><b>محذوفون (${archivedList.length})</b> — مؤرشفون، فواتيرهم محفوظة، ويمكن استعادتهم.</div>${archivedList.slice(0, 20).map(c => `<div class="row between" style="padding:9px 0;border-bottom:1px solid var(--line-soft);gap:10px;flex-wrap:wrap;"><div style="min-width:0;"><div style="font-weight:700;">${esc(c.name || 'عميل')} <span class="muted num">${esc(c.phone || c.id)}</span></div><div class="muted" style="font-size:12.5px;">طلبات: ${esc(MatgarUtils.legacyNum(c.ordersCount))} · مشتريات: ${money(MatgarUtils.legacyNum(c.totalSpent))}</div></div><button class="btn btn-outline btn-sm" data-customer-restore="${esc(c.id)}" type="button">استعادة</button></div>`).join('')}</div>`
+      : '';
+    wrap.innerHTML = (filtered.length
       ? `<div class="card" style="padding:6px 14px;">${filtered.map(customerRowHtml).join('')}</div>`
-      : '<div class="empty">لا يوجد عملاء مطابقون. أضف عميلًا أو ابحث برقم تليفون كامل.</div>';
+      : '<div class="empty">لا يوجد عملاء مطابقون. أضف عميلًا أو ابحث برقم تليفون كامل.</div>') + archivedHtml;
   }catch(e){
     if(seq !== customersRenderSeq) return;
     wrap.innerHTML = '<div class="empty">تعذر تحميل العملاء — تحقق من الاتصال وحاول مرة أخرى.</div>';
@@ -4980,8 +5069,8 @@ document.getElementById('exportCustomersBtn')?.addEventListener('click', async (
           { v: c.name || '', style: 'label' },
           { v: c.phone || c.id, style: 'center' },
           { v: c.address || '', style: 'text' },
-          { v: Number(c.ordersCount) || 0, style: 'int' },
-          { v: Number(c.totalSpent) || 0, style: 'money' }
+          { v: MatgarUtils.legacyNum(c.ordersCount), style: 'int' },
+          { v: MatgarUtils.legacyNum(c.totalSpent), style: 'money' }
         ])
       ]
     }]);
@@ -5004,17 +5093,29 @@ document.getElementById('customersList')?.addEventListener('click', async e => {
   if(deleteBtn){
     const id = deleteBtn.getAttribute('data-customer-delete');
     const customer = MatgarUtils.findById(customersCache, id);
-    if(!await confirmInApp('حذف عميل', `حذف العميل ${customer?.name || id} نهائيًا؟ فواتيره القديمة تبقى كما هي.`, 'حذف العميل')) return;
+    if(!await confirmInApp('أرشفة عميل', `أرشفة العميل ${customer?.name || id}؟ سجله وفواتيره تبقى محفوظة، ويمكن استعادته من قسم «محذوفون» أسفل القائمة.`, 'أرشفة العميل')) return;
     try{
-      // الحذف بمعرّف المستند الخام: المفتاح المطبَّع وحده كان يحذف
-      // مستندًا غير موجود فيبقى العميل القديم.
-      await MatgarCollections.deleteCustomer(customer?.docId || id);
-      customersCache = customersCache.filter(c => !MatgarUtils.sameId(c.id, id));
-      logAudit('حذف عميل', 'customers', { phone: id });
-      toast('تم حذف العميل');
+      // المرحلة 4: الحذف أرشفة (deleted) لا مسح نهائي.
+      await MatgarCollections.archiveCustomer(customer?.docId || id);
+      customersLoadedAt = 0;
+      logAudit('أرشفة عميل', 'customers', { phone: id });
+      toast('تم أرشفة العميل — يمكن استعادته من قسم المحذوفين');
       renderCustomers();
     }catch(err){
-      toast('تعذر حذف العميل — الحذف للمدير فقط');
+      toast('تعذر أرشفة العميل — الأرشفة للمدير فقط');
+    }
+  }
+  const restoreBtn = e.target.closest('[data-customer-restore]');
+  if(restoreBtn){
+    const id = restoreBtn.getAttribute('data-customer-restore');
+    try{
+      await MatgarCollections.restoreCustomer(id);
+      customersLoadedAt = 0;
+      logAudit('استعادة عميل', 'customers', { phone: id });
+      toast('تم استعادة العميل');
+      renderCustomers();
+    }catch(err){
+      toast('تعذر استعادة العميل — تحقق من الاتصال');
     }
   }
 });
@@ -5791,19 +5892,7 @@ async function handleLoginSubmit(event){
     if(!['auth/user-inactive','auth/user-record-missing','auth/username-changed','auth/user-role-missing','auth/record-check-failed'].includes(e.code)){
       recordFailedAttempt(username);
     }
-    errEl.textContent = (e && e.message && String(e.message).includes('مهلة'))
-      ? 'انتهت مهلة تحميل بيانات المحل — تحقق من الاتصال وحاول مرة أخرى.'
-      : e.code === 'auth/username-changed'
-      ? 'اسم المستخدم القديم لم يعد صالحًا. استخدم اسم المستخدم الجديد.'
-      : e.code === 'auth/user-record-missing'
-      ? 'هذا الحساب محذوف من سجل المتجر. تواصل مع المدير.'
-      : e.code === 'auth/user-inactive'
-      ? 'هذا الحساب موقوف حاليًا. تواصل مع المدير.'
-      : e.code === 'auth/user-role-missing'
-      ? 'هذا الحساب بلا صلاحية محددة. اطلب من المدير تحديد صلاحيتك من شاشة المستخدمين.'
-      : e.code === 'auth/record-check-failed'
-      ? 'تعذر التحقق من سجل المتجر — تحقق من الاتصال وحاول مرة أخرى.'
-      : 'اسم المستخدم أو كلمة المرور غير صحيحة';
+    errEl.textContent = MatgarUtils.loginFailureMessage(e);
     errEl.style.display = 'block';
   }
 }
@@ -5962,7 +6051,7 @@ function otherShiftsSectionHtml(){
     <b>ورديات مفتوحة لكاشير آخر (${otherShifts.length})</b>
     <div class="muted" style="margin:6px 0;">تُغلق بالنقد المتوقع لأن الكاشير صاحب الوردية لم يعدّ الدرج — الفارق صفر صراحةً.</div>
     ${otherShifts.map(shift => {
-      const cash = MatgarUtils.shiftCashSummary(shift, state.sales, state.expenses, Date.now(), state.shifts);
+      const cash = MatgarUtils.shiftCashSummary(shift, state.sales, state.expenses, Date.now(), state.shifts, state.returnAdjustments, state.returnAdjustmentsTruncated);
       return `<div class="rline"><span>وردية #${esc(shift.shiftNo ?? '—')} · ${esc(shift.openedByName || 'كاشير')}</span><span class="muted">${esc(fmtDateShort(shift.openedAt))} · متوقع ${esc(money(cash.expectedCash))}</span><button class="btn btn-danger btn-sm" type="button" data-close-other-shift="${esc(shift.id)}" data-i18n>إغلاق</button></div>`;
     }).join('')}
   </div>`;
@@ -6116,7 +6205,7 @@ async function openShiftManager(){
   // دفعة C م-8: كل أرقام النافذة من shiftCloseSummary وحده —
   // نفس مصدر ملخص التأكيد — فلا تختلف الأعداد بين العرض
   // والتأكيد بمرشحات مختلفة (مرتجع قديم/محذوف/معرّف نصي).
-  const summary = MatgarUtils.shiftCloseSummary(shift, state.sales, state.expenses, 0, Date.now(), state.shifts);
+  const summary = MatgarUtils.shiftCloseSummary(shift, state.sales, state.expenses, 0, Date.now(), state.shifts, state.returnAdjustments, state.returnAdjustmentsTruncated);
   const cashSales = summary.cashSales;
   const expectedCash = summary.expectedCash;
   const queuedBlock = await queuedShiftCloseBlock(shift.id);
@@ -6197,10 +6286,10 @@ async function openShiftManager(){
       toast('تعذّر تجديد مبيعات الوردية من الخادم — تحقق من الاتصال وحاول إغلاق الوردية مرة أخرى');
       return;
     }
-    const summary = MatgarUtils.shiftCloseSummary(shift, state.sales, state.expenses, closingCash, Date.now(), state.shifts);
+    const summary = MatgarUtils.shiftCloseSummary(shift, state.sales, state.expenses, closingCash, Date.now(), state.shifts, state.returnAdjustments, state.returnAdjustmentsTruncated);
     const freshExpectedCash = summary.expectedCash;
     const expectedChanged = freshExpectedCash !== expectedCash;
-    const summaryText = `عدد الفواتير: ${summary.invoiceCount}\nإجمالي المبيعات: ${money(summary.salesTotal)}\nنقدي: ${money(summary.cashSales)} · بطاقة: ${money(summary.cardSales)} · محفظة: ${money(summary.walletSales)}\nالنقد المتوقع في الدرج: ${money(summary.expectedCash)}\nالنقد الفعلي (عدّ الدرج): ${money(summary.actualCash)}\nالفارق: ${money(summary.cashDifference)}`;
+    const summaryText = `عدد الفواتير: ${summary.invoiceCount}\nإجمالي المبيعات: ${money(summary.salesTotal)}\nنقدي: ${money(summary.cashSales)} · بطاقة: ${money(summary.cardSales)} · محفظة: ${money(summary.walletSales)}${summary.cashReturnsOtherShift ? `\nمردود نقدي من ورديات سابقة: -${money(summary.cashReturnsOtherShift)}` : ''}\nالنقد المتوقع في الدرج: ${money(summary.expectedCash)}\nالنقد الفعلي (عدّ الدرج): ${money(summary.actualCash)}\nالفارق: ${money(summary.cashDifference)}${summary.returnAdjustmentsTruncated ? '\n⚠️ قيود المردود مقصوصة عند 500 — المتوقع قد ينقصه مرتجع أقدم غير محمّل' : ''}`;
     let cashDifferenceNote = '';
     if(summary.hasDifference){
       const reason = await confirmOverlay('⚠️ فارق في الدرج — راجع قبل الإغلاق', summaryText + `\n\nيوجد فارق ${money(summary.cashDifference)} عن المتوقع. اكتب سببًا مختصرًا للفارق — لا يُغلق الفرق بصمت.`, 'إغلاق مع الفارق', true, 'سبب الفارق (مختصر، إجباري)');
@@ -6268,8 +6357,8 @@ async function closeOtherCashierShift(shiftId, afterClose){
     if(typeof afterClose === 'function') afterClose(); else openSystemHealth();
     return;
   }
-  const expectedCash = MatgarUtils.shiftCashSummary(shift, state.sales, state.expenses, Date.now(), state.shifts).expectedCash;
-  const otherSummary = MatgarUtils.shiftCloseSummary(shift, state.sales, state.expenses, expectedCash, Date.now(), state.shifts);
+  const expectedCash = MatgarUtils.shiftCashSummary(shift, state.sales, state.expenses, Date.now(), state.shifts, state.returnAdjustments, state.returnAdjustmentsTruncated).expectedCash;
+  const otherSummary = MatgarUtils.shiftCloseSummary(shift, state.sales, state.expenses, expectedCash, Date.now(), state.shifts, state.returnAdjustments, state.returnAdjustmentsTruncated);
   // تأكيد داخل المنصة لا حوار متصفح أصلي (نفس سبب تسليم القديم).
   if(!await confirmInApp('إغلاق وردية كاشير آخر', `إغلاق وردية #${shift.shiftNo} للكاشير ${shift.openedByName || ''}؟\nعدد الفواتير: ${otherSummary.invoiceCount} · إجمالي المبيعات: ${money(otherSummary.salesTotal)}\nنقدي: ${money(otherSummary.cashSales)} · بطاقة: ${money(otherSummary.cardSales)}\nسيُغلق بالنقد المتوقع ${money(expectedCash)} لأن الكاشير لم يعدّ الدرج.`, 'إغلاق الوردية')){ if(typeof afterClose === 'function') afterClose(); else openSystemHealth(); return; }
   if(COLLECTIONS_BACKEND_ENABLED && !navigator.onLine){
@@ -6310,7 +6399,7 @@ function printShift(shift){
   if(!popup){ toast('اسمح بالنوافذ المنبثقة لطباعة ملخص الوردية'); return; }
   // دفعة C م-8: الطباعة من shiftCloseSummary نفسه كالنافذة والتأكيد.
   const summary = MatgarUtils.shiftCloseSummary(shift, state.sales, state.expenses,
-    MatgarUtils.parseArabicNumber(shift.closingCash) || 0, Date.now(), state.shifts);
+    MatgarUtils.parseArabicNumber(shift.closingCash) || 0, Date.now(), state.shifts, state.returnAdjustments, state.returnAdjustmentsTruncated);
   popup.document.write(`<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>ملخص الوردية #${esc(shift.shiftNo)}</title><style>body{font-family:Arial;margin:18px;color:#111}.line{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:8px 0}h2{text-align:center}</style><h2>${esc(state.settings.storeName||'مطعم وكافيه العشري')}</h2><h3>ملخص الوردية #${esc(shift.shiftNo)}</h3><div class="line"><span data-i18n>الكاشير</span><b>${esc(shift.openedByName)}</b></div><div class="line"><span>عدد الفواتير</span><b>${summary.invoiceCount}</b></div><div class="line"><span>إجمالي المبيعات</span><b>${money(summary.salesTotal)}</b></div><div class="line"><span>نقدي (في الدرج)</span><b>${money(summary.cashSales)}</b></div><div class="line"><span>بطاقة</span><b>${money(summary.cardSales)}</b></div><div class="line"><span>محفظة</span><b>${money(summary.walletSales)}</b></div><div class="line"><span>رسوم توصيل (ضمن الإجمالي)</span><b>${money(summary.deliveryFees)}</b></div><div class="line"><span>الرصيد الافتتاحي</span><b>${money(summary.openingCash)}</b></div><div class="line"><span>مصروفات الوردية</span><b>-${money(summary.shiftExpenses)}</b></div><div class="line"><span>النقد المتوقع</span><b>${money(summary.expectedCash)}</b></div><div class="line"><span>النقد الفعلي</span><b>${money(shift.closingCash)}</b></div><div class="line"><span>الفارق</span><b>${money(shift.cashDifference)}</b></div>${shift.cashDifferenceNote ? `<div class="line"><span>سبب الفارق</span><b>${esc(shift.cashDifferenceNote)}</b></div>` : ''}<script>onload=()=>{print();onafterprint=()=>close()}<\/script>`); popup.document.close();
 }
 document.getElementById('shiftBadge').addEventListener('click', openShiftManager);
@@ -6426,6 +6515,13 @@ function buildBackupPayload(history){
     // لقطات تكلفة وقت البيع (المرحلة 3-3): من التاريخ الكامل إن جُلب.
     ...((Array.isArray(history?.saleCosts) || (state.saleCosts || []).length)
       ? { saleCosts: history?.saleCosts || state.saleCosts } : {}),
+    // دفتر الخزينة والآجل (المرحلة 4): من التاريخ الكامل إن جُلب،
+    // وإلا من حالة المدير المحملة (لا قائمة فارغة تمسح عند
+    // الاستعادة). اكتماله من عدم قصّه — نسخة مقصوصة تدمج فقط.
+    ...((Array.isArray(history?.ledgerMoves) || (state.ledgerMoves || []).length)
+      ? { ledgerMoves: history?.ledgerMoves || state.ledgerMoves,
+          ledgerMovesComplete: (history?.ledgerMovesTruncated === true
+            || state.ledgerMovesTruncated === true) ? false : true } : {}),
     // سجل التدقيق (المرحلة 3-6): من التاريخ الكامل إن جُلب؛ يُحفظ
     // في الملف مرجعًا ولا يُستعاد (قواعده تمنع الكتابة باسم غير الكاتب).
     ...((Array.isArray(history?.auditLog) || (history && history.auditLogTruncated))
@@ -6449,6 +6545,15 @@ async function buildFullBackupPayload(){
   });
   if(!await confirmLargeHistoryFetch(estimate, 'إنشاء النسخة الاحتياطية الكاملة')) return null;
   const history = await MatgarCollections.fetchFullHistory(currentUser);
+  // المرحلة 4: الدفتر لا يأتي مع التاريخ الكامل (يُجلب كسولًا
+  // عند فتح شاشته) فيُجلب هنا صراحةً للنسخة الكاملة.
+  if(currentUser && currentUser.role === 'admin'){
+    try{
+      const ledger = await MatgarCollections.listLedgerMoves(5000);
+      history.ledgerMoves = ledger.items;
+      history.ledgerMovesTruncated = ledger.truncated === true;
+    }catch(_e){ /* نسخة بلا دفتر أفضل من بلا نسخة */ }
+  }
   return buildBackupPayload(history);
 }
 function lastCloudSyncAt(){
@@ -6706,7 +6811,7 @@ async function openSystemHealth(){
     <b>ورديات مفتوحة لكاشير آخر</b>
     ${otherShifts.length ? `<div class="muted" style="margin:6px 0;">تُغلق بالنقد المتوقع لأن الكاشير صاحب الوردية لم يعدّ الدرج — الفارق صفر صراحةً.</div>
     ${otherShifts.map(shift => {
-      const cash = MatgarUtils.shiftCashSummary(shift, state.sales, state.expenses, Date.now(), state.shifts);
+      const cash = MatgarUtils.shiftCashSummary(shift, state.sales, state.expenses, Date.now(), state.shifts, state.returnAdjustments, state.returnAdjustmentsTruncated);
       return `<div class="rline"><span>وردية #${esc(shift.shiftNo)} · ${esc(shift.openedByName || 'كاشير')}</span><span class="muted">${esc(fmtDateShort(shift.openedAt))} · متوقع ${esc(money(cash.expectedCash))}</span><button class="btn btn-danger btn-sm" type="button" data-close-other-shift="${esc(shift.id)}" data-i18n>إغلاق</button></div>`;
     }).join('')}` : '<div class="muted" style="margin-top:6px;">لا توجد ورديات مفتوحة لكاشير آخر</div>'}
   </div>` : '';
@@ -8396,9 +8501,10 @@ function importBackup(e){
         parked: state.parked, expenses: state.expenses, shifts: state.shifts,
         productCosts: state.productCosts, purchaseOrders: state.purchaseOrders,
         stockCounts: state.stockCounts, customers: state.customers || [],
-        returnAdjustments: state.returnAdjustments || [], saleCosts: state.saleCosts || []
+        returnAdjustments: state.returnAdjustments || [], saleCosts: state.saleCosts || [],
+        ledgerMoves: state.ledgerMoves || []
       }));
-      const saveKeys = ['products','sales','moves','categories','settings','suppliers','parked','expenses','shifts','productCosts','purchaseOrders','stockCounts','customers','returnAdjustments','saleCosts'];
+      const saveKeys = ['products','sales','moves','categories','settings','suppliers','parked','expenses','shifts','productCosts','purchaseOrders','stockCounts','customers','returnAdjustments','saleCosts','ledgerMoves'];
       try{
       // ح-3: نفس قواعد الاستعادة السحابية عبر دالة نقية مختبَرة —
       // جزئية تدمج بلا حذف في كل المجموعات (فئات/مورّدون/تكاليف/

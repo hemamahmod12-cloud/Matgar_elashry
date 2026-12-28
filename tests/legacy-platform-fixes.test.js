@@ -263,8 +263,10 @@ test('عميل قديم بعدّادات تالفة لا يرفض البيع و�
   }), 'legacy-customer-sale');
   assert.equal(result.status, 'completed');
   const customer = fake.get('customers', phone);
-  assert.equal(customer.ordersCount, 1, 'الكسري يُقرأ صفرًا كما في القواعد ثم +1');
-  assert.equal(customer.totalSpent, 30, 'النصي يُقرأ صفرًا كما في القواعد ثم + الإجمالي');
+  // المرحلة 4: الشفاء قبل المعاملة يحفظ التاريخ المقروء بدل تصفيره —
+  // الكسري يُقصّ لصحيحه (2.5 → 2) ثم +1، والنصي يُقرأ بقيمته (100) ثم + الإجمالي.
+  assert.equal(customer.ordersCount, 3, 'الكسري يُقصّ لصحيحه ثم +1');
+  assert.equal(customer.totalSpent, 130, 'النصي يُقرأ بقيمته ثم + الإجمالي');
 });
 
 /* ---------- شراء وجرد ---------- */

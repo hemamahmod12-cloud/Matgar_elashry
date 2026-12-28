@@ -677,6 +677,19 @@ service cloud.firestore {
             && ('points' in request.resource.data)
             && request.resource.data.points == sale.loyaltyBalanceAfter);
     }
+    // المرحلة 4 — دفتر الخزينة والآجل: إنشاء مدير فقط، بلا
+    // تعديل ولا حذف (التصحيح بحركة عكسية جديدة). المبلغ رقم
+    // موجب بسقف money، والطرف إجباري للدين/السداد.
+    function validLedgerMove(data) {
+      return data.keys().hasAll(['kind', 'partyName', 'amount', 'createdBy', 'createdAt'])
+        && data.kind in ['treasury-in', 'treasury-out', 'supplier-debt',
+          'supplier-payment', 'customer-debt', 'customer-payment']
+        && data.amount is number && data.amount > 0 && data.amount <= 100000000
+        && data.partyName is string && data.partyName.size() <= 200
+        && (!('partyId' in data) || data.partyId is string)
+        && (!('note' in data) || data.note is string)
+        && data.createdBy == request.auth.uid;
+    }
     function customerPointsAfterReturn(sale) {
       return (('points' in resource.data)
           && request.resource.data.points == resource.data.points)
@@ -1457,6 +1470,12 @@ service cloud.firestore {
             || isAdmin(storeId)
           );
         allow delete: if isAdmin(storeId);
+      }
+
+      match /ledgerMoves/{moveId} {
+        allow get, list: if isAdmin(storeId);
+        allow create: if isAdmin(storeId) && validLedgerMove(request.resource.data);
+        allow update, delete: if false;
       }
 
       match /auditLog/{entryId} {
