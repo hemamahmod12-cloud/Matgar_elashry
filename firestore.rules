@@ -97,10 +97,12 @@ service cloud.firestore {
       return v is number ? v : (v is string ? oldNumString(v) : 0);
     }
     function deltaEq(data, old, key, expected) {
-      // 13: المفتاح إجباري — حذف مجموع من تحديث الوردية كان يمرّ
-      // فلا يُضاف البيع للمجاميع. العميل يكتب المجاميع كلها دائمًا.
-      return key in data && data[key] is number
-        && math.abs(data[key] - oldNum(old, key) - expected) <= 0.011;
+      // 13: حذف مجموع موجود من تحديث الوردية كان يمرّ فلا يُضاف
+      // البيع للمجاميع. غيابه أصلًا من وردية قديمة (deliveryFees)
+      // يمرّ — العميل الحالي يكتبه دائمًا فيُشفى عند أول بيع.
+      return (!(key in old) && !(key in data))
+        || (key in data && data[key] is number
+          && math.abs(data[key] - oldNum(old, key) - expected) <= 0.011);
     }
     function bootstrapReady(storeId) {
       return signedIn()

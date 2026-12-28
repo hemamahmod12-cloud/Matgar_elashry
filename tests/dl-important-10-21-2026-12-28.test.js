@@ -37,10 +37,10 @@ test('12: openingCash/shiftNo/openedById مساواة أو شفاء قديم غ�
   // openedById غير فارغ لا يُستبدل بغيره
   assert.match(fn, /data\.get\('openedById', ''\) == o\.openedById/);
 });
-test('13: deltaEq يشترط وجود المفتاح (حذف مجموع من تحديث الوردية مرفوض)', () => {
+test('13: deltaEq يرفض حذف مجموع موجود (وغيابه أصلًا من قديمة يمر)', () => {
   const fn = rules.slice(rules.indexOf('function deltaEq'), rules.indexOf('function bootstrapReady'));
-  assert.match(fn, /return key in data\s*\n?\s*&& data\[key\] is number/);
-  assert.doesNotMatch(fn, /!\(key in data\)/);
+  assert.match(fn, /!\(key in old\) && !\(key in data\)/);
+  assert.match(fn, /key in data && data\[key\] is number/);
 });
 
 /* ——— حاضنة مستودع (نفس dl-critical + حقن أخطاء/رفض قواعد) ——— */
