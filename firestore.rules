@@ -440,8 +440,12 @@ service cloud.firestore {
         // توصيل/خصم نقاط تاريخي: إن وُجدا فحدودهما صارمة، ومعادلة الإجمالي دائمة: الفرعي − الخصم − النقاط + الضريبة + التوصيل. (حُذف فحص حقول كسب/رصيد النقاط
         // في v58: لا يكتبها بيع جديد، وفحصها كان يستهلك تعبيرات بلا حماية مالية.)
         && (!('deliveryFee' in data) || money(data.deliveryFee))
+        // خصم نقاط مربوط بطلبه: نقاطه المستبدَلة كما في الطلب،
+        // وصفر إن لم يستبدل الطلب نقاطًا — لا خصم نقاط حر من الفاتورة.
         && (!('loyaltyDiscount' in data)
-            || (money(data.loyaltyDiscount) && data.loyaltyDiscount <= data.subtotal))
+            || (money(data.loyaltyDiscount) && data.loyaltyDiscount <= data.subtotal
+                && data.get('loyaltyPointsRedeemed', 0) == oldNum(req, 'loyaltyRedeemPoints')
+                && (data.loyaltyDiscount == 0 || oldNum(req, 'loyaltyRedeemPoints') > 0)))
         && math.abs(data.total - (data.subtotal - data.discount
             - oldNum(data, 'loyaltyDiscount')
             + data.tax + oldNum(data, 'deliveryFee'))) <= 0.011
@@ -541,11 +545,8 @@ service cloud.firestore {
       let settingsRef = docRef(storeId, 'settings', 'main');
       let settingsData = existsAfter(settingsRef)
         ? getAfter(settingsRef).data : {};
-      let snap = data.get('offlineSnapshot', {});
-      let snapRate = snap is map ? snap.get('taxRate', null) : null;
-      let rate = snapRate is number
-        ? snapRate
-        : (settingsData.get('taxRate', null) is number ? settingsData.taxRate : null);
+      // الضريبة من الإعدادات وحدها — لقطة الأوفلاين لا تفرض نسبتها.
+      let rate = settingsData.get('taxRate', null) is number ? settingsData.taxRate : null;
       // بنود الطلب عند إكماله لا إنشائه (حد التعبيرات)؛ الإكمال داخل معاملة البيع الذرية فلا فاتورة قبل الفحص. الضريبة هنا.
       return data.cashierId == request.auth.uid && originalAttributionOk(data, storeId)
         && data.status == 'pending'
@@ -554,18 +555,33 @@ service cloud.firestore {
             || (validPaymentParts(data)
                 && money(data.get('cashReceived', 0))))
         && money(data.get('deliveryFee', 0))
+        // الخصم اليدوي للمدير فقط ومقيد بالفرعي، ومعادلة الإجمالي
+        // الكاملة — طلب بضريبة مخفية أو خصم كاشير يُرفض من الإنشاء.
+        && money(data.get('discount', 0))
+        && data.get('discount', 0) <= data.subtotal
+        && (data.get('discount', 0) == 0 || isAdmin(storeId))
+        && math.abs(data.total - (data.subtotal - data.get('discount', 0)
+            - data.get('loyaltyDiscount', 0) + data.get('tax', 0)
+            + data.get('deliveryFee', 0))) <= 0.011
         && loyaltyPoints is int
         && loyaltyPoints >= 0
+        // حرجة8: النقاط أُلغيت — طلب جديد باستبدال نقاط مرفوض،
+        // فالتكرار بلا إنقاص رصيد كان خصمًا مجانيًا. الاستثناء
+        // الوحيد مزامنة بيع أوفلاين مدفوع قبل الإلغاء (بلقطته
+        // وتاريخ بيعه)؛ إكمال طلب قائم لا يمر من هنا أصلًا.
+        && (loyaltyPoints == 0
+            || (data.get('offlineSnapshot', {}) is map
+                && data.get('offlineSnapshot', {}).get('soldAtMs', 0) is number
+                && data.get('offlineSnapshot', {}).get('soldAtMs', 0) > 0))
         // النقاط أُلغيت: طلب جديد بخصم نقاط مرفوض — خصم النقاط كان بابًا للكاشير يخفّض به الفاتورة باسم آخر (الخصم اليدوي ممنوع عليه أصلًا). الطلبات التاريخية
         // المدفوعة قبل الإلغاء موجودة أصلًا ولا يمسها هذا القيد.
         && data.get('loyaltyDiscount', 0) == 0
         && validRequestCustomer(data.get('customer', null), orderType)
-        // الضريبة نسبة الإعدادات/لقطة الأوفلاين على (الفرعي − الخصم)؛ تُتخطى بلا نسبة ولنقاط تاريخية.
+        // الضريبة نسبة الإعدادات على (الفرعي − الخصم)؛ تُتخطى بلا نسبة فقط.
         // المقام 100.0 لا 100: قسمة صحيح على صحيح في لغة القواعد
         // تقتطع الكسر (560/100=5) فترفض ضريبة شرعية 5.6.
         && (rate == null
           || (rate == 0 && data.get('tax', 0) == 0)
-          || loyaltyPoints > 0
           || math.abs(data.get('tax', 0) - ((data.subtotal
               - data.get('discount', 0))
               * (rate < 0 ? 0 : (rate > 100 ? 100 : rate)) / 100.0)) <= 0.011);

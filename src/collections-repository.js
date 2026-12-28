@@ -4257,6 +4257,12 @@
         }
         const offlineSnapshot = saleRequest.offlineSnapshot && typeof saleRequest.offlineSnapshot === 'object'
           ? saleRequest.offlineSnapshot : null;
+        // حرجة6: لقطة بلا نسبة ضريبة رقمية صالحة مرفوضة — صفر صامت كان يبيع بلا ضريبة.
+        if (offlineSnapshot && !(typeof offlineSnapshot.taxRate === 'number'
+            && Number.isFinite(offlineSnapshot.taxRate)
+            && offlineSnapshot.taxRate >= 0 && offlineSnapshot.taxRate <= 100)) {
+          throw new Error('لقطة البيع دون اتصال بلا نسبة ضريبة صالحة');
+        }
         const snapshotLines = new Map();
         if (offlineSnapshot && Array.isArray(offlineSnapshot.items)) {
           offlineSnapshot.items.forEach((line, index) => snapshotLines.set(index, line));

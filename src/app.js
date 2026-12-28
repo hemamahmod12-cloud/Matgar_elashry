@@ -4576,7 +4576,7 @@ function openTableOrderDetail(sale){
     ${statusGuidance ? `<div class="muted" style="margin-bottom:10px;line-height:1.7;">${esc(statusGuidance)}</div>` : ''}
     ${isStuck ? `<div class="card" style="margin-bottom:10px;background:var(--amber-soft);border-color:var(--line);">⚠️ فاتورة قديمة بلا حالة مطبخ — لا تظهر في شاشة المطبخ، وطاولتها عالقة «مشغولة». تسليمها يحرر الطاولة.</div>` : ''}
     <div style="max-height:40vh;overflow:auto;margin-bottom:12px;">
-      ${items.length ? items.map(i => `<div class="row between" style="padding:5px 0;border-bottom:1px solid var(--line-soft);"><span>${esc(i.name || i.baseName || 'صنف')}</span><span>${Number(i.qty) || 0} × ${esc(MatgarUtils.formatMoney(i.price ?? i.unitPrice, currency))}</span></div>`).join('') : '<div class="muted">بلا أصناف</div>'}
+      ${items.length ? items.map(i => `<div class="row between" style="padding:5px 0;border-bottom:1px solid var(--line-soft);"><span>${esc(MatgarUtils.saleItemLabel(i) || 'صنف')}</span><span>${Number(i.qty) || 0} × ${esc(MatgarUtils.formatMoney(i.price ?? i.unitPrice, currency))}</span></div>`).join('') : '<div class="muted">بلا أصناف</div>'}
     </div>
     <div class="row">
       <button class="btn btn-primary" type="button" data-table-print="1">طباعة تذكرة المطبخ</button>

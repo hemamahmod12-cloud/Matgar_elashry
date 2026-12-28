@@ -885,7 +885,11 @@ async function resumeParkedInvoice(id){
       toast('الفاتورة المعلّقة دي اتباعت وبيعها في طابور المزامنة — لا تُباع مرة ثانية');
       return false;
     }
-  }catch(_e){ /* فشل قراءة الطابور لا يمنع الاسترجاع وحده */ }
+  }catch(_e){
+    // حرجة9: فشل قراءة الطابور يمنع الاسترجاع — السماح به قد يبيع معلّقة مباعة.
+    toast('تعذّر التحقق من طابور المزامنة — لم تُسترجع المعلّقة؛ تحقق من الاتصال وحاول مرة أخرى');
+    return false;
+  }
   if(order.createdById && String(order.createdById) !== String(currentUser?.id || '')
     && currentUser?.role !== 'admin'){
     toast(`الفاتورة المعلّقة دي بتاعة ${order.createdByName || 'كاشير آخر'} — هو أو المدير يسترجعها`);

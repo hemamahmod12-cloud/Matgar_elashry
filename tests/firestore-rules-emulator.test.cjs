@@ -1818,9 +1818,27 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
         { subtotal: 40, tax: 0, total: 40,
           paymentParts: [{ method: 'نقدي', amount: 40 }], cashReceived: 40,
           received: 40, change: 0 })));
+    // dl-critical: لقطة بضريبة 0 لا تتجاوز نسبة الإعدادات 14.
+    await ok('dl request with snapshot taxRate 0 under settings 14 is denied',
+      assertFails(setDoc(doc(cashier, 'stores/main/saleRequests', 'req-snap-tax'), {
+        ...pendingRequest, tax: 0, total: 10,
+        offlineSnapshot: { taxRate: 0, soldAtMs: Date.now(), items: [] }
+      })));
+    // dl-critical: طلب جديد باستبدال نقاط بلا لقطة أوفلاين مرفوض
+    // (الضريبة والإجمالي هنا صحيحان فيعزل الرفض على النقاط وحدها).
+    await ok('dl new request redeeming loyalty points without snapshot is denied',
+      assertFails(setDoc(doc(cashier, 'stores/main/saleRequests', 'req-loyal-new'), {
+        ...pendingRequest, loyaltyRedeemPoints: 10, loyaltyDiscount: 0,
+        tax: 1.4, total: 11.4
+      })));
     await ok('2a admin resets settings taxRate to 0',
       assertSucceeds(setDoc(doc(admin, 'stores/main/settings', 'main'),
         { taxRate: 0 }, { merge: true })));
+    // dl-critical: معادلة إجمالي الطلب — إجمالي 100 على فرعي 10 مرفوض.
+    await ok('dl request with inconsistent total is denied',
+      assertFails(setDoc(doc(cashier, 'stores/main/saleRequests', 'req-total'), {
+        ...pendingRequest, tax: 0, total: 100
+      })));
     // 2أ-نقل: ربط مالية الفاتورة بطلبها — طلب صادق ثم فاتورة
     // بفرعي/ضريبة مخالفين تُرفض، ولو معادلتها الداخلية متسقة.
     // (الفحص كان في الفاتورة أولًا فتجاوز حد 1000 تعبير.)
