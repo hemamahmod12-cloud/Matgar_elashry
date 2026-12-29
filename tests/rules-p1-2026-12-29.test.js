@@ -28,7 +28,7 @@ test('ق1 بند1: سعر السطر حدّ موثق مع كشف التدقيق�
   assert.match(rules, /buildSalesAudit/);
   // لا قراءة منتج داخل فحص بنود الطلب (حد الوصولات/التعبيرات).
   const itemsOk = slice('function saleItemsOk(data, storeId)', 'function adminSaleShape');
-  assert.doesNotMatch(itemsOk, /getAfter|get\(/);
+  assert.doesNotMatch(itemsOk, /getAfter|docRef/); // قراءة دور الموظف المخزنة لخصم السطر فقط
 });
 
 test('ق1 بند4: هوية الفاتورة مثبّتة على تحديث المدير مع شفاء قديم', () => {

@@ -37,15 +37,20 @@ service cloud.firestore {
       let role = d.get('role', '');
       return role is string ? role.trim().lower() : '';
     }
-    // الدور المقصوص وحده يكفي (الخام المطابق يمرّ به) — فحصان كانا يضخّمان تعبيرات بيع 12 صنفًا.
     function isStaff(storeId) {
       let d = signedIn() ? staffData(storeId) : {};
-      return staffRole(d) in ['admin', 'administrator', 'manager', 'مدير', 'cashier', 'كاشير']
+      let role = d.get('role', '');
+      return (role in
+            ['admin', 'administrator', 'manager', 'مدير', 'cashier', 'كاشير']
+          || staffRole(d) in
+            ['admin', 'administrator', 'manager', 'مدير', 'cashier', 'كاشير'])
         && flagOn(d.get('active', true)) && !flagOn(d.get('deleted', false));
     }
     function isAdmin(storeId) {
       let d = signedIn() ? staffData(storeId) : {};
-      return staffRole(d) in ['admin', 'administrator', 'manager', 'مدير']
+      let role = d.get('role', '');
+      return (role in ['admin', 'administrator', 'manager', 'مدير']
+          || staffRole(d) in ['admin', 'administrator', 'manager', 'مدير'])
         && flagOn(d.get('active', true)) && !flagOn(d.get('deleted', false));
     }
     // 13: نسبة أصلية لغير المزامِن بيد مدير فقط (مزامنة يدوية موثّقة)؛ كاشير يزرع originalCashierId لزميل في طلب/فاتورة يُرفض.
@@ -343,10 +348,10 @@ service cloud.firestore {
     function saleLineValue(line, allowDisc) {
       let unit = line.get('unitPrice', null);
       let p = unit is number ? unit : line.get('price', -1);
-      let d = line.get('lineDiscount', 0);
+      let raw = line.get('lineDiscount', 0);
       let qty = line.get('qty', 0);
-      return qty > 0 && p >= 0 && (allowDisc ? d >= 0 : d == 0)
-        ? qty * p - d : -1;
+      return qty > 0 && p >= 0
+        ? qty * p - (allowDisc && raw > 0 ? raw : 0) : -1;
     }
     // مجموع بنود الطلب: بلا حلقات فيُفكّ أول 12 سطرًا على دالتين (سقف 10 متغيرات) وسقف السلة 12 في validRequest/validSale فلا سلة بلا فحص مجموع.
     // السماح 0.011 + 0.005×عدد الأصناف يغطي تقريب العميل لكل سطر (roundCents).
@@ -373,7 +378,7 @@ service cloud.firestore {
     function saleItemsOk(data, storeId) {
       let items = data.items;
       let n = items.size();
-      let allowDisc = isAdmin(storeId);
+      let allowDisc = staffData(storeId).get('role', '') in ['admin', 'administrator', 'manager', 'مدير'];
       let first = saleItemsFirstSum(items, n, allowDisc);
       let next = saleItemsNextSum(items, n, allowDisc);
       return first >= 0 && next >= 0 && n <= 12
