@@ -33,10 +33,24 @@ jobs:
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
 
+      # خطوة 4 (بند 18): قائمة سماح صريحة — يُنشر ما تحتاجه المنصة
+      # حيًا فقط بمساراته الحالية نفسها. رفع المستودع كله (path: .)
+      # كان ينشر tests/docs/scripts/firestore.rules والمصدر غير
+      # المصغّر علنًا. التحميل الكسول (xlsx/مساعد/طباعة) يشير
+      # للنسخ المصغّرة أصلًا (build-min يعيد كتابة المسارات).
+      - name: Build publish folder (allowlist)
+        run: |
+          mkdir -p _site/src _site/assets/fonts
+          cp index.html sw.js manifest.json style.min.css favicon.ico _site/
+          cp apple-touch-icon.png icon-192.png icon-512.png _site/
+          cp icon-maskable-192.png icon-maskable-512.png _site/
+          cp src/*.min.js _site/src/
+          cp assets/fonts/*.woff2 _site/assets/fonts/
+
       - name: Upload static site
         uses: actions/upload-pages-artifact@v3
         with:
-          path: .
+          path: _site
 
       - name: Deploy
         id: deployment

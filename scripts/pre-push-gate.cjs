@@ -88,9 +88,9 @@ function main() {
   else console.log(`minified: ${minTargets.length} ملفًا مضغوطًا مطابقًا لمصدره`);
 
   if (!run('git diff --check', 'git', ['diff', '--check'])) failures.push('git diff --check');
-  const wf = spawnSync('git', ['diff', '--name-only'], { cwd: ROOT, encoding: 'utf8' });
-  const wfChanged = (wf.stdout || '').split('\n').filter((f) => f.startsWith('.github/workflows/'));
-  if (wfChanged.length) failures.push('workflow files معدلة محليًا (التوكن بلا صلاحية — عبر محرر الويب فقط): ' + wfChanged.join(', '));
+  // حارس «workflow عبر محرر الويب فقط» أُزيل 2026-12-29: التوكن
+  // صار فيه workflow scope بتصريح أبو، وتعديلات workflow تُرفع
+  // وتُختبر كأي تعديل (خطوة 4: قائمة سماح النشر).
 
   const testFiles = fs.readdirSync(path.join(ROOT, 'tests')).filter((f) => f.endsWith('.test.js')).map((f) => `tests/${f}`);
   if (!run(`الاختبارات الكاملة (${testFiles.length} ملفًا)`, process.execPath, ['--test', ...testFiles])) failures.push('tests');
