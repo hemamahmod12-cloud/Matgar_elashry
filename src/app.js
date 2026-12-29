@@ -4944,18 +4944,26 @@ async function loadLedgerMoves(force){
 // #2: معرّف الطرف بالمطابقة الاسمية الدقيقة (مورّد/عميل) حتى
 // يحمل السداد اليدوي partyId فيطابق دين الاستلام لا الاسم وحده؛
 // بلا مطابقة يبقى '' وتتولى مطابقة الاسم في ledgerBalances.
+// بند 12 بقية: اسم مكرر بمعرّفات متعددة لا يُحسم بالأول —
+// المدير يختار من منتقي ledgerPartyPick فيُحفظ المعرّف الصحيح.
+function ledgerPartyMatches(kind, partyName){
+  return MatgarUtils.ledgerPartyMatches(kind, partyName, state.suppliers, customersCache);
+}
 function resolveLedgerPartyId(kind, partyName){
-  const name = String(partyName || '').trim();
-  if(!name) return '';
-  if(String(kind || '').startsWith('supplier-')){
-    const supplier = (state.suppliers || []).find(s => String(s.name || '').trim() === name);
-    return supplier ? String(supplier.id || '') : '';
-  }
-  if(String(kind || '').startsWith('customer-')){
-    const customer = (customersCache || []).find(c => String(c.name || '').trim() === name);
-    return customer ? String(customer.id || customer.phone || '') : '';
-  }
-  return '';
+  const matches = ledgerPartyMatches(kind, partyName);
+  return matches.length === 1 ? matches[0].id : '';
+}
+function updateLedgerPartyPick(){
+  const pick = document.getElementById('ledgerPartyPick');
+  if(!pick) return;
+  const matches = ledgerPartyMatches(
+    document.getElementById('ledgerKind')?.value || '',
+    document.getElementById('ledgerParty')?.value.trim() || '');
+  const show = matches.length > 1;
+  pick.style.display = show ? '' : 'none';
+  pick.innerHTML = show
+    ? `<option value="">اختر الطرف — الاسم مكرر</option>${matches.map(m => `<option value="${esc(m.id)}">${esc(m.label)}</option>`).join('')}`
+    : '';
 }
 async function renderLedgerCard(){
   const card = document.getElementById('ledgerCard');
@@ -4983,7 +4991,7 @@ async function renderLedgerCard(){
     ${state.ledgerMovesTruncated ? '<div class="partial-banner"><b>⚠️ حركات الدفتر مقصوصة عند 500:</b> الأرصدة أعلاه من أحدث 500 حركة فقط.</div>' : ''}
     <div class="row" style="gap:8px;flex-wrap:wrap;align-items:end;margin-bottom:10px;">
       <div class="field" style="flex:1;min-width:140px;margin:0;"><label for="ledgerKind">نوع الحركة</label><select id="ledgerKind">${Object.entries(LEDGER_KIND_LABELS).map(([value, label]) => `<option value="${esc(value)}">${esc(label)}</option>`).join('')}</select></div>
-      <div class="field" style="flex:1;min-width:140px;margin:0;"><label for="ledgerParty">الطرف (مورّد/عميل)</label><input id="ledgerParty" placeholder="اسم المورّد أو العميل"></div>
+      <div class="field" style="flex:1;min-width:140px;margin:0;"><label for="ledgerParty">الطرف (مورّد/عميل)</label><input id="ledgerParty" placeholder="اسم المورّد أو العميل"><select id="ledgerPartyPick" style="display:none;margin-top:6px;" aria-label="اختر الطرف"></select></div>
       <div class="field" style="flex:1;min-width:110px;margin:0;"><label for="ledgerAmount">المبلغ</label><input id="ledgerAmount" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></div>
       <div class="field" style="flex:2;min-width:160px;margin:0;"><label for="ledgerNote">ملاحظة (اختياري)</label><input id="ledgerNote" placeholder="سبب الحركة"></div>
       <button class="btn btn-primary btn-sm" id="ledgerAddBtn" type="button">تسجيل الحركة</button>
@@ -4991,6 +4999,8 @@ async function renderLedgerCard(){
     <div id="ledgerError" class="login-error" style="display:none;margin-bottom:8px;"></div>
     ${moves.length ? `<div>${moves.map(m => `<div class="row between" style="padding:6px 0;border-bottom:1px solid var(--line-soft);font-size:13px;"><span>${esc(LEDGER_KIND_LABELS[m.kind] || m.kind)}${m.partyName ? ` · ${esc(m.partyName)}` : ''}${m.note ? ` <span class="muted">— ${esc(m.note)}</span>` : ''}</span><span class="muted">${fmtDateShort(m.createdAt)}</span><strong class="num">${money(m.amount)}</strong></div>`).join('')}</div>` : '<div class="empty">لا توجد حركات بعد — استلام الشراء يسجّل دين المورّد تلقائيًا.</div>'}
   `;
+  document.getElementById('ledgerParty')?.addEventListener('input', updateLedgerPartyPick);
+  document.getElementById('ledgerKind')?.addEventListener('change', updateLedgerPartyPick);
   document.getElementById('ledgerAddBtn')?.addEventListener('click', async () => {
     const errEl = document.getElementById('ledgerError');
     const input = {
@@ -5002,7 +5012,15 @@ async function renderLedgerCard(){
     const problem = MatgarUtils.ledgerMoveProblem(input);
     if(problem){ if(errEl){ errEl.textContent = problem; errEl.style.display = 'block'; } return; }
     if(errEl) errEl.style.display = 'none';
-    input.partyId = resolveLedgerPartyId(input.kind, input.partyName);
+    // اسم مكرر: لا حفظ قبل اختيار الطرف حتى لا يضيع partyId.
+    const matches = ledgerPartyMatches(input.kind, input.partyName);
+    const picked = document.getElementById('ledgerPartyPick')?.value || '';
+    if(matches.length > 1 && !matches.some(m => m.id === picked)){
+      updateLedgerPartyPick();
+      if(errEl){ errEl.textContent = 'الاسم مكرر — اختر الطرف من القائمة أولًا'; errEl.style.display = 'block'; }
+      return;
+    }
+    input.partyId = matches.length > 1 ? picked : resolveLedgerPartyId(input.kind, input.partyName);
     try{
       await MatgarCollections.createLedgerMove(input);
       ledgerLoadedAt = 0;
@@ -5893,12 +5911,12 @@ async function handleLoginSubmit(event){
     return;
   }
 
-  // تسجيل دخول عادي، مع ترحيل تلقائي لأي حساب اتعمل قبل تفعيل Firebase Auth
+  // تسجيل دخول عادي عبر Firebase Auth فقط — بند 8: مسار ترحيل
+  // simpleHash أُلغي نهائيًا؛ مستخدم بلا حساب Auth يعيد المدير إنشاءه.
   try{
     if(!auth) throw new Error('no-auth');
     let cred;
     let recordData = null;
-    let migratedLegacy = false; // حساب قديم اترحّل للتو في هذه المحاولة نفسها
     try{
       // كل بريد مرشح يُتحقق من سجل متجره قبل قبوله: حساب بلا سجل لا
       // يحجب المرشح التالي الشرعي (manager1@ بلا سجل قبل admin2@ صاحب
@@ -5920,36 +5938,12 @@ async function handleLoginSubmit(event){
       cred = attempt.cred;
       recordData = attempt.recordData;
     }catch(signInErr){
-      // رفض سجل صريح (محذوف/موقوف/اسم متغير/تعذر تحقق) ليس فشل
-      // مصادقة، فلا يفتح باب الترحيل القديم.
+      // رفض سجل صريح (محذوف/موقوف/اسم متغير/تعذر تحقق) يمسح
+      // جلسة الأوفلاين؛ وأي فشل مصادقة يُرفع كما هو بلا ترحيل قديم.
       if(['auth/user-record-missing','auth/user-inactive','auth/username-changed','auth/record-check-failed'].includes(signInErr.code)){
         clearOfflineSession(username);
-        throw signInErr;
       }
-      const legacyUser = findStoreUser(username);
-      if(legacyUser && legacyUser.password !== simpleHash(password)) throw signInErr;
-      if(legacyUser && !isActiveUser(legacyUser)){
-        clearOfflineSession(username);
-        throw Object.assign(new Error('user-inactive'), { code:'auth/user-inactive' });
-      }
-      if(!legacyUser) throw signInErr;
-      cred = await auth.createUserWithEmailAndPassword(email, password);
-      const oldLegacyId = legacyUser.id;
-      const migratedRecord = { ...legacyUser, id: cred.user.uid, authEmail: email, active: true };
-      delete migratedRecord.password;
-      delete migratedRecord.passwordHash;
-      if(COLLECTIONS_BACKEND_ENABLED){
-        // إنشاء الجديد وحذف القديم ذريًا؛ فشل الدفعة يبقي القديم كما هو.
-        const savedRecord = await MatgarCollections.relinkUserRecord(oldLegacyId, migratedRecord);
-        Object.assign(legacyUser, savedRecord);
-      } else {
-        legacyUser.id = cred.user.uid;
-        legacyUser.authEmail = email;
-        delete legacyUser.password;
-        if(!await save('users')) throw Object.assign(new Error('users-save-failed'), { code:'store/users-save-failed' });
-      }
-      migratedLegacy = true;
-      recordData = { ...legacyUser };
+      throw signInErr;
     }
     if(cred?.user?.email) rememberAuthEmail(username, cred.user.email);
     // لا loadAll مبكر هنا: قراءة مستند المستخدم المباشرة أعلاه تكفي

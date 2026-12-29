@@ -2304,6 +2304,23 @@
     return '';
   }
 
+  // بند 12 بقية: أطراف بنفس الاسم بمعرّفات صالحة للاختيار منها
+  // في واجهة الدفتر، حتى يُحفظ partyId الصحيح بدل تركه فارغًا.
+  // مورّد قديم نصي أو عميل بلا id/هاتف بلا معرّف فلا يُعرض.
+  function ledgerPartyMatches(kind, partyName, suppliers, customers) {
+    const name = String(partyName || '').trim();
+    const isSupplier = String(kind || '').startsWith('supplier-');
+    if (!name || (!isSupplier && !String(kind || '').startsWith('customer-'))) return [];
+    return ((isSupplier ? suppliers : customers) || [])
+      .filter(p => p && typeof p === 'object' && String(p.name || '').trim() === name)
+      .map(p => {
+        const id = String(p.id || (isSupplier ? '' : p.phone) || '').trim();
+        const detail = String(p.phone || p.address || id).trim();
+        return id ? { id, label: detail && detail !== name ? `${name} — ${detail}` : name } : null;
+      })
+      .filter(Boolean);
+  }
+
   // ملخص «متابعة المحل» على الفون: حساب نقي من البيانات المحمّلة أصلًا في
   // state، بلا أي قراءة إضافية. الصلاحيات تُفرض هنا أيضًا كخط دفاع أخير:
   // المدير يرى كل ما حُمّل، وأي دور آخر لا يرى إلا مبيعاته وورديته هو،
@@ -6255,7 +6272,7 @@
     sanitizeHealthMessage, addHealthError, healthErrorSummary, healthErrorFreshness, healthAgeLabel,
     systemHealthChecks, HEALTH_ERROR_LOG_MAX,
     loginRecordDecision, attemptLoginCandidates, loginEmailCandidates, loginFailureMessage, isInfraLoginError,
-    ledgerBalances, ledgerMoveProblem,
+    ledgerBalances, ledgerMoveProblem, ledgerPartyMatches,
     PENDING_ONLINE_SALE_KEY, readPendingOnlineSaleOperation, writePendingOnlineSaleOperation, clearPendingOnlineSaleOperation,
     categoryForEditForm, categoryForSave, importQtyChanges,
     menuSectionTotals, filterMenuSectionSearch, customersBackTarget, shouldShowMore,
