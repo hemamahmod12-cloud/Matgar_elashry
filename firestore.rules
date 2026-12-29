@@ -37,20 +37,15 @@ service cloud.firestore {
       let role = d.get('role', '');
       return role is string ? role.trim().lower() : '';
     }
+    // الدور المقصوص وحده يكفي (الخام المطابق يمرّ به) — فحصان كانا يضخّمان تعبيرات بيع 12 صنفًا.
     function isStaff(storeId) {
       let d = signedIn() ? staffData(storeId) : {};
-      let role = d.get('role', '');
-      return (role in
-            ['admin', 'administrator', 'manager', 'مدير', 'cashier', 'كاشير']
-          || staffRole(d) in
-            ['admin', 'administrator', 'manager', 'مدير', 'cashier', 'كاشير'])
+      return staffRole(d) in ['admin', 'administrator', 'manager', 'مدير', 'cashier', 'كاشير']
         && flagOn(d.get('active', true)) && !flagOn(d.get('deleted', false));
     }
     function isAdmin(storeId) {
       let d = signedIn() ? staffData(storeId) : {};
-      let role = d.get('role', '');
-      return (role in ['admin', 'administrator', 'manager', 'مدير']
-          || staffRole(d) in ['admin', 'administrator', 'manager', 'مدير'])
+      return staffRole(d) in ['admin', 'administrator', 'manager', 'مدير']
         && flagOn(d.get('active', true)) && !flagOn(d.get('deleted', false));
     }
     // 13: نسبة أصلية لغير المزامِن بيد مدير فقط (مزامنة يدوية موثّقة)؛ كاشير يزرع originalCashierId لزميل في طلب/فاتورة يُرفض.
