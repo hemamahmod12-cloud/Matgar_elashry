@@ -350,7 +350,7 @@ service cloud.firestore {
       let p = unit is number ? unit : line.get('price', -1);
       let d = line.get('lineDiscount', 0);
       let qty = line.get('qty', 0);
-      return qty > 0 && p >= 0 && d >= 0 && (allowDisc || d == 0)
+      return qty > 0 && p >= 0 && (allowDisc ? d >= 0 : d == 0)
         ? qty * p - d : -1;
     }
     // مجموع بنود الطلب: بلا حلقات فيُفكّ أول 12 سطرًا على دالتين (سقف 10 متغيرات) وسقف السلة 12 في validRequest/validSale فلا سلة بلا فحص مجموع.
@@ -378,8 +378,9 @@ service cloud.firestore {
     function saleItemsOk(data, storeId) {
       let items = data.items;
       let n = items.size();
-      let first = saleItemsFirstSum(items, n, isAdmin(storeId));
-      let next = saleItemsNextSum(items, n, isAdmin(storeId));
+      let allowDisc = isAdmin(storeId);
+      let first = saleItemsFirstSum(items, n, allowDisc);
+      let next = saleItemsNextSum(items, n, allowDisc);
       return first >= 0 && next >= 0 && n <= 12
         && math.abs(data.subtotal - (first + next)) <= 0.011 + 0.005 * n;
     }
