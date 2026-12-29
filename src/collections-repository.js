@@ -3387,6 +3387,12 @@
         if (Math.abs(expectedTotal - doc.total) > 0.011) {
           throw new Error(`فاتورة #${doc.invoiceNo} بإجمالي غير مطابق لمعادلتها في النسخة`);
         }
+        // ق1: الاستعادة حذفٌ ثم إنشاء (هوية الفاتورة مثبّتة على
+        // التحديث) — شكل الإنشاء يُفحص هنا قبل أي حذف: سقف بنود
+        // adminSaleShape ومال غير سالب، فلا تُحذف فاتورة ثم يرفضها الخادم.
+        if (doc.items.length > 200 || doc.subtotal < 0 || doc.total < 0) {
+          throw new Error(`فاتورة #${doc.invoiceNo} خارج شكل الاستعادة في النسخة`);
+        }
         // فاتورة بلا أي تاريخ لا تُختم بتاريخ اليوم (كان يضخّم
         // إيرادات اليوم والتقارير) — تبقى بلا تاريخ وتُعدّ في
         // نتيجة الاستعادة. ح-8: تاريخ نصي ISO يُطبَّع رقمًا بدل
@@ -3442,6 +3448,8 @@
           doc.shiftNo = Number.isInteger(fromId) && fromId >= 1 ? fromId : 1;
         }
         doc.openingCash = roundCents(Math.max(0, numberOrZero(doc.openingCash)));
+        // ق1: إنشاء الوردية في الاستعادة يشترط money للافتتاحي.
+        if (doc.openingCash > 100000000) throw new Error('وردية بنقد افتتاحي خارج الحد في النسخة');
         // مجاميع الوردية تُطبع رقميًا: قيمة نصية («500») كانت تُقبل
         // ثم يكسر كل تحديث مجاميع لاحق في القواعد فيُرفض البيع.
         doc.totalSales = Math.max(0, numberOrZero(doc.totalSales));
@@ -3781,6 +3789,16 @@
       await commitOps(existingStockMoves.map(move => (
         { type: 'set', ref: collection('stockMoves').doc(move.id), data: move.data })));
     };
+    // ق1: هوية الفاتورة ومجاميع الوردية مثبّتة على تحديث المدير
+    // في القواعد، فالفاتورة/الوردية الموجودة في النسخة تُحذف ثم
+    // تُنشأ بشكل الاستعادة (كحركات المخزون) بدل set فوقها يرفضه
+    // الخادم إن اختلفت الحالة بعد النسخة (مرتجعة/مجاميع أحدث).
+    // فشل الكتابة بعد الحذف يُصلحه إعادة تشغيل الاستعادة نفسها
+    // (الملف ونسخة الأمان قبلها باقيان) — الشكل فُحص أعلاه قبل الحذف.
+    const replaceDeletes = ['sales', 'shifts'].flatMap(name =>
+      (prepared[name] || [])
+        .filter(item => existingIds[name] && existingIds[name].has(item.id))
+        .map(item => ({ type: 'delete', ref: collection(name).doc(item.id) })));
     if (hasMoves) {
       // ح-7: في الدمج بلا حذف لا تُحذف الحركات الحالية أصلًا؛
       // الكاملة وحدها تحذف ثم تكتب كما قبل.
@@ -3788,7 +3806,7 @@
         ? [...existingIds.stockMoves].map(id => (
           { type: 'delete', ref: collection('stockMoves').doc(id) }))
         : [];
-      await commitOps(moveDeletes);
+      await commitOps([...moveDeletes, ...replaceDeletes]);
       try {
         await commitOps(writeOps);
       } catch (restoreError) {
@@ -3796,6 +3814,7 @@
         throw restoreError;
       }
     } else {
+      await commitOps(replaceDeletes);
       await commitOps(writeOps);
     }
     await commitOps(deleteOps.filter(op => op.name !== 'stockMoves'));

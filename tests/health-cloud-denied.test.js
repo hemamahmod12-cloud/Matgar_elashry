@@ -27,7 +27,9 @@ test('قواعد الوردية تحرس activeShiftId الغائب في الإ�
   const rules = read('firestore.rules');
   const shiftSection = rules.slice(rules.indexOf('match /shifts/{shiftId}'), rules.indexOf('match /expenses/{expenseId}'));
   const guards = shiftSection.match(/'activeShiftId' in getAfter\(docRef\(storeId, 'users', request\.auth\.uid\)\)\.data/g) || [];
-  const closeGuard = shiftSection.match(/\.data\.get\('activeShiftId', null\) != shiftId/g) || [];
+  // ق1: حارس إغلاق المؤشر صار في دالة shiftCloseOk المشتركة.
+  const closeFn = rules.slice(rules.indexOf('function shiftCloseOk'), rules.indexOf('function shiftSaleTotalsOk'));
+  const closeGuard = closeFn.match(/\.data\.get\('activeShiftId', null\) != shiftId/g) || [];
   assert.equal(guards.length + closeGuard.length, 2, 'حارسا إنشاء وإغلاق وردية');
   assert.ok(!shiftSection.includes(").data.activeShiftId == shiftId;") || guards.length === 2);
 });

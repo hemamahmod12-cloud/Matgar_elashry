@@ -1,11 +1,11 @@
 rules_version = '2';
 
 // مطعم وكافيه العشري — قواعد Firestore (Spark، بلا دوال سحابية). المبدأ: الكاشير لا يكتب فاتورة/كمية/حركة/وردية مباشرة؛ البيع والاسترجاع معاملة واحدة تربط الطلب
-// والفاتورة والعدّاد والمخزون والحركة والوردية والتدقيق، والقواعد تتحقق من الصورة بعد المعاملة بـ getAfter/existsAfter. حدود Spark الصريحة: لا حساب لمجموع أصناف
-// فاتورة داخل القواعد ولا منع لمدير شرعي من إساءة صلاحياته؛ الأسعار/الضريبة/الخصم تُحسب في معاملة العميل من مستندات المنتج والإعدادات، والقواعد تمنع المسارات
-// المباشرة والتلاعب بفاتورة/وردية الغير والقراءات المالية للكاشير. حدود باقية موثقة: سعر وحدة السطر لا يُقارَن بسعر المنتج (قراءة لكل صنف تتجاوز حد الوصولات
-// والمقاسات/الإضافات تغيّر السعر شرعًا) ففاتورة بأسعار مخفّضة متسقة تمرّ ويظهر التزوير في أصنافها؛ سلة فوق 12 صنفًا لا يُفحص مجموعها؛ حذف المدير لفاتورة/حركة/
-// قيد مردود يبقى ممكنًا لأنه مسار الاستعادة الكاملة؛ رسوم التوصيل حرة يربطها الإجمالي فقط. التاريخ التفصيلي في CHANGELOG.md وLESSONS.md.
+// والفاتورة والعدّاد والمخزون والحركة والوردية والتدقيق، والقواعد تتحقق من الصورة بعد المعاملة بـ getAfter/existsAfter. حدود Spark الصريحة: لا منع لمدير شرعي من حذف
+// فاتورة/حركة/قيد مردود (مسار الاستعادة الكاملة حذفٌ ثم إنشاء)؛ الأسعار/الضريبة/الخصم تُحسب في معاملة العميل من مستندات المنتج والإعدادات، والقواعد تمنع المسارات
+// المباشرة والتلاعب بفاتورة/وردية الغير والقراءات المالية للكاشير. سلة البيع/الطلب سقفها 12 صنفًا فيُفحص مجموعها دائمًا (استعادة المدير وحدها حتى 200 لقديم مشروع)؛
+// سعر وحدة السطر لا يُقارَن بسعر المنتج (لا حلقات لمطابقة الحجم/الإضافات، وبيع أوفلاين بسعر قديم شرعي، و12 قراءة منتج تتجاوز حد الوصولات/التعبيرات) ففاتورة بأسعار
+// مخفّضة متسقة تمرّ ويكشفها تدقيق buildSalesAudit الدوري؛ هوية الفاتورة ومجاميع الوردية مثبّتة على المدير إلا بمعادلة إغلاق/بيع أو حذف-ثم-إنشاء استعادة. رسوم التوصيل حرة يربطها الإجمالي. التفصيل في CHANGELOG.md وLESSONS.md.
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() {
@@ -354,8 +354,8 @@ service cloud.firestore {
         && p >= 0
         ? qty * p - d : -1;
     }
-    // مجموع بنود الطلب: بلا حلقات فيُفكّ أول 12 سطرًا على دالتين (سقف 10 متغيرات). سلة أكبر لا يُفحص مجموعها — ثغرة موثقة، ومعادلة الإجمالي والدفع والوردية
-    // والعدّاد مربوطة. السماح 0.011 + 0.005×عدد الأصناف يغطي تقريب العميل لكل سطر (roundCents).
+    // مجموع بنود الطلب: بلا حلقات فيُفكّ أول 12 سطرًا على دالتين (سقف 10 متغيرات) وسقف السلة 12 في validRequest/validSale فلا سلة بلا فحص مجموع.
+    // السماح 0.011 + 0.005×عدد الأصناف يغطي تقريب العميل لكل سطر (roundCents).
     function saleItemsFirstSum(items, n) {
       let v0 = saleLineValue(items[0]);
       let v1 = n > 1 ? saleLineValue(items[1]) : 0;
@@ -381,11 +381,10 @@ service cloud.firestore {
       let n = items.size();
       let first = saleItemsFirstSum(items, n);
       let next = saleItemsNextSum(items, n);
-      return first >= 0 && next >= 0
-        && (n > 12 || math.abs(data.subtotal - (first + next))
-          <= 0.011 + 0.005 * n);
+      return first >= 0 && next >= 0 && n <= 12
+        && math.abs(data.subtotal - (first + next)) <= 0.011 + 0.005 * n;
     }
-    // 2ب: شكل فاتورة الاستعادة (مدير): معادلة إجمالي وحقول مالية سليمة، بلا ربط طلب/عدّاد وبلا فحص بنود (سطور قديمة بـ price/total). المدير موضع ثقة هنا.
+    // 2ب: شكل فاتورة الاستعادة (مدير): معادلة إجمالي وحقول مالية سليمة، بلا ربط طلب/عدّاد وبلا فحص بنود (سطور قديمة بـ price/total) وحتى 200 صنف لقديم مشروع — إنشاءً فقط؛ التحديث مثبّت الهوية أسفل.
     function adminSaleShape(data) {
       return data.invoiceNo is int && data.invoiceNo >= 0
         && data.items is list && data.items.size() <= 200
@@ -412,7 +411,7 @@ service cloud.firestore {
       let custName = data.get('customerName', '');
       return data.invoiceNo is int && data.invoiceNo >= 1000
         && data.cashierId == request.auth.uid && originalAttributionOk(data, storeId)
-        && data.items is list && data.items.size() > 0 && data.items.size() <= 200
+        && data.items is list && data.items.size() > 0 && data.items.size() <= 12
         && (!('stockProductIds' in data)
           || (data.stockProductIds is list && data.stockProductIds.size() <= 200))
         && money(data.subtotal) && money(data.discount) && money(data.tax) && money(data.total)
@@ -511,6 +510,51 @@ service cloud.firestore {
         && (!('deleted' in data) || data.deleted is bool
             || data.deleted == o.get('deleted', false));
     }
+    // إغلاق وردية (مالكها أو مدير لوردية كاشير): حقول إغلاق فقط ومعادلتا الفارق والمتوقع وإخلاء مؤشر الفاعل — لا مجاميع حرة لأحد.
+    function shiftCloseOk(storeId, shiftId) {
+      return (resource.data.get('status', '') == 'open' && request.resource.data.get('status', '') == 'closed'
+        && changedOnly(['status', 'closedAt', 'closingCash', 'expectedCash', 'expensesTotal', 'cashReturnsOtherShift', 'cashDifference', 'cashDifferenceNote', 'updatedAt', 'deleted', 'openedById', 'openedAt'])
+        // القيم الثلاث أرقام إجباريًا ومعادلة الفارق ملزمة — النوع غير الرقمي كان يمرّ من الثغرة فيمرّ الإغلاق.
+        && ('cashDifference' in request.resource.data)
+        && request.resource.data.cashDifference is number
+        && money(request.resource.data.closingCash)
+        && request.resource.data.expectedCash is number
+        && math.abs(request.resource.data.cashDifference
+            - (request.resource.data.closingCash
+                - request.resource.data.expectedCash)) <= 0.011
+        // 10: معادلة المتوقع كاملة بمكوّنيها المحفوظين — كان مربوطًا من أعلى فقط فكتب الكاشير متوقعًا يساوي الدرج وظهر الفارق صفرًا. السالب شرعي (ح-4).
+        && money(request.resource.data.get('expensesTotal', 0))
+        && money(request.resource.data.get('cashReturnsOtherShift', 0))
+        && math.abs(request.resource.data.expectedCash
+            - (oldNum(resource.data, 'openingCash')
+              + oldNum(resource.data, 'cashSales')
+              - oldNum(request.resource.data, 'expensesTotal')
+              - oldNum(request.resource.data, 'cashReturnsOtherShift'))) <= 0.011
+        // سبب الفارق (2026-12-21): نص قصير فقط (≤200 حرف)، وإجباري حين يكون الفارق غير صفر — لا يُغلق الفرق بصمت. changedOnly أعلاه يمنع الكاشير من
+        // كتابة أي حقل آخر مع الإغلاق، فالسبب هو وحده المسموح إضافته.
+        && (!('cashDifferenceNote' in request.resource.data)
+            || (request.resource.data.cashDifferenceNote is string
+                && request.resource.data.cashDifferenceNote.size() <= 200))
+        && (request.resource.data.cashDifference == 0
+            || (('cashDifferenceNote' in request.resource.data)
+                && request.resource.data.cashDifferenceNote is string
+                && request.resource.data.cashDifferenceNote.size() > 0))
+        && getAfter(docRef(storeId, 'users', request.auth.uid)).data.get('activeShiftId', null) != shiftId);
+    }
+    // مجاميع بيع/استرجاع: فروقها مطابقة لنصيب فاتورة الفاعل (shiftTotalsMatchSale) — للمالك والمدير على وردية غيره سواء.
+    function shiftSaleTotalsOk(storeId, shiftId) {
+      return (resource.data.get('status', '') == 'open' && request.resource.data.get('status', '') == 'open'
+        && changedOnly(['totalSales', 'cashSales', 'cardSales', 'walletSales', 'salesCount', 'lastSaleId', 'lastReturnSaleId', 'updatedAt', 'deliveryFees', 'loyaltyPointsEarned', 'loyaltyPointsRedeemed', 'deleted', 'openedById', 'openedAt'])
+        // ت-4: عدّادا نقاط تاريخيان بلا تغيير يمران كما هما (ولو خاطئي النوع)، وأي تغيير بحدود money.
+        && (request.resource.data.get('loyaltyPointsEarned', 0)
+              == resource.data.get('loyaltyPointsEarned', 0)
+            || money(request.resource.data.get('loyaltyPointsEarned', 0)))
+        && (request.resource.data.get('loyaltyPointsRedeemed', 0)
+              == resource.data.get('loyaltyPointsRedeemed', 0)
+            || money(request.resource.data.get('loyaltyPointsRedeemed', 0)))
+        && existsAfter(docRef(storeId, 'sales', request.resource.data.lastSaleId))
+        && shiftTotalsMatchSale(storeId, shiftId));
+    }
     function validRequestCustomer(cust, orderType) {
       let isMap = cust is map;
       let name = isMap ? cust.get('name', '') : '';
@@ -545,7 +589,7 @@ service cloud.firestore {
       // بنود الطلب عند إكماله لا إنشائه (حد التعبيرات)؛ الإكمال داخل معاملة البيع الذرية فلا فاتورة قبل الفحص. الضريبة هنا.
       return data.cashierId == request.auth.uid && originalAttributionOk(data, storeId)
         && data.status == 'pending'
-        && data.items is list && data.items.size() > 0 && data.items.size() <= 200
+        && data.items is list && data.items.size() > 0 && data.items.size() <= 12
         && (data.get('paymentParts', null) == null
             || (validPaymentParts(data)
                 && money(data.get('cashReceived', 0))))
@@ -622,7 +666,6 @@ service cloud.firestore {
       // v58: حُذف فحص فرق عدّادي نقاط الوردية التاريخيين (لا يكتبهما بيع جديد، وكانا أكبر مستهلك تعبيرات هنا)؛ بقيا في changedOnly لعميل قديم، وقيمتهما بلا أثر
       // مالي بعد إلغاء النقاط.
     }
-
     // عميل: المعرّف هو التليفون المطبّع. عدد الطلبات وإجمالي المشتريات لا يتغيران بيد الكاشير إلا داخل معاملة بيع أو استرجاع مرتبطة بفاتورة تحمل نفس العميل.
     // نقاط تاريخية على مستند قديم تبقى كما هي: لا تُشترط، ولا تُنشأ لعميل جديد، ولا تتغير ببيع/استرجاع جديد (تسامح فقط مع عميل قديم مفتوح أثناء التحديث يكتب
     // رصيد فاتورته، ومع استعادة المدير). المدير يدير الملف والاستعادة والحذف والتصدير (قائمة) وحده.
@@ -751,7 +794,6 @@ service cloud.firestore {
                 - (oldSpent >= oldNum(sale, 'total') ? oldSpent - oldNum(sale, 'total') : 0)) <= 0.011)
         );
     }
-
     // ح-3: قيد مردود وردية مغلقة/غائبة — يُنشأ داخل معاملة الاسترجاع نفسها فقط: معرّفه حتمي (saleId + '_return')، والفاتورة مرتجعة بعد المعاملة، والمبالغ
     // مطابقة لنصيبها (البطاقة = الإجمالي − النقدي كما في deltaEq)، وورديتها الأصلية كما في الفاتورة، والفاعل هو المسترجع.
     function validReturnAdjustment(storeId, adjustmentId) {
@@ -879,7 +921,6 @@ service cloud.firestore {
             || request.resource.data.loyaltyBalanceAfter
                 == sale.get('loyaltyBalanceAfter', null));
     }
-
     // م-3: منشأ العميل ثابت بيد الموظف — يُكتب فقط شفاءً لغائب/فارغ كما يفعل customerBackfill حرفيًا، ولا تُستبدل قيمة قائمة.
     function customerOriginKept() {
       return (!(resource.data.get('createdBy', '') is string
@@ -902,12 +943,10 @@ service cloud.firestore {
           // 8: رقم فاتورة قديم نصي ('1005') أو غائب يطابق قيدًا مطبَّعًا — المساواة الصارمة كانت ترفض قيد المراجعة فيقتل الاسترجاع كله.
           && oldNum(d.details, 'invoiceNo') == oldNum(sale, 'invoiceNo'));
     }
-
     // المتجر: قراءة للموظف، ولا كتابة مباشرة من العميل.
     match /stores/{storeId} {
       allow read: if isStaff(storeId);
       allow write: if false;
-
       // المستخدمون: المدير يدير، وكل موظف يقرأ سجله هو.
       match /users/{userId} {
         // صاحب السجل يقرأ سجله دائمًا ليتعرف العميل على حالته (موقوف/محذوف) برسالة صحيحة؛ بقية البيانات ما زالت خلف isStaff/isAdmin.
@@ -936,7 +975,6 @@ service cloud.firestore {
           );
         allow delete: if isAdmin(storeId) && userId != request.auth.uid;
       }
-
       // د-تحسين: حجز اسم المستخدم — مستند واحد لكل اسم (المعرّف هو الاسم الصغير نفسه) فلا يُنشئ جهازان مستخدمين بنفس الاسم في نفس اللحظة. الإنشاء/الحذف للمدير
       // فقط؛ القراءة للموظف ليفحص التكرار قبل الإنشاء. العميل يحجز قبل إنشاء الحساب ويحرر عند الفشل أو تغيير الاسم.
       match /usernames/{username} {
@@ -957,7 +995,6 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if isAdmin(storeId);
       }
-
       // الإعدادات: مستند main للموظف، والقائمة للمدير.
       match /settings/{docId} {
         allow get: if (isStaff(storeId) && docId == 'main')
@@ -976,7 +1013,6 @@ service cloud.firestore {
           && validSettings(request.resource.data);
         allow delete: if false;
       }
-
       // الأصناف: قراءة للموظف، وإنشاء وتعديل للمدير بتحقق.
       match /products/{productId} {
         allow read: if isStaff(storeId);
@@ -1146,11 +1182,15 @@ service cloud.firestore {
             && getAfter(docRef(storeId, 'returnRequests', request.resource.data.returnRequestId)).data.get('status', '') == 'completed'
             && getAfter(docRef(storeId, 'returnRequests', request.resource.data.returnRequestId)).data.saleId == saleId
             && getAfter(docRef(storeId, 'returnRequests', request.resource.data.returnRequestId)).data.cashierId == request.auth.uid)
-          // 2ب: المدير لا يعدّل فاتورة حرة أبدًا — تحديثه الوحيد شكل
-          // استعادة متسق ماليًا (adminSaleShape)؛ أي تعديل إجمالي/
-          // فرعي/خصم/ضريبة يكسر المعادلة مرفوض. الفاتورة لا تُلغى هنا:
-          // إلغاؤها استرجاع مسجل بقيد عكسي (returnRequests) فقط.
-          || (isAdmin(storeId) && adminSaleShape(request.resource.data))
+          // 2ب+ق1: تحديث المدير شكل استعادة متسق (adminSaleShape) بهوية مثبّتة: returned دلاليًا (شفاء صيغة قديمة لنفس القيمة) وinvoiceNo
+          // عدديًا وcashierId/shiftId إن وُجدا صالحين (الغائب/الفارغ يُشفى) — قلب مرتجعة أو نقل فاتورة مرفوض؛ الاستعادة حذفٌ ثم إنشاء.
+          || (isAdmin(storeId) && adminSaleShape(request.resource.data)
+            && request.resource.data.returned == returnedLegacy(resource.data)
+            && request.resource.data.invoiceNo == oldNum(resource.data, 'invoiceNo')
+            && (!(resource.data.get('cashierId', '') is string && resource.data.get('cashierId', '').size() > 0)
+              || request.resource.data.cashierId == resource.data.cashierId)
+            && (!(resource.data.get('shiftId', null) is string && resource.data.get('shiftId', '').size() > 0)
+              || request.resource.data.get('shiftId', null) == resource.data.shiftId))
         );
         // حذف الفاتورة للمدير وحده، ومسار الاستعادة الكاملة يعتمد عليه
         // (حذف ما ليس في النسخة) — حدّ موثق: إغلاقه الكامل يكسر
@@ -1331,50 +1371,10 @@ service cloud.firestore {
             && (request.resource.data.get('openedById', '') == resource.data.get('openedById', '')
                 || request.resource.data.get('openedById', '') == request.auth.uid)
             && (!('deleted' in request.resource.data) || request.resource.data.deleted == false)
-            && (
-              // إغلاق ورديته فقط مع إخلاء مؤشره ومعادلة فارق الكاش.
-              (resource.data.get('status', '') == 'open' && request.resource.data.get('status', '') == 'closed'
-                && changedOnly(['status', 'closedAt', 'closingCash', 'expectedCash', 'expensesTotal', 'cashReturnsOtherShift', 'cashDifference', 'cashDifferenceNote', 'updatedAt', 'deleted', 'openedById', 'openedAt'])
-                // القيم الثلاث أرقام إجباريًا ومعادلة الفارق ملزمة — النوع غير الرقمي كان يمرّ من الثغرة فيمرّ الإغلاق.
-                && ('cashDifference' in request.resource.data)
-                && request.resource.data.cashDifference is number
-                && money(request.resource.data.closingCash)
-                && request.resource.data.expectedCash is number
-                && math.abs(request.resource.data.cashDifference
-                    - (request.resource.data.closingCash
-                        - request.resource.data.expectedCash)) <= 0.011
-                // 10: معادلة المتوقع كاملة بمكوّنيها المحفوظين — كان مربوطًا من أعلى فقط فكتب الكاشير متوقعًا يساوي الدرج وظهر الفارق صفرًا. السالب شرعي (ح-4).
-                && money(request.resource.data.get('expensesTotal', 0))
-                && money(request.resource.data.get('cashReturnsOtherShift', 0))
-                && math.abs(request.resource.data.expectedCash
-                    - (oldNum(resource.data, 'openingCash')
-                      + oldNum(resource.data, 'cashSales')
-                      - oldNum(request.resource.data, 'expensesTotal')
-                      - oldNum(request.resource.data, 'cashReturnsOtherShift'))) <= 0.011
-                // سبب الفارق (2026-12-21): نص قصير فقط (≤200 حرف)، وإجباري حين يكون الفارق غير صفر — لا يُغلق الفرق بصمت. changedOnly أعلاه يمنع الكاشير من
-                // كتابة أي حقل آخر مع الإغلاق، فالسبب هو وحده المسموح إضافته.
-                && (!('cashDifferenceNote' in request.resource.data)
-                    || (request.resource.data.cashDifferenceNote is string
-                        && request.resource.data.cashDifferenceNote.size() <= 200))
-                && (request.resource.data.cashDifference == 0
-                    || (('cashDifferenceNote' in request.resource.data)
-                        && request.resource.data.cashDifferenceNote is string
-                        && request.resource.data.cashDifferenceNote.size() > 0))
-                && getAfter(docRef(storeId, 'users', request.auth.uid)).data.get('activeShiftId', null) != shiftId)
-              // تحديث مجاميع بيع/استرجاعه، فروقها مطابقة لنصيب فاتورته.
-              || (resource.data.get('status', '') == 'open' && request.resource.data.get('status', '') == 'open'
-                && changedOnly(['totalSales', 'cashSales', 'cardSales', 'walletSales', 'salesCount', 'lastSaleId', 'lastReturnSaleId', 'updatedAt', 'deliveryFees', 'loyaltyPointsEarned', 'loyaltyPointsRedeemed', 'deleted', 'openedById', 'openedAt'])
-                // ت-4: عدّادا نقاط تاريخيان بلا تغيير يمران كما هما (ولو خاطئي النوع)، وأي تغيير بحدود money.
-                && (request.resource.data.get('loyaltyPointsEarned', 0)
-                      == resource.data.get('loyaltyPointsEarned', 0)
-                    || money(request.resource.data.get('loyaltyPointsEarned', 0)))
-                && (request.resource.data.get('loyaltyPointsRedeemed', 0)
-                      == resource.data.get('loyaltyPointsRedeemed', 0)
-                    || money(request.resource.data.get('loyaltyPointsRedeemed', 0)))
-                && existsAfter(docRef(storeId, 'sales', request.resource.data.lastSaleId))
-                && shiftTotalsMatchSale(storeId, shiftId))
-            ))
-          || isAdmin(storeId)
+            && (shiftCloseOk(storeId, shiftId) || shiftSaleTotalsOk(storeId, shiftId)))
+          // ق1: المدير بمعادلة إغلاق/بيع فقط أو حذف ناعم/شفاء هوية — لا مجاميع حرة؛ الاستعادة حذفٌ ثم إنشاء.
+          || (isAdmin(storeId) && (shiftCloseOk(storeId, shiftId) || shiftSaleTotalsOk(storeId, shiftId)
+              || changedOnly(['deleted', 'updatedAt', 'openedById', 'openedAt'])))
           ))
           || (isAdmin(storeId)
             && changedOnly(['deleted']) && request.resource.data.deleted is bool);
