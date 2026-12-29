@@ -1211,11 +1211,18 @@ function returnGroupsOf(items){
   (items || []).forEach(item => {
     const recipe = MatgarUtils.normalizeRecipe(item.recipe);
     if(recipe.length){
-      MatgarUtils.recipeDeductions([{ qty: item.qty, recipe }]).forEach(deduction =>
+      // دفعة 5 (B5): معامل حجم السطر يمرّر للوصفة — بدونه كان
+      // الاسترجاع المحلي يرجع كمية ناقصة لصنف بحجم (المعاملة
+      // السحابية تضربه أصلًا، فالمحلي كان يخالفها).
+      MatgarUtils.recipeDeductions([{ qty: item.qty, recipe, factor: item.factor }]).forEach(deduction =>
         add(deduction.productId, deduction.qty, findProduct(deduction.productId)?.name || deduction.productId));
     } else {
       // دفعة 3 (19): كمية عربية «١.٥» تُقرأ لا تُصفَّر بـ Number().
-      add(item.productId, MatgarUtils.parseArabicNumber(item.qty) ?? 0, saleItemName(item));
+      // دفعة 5 (B5): معامل الحجم يُضرب كما في خصم البيع (بلا وصفة
+      // أيضًا) — بدونه كان الاسترجاع المحلي يرجع كمية ناقصة لصنف
+      // بحجم. المعاملة السحابية تضربه أصلًا، فالمحلي كان يخالفها.
+      const factor = MatgarUtils.parseArabicNumber(item.factor);
+      add(item.productId, (MatgarUtils.parseArabicNumber(item.qty) ?? 0) * (factor !== null && factor > 0 ? factor : 1), saleItemName(item));
     }
   });
   return groups;
@@ -1551,7 +1558,9 @@ function uid(){ return Date.now().toString(36) + Math.random().toString(36).slic
     // والجديدة {nameSnapshot, unitPrice} (مخزنة في Firestore) — وكل عرض
     // يقبل الصيغتين، مع تفصيل الحجم/الإضافات إن وجد.
     function saleItemName(i){ return (i && (i.name || i.nameSnapshot)) || ''; }
-    function saleItemPrice(i){ return Number((i && (i.price ?? i.unitPrice)) ?? 0); }
+    // دفعة 5 (C4): سعر سطر عربي '٥٠' يُقرأ 50 لا NaN→0 في نافذة
+    // تفاصيل الفاتورة (كما في التقارير بـ legacyNum).
+    function saleItemPrice(i){ return MatgarUtils.parseArabicNumber(i && (i.price ?? i.unitPrice)) ?? 0; }
     function saleItemLabel(i){
       // مصدر واحد في MatgarUtils.saleItemLabel (اسم + حجم/إضافات،
       // بصيغتي السطر القديمة والجديدة) حتى لا ينحرف أي عرض عنه.
@@ -3730,13 +3739,17 @@ function renderPeriodReport() {
   if (!wrap || !card || !currentUser || currentUser.role !== 'admin') { if (card) card.style.display = 'none'; return; }
   card.style.display = '';
   const { report, range, partial, comparisonPartial, undatedPartial } = periodReportData(periodReportRange());
+  // دفعة 5 (ح-1/ح-2/م-1): كشف تدقيق الأسعار والمخزون للمدير في
+  // التقرير الدوري — بلا تغيير قواعد (حد Spark موثّق).
+  const salesAudit = MatgarUtils.buildSalesAudit({ sales: state.sales, products: state.products, moves: state.moves, movesLoaded, startMs: range.startMs, endMs: range.endMs });
   // بطاقة التقرير مطوية افتراضيًا في الصفحة: شارة «بلا تاريخ»/القصّ
   // داخلها كانت مدفونة لا يراها المدير حتى يفتحها — تُفتح تلقائيًا
   // عند وجود سجلات بلا تاريخ أو بيانات جزئية أو قيود مقصوصة.
   const needsAttention = undatedPartial || partial
     || (report.returnAdjustments && report.returnAdjustments.truncated === true)
     || (report.invalidExpenses && report.invalidExpenses.count > 0)
-    || (report.deletedSales && report.deletedSales.count > 0);
+    || (report.deletedSales && report.deletedSales.count > 0)
+    || salesAudit.total > 0;
   if (needsAttention) card.open = true;
   const totals = report.totals;
   const undated = report.undated || { sales: { count: 0, total: 0, items: [] }, expenses: { count: 0, total: 0, items: [] }, shifts: { count: 0, items: [] }, returnAdjustments: { count: 0, total: 0 }, totalCount: 0 };
@@ -3769,6 +3782,17 @@ function renderPeriodReport() {
       ${totals.loyaltyDiscountTotal > 0 ? `<div class="stat-box"><div class="v num">${money(totals.loyaltyDiscountTotal)}</div><div class="l">خصم نقاط تاريخي</div></div>` : ''}
     </div>
     ${totals.unknownCostItems ? `<div class="period-note">⚠️ ${totals.unknownCostItems} سطر بيع بلا تكلفة معروفة — هامش الربح وصافي الربح تقديريان حتى تُدخل تكلفة هذه الأصناف.</div>` : ''}
+    <div class="card period-panel" style="margin-top:12px;">
+      <div class="h2">تدقيق الأسعار والمخزون ${salesAudit.total ? `<span class="pill pill-bad">${salesAudit.total} فرق</span>` : '<span class="pill pill-ok">لا فروق</span>'}</div>
+      <div class="muted" style="font-size:13px;margin-bottom:8px;">يقارن أسعار أسطر فواتير الفترة بسعر المنيو الحالي، ويعيد حساب مجموع سلة فوق 12 صنفًا، ويقارن حركات مخزون البيع بأسطر فواتيرها. فرق السعر قد يكون تغيّر سعر شرعي بعد البيع — راجع القائمة، لا تعني إدانة. فُحصت ${salesAudit.checkedSales} فاتورة${salesAudit.movesChecked ? '' : ' · حركات المخزون غير محمّلة — افتح شاشة المخزون لتفعيل مقارنتها'}${salesAudit.skippedNoMenu ? ` · ${salesAudit.skippedNoMenu} سطر بلا صنف في المنيو لم يُحكم عليه` : ''}.</div>
+      ${salesAudit.priceDeviations.length ? `<div class="h2" style="font-size:14px;">أسعار دون المنيو (${salesAudit.priceDeviations.length})</div>` + salesAudit.priceDeviations.slice(0, 10).map(f => `
+        <div class="period-list-row"><span>فاتورة #${esc(f.invoiceNo ?? '—')} · ${esc(f.name)}</span><span class="muted">سعر المنيو ${money(f.menuPrice)} · بيع ${money(f.linePrice)} × ${f.qty}</span><strong class="num">فرق ${money(f.menuPrice - f.linePrice)}</strong></div>`).join('') : ''}
+      ${salesAudit.overTwelve.length ? `<div class="h2" style="font-size:14px;margin-top:10px;">سلال فوق 12 صنفًا بمجموع مخالف للفرعي (${salesAudit.overTwelve.length})</div>` + salesAudit.overTwelve.map(f => `
+        <div class="period-list-row"><span>فاتورة #${esc(f.invoiceNo ?? '—')} · ${f.items} صنف</span><span class="muted">مجموع الأسطر ${money(f.itemsSum)}</span><strong class="num">الفرعي ${money(f.subtotal)}</strong></div>`).join('') : ''}
+      ${salesAudit.stockMismatches.length ? `<div class="h2" style="font-size:14px;margin-top:10px;">حركات مخزون مخالفة لأسطر فواتيرها (${salesAudit.stockMismatches.length})</div>` + salesAudit.stockMismatches.slice(0, 10).map(f => `
+        <div class="period-list-row"><span>فاتورة #${esc(f.invoiceNo ?? '—')} · ${esc(f.name || f.productId)}</span><span class="muted">المفروض خصمه ${f.expected}</span><strong class="num">المخصوم ${f.moved}</strong></div>`).join('') : ''}
+      ${(salesAudit.priceDeviations.length > 10 || salesAudit.stockMismatches.length > 10) ? '<div class="period-note">القائمة تعرض أول 10 من كل نوع.</div>' : ''}
+    </div>
     <div class="period-compare">${comparisonPartial ? '⚠️ مقارنة جزئية: الفترة السابقة غير مكتملة التحميل.' : esc(formatChangePercent(report.comparison.revenueChangePercent)) + ` · الإيرادات السابقة ${money(report.comparison.previous.revenue)} · صافي الفترة السابقة ${money(report.comparison.previous.net)}`}</div>
     <div class="period-grid">
       <section class="card period-panel">
@@ -4056,9 +4080,9 @@ function openSaleDetail(saleId){
     <div class="receipt card" style="margin-bottom:12px;">
       <div class="muted" style="margin-bottom:4px;">${fmtDateShort(s.date)} · الكاشير: ${esc(s.cashierName||'—')}</div>
       <hr class="line">
-      ${(Array.isArray(s.items) ? s.items : []).map(i => `<div class="rline"><span>${esc(saleItemLabel(i))} × ${esc(i.qty)}</span><span class="num">${money(Math.max(0, saleItemPrice(i)*(Number(i.qty)||0) - (Number(i.discount ?? i.lineDiscount) || 0)))}</span></div>`).join('')}
+      ${(Array.isArray(s.items) ? s.items : []).map(i => `<div class="rline"><span>${esc(saleItemLabel(i))} × ${esc(i.qty)}</span><span class="num">${money(Math.max(0, saleItemPrice(i)*(MatgarUtils.legacyNum(i.qty)) - (MatgarUtils.legacyNum(i.discount ?? i.lineDiscount))))}</span></div>`).join('')}
       <hr class="line">
-      <div class="rline"><span>الإجمالي الفرعي</span><span class="num">${money(Number.isFinite(Number(s.subtotal)) && s.subtotal !== null && s.subtotal !== undefined && String(s.subtotal).trim() !== '' ? s.subtotal : (Array.isArray(s.items) && s.items.length ? s.items.reduce((sum,i)=>sum+Math.max(0, saleItemPrice(i)*(Number(i.qty)||0)-(Number(i.discount ?? i.lineDiscount)||0)),0) : s.total))}</span></div>
+      <div class="rline"><span>الإجمالي الفرعي</span><span class="num">${money(MatgarUtils.parseArabicNumber(s.subtotal) !== null ? s.subtotal : (Array.isArray(s.items) && s.items.length ? s.items.reduce((sum,i)=>sum+Math.max(0, saleItemPrice(i)*(MatgarUtils.legacyNum(i.qty))-(MatgarUtils.legacyNum(i.discount ?? i.lineDiscount))),0) : s.total))}</span></div>
       ${s.discount ? `<div class="rline"><span>الخصم</span><span class="num">-${money(s.discount)}</span></div>` : ''}
       ${receiptTotalsLines(s, 'rline')}
       ${s.tax ? `<div class="rline"><span>الضريبة</span><span class="num">${money(s.tax)}</span></div>` : ''}
@@ -6002,17 +6026,36 @@ async function refreshShiftExpenses(shift){
 // لازمة — والإغلاق نفسه يرفض
 // المتابعة على نسخة قديمة (لا إغلاق أعمى)، أما فتح المدير
 // فيكتفي بالمحاولة (الفحص الحاسم عند زر الإغلاق).
+// دفعة 5 (وردية #15، 2026-12-29): تجديد مبيعات الوردية لحظة الإغلاق
+// كان محاولة واحدة بمهلة 10 ثوانٍ، وأي خطأ يُبتلع (catch بلا سبب)
+// فيمنع الإغلاق برسالة «تحقق من الاتصال» حتى لو كان الاتصال سليمًا
+// والسبب مهلة عابرة أو رفض صلاحية. الآن: محاولة ثانية لعطل عابر
+// (مهلة/شبكة) بعد ثانية واحدة، ورفض الصلاحية يفشل فورًا بلا إعادة،
+// والنتيجة تحمل السبب الحقيقي ({ok, reason}) فيعرض الإغلاق رسالة
+// صادقة. البوابة الصارمة باقية: لا إغلاق على نسخة قديمة.
 async function refreshShiftSales(shift){
-  if(!COLLECTIONS_BACKEND_ENABLED) return true; // محلي فقط: النسخة المحلية هي الحقيقة
-  if(!shift || !navigator.onLine) return false;
-  if(typeof MatgarCollections === 'undefined' || !MatgarCollections.readShiftSales) return false;
-  try{
-    const fresh = await MatgarUtils.withTimeout(
-      MatgarCollections.readShiftSales(shift.id), 10000, 'مهلة مبيعات الوردية');
-    if(!Array.isArray(fresh)) return false;
-    state.sales = MatgarUtils.mergeShiftSales(state.sales, fresh, shift.id);
-    return true;
-  }catch(_e){ return false; }
+  if(!COLLECTIONS_BACKEND_ENABLED) return { ok: true }; // محلي فقط: النسخة المحلية هي الحقيقة
+  if(!shift || !navigator.onLine) return { ok: false, reason: 'offline' };
+  if(typeof MatgarCollections === 'undefined' || !MatgarCollections.readShiftSales) return { ok: false, reason: 'unavailable' };
+  for(let attempt = 0; attempt < 2; attempt += 1){
+    try{
+      const fresh = await MatgarUtils.withTimeout(
+        MatgarCollections.readShiftSales(shift.id), 10000, 'مهلة مبيعات الوردية');
+      if(!Array.isArray(fresh)) return { ok: false, reason: 'bad-data' };
+      state.sales = MatgarUtils.mergeShiftSales(state.sales, fresh, shift.id);
+      return { ok: true };
+    }catch(error){
+      const code = String((error && error.code) || '');
+      // رفض الصلاحية دائم لا عابر — لا إعادة بلا معنى، والسبب صريح.
+      if(code === 'permission-denied') return { ok: false, reason: 'permission-denied' };
+      if(attempt === 0){
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        continue;
+      }
+      if(!navigator.onLine) return { ok: false, reason: 'offline' };
+      return { ok: false, reason: code === 'operation-timeout' ? 'timeout' : 'error' };
+    }
+  }
 }
 function currentOpenShift(){
   // 3: الأقدم المفتوحة من وردياتي/اليتيمة هي الحالية وتُغلق
@@ -6260,10 +6303,17 @@ async function openShiftManager(){
     await refreshShiftExpenses(shift);
     // 6: مبيعات الخادم لحظة الإغلاق لا لحظة فتح النافذة — فشل
     // التجديد يوقف الإغلاق بدل متوقع قديم وفارق وهمي أو رفض قواعد.
-    if(COLLECTIONS_BACKEND_ENABLED && !await refreshShiftSales(shift)){
+    // دفعة 5 (وردية #15): السبب الحقيقي لا «تحقق من الاتصال» عامة —
+    // رفض الصلاحية رسالته الخاصة، والمهلة بعد محاولتين رسالتها.
+    const refreshed = COLLECTIONS_BACKEND_ENABLED ? await refreshShiftSales(shift) : { ok: true };
+    if(!refreshed.ok){
       closeShiftBtn.disabled = false;
       closeShiftBtn.textContent = originalText;
-      toast('تعذّر تجديد مبيعات الوردية من الخادم — تحقق من الاتصال وحاول إغلاق الوردية مرة أخرى');
+      toast(refreshed.reason === 'permission-denied'
+        ? 'تعذّر قراءة مبيعات الوردية: رفض صلاحية من الخادم — تحقق من حساب المدير قبل إعادة المحاولة'
+        : refreshed.reason === 'timeout'
+        ? 'تعذّر تجديد مبيعات الوردية من الخادم (انتهت المهلة بعد محاولتين) — تحقق من الاتصال وحاول إغلاق الوردية مرة أخرى'
+        : 'تعذّر تجديد مبيعات الوردية من الخادم — تحقق من الاتصال وحاول إغلاق الوردية مرة أخرى');
       return;
     }
     const summary = MatgarUtils.shiftCloseSummary(shift, state.sales, state.expenses, closingCash, Date.now(), state.shifts, state.returnAdjustments, state.returnAdjustmentsTruncated);
@@ -6334,8 +6384,14 @@ async function closeOtherCashierShift(shiftId, afterClose){
   }
   // 6: مبيعات الخادم قبل حساب متوقع وردية الغير — نسخة قديمة
   // تغلقها بمتوقع ناقص فيُرفض الإغلاق أو يُسجَّل فارق وهمي.
-  if(COLLECTIONS_BACKEND_ENABLED && !await refreshShiftSales(shift)){
-    toast('تعذّر تجديد مبيعات الوردية من الخادم — تحقق من الاتصال وحاول مرة أخرى');
+  // دفعة 5 (وردية #15): السبب الحقيقي كما في إغلاق الوردية العادي.
+  const refreshedOther = COLLECTIONS_BACKEND_ENABLED ? await refreshShiftSales(shift) : { ok: true };
+  if(!refreshedOther.ok){
+    toast(refreshedOther.reason === 'permission-denied'
+      ? 'تعذّر قراءة مبيعات الوردية: رفض صلاحية من الخادم — تحقق من حساب المدير قبل إعادة المحاولة'
+      : refreshedOther.reason === 'timeout'
+      ? 'تعذّر تجديد مبيعات الوردية من الخادم (انتهت المهلة بعد محاولتين) — تحقق من الاتصال وحاول مرة أخرى'
+      : 'تعذّر تجديد مبيعات الوردية من الخادم — تحقق من الاتصال وحاول مرة أخرى');
     if(typeof afterClose === 'function') afterClose(); else openSystemHealth();
     return;
   }
@@ -6615,9 +6671,10 @@ function lastSettingsSaveText(){
   return `آخر حفظ للإعدادات: ${when} · التليفون: ${phone} · الواتساب: ${whatsapp} · العنوان: ${address}`;
 }
 /* تحديث نسخة المنصة الآن: طريق حتمي للنسخة الجديدة. registration.update()
-   يفحص خادمًا جديدًا؛ إن وُجدت نسخة منتظرة تُعاد الصفحة فورًا فتتولى
-   (وcontrollerchange يعيد التحميل عند الخمول بلا سلة)، وإن لم توجد يُقال
-   صراحة إن النسخة أحدث نسخة — بلا صمت وبلا تبويب قديم عالق. */
+   يفحص خادمًا جديدًا؛ والمنتظر يُفعَّل برسالة SKIP_WAITING (كما في
+   بانر التحديث) قبل إعادة التحميل — إعادة تحميل وحدها لا تُفعّله مع
+   تبويب آخر مفتوح فيبقى المستخدم على القديمة بصمت. وإن لم يظهر
+   تحديث خلال المهلة يُقال صراحة إن الفحص لم يحسم لا أن النسخة أحدث. */
 async function refreshAppVersion(){
   if(!('serviceWorker' in navigator)){ toast('المتصفح لا يدعم Service Worker — حدّث المتصفح'); return; }
   let registration;
@@ -6630,7 +6687,23 @@ async function refreshAppVersion(){
     toast('تعذّر فحص التحديث — تحقق من الاتصال وحاول مرة أخرى');
     return;
   }
-  if(registration.waiting){ window.location.reload(); return; }
+  // دفعة 5 (L3): تفعيل المنتظر برسالة لا بإعادة تحميل وحدها،
+  // وانتظار controllerchange حتى 8 ثوانٍ؛ بلا تفعيل تُقال الحقيقة.
+  const activateWaiting = () => new Promise(resolve => {
+    const waiting = registration.waiting;
+    if(!waiting){ resolve(false); return; }
+    const timer = setTimeout(() => { navigator.serviceWorker.removeEventListener('controllerchange', onChange); resolve(false); }, 8000);
+    const onChange = () => { clearTimeout(timer); navigator.serviceWorker.removeEventListener('controllerchange', onChange); resolve(true); };
+    navigator.serviceWorker.addEventListener('controllerchange', onChange);
+    try{ waiting.postMessage({ type: 'SKIP_WAITING' }); }
+    catch(_e){ clearTimeout(timer); navigator.serviceWorker.removeEventListener('controllerchange', onChange); resolve(false); }
+  });
+  const activateOrExplain = async () => {
+    if(await activateWaiting()){ window.location.reload(); return true; }
+    toast('نُزّلت نسخة جديدة لكن لم تُفعَّل — أغلق تبويبات المنصة الأخرى وأعد فتحها');
+    return false;
+  };
+  if(registration.waiting){ await activateOrExplain(); return; }
   const found = await new Promise(resolve => {
     const timer = setTimeout(() => resolve(false), 8000);
     const onFound = () => {
@@ -6651,8 +6724,8 @@ async function refreshAppVersion(){
     if(registration.installing) onFound();
     else registration.addEventListener('updatefound', onFound, { once: true });
   });
-  if(found) window.location.reload();
-  else toast('نسختك أحدث نسخة متاحة ✅');
+  if(found){ await activateOrExplain(); return; }
+  toast('لم يظهر تحديث جديد خلال الفحص — قد يكون التنزيل ما زال جاريًا؛ أعد المحاولة بعد قليل');
 }
 async function getSystemHealthSnapshot(recordPerf = true){
   if(recordPerf) perfStart('healthCheck');

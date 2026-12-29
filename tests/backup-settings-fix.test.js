@@ -151,7 +151,10 @@ assert.match(app, /serviceWorkerHealth\(\)\.then/);
 assert.match(app, /نسخة الكاش/);
 assert.match(app, /function refreshAppVersion\(\)/);
 assert.match(app, /registration\.update\(\)/);
-assert.match(app, /نسختك أحدث نسخة متاحة/);
-assert.match(sw, /matgar-elashry-shell-v100/);
+// دفعة 5 (L3): الرسالة الكاذبة «نسختك أحدث نسخة» أُزيلت —
+// الفحص الذي لا يحسم يقولها صراحة، والمنتظر يُفعَّل بـ SKIP_WAITING.
+assert.match(app, /لم يظهر تحديث جديد خلال الفحص/);
+assert.match(app, /SKIP_WAITING/);
+assert.match(sw, /matgar-elashry-shell-v101/);
 assert.doesNotMatch(sw, /matgar-elashry-shell-v43/);
 assert.match(app, /refreshAppVersionBtn.*refreshAppVersion/s);

@@ -348,14 +348,22 @@
     }
   }
 
-  async function readCollection(name) {
-    const snapshot = await collection(name).get();
+  // دفعة 5 (ب-1): حدّ اختياري لقراءة مجموعة كاملة — بلا حدّ تقرأ
+  // readCollection كل المستندات؛ السقف شبكة أمان عند مواقع معروفة
+  // الحجم (المنيو/الموظفون/فواتير الموظف). مسارات النسخ الكامل
+  // (fetchFullHistory) تبقى بلا سقف عمدًا — النسخة تريد كل شيء.
+  async function readCollection(name, limit) {
+    let query = collection(name);
+    if (Number.isFinite(Number(limit)) && Number(limit) > 0) query = query.limit(Math.floor(Number(limit)));
+    const snapshot = await query.get();
     return docsFromSnapshot(snapshot);
   }
 
   // قراءة بفلتر — للكاشير: مبيعاته هو فقط (القواعد تمنع قراءة مبيعات غيره).
-  async function readFiltered(name, field, op, value) {
-    const snapshot = await collection(name).where(field, op, value).get();
+  async function readFiltered(name, field, op, value, limit) {
+    let query = collection(name).where(field, op, value);
+    if (Number.isFinite(Number(limit)) && Number(limit) > 0) query = query.limit(Math.floor(Number(limit)));
+    const snapshot = await query.get();
     return docsFromSnapshot(snapshot);
   }
 
@@ -397,7 +405,7 @@
   async function readOriginalCashierSales(currentUser) {
     if (!currentUser || normalizeRole(currentUser.role) !== 'cashier') return [];
     try {
-      return await readFiltered('sales', 'originalCashierId', '==', String(currentUser.id));
+      return await readFiltered('sales', 'originalCashierId', '==', String(currentUser.id), 3001);
     } catch (err) {
       // 16: خطأ الفهرس وحده يُبتلع؛ غيره (صلاحية/شبكة) يُرمى فلا
       // تختفي فواتير الكاشير من التقارير بصمت.
@@ -496,7 +504,7 @@
       return result;
     } catch (err) {
       if (!isCashier || !isIndexError(err)) throw err;
-      const own = await readFiltered('sales', 'cashierId', '==', String(currentUser.id));
+      const own = await readFiltered('sales', 'cashierId', '==', String(currentUser.id), 3001);
       const originals = await readOriginalCashierSales(currentUser);
       const result = historyResult(mergeById(own, originals), SALES_HISTORY_LIMIT, startMs, false);
       result.originals = originals;
@@ -553,7 +561,7 @@
         return docsFromSnapshot(snapshot);
       } catch (err) {
         if (!isIndexError(err)) throw err;
-        const own = await readFiltered('sales', 'cashierId', '==', String(currentUser.id));
+        const own = await readFiltered('sales', 'cashierId', '==', String(currentUser.id), 3001);
         return own.filter(item => String(item.shiftId || '') === String(shift.id));
       }
     }));
@@ -683,7 +691,7 @@
         .filter(item => timestampMillis(item.date || item.createdAt) >= fromMs && timestampMillis(item.date || item.createdAt) < untilMs);
     } catch (err) {
       if (!isCashier || !isIndexError(err)) throw err;
-      const own = await readFiltered('sales', 'cashierId', '==', String(currentUser.id));
+      const own = await readFiltered('sales', 'cashierId', '==', String(currentUser.id), 3001);
       const originals = await readOriginalCashierSales(currentUser);
       return sortByDateDesc(mergeById(own, originals))
         .filter(item => timestampMillis(item.date || item.createdAt) >= fromMs && timestampMillis(item.date || item.createdAt) < untilMs);
@@ -722,7 +730,7 @@
         && timestampMillis(shift.openedAt) < untilMs);
     } catch (err) {
       if (!isCashier || !isIndexError(err)) throw err;
-      const own = await readFiltered('shifts', 'openedById', '==', String(currentUser.id));
+      const own = await readFiltered('shifts', 'openedById', '==', String(currentUser.id), 401);
       return own.filter(shift => !isDeletedFlag(shift.deleted)
         && timestampMillis(shift.openedAt) >= fromMs
         && timestampMillis(shift.openedAt) < untilMs);
@@ -909,7 +917,7 @@
       .orderBy('openedAt', 'desc').limit(cap + 1).get().then(docsFromSnapshot)
       .catch(err => {
         if (!isIndexError(err)) throw err;
-        return readFiltered('shifts', 'openedById', '==', String(uid));
+        return readFiltered('shifts', 'openedById', '==', String(uid), cap + 1);
       });
     const openQuery = owner => collection('shifts')
       .where('openedById', '==', owner).where('status', '==', 'open')
@@ -948,7 +956,7 @@
     const usersPromise = isCashier
       ? collection('users').doc(String(currentUser.id)).get()
         .then(snap => (snap.exists ? [{ id: snap.id, ...snap.data() }] : []))
-      : readCollection('users');
+      : readCollection('users', 1000);
     const windowStart = historyWindowStart();
     // قراءات الدخول مسقوفة وبحسب الدور: الكاشير يقرأ مصروفات ورديته
     // المفتوحة فقط ولا الموردين، ووردياته هو واليتيمة؛ المدير يقرأ
@@ -1082,8 +1090,8 @@
       // دفعة 3 (6): الكاشير يقرأ قيوده هو (cashierId) + ما استرجعه
       // هو (returnedBy) — مرتجع أمس لبائع آخر كان يختفي عنه.
       ? Promise.all([
-          readFiltered('returnAdjustments', 'cashierId', '==', String(currentUser.id)),
-          readFiltered('returnAdjustments', 'returnedBy', '==', String(currentUser.id))
+          readFiltered('returnAdjustments', 'cashierId', '==', String(currentUser.id), 501),
+          readFiltered('returnAdjustments', 'returnedBy', '==', String(currentUser.id), 501)
             .catch(err => { if (isIndexError(err)) return []; throw err; })
         ]).then(([own, returned]) => {
           const items = mergeById(own, returned);
@@ -1092,15 +1100,15 @@
       : readReturnAdjustmentsAdmin();
     const [products, categories, settings, users, suppliers, parkedResult, expensesResult, shiftsResult,
       productCosts, purchaseOrdersResult, stockCountsResult, returnAdjustmentsResult] = await Promise.all([
-      readCollection('products'),
-      readCollection('categories'),
+      readCollection('products', 5000),
+      readCollection('categories', 1000),
       collection('settings').doc('main').get(),
       usersPromise,
-      isCashier ? Promise.resolve([]) : readCollection('suppliers'),
+      isCashier ? Promise.resolve([]) : readCollection('suppliers', 1000),
       parkedPromise,
       expensesPromise,
       shiftsPromise,
-      isCashier ? Promise.resolve([]) : readCollection('productCosts'),
+      isCashier ? Promise.resolve([]) : readCollection('productCosts', 5000),
       adminOnly('purchaseOrders', 200),
       adminOnly('stockCounts', 100),
       returnAdjustmentsPromise
@@ -1480,7 +1488,7 @@
       throw new Error('ترحيل التكلفة للمدير فقط');
     }
     const [products, costs] = await Promise.all([
-      readCollection('products'), readCollection('productCosts')
+      readCollection('products', 5000), readCollection('productCosts', 5000)
     ]);
     const costById = new Map(costs.map(cost => [String(cost.id), cost]));
     const ops = [];
@@ -4940,7 +4948,10 @@
     if (by === String(uid || '')) return { state: 'mine' };
     return { state: 'theirs', byName: String(o.resumedByName || o.createdByName || 'كاشير آخر') };
   }
-  async function claimParkedOrder(orderId, uid, byName) {
+  // دفعة 5 (B7): المدير يسترجع معلّقة محجوزة لزميل — القواعد تسمح
+  // للمدير بالتحديث أصلًا؛ المنع كان في العميل وحده. المعاملة
+  // نفسها تُبقي الحجز ذريًا (سباق B4 خارج هذه الدفعة).
+  async function claimParkedOrder(orderId, uid, byName, isAdmin) {
     const currentUidValue = String(uid || '');
     if (!currentUidValue) throw new Error('يجب تسجيل الدخول أولًا');
     const ref = collection('parkedOrders').doc(String(orderId));
@@ -4951,7 +4962,7 @@
       const now = Date.now();
       const status = parkedClaimState(order, currentUidValue, now);
       if (status.state === 'gone') throw new Error('هذه الفاتورة المعلّقة محذوفة');
-      if (status.state === 'theirs') {
+      if (status.state === 'theirs' && !isAdmin) {
         throw Object.assign(
           new Error('الفاتورة المعلّقة مفتوحة الآن على جهاز ' + status.byName + ' — لا تُباع مرتين'),
           { code: 'parked-claimed', byName: status.byName });

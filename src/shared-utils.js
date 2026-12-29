@@ -2091,6 +2091,13 @@
       .filter(sale => sale && isActiveSale(sale) && sale.shiftId != null && String(sale.shiftId) === String(shift.id ?? ''));
     ownSales.forEach(sale => {
       const label = sale.invoiceNo ?? sale.id ?? null;
+      // دفعة 5 (B3): أجزاء دفع فاسدة تُرجع paymentPartsOf [] فيُحسب
+      // نقد الفاتورة 0 فيختلف نقد الوردية المخزّن عن المحسوب فيُرفض
+      // الإغلاق بـ permission-denied عام — تُعلَن هنا قبل الإغلاق
+      // ليراها المدير برقم الفاتورة بدل الرفض الصامت.
+      if (paymentPartsCorrupt(sale)) {
+        invalidAmounts.push({ invoiceNo: label, field: 'paymentParts', raw: sale.paymentParts ?? sale.payments ?? sale.paymentMethod ?? null });
+      }
       if (sale.total !== undefined && sale.total !== null
           && String(sale.total).trim() !== '' && parseArabicNumber(sale.total) === null) {
         invalidAmounts.push({ invoiceNo: label, field: 'total', raw: sale.total });
@@ -2559,6 +2566,118 @@
     };
   }
   /* ================= تقرير الفترة ================= */
+  // دفعة 5 (ح-1/ح-2/م-1): كشف تدقيق دوري بلا تغيير قواعد — القواعد
+  // لا تقارن سعر السطر بسعر المنتج ولا تفحص مجموع سلة فوق 12 صنفًا
+  // ولا تربط كمية خصم المخزون (حد Spark موثّق: قراءة لكل صنف تتجاوز
+  // حد الوصولات). يقارن أسعار أسطر فواتير الفترة بسعر المنيو الحالي
+  // (currentSaleLinePrice: حجم+إضافات، null = لا يُحكم عليه)، ويعيد
+  // حساب مجموع سلة فوق 12 صنفًا مقابل الفرعي، ويقارن حركات مخزون
+  // البيع (source 'sale') بخصومات أسطر فواتيرها. دالة نقية تُعرض
+  // للمدير في التقرير الدوري — انحراف السعر قد يكون تغيّر سعر شرعي
+  // بعد البيع، فيُعرض كقائمة مراجعة لا كإدانة.
+  function buildSalesAudit(input) {
+    const data = input || {};
+    const startMs = Number(data.startMs) || 0;
+    const endMs = Number(data.endMs) || 0;
+    const byId = new Map((Array.isArray(data.products) ? data.products : [])
+      .filter(p => p && p.id !== undefined && p.id !== null)
+      .map(p => [String(p.id), p]));
+    const sales = (Array.isArray(data.sales) ? data.sales : [])
+      .filter(sale => sale && !isDeletedFlag(sale.deleted) && !normalizeReturnedFlag(sale))
+      .filter(sale => {
+        const at = overviewTimestamp(sale.date || sale.createdAt);
+        if (at <= 0) return false;
+        if (startMs > 0 && at < startMs) return false;
+        if (endMs > 0 && at >= endMs) return false;
+        return true;
+      });
+    const priceDeviations = [];
+    const overTwelve = [];
+    const stockMismatches = [];
+    let skippedNoMenu = 0, skippedUnpriceable = 0;
+    const movesLoaded = data.movesLoaded === true;
+    const movesBySale = new Map();
+    if (movesLoaded) {
+      (Array.isArray(data.moves) ? data.moves : []).forEach(move => {
+        if (!move || move.source !== 'sale' || !move.saleId || !move.productId) return;
+        const qty = parseArabicNumber(move.qty);
+        if (qty === null) return;
+        const key = String(move.saleId);
+        if (!movesBySale.has(key)) movesBySale.set(key, new Map());
+        const perProduct = movesBySale.get(key);
+        perProduct.set(String(move.productId), roundQty((perProduct.get(String(move.productId)) || 0) + qty));
+      });
+    }
+    for (const sale of sales) {
+      const label = sale.invoiceNo ?? sale.id ?? null;
+      const items = Array.isArray(sale.items) ? sale.items : [];
+      // ح-1: سعر السطر دون سعر المنيو الحالي (بيع مخفّض/مجاني).
+      for (const item of items) {
+        if (!item || typeof item !== 'object') continue;
+        const product = byId.get(String(item.productId || ''));
+        if (!product) { skippedNoMenu += 1; continue; }
+        const menuPrice = currentSaleLinePrice(item, product);
+        if (menuPrice === null) { skippedUnpriceable += 1; continue; }
+        const stored = parseArabicNumber(item.price ?? item.unitPrice);
+        if (stored === null) continue;
+        if (stored + 0.011 < menuPrice) {
+          priceDeviations.push({ invoiceNo: label, productId: String(item.productId || ''),
+            name: String(item.baseName || item.name || item.nameSnapshot || product.name || ''),
+            menuPrice: roundMoney(menuPrice), linePrice: roundMoney(stored),
+            qty: legacyNum(item.qty) });
+        }
+      }
+      // ح-2: سلة فوق 12 صنفًا — مجموع أسطرها مقابل الفرعي المخزّن.
+      if (items.length > 12) {
+        const itemsSum = roundMoney(items.reduce((sum, item) => {
+          if (!item || typeof item !== 'object') return sum;
+          return sum + Math.max(0, legacyNum(item.price ?? item.unitPrice) * legacyNum(item.qty) - legacyNum(item.discount ?? item.lineDiscount));
+        }, 0));
+        const subtotal = parseArabicNumber(sale.subtotal);
+        if (subtotal !== null && Math.abs(itemsSum - roundMoney(subtotal)) > 0.011) {
+          overTwelve.push({ invoiceNo: label, items: items.length, itemsSum, subtotal: roundMoney(subtotal) });
+        }
+      }
+      // م-1: حركات مخزون البيع مقابل خصومات أسطرها.
+      if (movesLoaded) {
+        const expected = new Map();
+        for (const item of items) {
+          if (!item || typeof item !== 'object') continue;
+          const qty = parseArabicNumber(item.qty);
+          if (qty === null || !(qty > 0)) continue;
+          const recipe = normalizeRecipe(item.recipe);
+          if (recipe.length) {
+            recipeDeductions([{ qty, recipe, factor: item.factor }]).forEach(d =>
+              expected.set(d.productId, roundQty((expected.get(d.productId) || 0) + d.qty)));
+          } else {
+            const factor = parseArabicNumber(item.factor);
+            const f = factor !== null && factor > 0 ? factor : 1;
+            expected.set(String(item.productId), roundQty((expected.get(String(item.productId)) || 0) + qty * f));
+          }
+        }
+        const moved = movesBySale.get(String(sale.id || '')) || new Map();
+        const productIds = new Set([...expected.keys(), ...moved.keys()]);
+        for (const productId of productIds) {
+          const exp = expected.get(productId) || 0;
+          const got = moved.get(productId) || 0;
+          if (Math.abs(roundQty(exp - got)) > 0.000001) {
+            const product = byId.get(productId);
+            stockMismatches.push({ invoiceNo: label, productId,
+              name: String(product ? (product.name || '') : ''),
+              expected: roundQty(exp), moved: roundQty(got) });
+          }
+        }
+      }
+    }
+    return {
+      checkedSales: sales.length,
+      priceDeviations, overTwelve, stockMismatches,
+      skippedNoMenu, skippedUnpriceable,
+      movesChecked: movesLoaded,
+      total: priceDeviations.length + overTwelve.length + stockMismatches.length
+    };
+  }
+
   function storePeriodReport(input) {
     const data = input || {};
     const startMs = Number(data.startMs) || 0;
@@ -2605,7 +2724,10 @@
       // فاتورة قديمة بلقطة لا يتغير هامشها إن تغيّرت التكلفة بعدها.
       // بلا لقطة وبلا تكلفة معروفة يُعلَّم السطر تقديريًا في التقرير.
       const costKnown = (item, snapLines) => {
-        if (snapLines && snapLines.some(line => line.productId === String(item.productId || ''))) return true;
+        // دفعة 5 (C6): سطر لقطة بلا تكلفة رقمية (عربية غير مقروءة
+        // مثلًا) غير معروف — وجود productId وحده كان يخفي التقدير.
+        if (snapLines && snapLines.some(line => line.productId === String(item.productId || '')
+          && Number.isFinite(parseArabicNumber(line.unitCost)))) return true;
         if (item.buyPrice !== undefined && item.buyPrice !== null && item.buyPrice !== '') return true;
         if (Array.isArray(item.recipe) && item.recipe.length) {
           return normalizeRecipe(item.recipe)
@@ -2621,9 +2743,11 @@
       const costSnapshotBySale = new Map();
       (Array.isArray(data.saleCosts) ? data.saleCosts : []).forEach(entry => {
         if (!entry || typeof entry !== 'object' || entry.saleId === undefined) return;
+        // دفعة 5 (C6): تكلفة عربية '١٢' تُقرأ 12 لا NaN؛ وبلا تكلفة
+        // رقمية يُسقط السطر من الخريطة فيُعلَّم تقديريًا.
         const lines = (Array.isArray(entry.lines) ? entry.lines : [])
-          .filter(line => line && line.productId !== undefined && line.unitCost !== undefined)
-          .map(line => ({ productId: String(line.productId), unitCost: Number(line.unitCost) }));
+          .filter(line => line && line.productId !== undefined && parseArabicNumber(line.unitCost) !== null)
+          .map(line => ({ productId: String(line.productId), unitCost: parseArabicNumber(line.unitCost) }));
         costSnapshotBySale.set(String(entry.saleId), lines);
       });
       let deliveryFees = 0, deliveryCount = 0, loyaltyDiscountTotal = 0;
@@ -3156,7 +3280,9 @@
       }
       hash = (((hash << 5) + hash) ^ 0x1f) | 0;
     };
-    const num = value => Number.isFinite(Number(value)) ? Number(value) : '';
+    // دفعة 5 (C5): أرقام عربية تُبصم بقيمتها لا '' (parseArabicNumber)،
+    // والأعلام النصية 'true'/'false' بحراسها لا === الصارم.
+    const num = value => { const n = parseArabicNumber(value); return n !== null ? n : ''; };
     for (const sale of (Array.isArray(data.sales) ? data.sales : [])) {
       if (!sale) { mix('sale:null'); continue; }
       mix(['sale', sale.id, overviewTimestamp(sale.date || sale.createdAt), num(sale.total), normalizeReturnedFlag(sale) ? 1 : 0,
@@ -3187,7 +3313,7 @@
       if (!expense) { mix('expense:null'); continue; }
       mix(['expense', expense.id, overviewTimestamp(expense.date),
         num(expense.amount), expense.category, expense.note,
-        expense.byUserName, expense.deleted === true ? 1 : 0,
+        expense.byUserName, isDeletedFlag(expense.deleted) ? 1 : 0,
         expense.shiftId].join('|'));
     }
     for (const shift of (Array.isArray(data.shifts) ? data.shifts : [])) {
@@ -3214,7 +3340,7 @@
       ...(Array.isArray(data.deletedProducts) ? data.deletedProducts : [])]) {
       if (!product) { mix('product:null'); continue; }
       mix(['product', product.id, product.name, product.category,
-        product.active === false ? 0 : 1, product.deleted === true ? 1 : 0].join('|'));
+        !isActiveFlag(product.active) ? 0 : 1, isDeletedFlag(product.deleted) ? 1 : 0].join('|'));
     }
     const costs = costMapOf(data.productCosts);
     for (const key of Object.keys(costs).sort()) {
@@ -3808,9 +3934,11 @@
     const info = meta || {};
     const settings = (data.settings && typeof data.settings === 'object') ? data.settings : {};
     const header = cells => cells.map(v => ({ v, style: 'header' }));
-    const num = value => { const n = Number(value); return Number.isFinite(n) ? n : 0; };
+    // دفعة 5 (C1): أرقام عربية تُقرأ بقيمتها (Number('٥٠٠') = NaN → 0)،
+    // والتواريخ عبر overviewTimestamp (Timestamp/ISO/رقم) لا Number().
+    const num = value => { const n = parseArabicNumber(value); return n !== null ? n : 0; };
     const moneyVal = value => Math.round(num(value) * 100) / 100;
-    const dateVal = value => { const ms = Number(value); return Number.isFinite(ms) && ms > 0 ? ms : ''; };
+    const dateVal = value => { const ms = overviewTimestamp(value); return ms > 0 ? ms : ''; };
     const emptyRow = (text, span) => [{ v: text, style: 'text', span }];
     const products = Array.isArray(data.products) ? data.products : [];
     const sales = Array.isArray(data.sales) ? data.sales : [];
@@ -3899,7 +4027,7 @@
       [{ v: 'حركات المخزون', style: 'title', span: 5 }],
       header(['التاريخ', 'الصنف', 'النوع', 'الكمية', 'ملاحظة']),
       ...(moves.length ? moves.map(move => [
-        { v: dateVal(move.date), style: 'datetime' },
+        { v: dateVal(move.createdAt || move.date), style: 'datetime' },
         { v: move.productName || move.name || '', style: 'label' },
         { v: move.type || '', style: 'center' },
         { v: num(move.qty), style: 'qty' },
@@ -4908,9 +5036,11 @@
     const map = new Map();
     (Array.isArray(saleCosts) ? saleCosts : []).forEach(entry => {
       if (!entry || typeof entry !== 'object' || entry.saleId === undefined) return;
+      // دفعة 5 (C6): كما في خريطة التقرير الدوري — عربية بقيمتها،
+      // وبلا تكلفة رقمية يُسقط السطر فيُعلَّم تقديريًا.
       map.set(String(entry.saleId), (Array.isArray(entry.lines) ? entry.lines : [])
-        .filter(line => line && line.productId !== undefined && line.unitCost !== undefined)
-        .map(line => ({ productId: String(line.productId), unitCost: Number(line.unitCost) })));
+        .filter(line => line && line.productId !== undefined && parseArabicNumber(line.unitCost) !== null)
+        .map(line => ({ productId: String(line.productId), unitCost: parseArabicNumber(line.unitCost) })));
     });
     return map;
   }
@@ -4986,7 +5116,9 @@
       const product = byId.get(productId);
       if (!product) return 'أحد المنتجات غير موجود';
       if (isDeletedFlag(product.deleted)) return 'أحد المنتجات محذوف';
-      if (product.active === false) return 'المنتج غير متاح للبيع: ' + String(product.name || '');
+      // دفعة 5 (B2/C3): صنف قديم بـ active نصي 'false'/'0' كان يمر
+      // هنا ثم تموت مزامنته بعد القبض — نفس حارس المعاملة isActiveFlag.
+      if (!isActiveFlag(product.active)) return 'المنتج غير متاح للبيع: ' + String(product.name || '');
       const soldName = String((line && (line.baseName || line.name)) || product.name || '');
       const recipe = normalizeRecipe(line && line.recipe);
       const rawFactor = parseArabicNumber(line && line.factor);
@@ -5092,7 +5224,10 @@
     'طلب تاريخي بخصم نقاط غير مفعّل في إعداداته',
     'إكمال طلب تاريخي بخصم نقاط للمدير فقط',
     'رصيد نقاط العميل لا يكفي لإكمال الطلب التاريخي',
-    'خصم النقاط في الطلب التاريخي يتجاوز حده الأقصى'];
+    'خصم النقاط في الطلب التاريخي يتجاوز حده الأقصى',
+    // دفعة 5 (B8): خطأ نافذة لقطة الـ90 يومًا دائم — إعادة المحاولة
+    // 5 مرات بلا داعٍ؛ يبقى للمراجعة اليدوية من أول مرة.
+    'تاريخ لقطة البيع دون اتصال خارج النافذة المقبولة'];
   const PERMANENT_SYNC_ERROR_PREFIXES = ['المخزون غير كافٍ', 'مخزون المكون غير كافٍ',
     'كمية المخزون ناقصة', 'كمية مخزون المكوّن ناقصة',
     'مكون الوصفة غير موجود أو محذوف', 'المنتج غير متاح للبيع',
@@ -5183,7 +5318,10 @@
       const productId = String((line && line.productId) || '').trim();
       const qty = roundQty(line && line.qty);
       if (!productId || !(qty > 0)) return;
-      const unitCost = roundMoney(Math.max(0, Number(line.unitCost) || 0));
+      // دفعة 5 (L6 كامن): تكلفة عربية '٥' تُقرأ 5 لا 0 عند دمج سطور
+      // الشراء المكررة (النموذج يحلّل العربية قبلها فليس حيًا من
+      // الواجهة، لكن أي مستدعٍ مباشر كان يقع فيه).
+      const unitCost = roundMoney(Math.max(0, parseArabicNumber(line.unitCost) ?? 0));
       const receivedQty = Math.max(0, roundQty(line.receivedQty));
       const existing = byId.get(productId);
       if (!existing) {
@@ -5391,7 +5529,8 @@
       const diff = roundQty(countedQty - systemQty);
       const healedNegativeQty = diff > 0
         ? Math.min(diff, Math.max(0, -systemQty)) : 0;
-      const unitCost = roundMoney(Math.max(0, Number(line.unitCost) || 0));
+      // دفعة 5 (C7): تكلفة عربية '٥' تُقرأ 5 لا 0 في قيمة الفرق.
+      const unitCost = roundMoney(Math.max(0, parseArabicNumber(line.unitCost) ?? 0));
       lines.push({
         ...line, name: String(line.name || product.name || ''),
         unit: String(line.unit || product.unit || ''),
@@ -5901,6 +6040,9 @@
         const next = String(view || '');
         if (!next || next === stack[stack.length - 1]) return false;
         stack.push(next);
+        // دفعة 5 (د-3): سقف 50 — يُبقي الجذر وآخر 49 تنقلًا، فلا
+        // يكبر المكدس بلا حد مع كل تنقل.
+        if (stack.length > 50) stack.splice(1, stack.length - 50);
         return true;
       },
       back() {
@@ -5944,7 +6086,7 @@
     currentSaleLinePrice, parkedPriceDrift, mergeShiftSales, parkedOrderMeta, deliverySearchMatches, shiftOpenedMs,
     PURCHASE_STATUS_LABELS, purchaseOrderTotals,
     applyPurchaseReceipt, mergePurchaseLines, validatePurchaseLines, stockCountLines, stockCountSkippedRecipes, stockCountTotals, prepareStockCountSettlement, stockCountXlsxSheets,
-    nextCalendarDayMs, cairoDateKey, cairoDayStartMs, cairoNextDayStartMs, reportDayStart, reportDateKey, storePeriodReport, storePeriodReportCached, periodReportFingerprint,
+    nextCalendarDayMs, cairoDateKey, cairoDayStartMs, cairoNextDayStartMs, reportDayStart, reportDateKey, storePeriodReport, storePeriodReportCached, periodReportFingerprint, buildSalesAudit,
     periodReportXlsxSheets, backupXlsxSheets, buildStyledXlsx, monthSummaryRange,
     createPasswordVerifier, verifyPasswordVerifier,
     createSessionSignature, verifySessionSignature,

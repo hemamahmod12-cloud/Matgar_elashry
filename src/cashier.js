@@ -1017,7 +1017,7 @@ async function resumeParkedInvoice(id){
   if(typeof MatgarCollections !== 'undefined' && MatgarCollections.claimParkedOrder
       && COLLECTIONS_BACKEND_ENABLED && typeof navigator !== 'undefined' && navigator.onLine !== false){
     try{
-      await MatgarCollections.claimParkedOrder(order.id, currentUser?.id, currentUser?.name);
+      await MatgarCollections.claimParkedOrder(order.id, currentUser?.id, currentUser?.name, currentUser?.role === 'admin');
     }catch(claimError){
       cart = previousCart;
       restoreRestaurantOrder(previousOrder);
