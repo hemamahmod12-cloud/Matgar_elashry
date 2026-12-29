@@ -15,7 +15,7 @@ test('ق1 بند2: سقف 12 في validSale وvalidRequest، ولا تجاوز �
   const validRequest = slice('function validRequest(data, storeId)', 'function requestItemsOk');
   assert.match(validSale, /data\.items\.size\(\) > 0 && data\.items\.size\(\) <= 12/);
   assert.match(validRequest, /data\.items\.size\(\) > 0 && data\.items\.size\(\) <= 12/);
-  const itemsOk = slice('function saleItemsOk(data)', 'function adminSaleShape');
+  const itemsOk = slice('function saleItemsOk(data, storeId)', 'function adminSaleShape');
   assert.match(itemsOk, /n <= 12/);
   assert.doesNotMatch(itemsOk, /n > 12 \|\|/);
   // استثناء الاستعادة المشروعة: إنشاء مدير بشكل الاستعادة حتى 200.
@@ -27,7 +27,7 @@ test('ق1 بند1: سعر السطر حدّ موثق مع كشف التدقيق�
   assert.match(rules, /سعر وحدة السطر لا يُقارَن بسعر المنتج/);
   assert.match(rules, /buildSalesAudit/);
   // لا قراءة منتج داخل فحص بنود الطلب (حد الوصولات/التعبيرات).
-  const itemsOk = slice('function saleItemsOk(data)', 'function adminSaleShape');
+  const itemsOk = slice('function saleItemsOk(data, storeId)', 'function adminSaleShape');
   assert.doesNotMatch(itemsOk, /getAfter|get\(/);
 });
 

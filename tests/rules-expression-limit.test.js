@@ -71,8 +71,8 @@ test('2أ-نقل: البنود عند إكمال الطلب والضريبة ع�
   const requestItemsOk = rules.slice(
     rules.indexOf('function requestItemsOk'),
     rules.indexOf('function shiftTotalsMatchSale'));
-  assert.match(requestItemsOk, /saleItemsOk\(data\)/);
-  assert.match(rules, /requestItemsOk\(request\.resource\.data\)/);
+  assert.match(requestItemsOk, /saleItemsOk\(data, storeId\)/);
+  assert.match(rules, /requestItemsOk\(request\.resource\.data, storeId\)/);
   const validSale = rules.slice(
     rules.indexOf('function validSale(data, storeId)'),
     rules.indexOf('function validShift(data)'));
@@ -90,9 +90,9 @@ test('2أ-نقل: البنود عند إكمال الطلب والضريبة ع�
   // سعر السطر يقبل unitPrice (فاتورة) أو price (طلب)، وفحصه
   // وقيمته بمرور واحد لا مرورين.
   assert.match(rules, /let unit = line\.get\('unitPrice', null\);/);
-  assert.match(rules, /function saleLineValue\(line\)/);
-  assert.match(rules, /function saleItemsFirstSum\(items, n\)/);
-  assert.match(rules, /function saleItemsNextSum\(items, n\)/);
+  assert.match(rules, /function saleLineValue\(line, allowDisc\)/);
+  assert.match(rules, /function saleItemsFirstSum\(items, n, allowDisc\)/);
+  assert.match(rules, /function saleItemsNextSum\(items, n, allowDisc\)/);
   assert.match(rules, /function validRequestCustomer\(cust, orderType\)/);
   assert.doesNotMatch(validRequest, /oldNum\(data, 'tax'\)/);
   assert.doesNotMatch(rules, /function saleLineOk\(line\)/);

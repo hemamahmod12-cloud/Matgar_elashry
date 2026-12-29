@@ -1880,6 +1880,29 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
         [{ productId: 'p1', qty: 2, unitPrice: 10, lineDiscount: 0 },
          { productId: 'p1', qty: 1, unitPrice: 10, lineDiscount: 15 }],
         { subtotal: 15, total: 15, received: 15 })));
+    // خطوة 1 (2026-12-29): خصم سطر الكاشير مرفوض ولو متسقًا (كان يمرّ: بيع مجاني عبر API).
+    await ok('step1 cashier line discount (consistent) is denied',
+      assertFails(sale2a('sale-step1-a', 20004,
+        [{ productId: 'p1', qty: 2, unitPrice: 10, lineDiscount: 0 },
+         { productId: 'p2a', qty: 1, unitPrice: 25, lineDiscount: 5 }],
+        { subtotal: 40, total: 40, received: 40 })));
+    // خصم سطر سالب يضخّم الفرعي — مرفوض لأي دور.
+    await ok('step1 negative line discount is denied',
+      assertFails(sale2a('sale-step1-b', 20004,
+        [{ productId: 'p1', qty: 1, unitPrice: 10, lineDiscount: -5 }],
+        { subtotal: 15, total: 15, received: 15 })));
+    // خصم سطر المدير شرعي (العميل يسمحه للمدير فقط): طلب مدير يُكمل بخصم سطر.
+    await seed('stores/main/sales/sale-step1-admin',
+      { invoiceNo: 20004, cashierId: ADMIN_UID, returned: false });
+    await setDoc(doc(admin, 'stores/main/saleRequests', 'sale-step1-admin'), {
+      cashierId: ADMIN_UID, status: 'pending', shiftId: 'shift-phase2a',
+      items: [{ productId: 'p2a', qty: 1, unitPrice: 25, lineDiscount: 5 }],
+      subtotal: 20, discount: 0, tax: 0, total: 20, paymentMethod: 'نقدي'
+    });
+    await ok('step1 admin line discount completion succeeds',
+      assertSucceeds(updateDoc(doc(admin, 'stores/main/saleRequests', 'sale-step1-admin'),
+        { status: 'completed', saleId: 'sale-step1-admin', invoiceNo: 20004,
+          completedAt: serverTimestamp() })));
     // و: بيع صحيح بضريبة 14% — ضبط الإعدادات أولًا ثم التحقق من المعادلة كاملة.
     await ok('2a admin sets settings taxRate 14',
       assertSucceeds(setDoc(doc(admin, 'stores/main/settings', 'main'),
@@ -1887,18 +1910,18 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     await ok('2a correct 2-item sale with 14% tax succeeds',
       assertSucceeds(sale2a('sale-2a-f', 20005,
         [{ productId: 'p1', qty: 2, unitPrice: 10, lineDiscount: 0 },
-         { productId: 'p2a', qty: 1, unitPrice: 25, lineDiscount: 5 }],
-        { subtotal: 40, tax: 5.6, total: 45.6,
-          paymentParts: [{ method: 'نقدي', amount: 45.6 }], cashReceived: 45.6,
-          received: 45.6, change: 0 })));
-    // ز: نفس البيع بضريبة 0 بدل 5.6 — يفشل قبل الإصلاح.
-    await ok('2a forged tax (0 instead of 5.6) is denied',
+         { productId: 'p2a', qty: 1, unitPrice: 25, lineDiscount: 0 }],
+        { subtotal: 45, tax: 6.3, total: 51.3,
+          paymentParts: [{ method: 'نقدي', amount: 51.3 }], cashReceived: 51.3,
+          received: 51.3, change: 0 })));
+    // ز: نفس البيع بضريبة 0 بدل 6.3 — يفشل قبل الإصلاح.
+    await ok('2a forged tax (0 instead of 6.3) is denied',
       assertFails(sale2a('sale-2a-g', 20006,
         [{ productId: 'p1', qty: 2, unitPrice: 10, lineDiscount: 0 },
-         { productId: 'p2a', qty: 1, unitPrice: 25, lineDiscount: 5 }],
-        { subtotal: 40, tax: 0, total: 40,
-          paymentParts: [{ method: 'نقدي', amount: 40 }], cashReceived: 40,
-          received: 40, change: 0 })));
+         { productId: 'p2a', qty: 1, unitPrice: 25, lineDiscount: 0 }],
+        { subtotal: 45, tax: 0, total: 45,
+          paymentParts: [{ method: 'نقدي', amount: 45 }], cashReceived: 45,
+          received: 45, change: 0 })));
     // dl-critical: لقطة بضريبة 0 لا تتجاوز نسبة الإعدادات 14.
     await ok('dl request with snapshot taxRate 0 under settings 14 is denied',
       assertFails(setDoc(doc(cashier, 'stores/main/saleRequests', 'req-snap-tax'), {
