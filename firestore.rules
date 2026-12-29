@@ -344,14 +344,14 @@ service cloud.firestore {
         : (data.get('paymentMethod', '') == 'محفظة' ? oldNum(data, 'total') : 0);
     }
     // 2أ+خطوة1: سطر طلب: كمية موجبة وسعر غير سالب وخصم سطر للمدير فقط وغير سالب ولا يتجاوز القيمة؛ unitPrice في الفاتورة وprice في الطلب فيُفحص الشكلان مرة واحدة.
-    // قيمة السطر بعد فحصه في مرور واحد (-1 للمرفوض): خصم أكبر من القيمة يجعلها سالبة فيرفضه فحص النصفين. نوع خاطئ يجعل المقارنة تُخطئ فيُرفض الطلب.
+    // قيمة السطر بمرور واحد: المرفوض -1e9 فيختلف المجموع عن أي فرعي مشروع؛ خصم غير المدير/السالب يُصفَّر فيختلف المجموع. سقف 12 عند إنشاء الطلب وبنوده لا تتغير عند الإكمال.
     function saleLineValue(line, allowDisc) {
       let unit = line.get('unitPrice', null);
       let p = unit is number ? unit : line.get('price', -1);
       let raw = line.get('lineDiscount', 0);
       let qty = line.get('qty', 0);
       return qty > 0 && p >= 0
-        ? qty * p - (allowDisc && raw > 0 ? raw : 0) : -1;
+        ? qty * p - (allowDisc && raw > 0 ? raw : 0) : -1000000000;
     }
     // مجموع بنود الطلب: بلا حلقات فيُفكّ أول 12 سطرًا على دالتين (سقف 10 متغيرات) وسقف السلة 12 في validRequest/validSale فلا سلة بلا فحص مجموع.
     // السماح 0.011 + 0.005×عدد الأصناف يغطي تقريب العميل لكل سطر (roundCents).
@@ -362,8 +362,7 @@ service cloud.firestore {
       let v3 = n > 3 ? saleLineValue(items[3], allowDisc) : 0;
       let v4 = n > 4 ? saleLineValue(items[4], allowDisc) : 0;
       let v5 = n > 5 ? saleLineValue(items[5], allowDisc) : 0;
-      return v0 >= 0 && v1 >= 0 && v2 >= 0 && v3 >= 0 && v4 >= 0 && v5 >= 0
-        ? v0 + v1 + v2 + v3 + v4 + v5 : -1;
+      return v0 + v1 + v2 + v3 + v4 + v5;
     }
     function saleItemsNextSum(items, n, allowDisc) {
       let v6 = n > 6 ? saleLineValue(items[6], allowDisc) : 0;
@@ -372,8 +371,7 @@ service cloud.firestore {
       let v9 = n > 9 ? saleLineValue(items[9], allowDisc) : 0;
       let v10 = n > 10 ? saleLineValue(items[10], allowDisc) : 0;
       let v11 = n > 11 ? saleLineValue(items[11], allowDisc) : 0;
-      return v6 >= 0 && v7 >= 0 && v8 >= 0 && v9 >= 0 && v10 >= 0 && v11 >= 0
-        ? v6 + v7 + v8 + v9 + v10 + v11 : -1;
+      return v6 + v7 + v8 + v9 + v10 + v11;
     }
     function saleItemsOk(data, storeId) {
       let items = data.items;
@@ -381,8 +379,7 @@ service cloud.firestore {
       let allowDisc = staffData(storeId).get('role', '') in ['admin', 'administrator', 'manager', 'مدير'];
       let first = saleItemsFirstSum(items, n, allowDisc);
       let next = saleItemsNextSum(items, n, allowDisc);
-      return first >= 0 && next >= 0 && n <= 12
-        && math.abs(data.subtotal - (first + next)) <= 0.011 + 0.005 * n;
+      return math.abs(data.subtotal - (first + next)) <= 0.011 + 0.005 * n;
     }
     // 2ب: شكل فاتورة الاستعادة (مدير): معادلة إجمالي وحقول مالية سليمة، بلا ربط طلب/عدّاد وبلا فحص بنود (سطور قديمة بـ price/total) وحتى 200 صنف لقديم مشروع — إنشاءً فقط؛ التحديث مثبّت الهوية أسفل.
     function adminSaleShape(data) {

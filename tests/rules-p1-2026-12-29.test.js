@@ -16,7 +16,7 @@ test('ق1 بند2: سقف 12 في validSale وvalidRequest، ولا تجاوز �
   assert.match(validSale, /data\.items\.size\(\) > 0 && data\.items\.size\(\) <= 12/);
   assert.match(validRequest, /data\.items\.size\(\) > 0 && data\.items\.size\(\) <= 12/);
   const itemsOk = slice('function saleItemsOk(data, storeId)', 'function adminSaleShape');
-  assert.match(itemsOk, /n <= 12/);
+  // سقف 12 عند الإنشاء (أعلاه) وبنود الطلب لا تتغير عند الإكمال.
   assert.doesNotMatch(itemsOk, /n > 12 \|\|/);
   // استثناء الاستعادة المشروعة: إنشاء مدير بشكل الاستعادة حتى 200.
   const shape = slice('function adminSaleShape(data)', 'function validSale(data, storeId)');
