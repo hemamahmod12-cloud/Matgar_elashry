@@ -30,12 +30,16 @@ function extractAppFunction(name) {
   }
   throw new Error(`unbalanced braces in ${name}`);
 }
-function runAppFunction(name, extra = {}) {
+function runAppFunction(names, extra = {}) {
   const context = { window: {}, setTimeout, clearTimeout, console,
-    MatgarUtils: Utils, recordHealthSuccess: () => {}, ...extra };
+    MatgarUtils: Utils, recordHealthSuccess: () => {},
+    // ج-2: refreshShiftMoney يقرأ هذا المتغير العام — بلا تعريف
+    // يرمي ReferenceError في الـ vm (لا undefined كخاصية).
+    COLLECTIONS_BACKEND_ENABLED: true, ...extra };
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(extractAppFunction(name), context);
+  // ج-2: البديل يستدعي refreshShiftMoney — تُحمَّل معه في نفس السياق.
+  for (const name of Array.isArray(names) ? names : [names]) vm.runInContext(extractAppFunction(name), context);
   return context;
 }
 
@@ -72,7 +76,7 @@ test('مطابقة الأرصدة: اختلاف النقدي أو الإجمال
 /* ——— البديل السلوكي: فشل التجديد + أرصدة مطابقة = إغلاق مسموح ——— */
 function fallbackCtx(shiftDoc, sales) {
   const health = [];
-  const ctx = runAppFunction('refreshShiftSalesFallback', {
+  const ctx = runAppFunction(['refreshShiftSalesFallback', 'refreshShiftMoney'], {
     state: {
       sales,
       expenses: [],

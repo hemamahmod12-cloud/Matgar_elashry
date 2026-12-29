@@ -2944,6 +2944,23 @@
   async function readShiftExpenses(shiftId) { return readShiftDocs('expenses', shiftId); }
   async function readShiftSales(shiftId) { return readShiftDocs('sales', shiftId); }
 
+  // ج-2 (2ب): قيود مردود طازجة لحظة الإغلاق — نفس نطاق التحميل
+  // الأولي حرفيًا (الكاشير قيوده هو + ما استرجعه هو، والمدير
+  // الكل)، فمردود جهاز آخر بعد تحميل الصفحة يُكتشف عند الإغلاق
+  // بدل إغلاق بمتوقع قديم. قيود المردود بلا shiftId (لها
+  // originalShiftId فقط) فلا يصلح لها readShiftDocs.
+  async function readReturnAdjustmentsFresh(currentUser) {
+    const isCashier = normalizeRole(currentUser && currentUser.role) === 'cashier';
+    if (!isCashier) return readCollection('returnAdjustments');
+    const id = String((currentUser && currentUser.id) || '');
+    const [own, returned] = await Promise.all([
+      readFiltered('returnAdjustments', 'cashierId', '==', id),
+      readFiltered('returnAdjustments', 'returnedBy', '==', id)
+        .catch(err => { if (isIndexError(err)) return []; throw err; })
+    ]);
+    return mergeById(own, returned);
+  }
+
   // دفعة ب (5): وردية واحدة طازجة من الخادم لحظة القرار —
   // مزامنة المدير اليدوية كانت تقرر من state.shifts المحلية:
   // وردية مفتوحة فعلًا تظهر مغلقة/غائبة محليًا فتُسقطها
@@ -4951,7 +4968,7 @@
     const now = Number(nowMs) || Date.now();
     if (!by || !at || now - at > PARKED_CLAIM_TTL_MS) return { state: 'free' };
     if (by === String(uid || '')) return { state: 'mine' };
-    return { state: 'theirs', byName: String(o.resumedByName || o.createdByName || 'كاشير آخر') };
+    return { state: 'theirs', by, byName: String(o.resumedByName || o.createdByName || 'كاشير آخر') };
   }
   // دفعة 5 (B7): المدير يسترجع معلّقة محجوزة لزميل — القواعد تسمح
   // للمدير بالتحديث أصلًا؛ المنع كان في العميل وحده. المعاملة
@@ -4971,6 +4988,22 @@
         throw Object.assign(
           new Error('الفاتورة المعلّقة مفتوحة الآن على جهاز ' + status.byName + ' — لا تُباع مرتين'),
           { code: 'parked-claimed', byName: status.byName });
+      }
+      // ج-1 (2ب): استيلاء مدير على معلّقة محجوزة لزميل — كان يمر
+      // بصمت بلا أي أثر. القيد داخل المعاملة نفسها فيُكتب مع
+      // الاستيلاء أو لا يُكتب شيء؛ byUserId من Auth الحالي كما
+      // تشترط القواعد (لا معرّف سجل المتجر)، والمدير وحده يمر
+      // هنا فقواعد التدقيق تقبله بأي فعل.
+      if (status.state === 'theirs' && isAdmin) {
+        tx.set(collection('auditLog').doc(createId()), {
+          action: 'استيلاء مدير على فاتورة معلّقة',
+          targetType: 'parkedOrders',
+          targetId: snap.id,
+          byUserId: currentUid(),
+          byUserName: String(byName || ''),
+          details: { orderId: snap.id, previousByName: status.byName, previousById: status.by || '' },
+          createdAt: serverTimestamp()
+        });
       }
       tx.update(ref, {
         resumedById: currentUidValue, resumedAtMs: now,
@@ -5520,6 +5553,7 @@
     bootstrapFirstAdmin,
     readOwnShifts,
     readShiftExpenses,
+    readReturnAdjustmentsFresh,
     readShiftById,
     readShiftSales,
     updateOwnUserFields,

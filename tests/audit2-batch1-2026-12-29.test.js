@@ -232,7 +232,10 @@ function makeFakeFirestore(seed = {}) {
       return updateFn(tx);
     }
   };
-  const firebase = { firestore: () => db, auth: () => ({ currentUser: { uid: 'admin1' } }) };
+  const firestoreFn = () => db;
+  // ج-1: قيد تدقيق الاستيلاء داخل المعاملة يستدعي serverTimestamp.
+  firestoreFn.FieldValue = { serverTimestamp: () => ({ __serverTimestamp: true }) };
+  const firebase = { firestore: firestoreFn, auth: () => ({ currentUser: { uid: 'admin1' } }) };
   return { docs, firebase };
 }
 function loadRepository(fake) {

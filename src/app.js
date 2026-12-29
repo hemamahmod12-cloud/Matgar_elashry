@@ -6170,6 +6170,53 @@ async function refreshShiftSales(shift){
 // صريح؛ اختلاف أو تعذّر قراءة الوردية يمنع برسالة تحمل السبب الحقيقي
 // (سبب التجديد + الكود). الطابور مفحوص فارغًا قبل التجديد أصلًا
 // (queuedShiftCloseBlock)، فلا بيع معلّق يفوت المقارنة.
+// ج-2 (2ب): مصروفات ومردودات الوردية طازجة لحظة الإغلاق.
+// تجديد المبيعات وحده لا يكشف مصروفًا أو مردودًا وصل من جهاز
+// آخر بعد تحميل الصفحة: الملخص نفسه يُحسب قبل التجديد وبعده
+// (فلا مرشح مكرر يختلف عنه)، وأي اختلاف أو تعذّر قراءة يمنع
+// الإغلاق برسالة صريحة بدل متوقع قديم. الوردية المفتوحة لا
+// تخزّن expensesTotal أصلًا (يُكتب عند الإغلاق فقط) فلا
+// مقارنة مخزّن/محلي ممكنة — المقارنة هنا محلي/طازج.
+// محلي فقط: النسخة المحلية هي الحقيقة. مسار القراءة غائب
+// (نسخة قديمة): يُسمح كما كان — لا بوابة على واجهة ناقصة.
+async function refreshShiftMoney(shift){
+  if(!COLLECTIONS_BACKEND_ENABLED || !shift || !shift.id) return { ok: true };
+  if(typeof MatgarCollections === 'undefined'
+      || !MatgarCollections.readShiftExpenses
+      || !MatgarCollections.readReturnAdjustmentsFresh) return { ok: true };
+  const before = MatgarUtils.shiftCloseSummary(shift, state.sales, state.expenses, 0, Date.now(), state.shifts, state.returnAdjustments, state.returnAdjustmentsTruncated);
+  let freshExpenses, freshReturns;
+  try{
+    freshExpenses = await MatgarUtils.withTimeout(
+      MatgarCollections.readShiftExpenses(shift.id), 10000, 'مهلة مصروفات الوردية');
+    freshReturns = await MatgarUtils.withTimeout(
+      MatgarCollections.readReturnAdjustmentsFresh(currentUser), 10000, 'مهلة قيود مردود الوردية');
+  }catch(error){
+    recordHealthError('تجديد مصروفات الوردية ومردوداتها', error);
+    return { ok: false, message: 'تعذّر تجديد مصروفات الوردية ومردوداتها من الخادم: ' + MatgarUtils.describeFirestoreError(error) + ' — حدّث الصفحة وأعد المحاولة' };
+  }
+  if(!Array.isArray(freshExpenses) || !Array.isArray(freshReturns)){
+    recordHealthError('تجديد مصروفات الوردية ومردوداتها', 'بيانات غير صالحة من الخادم');
+    return { ok: false, message: 'تعذّر تجديد مصروفات الوردية ومردوداتها — بيانات غير صالحة من الخادم؛ حدّث الصفحة وأعد المحاولة' };
+  }
+  const freshExpenseIds = new Set(freshExpenses.map(e => String(e.id)));
+  state.expenses = [...freshExpenses,
+    ...(state.expenses || []).filter(e => String(e.shiftId || '') !== String(shift.id)
+      && !freshExpenseIds.has(String(e.id)))];
+  const freshReturnIds = new Set(freshReturns.map(a => String(a.id)));
+  state.returnAdjustments = [...freshReturns,
+    ...(state.returnAdjustments || []).filter(a => !freshReturnIds.has(String(a.id)))];
+  const after = MatgarUtils.shiftCloseSummary(shift, state.sales, state.expenses, 0, Date.now(), state.shifts, state.returnAdjustments, state.returnAdjustmentsTruncated);
+  const diffs = [];
+  if(Math.abs(after.shiftExpenses - before.shiftExpenses) > 0.01) diffs.push(`المصروفات: ${money(before.shiftExpenses)} محليًا مقابل ${money(after.shiftExpenses)} على الخادم`);
+  if(Math.abs(after.cashReturnsOtherShift - before.cashReturnsOtherShift) > 0.01) diffs.push(`المردود النقدي من ورديات سابقة: ${money(before.cashReturnsOtherShift)} محليًا مقابل ${money(after.cashReturnsOtherShift)} على الخادم`);
+  if(diffs.length){
+    recordHealthError('تجديد مصروفات الوردية ومردوداتها', diffs.join('، '));
+    return { ok: false, message: 'وصل مصروف أو مردود جديد من جهاز آخر بعد تحميل الصفحة (' + diffs.join('، ') + ') — حدّث الصفحة وأعد الإغلاق بالملخص الجديد' };
+  }
+  recordHealthSuccess('تجديد مصروفات الوردية ومردوداتها');
+  return { ok: true };
+}
 async function refreshShiftSalesFallback(shift, refreshResult){
   const failReason = refreshResult && refreshResult.reason ? refreshResult.reason : 'error';
   const failCode = refreshResult && refreshResult.code ? ` (${refreshResult.code})` : '';
@@ -6197,6 +6244,13 @@ async function refreshShiftSalesFallback(shift, refreshResult){
     const detail = check.mismatches.map(m => `${m.field === 'cashSales' ? 'النقدي' : m.field === 'totalSales' ? 'الإجمالي' : 'عدد الفواتير'}: مخزّن ${m.stored} مقابل ${m.local} محليًا`).join('، ');
     recordHealthError('قراءة الوردية عند الإغلاق', `أرصدة مخزنة لا تطابق المحلي — ${detail}`);
     return { ok: false, message: prefix + '، وأرصدة الوردية المخزنة على الخادم لا تطابق البيانات المحلية (' + detail + ') — قد تكون فاتورة من جهاز آخر لم تصل هذا الجهاز؛ حدّث الصفحة وأعد المحاولة' };
+  }
+  // ج-2: أرصدة المبيعات وحدها لا تكفي — مصروف أو مردود وصل من
+  // جهاز آخر بعد تحميل الصفحة لا يظهر فيها؛ يُجدَّد ويُقارن
+  // قبل السماح بالإغلاق بالمحلي.
+  const moneyCheck = await refreshShiftMoney(shift);
+  if(!moneyCheck.ok){
+    return { ok: false, message: prefix + '، و' + moneyCheck.message };
   }
   recordHealthSuccess('قراءة الوردية عند الإغلاق');
   return { ok: true, localFallback: true };
@@ -6444,7 +6498,6 @@ async function openShiftManager(){
     // إنما المتوقع والفارق يُحسبان من أحدث حالة (عيب 20).
     // ملخص إغلاق الوردية (2026-12-21): تأكيد صريح بالملخص قبل
     // التنفيذ، وفرق بلا سبب لا يُغلق — يطلب سببًا مختصرًا إجباريًا.
-    await refreshShiftExpenses(shift);
     // 6: مبيعات الخادم لحظة الإغلاق لا لحظة فتح النافذة — فشل
     // التجديد يوقف الإغلاق بدل متوقع قديم وفارق وهمي أو رفض قواعد.
     // دفعة 5 (وردية #15): السبب الحقيقي لا «تحقق من الاتصال» عامة —
@@ -6462,6 +6515,19 @@ async function openShiftManager(){
         return;
       }
       usedLocalFallback = true;
+    }
+    // ج-2: مصروفات/مردودات طازجة لحظة الإغلاق في المسار العادي
+    // (البديل يفحصها داخله فلا تُفحص مرتين) — اختلاف أو تعذّر
+    // قراءة يمنع الإغلاق بمتوقع قديم. تجديد المصروفات الصامت
+    // السابق هنا أُلغي: refreshShiftMoney يجدّدها بفحص صارم.
+    if(!usedLocalFallback){
+      const moneyCheck = await refreshShiftMoney(shift);
+      if(!moneyCheck.ok){
+        closeShiftBtn.disabled = false;
+        closeShiftBtn.textContent = originalText;
+        toast(moneyCheck.message);
+        return;
+      }
     }
     const fallbackNote = usedLocalFallback ? '\n⚠️ تعذّر تجديد مبيعات الوردية — الإغلاق ببيانات محلية مطابقة لأرصدة الوردية المخزنة على الخادم' : '';
     const summary = MatgarUtils.shiftCloseSummary(shift, state.sales, state.expenses, closingCash, Date.now(), state.shifts, state.returnAdjustments, state.returnAdjustmentsTruncated);
@@ -6544,6 +6610,16 @@ async function closeOtherCashierShift(shiftId, afterClose){
       return;
     }
     usedLocalFallbackOther = true;
+  }
+  // ج-2: كما في الإغلاق العادي — البديل يفحصها داخله فلا تُفحص
+  // مرتين؛ هذا المسار لم يكن يجدّد المصروفات أصلًا قبل الإغلاق.
+  if(!usedLocalFallbackOther){
+    const moneyCheckOther = await refreshShiftMoney(shift);
+    if(!moneyCheckOther.ok){
+      toast(moneyCheckOther.message);
+      if(typeof afterClose === 'function') afterClose(); else openSystemHealth();
+      return;
+    }
   }
   const expectedCash = MatgarUtils.shiftCashSummary(shift, state.sales, state.expenses, Date.now(), state.shifts, state.returnAdjustments, state.returnAdjustmentsTruncated).expectedCash;
   const otherSummary = MatgarUtils.shiftCloseSummary(shift, state.sales, state.expenses, expectedCash, Date.now(), state.shifts, state.returnAdjustments, state.returnAdjustmentsTruncated);
