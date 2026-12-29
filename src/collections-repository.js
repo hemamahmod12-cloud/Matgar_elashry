@@ -354,7 +354,9 @@
   // (fetchFullHistory) تبقى بلا سقف عمدًا — النسخة تريد كل شيء.
   async function readCollection(name, limit) {
     let query = collection(name);
-    if (Number.isFinite(Number(limit)) && Number(limit) > 0) query = query.limit(Math.floor(Number(limit)));
+    // 16: حد كسري أصغر من 1 كان ينتج limit(0) فيعيد صفر مستندات.
+    const cap = Math.floor(Number(limit));
+    if (Number.isFinite(cap) && cap > 0) query = query.limit(cap);
     const snapshot = await query.get();
     return docsFromSnapshot(snapshot);
   }
@@ -362,7 +364,8 @@
   // قراءة بفلتر — للكاشير: مبيعاته هو فقط (القواعد تمنع قراءة مبيعات غيره).
   async function readFiltered(name, field, op, value, limit) {
     let query = collection(name).where(field, op, value);
-    if (Number.isFinite(Number(limit)) && Number(limit) > 0) query = query.limit(Math.floor(Number(limit)));
+    const cap = Math.floor(Number(limit));
+    if (Number.isFinite(cap) && cap > 0) query = query.limit(cap);
     const snapshot = await query.get();
     return docsFromSnapshot(snapshot);
   }
@@ -1095,7 +1098,8 @@
             .catch(err => { if (isIndexError(err)) return []; throw err; })
         ]).then(([own, returned]) => {
           const items = mergeById(own, returned);
-          return { items, truncated: false, totalKnown: items.length };
+          // 14: بلوغ سقف 501 في أي قراءة قصّ يُعلَن لا false ثابتة.
+          return { items, truncated: own.length > 500 || returned.length > 500, totalKnown: items.length };
         })
       : readReturnAdjustmentsAdmin();
     const [products, categories, settings, users, suppliers, parkedResult, expensesResult, shiftsResult,
@@ -1178,6 +1182,11 @@
       shiftsHistoryTruncated: shiftsResult.truncated,
       shiftsLoadedFromMs: shiftsResult.loadedFromMs,
       parkedOrdersTruncated: parkedResult.truncated,
+      // 14: بلوغ سقف قراءة المنتجات/التكاليف (5000) يُعلَن مقصوصًا
+      // في لوحة الصحة بدل قصّ صامت لمنيو ضخم (قد يكون كاملًا عند
+      // 5000 بالضبط — الإعلان «عند السقف» لا جزم بالنقص).
+      productsTruncated: products.length >= 5000,
+      productCostsTruncated: productCosts.length >= 5000,
       purchaseOrdersTruncated: purchaseOrdersResult.truncated,
       stockCountsTruncated: stockCountsResult.truncated,
       products: products.filter(item => !isDeletedFlag(item.deleted)),
@@ -4964,9 +4973,10 @@
     const o = order && typeof order === 'object' ? order : {};
     if (isDeletedFlag(o.deleted)) return { state: 'gone' };
     const by = String(o.resumedById || '');
-    const at = Number(o.resumedAtMs) || 0;
+    const at = parseArabicNumber(o.resumedAtMs) || 0;
     const now = Number(nowMs) || Date.now();
-    if (!by || !at || now - at > PARKED_CLAIM_TTL_MS) return { state: 'free' };
+    // 15: حجز مستقبلي بأكثر من 5 دقائق (ساعة جهاز متقدمة) حر.
+    if (!by || !at || at - now > 5 * 60 * 1000 || now - at > PARKED_CLAIM_TTL_MS) return { state: 'free' };
     if (by === String(uid || '')) return { state: 'mine' };
     return { state: 'theirs', by, byName: String(o.resumedByName || o.createdByName || 'كاشير آخر') };
   }

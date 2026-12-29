@@ -63,7 +63,7 @@ test('تحديث الكاش الاستباقي: تسجيل SW يستدعي updat
   assert.ok(!offline.includes('matgar-sw-controller-reload'), 'حارس المرة الواحدة أزيل');
   assert.ok(offline.includes('__matgarCartCount'), 'تأجيل الإعادة أثناء سلة مفتوحة');
   assert.ok(offline.includes('window.location.reload()'), 'إعادة تحميل لالتقاط النسخة الجديدة');
-  assert.match(read('sw.js'), /matgar-elashry-shell-v103/);
+  assert.match(read('sw.js'), /matgar-elashry-shell-v104/);
   // دفعة 4: SW الجديد لا يتولى عند التثبيت بل برسالة من زر «حدّث الآن».
   assert.ok(read('sw.js').includes("type === 'SKIP_WAITING'"), 'التفعيل برسالة من البانر');
   assert.ok(read('sw.js').includes('skipWaiting()'), 'skipWaiting موجود عبر الرسالة');

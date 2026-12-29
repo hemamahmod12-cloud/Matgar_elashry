@@ -2215,6 +2215,25 @@
     if (Math.abs(local.cashSales - stored.cashSales) > 0.01) mismatches.push({ field: 'cashSales', stored: stored.cashSales, local: local.cashSales });
     if (Math.abs(local.totalSales - stored.totalSales) > 0.01) mismatches.push({ field: 'totalSales', stored: stored.totalSales, local: local.totalSales });
     if (Math.abs(local.salesCount - stored.salesCount) > 0.01) mismatches.push({ field: 'salesCount', stored: stored.salesCount, local: local.salesCount });
+    // 13: حقول إضافية تُقارن إن حضرت مقروءة فقط — الغائب/غير
+    // المقروء (وردية قديمة؛ expensesTotal يُكتب عند الإغلاق فقط)
+    // يُتخطى لا يُصفَّر فيمنع بلا سبب. cardSales المخزنة = كل غير
+    // النقدي (بطاقة+محفظة) كما تكتبها معاملة البيع، لا البطاقة وحدها.
+    const extra = [
+      ['cardSales', ((summary && summary.cardSales) || 0) + ((summary && summary.walletSales) || 0)],
+      ['walletSales', (summary && summary.walletSales) || 0],
+      ['expensesTotal', (summary && summary.shiftExpenses) || 0],
+      ['cashReturnsOtherShift', (summary && summary.cashReturnsOtherShift) || 0]
+    ];
+    extra.forEach(([field, localValue]) => {
+      const storedValue = parseArabicNumber(storedShift && storedShift[field]);
+      if (storedValue === null) return;
+      stored[field] = storedValue;
+      local[field] = localValue;
+      if (Math.abs(localValue - storedValue) > 0.01) {
+        mismatches.push({ field, stored: storedValue, local: localValue });
+      }
+    });
     return { match: mismatches.length === 0, stored, local, mismatches };
   }
 
@@ -4255,9 +4274,11 @@
     const o = order && typeof order === 'object' ? order : {};
     if (isDeletedFlag(o.deleted)) return { state: 'gone' };
     const by = String(o.resumedById || '');
-    const at = Number(o.resumedAtMs) || 0;
+    const at = parseArabicNumber(o.resumedAtMs) || 0;
     const now = Number(nowMs) || Date.now();
-    if (!by || !at || now - at > PARKED_CLAIM_TTL_MS) return { state: 'free' };
+    // 15: حجز مستقبلي بأكثر من 5 دقائق (ساعة جهاز متقدمة) لا
+    // يحبس المعلّقة حتى تلحقها الساعات الأخرى — يُعامل حرًا.
+    if (!by || !at || at - now > 5 * 60 * 1000 || now - at > PARKED_CLAIM_TTL_MS) return { state: 'free' };
     if (by === String(uid || '')) return { state: 'mine' };
     return { state: 'theirs', byName: String(o.resumedByName || o.createdByName || 'كاشير آخر') };
   }

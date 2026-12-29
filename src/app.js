@@ -16,7 +16,7 @@ const KEYS = { products:'products', sales:'sales', moves:'moves', categories:'ca
 // موضع نسخة الآخر — الكائن مجمّد والنسخ بنشر {...} أو Object.assign
 // على هدف جديد فارغ).
 const DEFAULT_SETTINGS = Object.freeze({ storeName: 'مطعم وكافيه العشري', taxRate:0, currency:'ج.م', invoiceCounter:1000, startupNotice:'', contactPhone:'', contactWhatsapp:'', ownerWhatsapp:'', contactAddress:'', welcomeLanguage:'ar', deliveryFee:0, kitchenLateMinutes:15, kitchenSimpleMode:false, defaultMinQty:5, printPaperWidth:80, printAutoReceipt:false, printAutoKitchen:false, assistantIncludeCosts:false });
-let state = { products: [], deletedProducts: [], sales: [], operationalSales: [], moves: [], categories: [], settings: { ...DEFAULT_SETTINGS }, users: [], suppliers: [], parked: [], expenses: [], shifts: [], customers: [], returnAdjustments: [], productCosts: [], purchaseOrders: [], stockCounts: [], saleCosts: [], ledgerMoves: [], ledgerMovesTruncated: false, purchaseOrdersTruncated: false, stockCountsTruncated: false, parkedOrdersTruncated: false };
+let state = { products: [], deletedProducts: [], sales: [], operationalSales: [], moves: [], categories: [], settings: { ...DEFAULT_SETTINGS }, users: [], suppliers: [], parked: [], expenses: [], shifts: [], customers: [], returnAdjustments: [], productCosts: [], purchaseOrders: [], stockCounts: [], saleCosts: [], ledgerMoves: [], ledgerMovesTruncated: false, purchaseOrdersTruncated: false, stockCountsTruncated: false, parkedOrdersTruncated: false, productsTruncated: false, productCostsTruncated: false };
 window.MatgarAppState = state;
 // مفاتيح نقاط الولاء في إعدادات تاريخية لا تدخل حالة التطبيق ولا
 // تُعاد كتابتها؛ حفظ الإعدادات التالي يحذفها من المستند نفسه.
@@ -736,6 +736,8 @@ async function loadAll(){
       state.purchaseOrdersTruncated = next.purchaseOrdersTruncated === true;
       state.stockCountsTruncated = next.stockCountsTruncated === true;
       state.parkedOrdersTruncated = next.parkedOrdersTruncated === true;
+      state.productsTruncated = next.productsTruncated === true;
+      state.productCostsTruncated = next.productCostsTruncated === true;
       // ترحيل التكلفة القديمة عند دخول المدير، وحذفها من حالة
       // الكاشير المحلية فورًا (لا تظهر ولا تُحفظ من جهازه).
       await migrateLegacyProductCosts();
@@ -793,6 +795,8 @@ async function loadAll(){
     state.purchaseOrdersTruncated = false;
     state.stockCountsTruncated = false;
     state.parkedOrdersTruncated = false;
+    state.productsTruncated = false;
+    state.productCostsTruncated = false;
     if(localAdmin) await migrateLegacyProductCosts();
     else stripLegacyBuyPrice();
     if(loadSessionStale()) return;
@@ -839,6 +843,8 @@ async function loadAll(){
     state.purchaseOrdersTruncated = false;
     state.stockCountsTruncated = false;
     state.parkedOrdersTruncated = false;
+    state.productsTruncated = false;
+    state.productCostsTruncated = false;
     // كاش العملاء ومتغيرات نافذة التاريخ من الجلسة السابقة
     // تُصفَّر مع الحالة، وإلا ظهر عملاء/اكتمال تاريخ قديم
     // فوق حالة فارغة فاشلة التحميل.
@@ -1653,7 +1659,7 @@ function downloadCsvTemplate(){
   // المثال وحده فقط عند فراغ المنيو.
   const currentProducts = (state.products || []).filter(p => !MatgarUtils.isDeletedFlag(p.deleted));
   const dataRows = currentProducts.length
-    ? MatgarUtils.sortProductsByMenuCategory(currentProducts).map(p => [p.name,MatgarUtils.normalizeBarcode(p.barcode),MatgarUtils.normalizeMenuCategory(p.category),MatgarUtils.costValueOf(state.productCosts, p.id),p.sellPrice??0,p.qty??0,p.minQty??0,p.unit||'قطعة',MatgarUtils.menuTypeOf(p),p.description||'',JSON.stringify(p.sizes||[]),JSON.stringify(p.modifiers||[]),p.preparationTime||0,p.kitchenStation||'main',p.active === false ? 'لا' : 'نعم'])
+    ? MatgarUtils.sortProductsByMenuCategory(currentProducts).map(p => [p.name,MatgarUtils.normalizeBarcode(p.barcode),MatgarUtils.normalizeMenuCategory(p.category),MatgarUtils.costValueOf(state.productCosts, p.id),p.sellPrice??0,p.qty??0,p.minQty??0,p.unit||'قطعة',MatgarUtils.menuTypeOf(p),p.description||'',JSON.stringify(p.sizes||[]),JSON.stringify(p.modifiers||[]),p.preparationTime||0,p.kitchenStation||'main',!MatgarUtils.isActiveFlag(p.active) ? 'لا' : 'نعم'])
     : [sampleProduct];
   const note = 'الباركود هو هوية الصنف الثابتة: املأه لكل صنف ولا تغيّره، وعندها يحدّث الاستيراد الصنف نفسه حتى لو عدّلت اسمه.';
   const bytes = MatgarUtils.buildStyledXlsx([{
@@ -1725,7 +1731,7 @@ async function exportProductsCsv(){
   const headers = ['اسم الصنف','الباركود','الفئة','تكلفة الصنف','سعر البيع','الكمية','حد التنبيه','الوحدة','نوع الصنف في المنيو','الوصف','الأحجام','الإضافات','مدة التحضير','محطة التحضير','ظاهر للبيع'];
   // التكلفة من المجموعة السرية (شاشة مدير فقط)؛ لا تكلفة على مستند
   // المنتج ولا في أي تصدير يصل للكاشير.
-  const rows = MatgarUtils.sortProductsByMenuCategory(products).map(p => [p.name,MatgarUtils.normalizeBarcode(p.barcode),MatgarUtils.normalizeMenuCategory(p.category),MatgarUtils.costValueOf(state.productCosts, p.id),p.sellPrice??0,p.qty??0,p.minQty??0,p.unit||'قطعة',MatgarUtils.menuTypeOf(p),p.description||'',JSON.stringify(p.sizes||[]),JSON.stringify(p.modifiers||[]),p.preparationTime||0,p.kitchenStation||'main',p.active === false ? 'لا' : 'نعم']);
+  const rows = MatgarUtils.sortProductsByMenuCategory(products).map(p => [p.name,MatgarUtils.normalizeBarcode(p.barcode),MatgarUtils.normalizeMenuCategory(p.category),MatgarUtils.costValueOf(state.productCosts, p.id),p.sellPrice??0,p.qty??0,p.minQty??0,p.unit||'قطعة',MatgarUtils.menuTypeOf(p),p.description||'',JSON.stringify(p.sizes||[]),JSON.stringify(p.modifiers||[]),p.preparationTime||0,p.kitchenStation||'main',!MatgarUtils.isActiveFlag(p.active) ? 'لا' : 'نعم']);
   // ملف Excel احترافي منسق بهوية المنصة؛ الباركود نص دائمًا حتى لا تضيع
   // الأصفار البادئة عند الفتح وإعادة الاستيراد، والأرقام أرقام بتنسيق مالي.
   const bytes = MatgarUtils.buildStyledXlsx([{
@@ -3850,7 +3856,7 @@ function renderPeriodReport() {
     ${totals.unknownCostItems ? `<div class="period-note">⚠️ ${totals.unknownCostItems} سطر بيع بلا تكلفة معروفة — هامش الربح وصافي الربح تقديريان حتى تُدخل تكلفة هذه الأصناف.</div>` : ''}
     <div class="card period-panel" style="margin-top:12px;">
       <div class="h2">تدقيق الأسعار والمخزون ${salesAudit.total ? `<span class="pill pill-bad">${salesAudit.total} فرق</span>` : '<span class="pill pill-ok">لا فروق</span>'}</div>
-      <div class="muted" style="font-size:13px;margin-bottom:8px;">يقارن أسعار أسطر فواتير الفترة بسعر المنيو الحالي، ويعيد حساب مجموع سلة فوق 12 صنفًا، ويقارن حركات مخزون البيع بأسطر فواتيرها، ويقارن مجاميع الورديات المغلقة بإعادة حسابها من الفواتير. فرق السعر قد يكون تغيّر سعر شرعي بعد البيع — راجع القائمة، لا تعني إدانة. فُحصت ${salesAudit.checkedSales} فاتورة${salesAudit.movesChecked ? '' : ' · حركات المخزون غير محمّلة — افتح شاشة المخزون لتفعيل مقارنتها'}${salesAudit.skippedNoMenu ? ` · ${salesAudit.skippedNoMenu} سطر بلا صنف في المنيو لم يُحكم عليه` : ''}.</div>
+      <div class="muted" style="font-size:13px;margin-bottom:8px;">يقارن أسعار أسطر فواتير الفترة بسعر المنيو الحالي، ويعيد حساب مجموع سلة فوق 12 صنفًا، ويقارن حركات مخزون البيع بأسطر فواتيرها، ويقارن مجاميع الورديات المغلقة بإعادة حسابها من الفواتير. فرق السعر قد يكون تغيّر سعر شرعي بعد البيع — راجع القائمة، لا تعني إدانة. فُحصت ${salesAudit.checkedSales} فاتورة${salesAudit.movesChecked ? '' : ' · حركات المخزون غير محمّلة — افتح شاشة المخزون لتفعيل مقارنتها'}${salesAudit.skippedNoMenu ? ` · ${salesAudit.skippedNoMenu} سطر بلا صنف في المنيو لم يُحكم عليه` : ''}${salesAudit.skippedUnpriceable ? ` · ${salesAudit.skippedUnpriceable} سطر بلا سعر قابل للحكم لم يُحكم عليه` : ''}.</div>
       ${salesAudit.priceDeviations.length ? `<div class="h2" style="font-size:14px;">أسعار دون المنيو (${salesAudit.priceDeviations.length})</div>` + salesAudit.priceDeviations.slice(0, 10).map(f => `
         <div class="period-list-row"><span>فاتورة #${esc(f.invoiceNo ?? '—')} · ${esc(f.name)}</span><span class="muted">سعر المنيو ${money(f.menuPrice)} · بيع ${money(f.linePrice)} × ${f.qty}</span><strong class="num">فرق ${money(f.menuPrice - f.linePrice)}</strong></div>`).join('') : ''}
       ${salesAudit.overTwelve.length ? `<div class="h2" style="font-size:14px;margin-top:10px;">سلال فوق 12 صنفًا بمجموع مخالف للفرعي (${salesAudit.overTwelve.length})</div>` + salesAudit.overTwelve.map(f => `
@@ -6241,7 +6247,7 @@ async function refreshShiftSalesFallback(shift, refreshResult){
   const summary = MatgarUtils.shiftCloseSummary(shift, state.sales, state.expenses, 0, Date.now(), state.shifts, state.returnAdjustments, state.returnAdjustmentsTruncated);
   const check = MatgarUtils.shiftStoredBalancesMatch(fresh, summary);
   if(!check.match){
-    const detail = check.mismatches.map(m => `${m.field === 'cashSales' ? 'النقدي' : m.field === 'totalSales' ? 'الإجمالي' : 'عدد الفواتير'}: مخزّن ${m.stored} مقابل ${m.local} محليًا`).join('، ');
+    const detail = check.mismatches.map(m => `${{ cashSales: 'النقدي', totalSales: 'الإجمالي', salesCount: 'عدد الفواتير', cardSales: 'غير النقدي', walletSales: 'المحفظة', expensesTotal: 'المصروفات', cashReturnsOtherShift: 'المردود النقدي' }[m.field] || m.field}: مخزّن ${m.stored} مقابل ${m.local} محليًا`).join('، ');
     recordHealthError('قراءة الوردية عند الإغلاق', `أرصدة مخزنة لا تطابق المحلي — ${detail}`);
     return { ok: false, message: prefix + '، وأرصدة الوردية المخزنة على الخادم لا تطابق البيانات المحلية (' + detail + ') — قد تكون فاتورة من جهاز آخر لم تصل هذا الجهاز؛ حدّث الصفحة وأعد المحاولة' };
   }
@@ -6984,15 +6990,20 @@ async function getSystemHealthSnapshot(recordPerf = true){
       Number(lastSettingsSave.at), Number(lastSuccessBySource['حفظ البيانات (settings)']) || 0);
   }
   // د: أعلام اقتطاع النافذة تُمرَّر للفحص — بلا نافذة (0) لا قصّ.
-  const historyTruncated = (historyWindowStartMs || 0) > 0 ? [
-    ...(shiftsHistoryTruncated ? ['الورديات'] : []),
-    ...((salesHistoryCompleteFromMs || 0) > (historyWindowStartMs || 0) ? ['المبيعات'] : []),
-    ...((expensesHistoryCompleteFromMs !== null && (expensesHistoryCompleteFromMs || 0) > (historyWindowStartMs || 0)) ? ['المصروفات'] : []),
-    ...(state.returnAdjustmentsTruncated ? ['قيود المردود'] : []),
-    ...(state.purchaseOrdersTruncated ? ['أوامر الشراء'] : []),
-    ...(state.stockCountsTruncated ? ['الجرد'] : []),
-    ...(state.parkedOrdersTruncated ? ['المعلّقة'] : [])
-  ] : [];
+  const historyTruncated = [
+    ...((historyWindowStartMs || 0) > 0 ? [
+      ...(shiftsHistoryTruncated ? ['الورديات'] : []),
+      ...((salesHistoryCompleteFromMs || 0) > (historyWindowStartMs || 0) ? ['المبيعات'] : []),
+      ...((expensesHistoryCompleteFromMs !== null && (expensesHistoryCompleteFromMs || 0) > (historyWindowStartMs || 0)) ? ['المصروفات'] : []),
+      ...(state.returnAdjustmentsTruncated ? ['قيود المردود'] : []),
+      ...(state.purchaseOrdersTruncated ? ['أوامر الشراء'] : []),
+      ...(state.stockCountsTruncated ? ['الجرد'] : []),
+      ...(state.parkedOrdersTruncated ? ['المعلّقة'] : [])
+    ] : []),
+    // 14: سقفا المنتجات/التكاليف لا علاقة لهما بنافذة التاريخ.
+    ...(state.productsTruncated ? ['المنتجات (عند سقف 5000)'] : []),
+    ...(state.productCostsTruncated ? ['تكاليف المنتجات (عند سقف 5000)'] : [])
+  ];
   const health = MatgarUtils.systemHealthChecks({
     nowMs: Date.now(),
     isAdmin,

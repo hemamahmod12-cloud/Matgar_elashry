@@ -43,5 +43,5 @@ test('مسح سجل الأخطاء: تأكيد داخل المنصة', () => {
 });
 
 test('الكاش v62', () => {
-  assert.match(read('sw.js'), /matgar-elashry-shell-v103/);
+  assert.match(read('sw.js'), /matgar-elashry-shell-v104/);
 });
