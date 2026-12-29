@@ -27,7 +27,7 @@
      سكربتات وأنماط مضمّنة، وframe-ancestors لا يعمل في meta
      أصلًا (يحتاج ترويسة خادم، وGitHub Pages لا يتيحها) فلا
      حماية من التضمين الخارجي حاليًا — لا تدّعِ غير ذلك. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://hemamahmod12-cloud.github.io; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com wss://*.firebaseio.com; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com https://www.google.com/recaptcha/ 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://hemamahmod12-cloud.github.io; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com wss://*.firebaseio.com https://www.google.com/recaptcha/; frame-src https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
 <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
 <!-- defer: تنزيل Firebase بالتوازي مع تحليل الصفحة بدل حجب أول رسم.
      ترتيب التنفيذ محفوظ: السكربتات الكلاسيكية أسفل الصفحة لا تستخدم
@@ -36,6 +36,7 @@
      د-تحسين: سلامة المصدر (SRI) — بصمة sha384 لكل SDK من gstatic
      (جُلبت 2026-12-24 من firebasejs/10.7.1)؛ ملف مغيَّر يُرفض تحميله. -->
 <script defer src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js" integrity="sha384-yuGdyIzzYtOBlBG6JOWn+Ey9kpq7HocusNuxEGyyohr1eEyXpeEyehIIXC/hznw4" crossorigin="anonymous"></script>
+<script defer src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-check-compat.js" integrity="sha384-rxbD+YIVHadImwEcPc07/NNXIMwVf3RtXkQUgI0cE4GzDCFQ9IQ+kLvlefJ/Eb7E" crossorigin="anonymous"></script>
 <script defer src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js" integrity="sha384-nwX2Qpkhc2sv6L0ZPkLefLGguao67toSowvePuQvGF6cG+8MUphGI2uI94Ls3JF7" crossorigin="anonymous"></script>
 <script defer src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js" integrity="sha384-lI+CxEx/bCvWP1b0OK13j5HTrTZP7yf1xle8TVOFq2smz6KC1RChTarRV/RHP5PP" crossorigin="anonymous"></script>
   <script>

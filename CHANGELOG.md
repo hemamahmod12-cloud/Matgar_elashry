@@ -1,5 +1,9 @@
 # سجل التغييرات — مطعم وكافيه العشري
 
+## App Check — 2026-12-29 (v106)
+تهيئة Firebase App Check بـ reCAPTCHA v3 (مفتاح موقع علني أنشأه أبو وسجّل مفتاحه السري في Console): تحميل firebase-app-check-compat 10.7.1 من gstatic بـ SRI محسوب من الملف الفعلي وcrossorigin، وتخزينه مسبقًا في SW، وactivate بعد initializeApp وقبل auth بتجديد رموز تلقائي. فشل App Check أو غياب SDK لا يكسر الدخول (try/catch ويكمل auth) — مرحلة مراقبة، الإنفاذ Enforcement غير مفعّل بعد. CSP: استثناءات reCAPTCHA الضيقة فقط (script/connect/frame على google.com/recaptcha وrecaptcha.google.com/recaptcha).
+اختبارات: tests/app-check-2026-12-29.test.js (4: فشلت قبل ونجحت بعد — تهيئة بالمفتاح، فشلها لا يمنع auth، غياب SDK لا يمنع auth، وسم SRI وCSP وتخزين SW). كاش v105→v106.
+
 ## إصلاحات قواعد المرحلة 1 (بنود 2،4،5) — 2026-12-29 (v105)
 1. بند 2: سقف 12 سطرًا في validRequest/validSale وإزالة تجاوز saleItemsOk عند n>12 فمجموع الأصناف يُفحص دائمًا؛ استعادة مدير لفاتورة قديمة >12 تبقى ممكنة عبر adminSaleShape (حتى 200). حارس واجهة: سطر جديد رقم 13 وتأكيد سلة مسترجعة فوق 12 يُرفضان برسالة «قسّم الفاتورة»، وزيادة كمية سطر موجود تمر.
 2. بند 4: تحديث المدير لفاتورة يثبّت returned (دلاليًا مع شفاء صيغ قديمة) وinvoiceNo وcashierId وshiftId.

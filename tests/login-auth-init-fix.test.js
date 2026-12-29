@@ -56,7 +56,7 @@ test('تثبيت SW يجلب سكربتات Firebase بوضع cors لا no-cors 
     return fakeResponse('ok');
   });
   await sw.lifecycle('install');
-  assert.equal(modes.length, 3);
+  assert.equal(modes.length, 4);
   assert.ok(modes.every(m => m === 'cors'), `modes=${modes}`);
 });
 

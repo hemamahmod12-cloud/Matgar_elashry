@@ -1,4 +1,4 @@
-const CACHE_NAME = 'matgar-elashry-shell-v105';
+const CACHE_NAME = 'matgar-elashry-shell-v106';
 const CACHE_PREFIX = 'matgar-elashry-shell-';
 // نواة لا تعمل المنصة بدونها: فشل تخزين أيٍّ منها يُفشل التثبيت كله
 // فيبقى الـ SW القديم خادمًا بدل نسخة نصف مخزنة تفتح مكسورة أوفلاين.
@@ -49,6 +49,7 @@ const SAME_ORIGIN_SHELL = [
 // الآن يُفشل التثبيت فيبقى SW القديم بكاشه السليم خادمًا.
 const THIRD_PARTY_SHELL = [
   'https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js',
+  'https://www.gstatic.com/firebasejs/10.7.1/firebase-app-check-compat.js',
   'https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js',
   'https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js'
 ];
