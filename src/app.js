@@ -1822,12 +1822,31 @@ async function importProductsCsv(e){
       toast('جاري تجهيز مكوّن Excel...');
       try{ await ensureXlsx(); }catch(_e){ toast('تعذر تحميل مكوّن Excel؛ استخدم CSV أو جرّب مرة أخرى'); e.target.value = ''; return; }
       try{
-        const book = XLSX.read(bytes, { type:'array', cellDates:false });
+        // بند 16: الفك نفسه محدود — الورقة الأولى فقط (بقية الورق لا
+        // تُفك أصلًا) وصفوف حتى السقف+1 لكشف التجاوز، وبلا صيغ/HTML/
+        // أنماط لا يحتاجها الاستيراد. أسماء الورق باقية للتحذير أسفل.
+        const book = XLSX.read(bytes, { type:'array', cellDates:false, sheetRows: MatgarUtils.IMPORT_MAX_ROWS + 1, sheets: 0, cellFormula:false, cellHTML:false, cellStyles:false });
         if(book.SheetNames.length > 1){
           sheetWarning = `الملف فيه ${book.SheetNames.length} ورقات («${book.SheetNames.join('»، «')}») — قُرئت الورقة الأولى فقط («${book.SheetNames[0]}») وتُجاهلت الورقات الأخرى؛ استورد كل ورقة في ملف مستقل إن أردتها`;
         }
         const firstSheet = book.Sheets[book.SheetNames[0]];
+        // سقف الصفوف/الأعمدة/الخلايا من نطاق الورقة قبل sheet_to_json
+        // (هو الذي يخصص مصفوفة الصفوف×الأعمدة)، ورفض كامل بلا جزئي.
+        const sheetRange = firstSheet && firstSheet['!ref'] ? XLSX.utils.decode_range(firstSheet['!ref']) : null;
+        const sheetRowCount = sheetRange ? sheetRange.e.r - sheetRange.s.r + 1 : 0;
+        const sheetColCount = sheetRange ? sheetRange.e.c - sheetRange.s.c + 1 : 0;
+        const limitProblem = MatgarUtils.importLimitProblem(
+          sheetRowCount, sheetColCount, sheetRowCount * sheetColCount, 0);
+        if(limitProblem){ toast(limitProblem); e.target.value = ''; return; }
         const rawRows = XLSX.utils.sheet_to_json(firstSheet, { header:1, defval:'' });
+        // خلية نصية متمددة بعد الفك (سلسلة مشتركة ضخمة) تُرفض كاملة
+        // قبل أي معالجة أو JSON.parse لأحجام/إضافات.
+        let maxCellChars = 0;
+        for(const cells of rawRows) for(const cell of cells || []){
+          if(typeof cell === 'string' && cell.length > maxCellChars) maxCellChars = cell.length;
+        }
+        const cellProblem = MatgarUtils.importLimitProblem(0, 0, 0, maxCellChars);
+        if(cellProblem){ toast(cellProblem); e.target.value = ''; return; }
         // ملفات المنصة المنزّلة تحمل صف عنوان وتنبيه قبل الترويسة؛ نتخطى
         // حتى أول صف فيه عمود «اسم الصنف» حتى تبقى قابلة لإعادة الاستيراد.
         let headerRowIndex = rawRows.findIndex(cells =>
@@ -1856,6 +1875,9 @@ async function importProductsCsv(e){
         return;
       }
     }else{
+      // نفس سقف Excel على CSV قبل الفك: رفض كامل بلا استيراد جزئي.
+      const textProblem = MatgarUtils.importTextLimitProblem(text);
+      if(textProblem){ toast(textProblem); e.target.value = ''; return; }
       rowEntries = MatgarUtils.parseCSVWithMeta(text).rows;
     }
     if(rowEntries.length === 0){ toast('تعذر قراءة الملف. استخدم ملف XLSX أو CSV بنفس أعمدة النموذج'); e.target.value = ''; return; }

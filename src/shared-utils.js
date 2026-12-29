@@ -1535,6 +1535,37 @@
     return records;
   }
 
+  // سقف استيراد المنيو بعد الفك وقبل المعالجة (بند 16): حد 5MB مضغوط
+  // وحده لا يكفي — ملف Excel خبيث يتمدد بعد الفك لملايين الصفوف/الخلايا
+  // فيجمّد جلسة المدير. الشرعي الموثق منيو 15 عمودًا، فالسقوف فوقه
+  // بكثير، وتجاوز أي سقف رفض كامل بلا استيراد جزئي.
+  const IMPORT_MAX_ROWS = 5000;
+  const IMPORT_MAX_COLS = 64;
+  const IMPORT_MAX_CELLS = 150000;
+  const IMPORT_MAX_CELL_CHARS = 10000;
+
+  function importLimitProblem(rows, cols, cells, maxCellChars) {
+    const tail = ' — قسّم الملف أو نظّفه ثم استورد من جديد. لم يُستورد شيء.';
+    if (rows > IMPORT_MAX_ROWS) return 'الملف كبير: أكثر من ' + IMPORT_MAX_ROWS + ' صف' + tail;
+    if (cols > IMPORT_MAX_COLS) return 'الملف كبير: أكثر من ' + IMPORT_MAX_COLS + ' عمودًا' + tail;
+    if (cells > IMPORT_MAX_CELLS) return 'الملف كبير: أكثر من ' + IMPORT_MAX_CELLS + ' خلية' + tail;
+    if (maxCellChars > IMPORT_MAX_CELL_CHARS) return 'الملف فيه خلية أطول من ' + IMPORT_MAX_CELL_CHARS + ' حرف' + tail;
+    return null;
+  }
+
+  // سقف CSV قبل الفك: عدّ أسطر رخيص بتوقف مبكر، وأعمدة الترويسة بأكبر
+  // فاصل فيها. الأسطر المقتبسة قد ترفع العد قليلًا، والسقف واسع أصلًا.
+  function importTextLimitProblem(text) {
+    const source = String(text || '');
+    let rows = source ? 1 : 0;
+    for (let i = 0; i < source.length && rows <= IMPORT_MAX_ROWS; i += 1) {
+      if (source[i] === '\n') rows += 1;
+    }
+    const firstLine = source.slice(0, source.indexOf('\n') < 0 ? source.length : source.indexOf('\n'));
+    const cols = Math.max(...[',', ';', '\t'].map(d => firstLine.split(d).length));
+    return importLimitProblem(rows, cols, rows * cols, 0);
+  }
+
   // قراءة CSV مع بيانات الصفوف اللازمة لتقرير الاستيراد: رقم الصف والأعمدة
   // الموجودة فعلًا في الملف. غياب عمود (الكمية مثلًا) يختلف عن وجوده بقيمة
   // صفر؛ الأول يعني «لا تغيير» عند تحديث صنف موجود، والثاني قيمة مقصودة.
@@ -6244,6 +6275,7 @@
   global.MatgarUtils = Object.freeze({
     escapeHtml, isAdminRole, normalizeRole, internalEmailForUsername, usernameEmailProblem, isAdminUser, sameId, findById, mergeSettingsForm, validateSettingsForm, auditTimeMs, expensesInRange, isTrueFlag, isFalseFlag, isReturned, isDeletedFlag, isActiveFlag, isActiveSale, normalizeReturnedFlag, parseArabicNumber, expenseAmount, expenseCategory, normalizeExpenseRecord, normalizeBarcode, barcodeKey, roundMoney, sumMoneyField, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
     csvCells, mapCsvHeader, parseCSV, parseCSVWithMeta, prepareMenuImport, importNumber,
+    IMPORT_MAX_ROWS, IMPORT_MAX_COLS, IMPORT_MAX_CELLS, IMPORT_MAX_CELL_CHARS, importLimitProblem, importTextLimitProblem,
     csvCell, findDuplicateProduct, shiftCashSummary, shiftCloseSummary, shiftStoredBalancesMatch, expenseBelongsToShift, expenseShiftIdFor, storeOverviewSummary, lowStockProducts, currentStockRows, isAlreadyReturnedError, validReturnAdjustment, expiryAlertProducts,
     PAYMENT_METHODS, paymentPartsOf, paymentPartsCorrupt, paymentAmountOf, paymentCashAmount, paymentLabel,
     normalizeWhatsappNumber, dailyWhatsappSummary, whatsappDailyLink, whatsappExcelSharePlan,
