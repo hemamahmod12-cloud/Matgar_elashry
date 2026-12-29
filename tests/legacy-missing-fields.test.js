@@ -246,7 +246,7 @@ test('validUserUpdate لا يفتح ثغرة: حذف active موجود مرفو�
 test('القواعد: التحديث يستخدم validUserUpdate والإنشاء ما زال validUser', () => {
   assert.match(rules, /function validUserUpdate\(data\)/);
   assert.match(rules, /allow update: if validUserUpdate\(request\.resource\.data\)/);
-  assert.match(rules, /allow create: if \(isAdmin\(storeId\) \|\| isBootstrapAdmin\(storeId, userId\)\)\s*\n?\s*&& validUser\(request\.resource\.data, userId\)/);
+  assert.match(rules, /allow create: if \(isAdmin\('main'\) \|\| isBootstrapAdmin\('main', userId\)\)\s*\n?\s*&& validUser\(request\.resource\.data, userId\)/);
 });
 
 test('فتح وردية لمستخدم قديم بلا active ينجح في العميل ويكتب المؤشر', async () => {

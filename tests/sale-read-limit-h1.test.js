@@ -131,9 +131,9 @@ function saleAccessTotal(itemCount) {
 
 test('ح-1: وصولات قواعد معاملة بيع 12 صنفًا ≤ حد 20', () => {
   // الدالتان موصولتان فعلًا بمساري الكتابة (لا عدّ لدالة يتيمة).
-  assert.ok(code.includes('productQtyChangeHasMove(storeId, productId)'),
+  assert.ok(code.includes("productQtyChangeHasMove('main', productId)"),
     'تحديث المنتج لا يستدعي productQtyChangeHasMove');
-  assert.ok(code.includes('validStockMoveCreate(storeId, moveId)'),
+  assert.ok(code.includes("validStockMoveCreate('main', moveId)"),
     'إنشاء الحركة لا يستدعي validStockMoveCreate');
   // إنشاء العميل يمر من customerCreatedBySale لا Updated: نفس العدّ.
   assert.equal(accessCalls('customerCreatedBySale'), accessCalls('customerUpdatedBySale'),

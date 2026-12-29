@@ -937,19 +937,19 @@ service cloud.firestore {
           // 8: رقم فاتورة قديم نصي ('1005') أو غائب يطابق قيدًا مطبَّعًا — المساواة الصارمة كانت ترفض قيد المراجعة فيقتل الاسترجاع كله.
           && oldNum(d.details, 'invoiceNo') == oldNum(sale, 'invoiceNo'));
     }
-    // المتجر: قراءة للموظف، ولا كتابة مباشرة من العميل.
-    match /stores/{storeId} {
-      allow read: if isStaff(storeId);
+    // متجر واحد main فقط (بند 7): أي storeId آخر لا يطابق شيئًا فيُرفض إنشاءً وقراءة؛ قراءة للموظف، ولا كتابة مباشرة من العميل. 'main' حرفيًا في كل استدعاء — صفر تعبيرات مضافة على مسار البيع.
+    match /stores/main {
+      allow read: if isStaff('main');
       allow write: if false;
       // المستخدمون: المدير يدير، وكل موظف يقرأ سجله هو.
       match /users/{userId} {
         // صاحب السجل يقرأ سجله دائمًا ليتعرف العميل على حالته (موقوف/محذوف) برسالة صحيحة؛ بقية البيانات ما زالت خلف isStaff/isAdmin.
-        allow get: if isAdmin(storeId) || (signedIn() && userId == request.auth.uid);
-        allow list: if isAdmin(storeId);
-        allow create: if (isAdmin(storeId) || isBootstrapAdmin(storeId, userId))
+        allow get: if isAdmin('main') || (signedIn() && userId == request.auth.uid);
+        allow list: if isAdmin('main');
+        allow create: if (isAdmin('main') || isBootstrapAdmin('main', userId))
           && validUser(request.resource.data, userId)
           && noPasswordFields(request.resource.data)
-          && (isAdmin(storeId) || request.resource.data.role == 'admin');
+          && (isAdmin('main') || request.resource.data.role == 'admin');
         // المدير يدير السجلات؛ الموظف يحدّث مؤشر ورديته واسمه المعروض فقط، ولا يغيّر اسم مستخدمه/دوره/تفعيله/بريده بنفسه. حذف/إيقاف المدير لنفسه ممنوع حمايةً
         // من قفل المتجر، وحذف آخر مدير يبقى حدًا موثقًا على Spark.
         allow update: if validUserUpdate(request.resource.data)
@@ -959,170 +959,170 @@ service cloud.firestore {
             || (('passwordHash' in resource.data) && request.resource.data.passwordHash == resource.data.passwordHash))
           && (
             // 12: مدير بدور قديم (مدير/manager/ADMIN) يحدّث مؤشر ورديته — مقارنة role == 'admin' حرفيًا كانت ترفضه.
-            (isAdmin(storeId) && !(userId == request.auth.uid
+            (isAdmin('main') && !(userId == request.auth.uid
               && (!(staffRole(request.resource.data)
                     in ['admin', 'administrator', 'manager', 'مدير'])
                 || !flagOn(request.resource.data.get('active', true)))))
-            || (isStaff(storeId) && userId == request.auth.uid
+            || (isStaff('main') && userId == request.auth.uid
               && changedOnly(['activeShiftId', 'name', 'lastLoginAt'])
-              && activeShiftPointerOk(storeId, userId)) // الاسم المعروض مسموح للموظف بنفسه (مسار تعديل الحساب الشخصي بلا تغيير اسم المستخدم/البريد)؛ username وauthEmail مقفلان — إرجاع name بعدما كسرته د-تحسين بحذفه، فرفض فحص المحاكي «cashier still changes own display name» عند L757
+              && activeShiftPointerOk('main', userId)) // الاسم المعروض مسموح للموظف بنفسه (مسار تعديل الحساب الشخصي بلا تغيير اسم المستخدم/البريد)؛ username وauthEmail مقفلان — إرجاع name بعدما كسرته د-تحسين بحذفه، فرفض فحص المحاكي «cashier still changes own display name» عند L757
           );
-        allow delete: if isAdmin(storeId) && userId != request.auth.uid;
+        allow delete: if isAdmin('main') && userId != request.auth.uid;
       }
       // د-تحسين: حجز اسم المستخدم — مستند واحد لكل اسم (المعرّف هو الاسم الصغير نفسه) فلا يُنشئ جهازان مستخدمين بنفس الاسم في نفس اللحظة. الإنشاء/الحذف للمدير
       // فقط؛ القراءة للموظف ليفحص التكرار قبل الإنشاء. العميل يحجز قبل إنشاء الحساب ويحرر عند الفشل أو تغيير الاسم.
       match /usernames/{username} {
         // دفعة D: الحجز/التحرير مسارا مدير فقط في العميل، فقراءة الحجز للمدير وحده — كاشير كان يعدّد الأسماء المحجوزة.
-        allow get: if isAdmin(storeId);
-        allow list: if isAdmin(storeId);
-        allow create: if (isAdmin(storeId)
+        allow get: if isAdmin('main');
+        allow list: if isAdmin('main');
+        allow create: if (isAdmin('main')
           && username.size() > 0 && username.size() <= 100
           && request.resource.data.uid is string
           && request.resource.data.uid.size() > 0
           && request.resource.data.keys().hasAll(['uid']))
           // دفعة C م-12: إعداد أول ضيق — حجز اسم المدير الأول لنفسه داخل دفعة الإعداد، والاسم يطابق سجله بعدها.
-          || (bootstrapReady(storeId)
+          || (bootstrapReady('main')
             && request.resource.data.uid == request.auth.uid
-            && existsAfter(docRef(storeId, 'users', request.auth.uid))
-            && getAfter(docRef(storeId, 'users', request.auth.uid)).data.username is string
-            && getAfter(docRef(storeId, 'users', request.auth.uid)).data.username.lower() == username);
+            && existsAfter(docRef('main', 'users', request.auth.uid))
+            && getAfter(docRef('main', 'users', request.auth.uid)).data.username is string
+            && getAfter(docRef('main', 'users', request.auth.uid)).data.username.lower() == username);
         allow update: if false;
-        allow delete: if isAdmin(storeId);
+        allow delete: if isAdmin('main');
       }
       // الإعدادات: مستند main للموظف، والقائمة للمدير.
       match /settings/{docId} {
-        allow get: if (isStaff(storeId) && docId == 'main')
-          || (isAdmin(storeId) && docId == 'bootstrap'); // ت-5: bootstrap للمدير فقط (العميل لا يقرأه أصلًا)
-        allow list: if isAdmin(storeId);
-        allow create: if (isAdmin(storeId) && docId == 'main'
+        allow get: if (isStaff('main') && docId == 'main')
+          || (isAdmin('main') && docId == 'bootstrap'); // ت-5: bootstrap للمدير فقط (العميل لا يقرأه أصلًا)
+        allow list: if isAdmin('main');
+        allow create: if (isAdmin('main') && docId == 'main'
           && validSettings(request.resource.data))
-          || (docId == 'bootstrap' && bootstrapReady(storeId)
+          || (docId == 'bootstrap' && bootstrapReady('main')
             && ('initialized' in request.resource.data)
             && request.resource.data.initialized == true
             && ('adminUid' in request.resource.data)
             && request.resource.data.adminUid == request.auth.uid)
-          || (docId == 'main' && bootstrapReady(storeId)
+          || (docId == 'main' && bootstrapReady('main')
             && validSettings(request.resource.data));
-        allow update: if isAdmin(storeId) && docId == 'main'
+        allow update: if isAdmin('main') && docId == 'main'
           && validSettings(request.resource.data);
         allow delete: if false;
       }
       // الأصناف: قراءة للموظف، وإنشاء وتعديل للمدير بتحقق.
       match /products/{productId} {
-        allow read: if isStaff(storeId);
-        allow create: if isAdmin(storeId) && validProduct(request.resource.data);
+        allow read: if isStaff('main');
+        allow create: if isAdmin('main') && validProduct(request.resource.data);
         // تغيير الكمية لا يمر وحده أبدًا: معرّف حركة حتمي من الفاتورة والمنتج واتجاه كمية مطابق (ح-1: بلا قراءة مستند — قراءة الفاتورة لكل صنف كانت تقتل بيع 12
         // صنفًا فوق حد 20 وصولًا؛ وجود الفاتورة وملكيتها يُتحققان في كتابات المعاملة الأخرى). بقية حقول المنتج للمدير فقط. حذف ناعم/استرجاع من المدير يمر وحده
         // حتى لو كان المستند القديم ناقص حقول validProduct — نقل صنف للسلة لا يجب أن يفشل بسبب بيانات تاريخية لا علاقة لها بالحذف.
         allow update: if (validProductUpdate(request.resource.data)
           && (
-            (isStaff(storeId)
+            (isStaff('main')
               && changedOnly(['qty', 'updatedAt', 'updatedBy', 'lastStockMoveId', 'lastSaleId', 'deleted'])
               && (!('deleted' in request.resource.data) || request.resource.data.deleted == false)
               && !flagOn(resource.data.get('deleted', false))
               && request.resource.data.updatedBy == request.auth.uid
-              && productQtyChangeHasMove(storeId, productId))
-            || isAdmin(storeId)
+              && productQtyChangeHasMove('main', productId))
+            || isAdmin('main')
           ))
-          || (isAdmin(storeId)
+          || (isAdmin('main')
             && changedOnly(['deleted', 'deletedAt'])
             && request.resource.data.deleted is bool);
-        allow delete: if isAdmin(storeId);
+        allow delete: if isAdmin('main');
       }
 
       // الفئات: قراءة للموظف، وكتابة للمدير.
       match /categories/{categoryId} {
-        allow read: if isStaff(storeId);
-        allow create: if isAdmin(storeId)
+        allow read: if isStaff('main');
+        allow create: if isAdmin('main')
           && ('name' in request.resource.data) && request.resource.data.name is string
           && request.resource.data.name.size() > 0
           && ('deleted' in request.resource.data) && request.resource.data.deleted is bool;
-        allow update: if isAdmin(storeId)
+        allow update: if isAdmin('main')
           && ((changedOnly(['deleted']) && request.resource.data.deleted is bool)
             || (('name' in request.resource.data) && request.resource.data.name is string
               && request.resource.data.name.size() > 0
               && ('deleted' in request.resource.data) && request.resource.data.deleted is bool));
-        allow delete: if isAdmin(storeId);
+        allow delete: if isAdmin('main');
       }
 
       // التكلفة السرية: المدير فقط قراءة وكتابة وحذفًا — الكاشير لا يقرأها خارج الواجهة إطلاقًا، ولا توجد في أي مستند يصله.
       match /productCosts/{productId} {
-        allow read: if isAdmin(storeId);
-        allow create, update: if isAdmin(storeId)
+        allow read: if isAdmin('main');
+        allow create, update: if isAdmin('main')
           && validProductCost(request.resource.data);
-        allow delete: if isAdmin(storeId);
+        allow delete: if isAdmin('main');
       }
 
       // لقطة تكلفة وقت البيع (المرحلة 3-3): المدير فقط قراءةً
       // وكتابةً وحذفًا — الكاشير لا يراها إطلاقًا. معرّف اللقطة
       // هو معرّف فاتورتها، وسطورها أرقام غير سالبة.
       match /saleCosts/{saleId} {
-        allow read: if isAdmin(storeId);
-        allow create, update: if isAdmin(storeId)
+        allow read: if isAdmin('main');
+        allow create, update: if isAdmin('main')
           && request.resource.data.saleId == saleId
           && request.resource.data.lines is list
           && request.resource.data.lines.size() > 0
           && request.resource.data.lines.size() <= 200
           && request.resource.data.totalCost is number
           && request.resource.data.totalCost >= 0;
-        allow delete: if isAdmin(storeId);
+        allow delete: if isAdmin('main');
       }
 
       // مفتاح Gemini: المدير يكتبه مرة وكل موظف مسجل يقرأه ليعمل المساعد للكل (قرار المالك 2026-12-24)؛ الكتابة للمدير فقط. تنبيه: كاشير مسجل قد يستخرجه تقنيًا من طلبه — مقبول بقرار المالك والمفتاح قابل للتدوير.
       match /adminSecrets/{secretId} {
-        allow get: if isStaff(storeId) && secretId == 'aiKey';
-        allow create, update: if isAdmin(storeId) && secretId == 'aiKey'
+        allow get: if isStaff('main') && secretId == 'aiKey';
+        allow create, update: if isAdmin('main') && secretId == 'aiKey'
           && request.resource.data.key is string
           && request.resource.data.key.size() > 0
           && request.resource.data.key.size() <= 200;
-        allow delete: if isAdmin(storeId) && secretId == 'aiKey';
+        allow delete: if isAdmin('main') && secretId == 'aiKey';
       }
 
       // أوامر الشراء (فيها تكلفة الاستلام) وجلسات الجرد (فيها قيمة الفروق): للمدير فقط إنشاءً واستلامًا وتسوية وقراءة.
       match /purchaseOrders/{orderId} {
-        allow read: if isAdmin(storeId);
-        allow create, update: if isAdmin(storeId)
+        allow read: if isAdmin('main');
+        allow create, update: if isAdmin('main')
           && validPurchaseOrder(request.resource.data);
-        allow delete: if isAdmin(storeId);
+        allow delete: if isAdmin('main');
       }
 
       // جلسات الجرد: المدير فقط قراءة وكتابة.
       match /stockCounts/{countId} {
-        allow read: if isAdmin(storeId);
-        allow create, update: if isAdmin(storeId)
+        allow read: if isAdmin('main');
+        allow create, update: if isAdmin('main')
           && validStockCount(request.resource.data);
-        allow delete: if isAdmin(storeId);
+        allow delete: if isAdmin('main');
       }
 
       // المورّدون: المدير فقط قراءة وكتابة.
       match /suppliers/{supplierId} {
-        allow read: if isAdmin(storeId);
-        allow create: if isAdmin(storeId)
+        allow read: if isAdmin('main');
+        allow create: if isAdmin('main')
           && ('name' in request.resource.data) && request.resource.data.name is string
           && request.resource.data.name.size() > 0
           && ('deleted' in request.resource.data) && request.resource.data.deleted is bool;
-        allow update: if isAdmin(storeId)
+        allow update: if isAdmin('main')
           && ((changedOnly(['deleted']) && request.resource.data.deleted is bool)
             || (('name' in request.resource.data) && request.resource.data.name is string
               && request.resource.data.name.size() > 0
               && ('deleted' in request.resource.data) && request.resource.data.deleted is bool));
-        allow delete: if isAdmin(storeId);
+        allow delete: if isAdmin('main');
       }
 
       // الفواتير: المدير يقرأ الكل، والكاشير فواتيره والعمليات الجارية.
       match /sales/{saleId} {
         // resource == null: فحص وجود قبل الإنشاء — بدونه يُرفض الكاشير. ح-4: فاتورة زامَنها المدير عن صاحبها (cashierId المدير) يراها صاحبها الأصلي أيضًا بـ
         // originalCashierId.
-        allow get: if isAdmin(storeId) || (isStaff(storeId)
+        allow get: if isAdmin('main') || (isStaff('main')
           && (resource == null || resource.data.get('cashierId', '') == request.auth.uid || resource.data.get('originalCashierId', '') == request.auth.uid || operationalSale(resource.data)));
-        allow list: if isAdmin(storeId)
-          || (isStaff(storeId) && (resource.data.get('cashierId', '') == request.auth.uid || resource.data.get('originalCashierId', '') == request.auth.uid || operationalSale(resource.data) || boardListSale(resource.data)));
+        allow list: if isAdmin('main')
+          || (isStaff('main') && (resource.data.get('cashierId', '') == request.auth.uid || resource.data.get('originalCashierId', '') == request.auth.uid || operationalSale(resource.data) || boardListSale(resource.data)));
         // إنشاء مباشر بلا طلب مكتمل وعدّاد مطابق ممنوع. المدير في الاستعادة فقط يستطيع إعادة فواتير تاريخية بلا طلب بيع — وبشكل
         // مالي متسق (2ب: معادلة إجمالي + حقول سليمة)، لا أي مستند حر.
-        allow create: if (isStaff(storeId) && validSale(request.resource.data, storeId)
+        allow create: if (isStaff('main') && validSale(request.resource.data, 'main')
             && request.resource.data.saleRequestId == saleId)
-          || (isAdmin(storeId) && adminSaleShape(request.resource.data));
-        allow update: if isStaff(storeId) && (
+          || (isAdmin('main') && adminSaleShape(request.resource.data));
+        allow update: if isStaff('main') && (
           // مطبخ: صاحب الفاتورة أو المدير، انتقال للأمام فقط. حارس kitchenStatus حتى لا تُبطل فاتورة مستعادة بلا الحالة الشرط كله بخطأ؛ البديل الأخير (بلا حالة
           // ← تحضير) صار قابلًا للوصول فعلًا بعد الحارس. دفعة ب (6): المالك الأصلي مسمّى صراحةً — فاتورة زامَنها المدير عن صاحبها (cashierId المدير) كان فرع
           // التقديم لا يذكر originalCashierId إطلاقًا، فحق صاحبها في تقديم مطبخها/توصيلها غير مضمون في القاعدة نفسها. المحطة تشغيلية مشتركة: الطلب المفتوح
@@ -1130,7 +1130,7 @@ service cloud.firestore {
           (changedOnly(['kitchenStatus', 'kitchenUpdatedAt', 'kitchenCreatedAt'])
             && !returnedLegacy(resource.data)
             && request.resource.data.kitchenStatus in ['preparing', 'ready', 'served']
-            && (isAdmin(storeId) || resource.data.get('cashierId', '') == request.auth.uid
+            && (isAdmin('main') || resource.data.get('cashierId', '') == request.auth.uid
               || resource.data.get('originalCashierId', '') == request.auth.uid
               || operationalSale(resource.data))
             && (
@@ -1147,7 +1147,7 @@ service cloud.firestore {
           // المدير عن صاحبها يقدّم توصيلها صاحبها الأصلي كما يقدّمه صاحب cashierId.
           || (changedOnly(['deliveryStatus', 'deliveryUpdatedAt'])
             && !returnedLegacy(resource.data)
-            && (isAdmin(storeId) || resource.data.get('cashierId', '') == request.auth.uid
+            && (isAdmin('main') || resource.data.get('cashierId', '') == request.auth.uid
               || resource.data.get('originalCashierId', '') == request.auth.uid
               || operationalSale(resource.data))
             && (
@@ -1170,15 +1170,15 @@ service cloud.firestore {
             && request.resource.data.returned == true
             && request.resource.data.returnedBy == request.auth.uid
             // ح-4: صاحب الفاتورة الأصلي (زامَنها المدير عنه) يرجعها كما يرجعها صاحب cashierId — بلا permission-denied.
-            && (isAdmin(storeId) || resource.data.get('cashierId', '') == request.auth.uid || resource.data.get('originalCashierId', '') == request.auth.uid)
+            && (isAdmin('main') || resource.data.get('cashierId', '') == request.auth.uid || resource.data.get('originalCashierId', '') == request.auth.uid)
             && 'returnRequestId' in request.resource.data
-            && existsAfter(docRef(storeId, 'returnRequests', request.resource.data.returnRequestId))
-            && getAfter(docRef(storeId, 'returnRequests', request.resource.data.returnRequestId)).data.get('status', '') == 'completed'
-            && getAfter(docRef(storeId, 'returnRequests', request.resource.data.returnRequestId)).data.saleId == saleId
-            && getAfter(docRef(storeId, 'returnRequests', request.resource.data.returnRequestId)).data.cashierId == request.auth.uid)
+            && existsAfter(docRef('main', 'returnRequests', request.resource.data.returnRequestId))
+            && getAfter(docRef('main', 'returnRequests', request.resource.data.returnRequestId)).data.get('status', '') == 'completed'
+            && getAfter(docRef('main', 'returnRequests', request.resource.data.returnRequestId)).data.saleId == saleId
+            && getAfter(docRef('main', 'returnRequests', request.resource.data.returnRequestId)).data.cashierId == request.auth.uid)
           // 2ب+ق1: تحديث المدير شكل استعادة متسق (adminSaleShape) بهوية مثبّتة: returned دلاليًا (شفاء صيغة قديمة لنفس القيمة) وinvoiceNo
           // عدديًا وcashierId/shiftId إن وُجدا صالحين (الغائب/الفارغ يُشفى) — قلب مرتجعة أو نقل فاتورة مرفوض؛ الاستعادة حذفٌ ثم إنشاء.
-          || (isAdmin(storeId) && adminSaleShape(request.resource.data)
+          || (isAdmin('main') && adminSaleShape(request.resource.data)
             && request.resource.data.returned == returnedLegacy(resource.data)
             && request.resource.data.invoiceNo == oldNum(resource.data, 'invoiceNo')
             && (!(resource.data.get('cashierId', '') is string && resource.data.get('cashierId', '').size() > 0)
@@ -1190,47 +1190,47 @@ service cloud.firestore {
         // (حذف ما ليس في النسخة) — حدّ موثق: إغلاقه الكامل يكسر
         // الاستعادة؛ بلا خادم لا تفرّق القواعد بين حذف استعادة وحذف
         // عبث، فالمدير الشرعي يبقى موضع ثقة هنا.
-        allow delete: if isAdmin(storeId);
+        allow delete: if isAdmin('main');
       }
 
       // حركات المخزون: المدير يقرأ، والإنشاء بتحقق.
       match /stockMoves/{moveId} {
-        allow read: if isAdmin(storeId);
-        allow create: if validStockMoveCreate(storeId, moveId);
+        allow read: if isAdmin('main');
+        allow create: if validStockMoveCreate('main', moveId);
         allow update: if false;
         // 2ب: الحذف للمدير وحده لأن الاستعادة الكاملة تحذف الحركات
         // الحالية ثم تنشئ حركات النسخة (التحديث ممنوع أصلًا) — حدّ
         // موثق كحذف الفاتورة: بلا خادم لا تفرّق القواعد بين حذف
         // استعادة وحذف عبث.
-        allow delete: if isAdmin(storeId);
+        allow delete: if isAdmin('main');
       }
 
       // طلبات البيع: المدير يقرأ الكل، والكاشير طلباته المعلّقة.
       match /saleRequests/{requestId} {
         // resource == null: فحص وجود قبل الإنشاء — بدونه يُرفض الكاشير.
-        allow get: if isAdmin(storeId) || (isStaff(storeId)
+        allow get: if isAdmin('main') || (isStaff('main')
           && (resource == null || resource.data.get('cashierId', '') == request.auth.uid));
-        allow list: if isAdmin(storeId);
-        allow create: if isStaff(storeId) && validRequest(request.resource.data, storeId);
-        allow update: if isStaff(storeId)
+        allow list: if isAdmin('main');
+        allow create: if isStaff('main') && validRequest(request.resource.data, 'main');
+        allow update: if isStaff('main')
           && resource.data.get('cashierId', '') == request.auth.uid
           && resource.data.get('status', '') == 'pending'
           && request.resource.data.status == 'completed'
           && changedOnly(['status', 'saleId', 'invoiceNo', 'completedAt',
               'customerId', 'deliveryFee', 'loyaltyPointsRedeemed', 'loyaltyDiscount'])
           && request.resource.data.saleId == requestId
-          && validSaleRequestComplete(storeId, requestId);
-        allow delete: if isAdmin(storeId);
+          && validSaleRequestComplete('main', requestId);
+        allow delete: if isAdmin('main');
       }
 
       // طلبات المرتجع: المدير يقرأ الكل، والكاشير طلباته لفاتورة صاحبه.
       match /returnRequests/{requestId} {
         // resource == null: فحص وجود قبل الإنشاء — بدونه يُرفض الكاشير.
-        allow get: if isAdmin(storeId) || (isStaff(storeId)
+        allow get: if isAdmin('main') || (isStaff('main')
           && (resource == null || resource.data.get('cashierId', '') == request.auth.uid));
-        allow list: if isAdmin(storeId);
+        allow list: if isAdmin('main');
         // دفعة D: طلب الاسترجاع مربوط بفاتورة موجودة غير مرتجعة لصاحبه/الأصلي/المدير — طلب يتيم أو لفاتورة زميل مرفوض من الإنشاء لا عند التنفيذ فقط.
-        allow create: if isStaff(storeId)
+        allow create: if isStaff('main')
           && request.resource.data.get('cashierId', '') == request.auth.uid
           && request.resource.data.get('status', '') == 'pending'
           && request.resource.data.saleId is string
@@ -1240,72 +1240,72 @@ service cloud.firestore {
           && request.resource.data.items.size() <= 200
           && request.resource.data.keys().hasOnly(
             ['cashierId', 'saleId', 'items', 'status', 'createdAt'])
-          && exists(docRef(storeId, 'sales', request.resource.data.saleId))
-          && !flagOn(get(docRef(storeId, 'sales',
+          && exists(docRef('main', 'sales', request.resource.data.saleId))
+          && !flagOn(get(docRef('main', 'sales',
               request.resource.data.saleId)).data.get('returned', false))
-          && (isAdmin(storeId)
-            || get(docRef(storeId, 'sales',
+          && (isAdmin('main')
+            || get(docRef('main', 'sales',
                 request.resource.data.saleId)).data.get('cashierId', '')
               == request.auth.uid
-            || get(docRef(storeId, 'sales',
+            || get(docRef('main', 'sales',
                 request.resource.data.saleId)).data.get('originalCashierId', '')
               == request.auth.uid);
-        allow update: if isStaff(storeId)
+        allow update: if isStaff('main')
           && resource.data.get('cashierId', '') == request.auth.uid
           && resource.data.get('status', '') == 'pending'
           && request.resource.data.status == 'completed'
           && changedOnly(['status', 'completedAt'])
-          && existsAfter(docRef(storeId, 'sales', resource.data.saleId))
-          && getAfter(docRef(storeId, 'sales', resource.data.saleId)).data.returned == true
-          && getAfter(docRef(storeId, 'sales', resource.data.saleId)).data.returnRequestId == requestId;
-        allow delete: if isAdmin(storeId);
+          && existsAfter(docRef('main', 'sales', resource.data.saleId))
+          && getAfter(docRef('main', 'sales', resource.data.saleId)).data.returned == true
+          && getAfter(docRef('main', 'sales', resource.data.saleId)).data.returnRequestId == requestId;
+        allow delete: if isAdmin('main');
       }
 
       // ح-3: قيود مردود الورديات المغلقة/الغائبة — قراءة لصاحب الفاتورة أو المسترجع أو المدير، وإنشاء مربوط بالمعاملة فقط.
       match /returnAdjustments/{adjustmentId} {
-        allow get, list: if isAdmin(storeId) || (isStaff(storeId)
+        allow get, list: if isAdmin('main') || (isStaff('main')
           && (resource.data.get('cashierId', '') == request.auth.uid
               || resource.data.returnedBy == request.auth.uid));
         // فرع المدير أولًا: استعادة دفعة كبيرة لا تستهلك وصولات مستندات validReturnAdjustment لكل قيد (حد الوصولات).
-        allow create: if (isAdmin(storeId) && validReturnAdjustmentRestore(adjustmentId))
-          || (isStaff(storeId) && validReturnAdjustment(storeId, adjustmentId));
+        allow create: if (isAdmin('main') && validReturnAdjustmentRestore(adjustmentId))
+          || (isStaff('main') && validReturnAdjustment('main', adjustmentId));
         // 2ب: تحديث القيد للمدير وحده وبشكل الاستعادة الصارم نفسه
         // (لا تعديل حر لمبالغ/حالة قيد)؛ والحذف للمدير وحده لأن
         // الاستعادة الكاملة تحذف ما ليس في النسخة — حدّ موثق كحذف الفاتورة.
-        allow update: if isAdmin(storeId) && validReturnAdjustmentRestore(adjustmentId);
-        allow delete: if isAdmin(storeId);
+        allow update: if isAdmin('main') && validReturnAdjustmentRestore(adjustmentId);
+        allow delete: if isAdmin('main');
       }
 
       // عدّادات الفواتير: قراءة للموظف، والقائمة للمدير.
       match /invoiceCounters/{counterId} {
-        allow get: if isStaff(storeId);
-        allow list: if isAdmin(storeId);
-        allow create: if isAdmin(storeId)
-          || (bootstrapReady(storeId) && counterId in ['main', 'shift'])
-          || (isStaff(storeId) && counterId == 'shift'
+        allow get: if isStaff('main');
+        allow list: if isAdmin('main');
+        allow create: if isAdmin('main')
+          || (bootstrapReady('main') && counterId in ['main', 'shift'])
+          || (isStaff('main') && counterId == 'shift'
             && request.resource.data.lastCashierId == request.auth.uid
-            && existsAfter(docRef(storeId, 'shifts', request.resource.data.lastShiftId)))
+            && existsAfter(docRef('main', 'shifts', request.resource.data.lastShiftId)))
           // عدّاد رئيسي غير موجود أصلًا: الكاشير ينشئه ضمن معاملة البيع نفسها إن طابق الفاتورة بعد المعاملة — كان الإنشاء ممنوعًا عليه فيرفض أول بيع بعد فقدان العدّاد.
-          || (isStaff(storeId) && counterId == 'main'
-            && validCounterSaleLink(storeId));
+          || (isStaff('main') && counterId == 'main'
+            && validCounterSaleLink('main'));
         // العدّاد يتقدم خطوة واحدة فقط ويرتبط بفاتورة/وردية بعد المعاملة؛ المدير يستطيع ضبطه في الاستعادة بشرط عدم الرجوع في main أبدًا؛ والمسح (من Firebase
         // Console) يصفّر بحذف+إنشاء لا تحديث.
-        allow update: if (isStaff(storeId) && counterId == 'main'
-            && validCounterSaleLink(storeId))
-          || (isStaff(storeId) && counterId == 'shift'
+        allow update: if (isStaff('main') && counterId == 'main'
+            && validCounterSaleLink('main'))
+          || (isStaff('main') && counterId == 'shift'
             && ('nextShiftNo' in resource.data)
             // حارس نوع: عدّاد نصي قديم ('5') كان يجعل + 1 خطأ تنفيذيًا فيرفض التحديث كله (حتى للمدير)؛ بلا نوع صحيح يصبح الفرع false نظيفًا فيمر فرع isAdmin.
             && resource.data.nextShiftNo is int
             && request.resource.data.nextShiftNo == resource.data.nextShiftNo + 1
             && request.resource.data.lastCashierId == request.auth.uid
-            && existsAfter(docRef(storeId, 'shifts', request.resource.data.lastShiftId))
-            && getAfter(docRef(storeId, 'shifts', request.resource.data.lastShiftId)).data.get('shiftNo', 0)
+            && existsAfter(docRef('main', 'shifts', request.resource.data.lastShiftId))
+            && getAfter(docRef('main', 'shifts', request.resource.data.lastShiftId)).data.get('shiftNo', 0)
                 == resource.data.nextShiftNo
-            && getAfter(docRef(storeId, 'shifts', request.resource.data.lastShiftId)).data.get('openedById', '')
+            && getAfter(docRef('main', 'shifts', request.resource.data.lastShiftId)).data.get('openedById', '')
                 == request.auth.uid)
           // م-2: شفاء عدّاد ورديات قديم خاطئ النوع (نصي/كسري/غائب/<1) بيد الكاشير نفسه قبل معاملة الفتح، بقيمة مشتقة آمنة فقط: ceil القديم كما يحسبه العميل (≤
           // oldNum+1)، أو 1 للفاسد، وحقلا الشفاء وحدهما — لا قفز ولا مساس بآخر وردية/كاشير.
-          || (isStaff(storeId) && counterId == 'shift'
+          || (isStaff('main') && counterId == 'shift'
             && (!('nextShiftNo' in resource.data)
                 || !(resource.data.nextShiftNo is int) || resource.data.nextShiftNo < 1)
             && 'nextShiftNo' in request.resource.data
@@ -1316,7 +1316,7 @@ service cloud.firestore {
             && changedOnly(['nextShiftNo', 'updatedAt']))
           // فرع المدير: ضبط العدّاد مسموح بشرط عدم الرجوع أبدًا — كتابة مباشرة كانت تستطيع إرجاعه فيتكرر رقم فاتورة/وردية. المسح من Firebase Console يصفّر
           // العدّاد بحذف ثم إنشاء (لا تحديث) فلا يكسره هذا الحارس.
-          || (isAdmin(storeId)
+          || (isAdmin('main')
             && (!('nextInvoiceNo' in resource.data) || !('nextInvoiceNo' in request.resource.data)
                 || request.resource.data.nextInvoiceNo >= resource.data.nextInvoiceNo)
             && (!('nextShiftNo' in resource.data) || !('nextShiftNo' in request.resource.data)
@@ -1328,9 +1328,9 @@ service cloud.firestore {
 
       // الورديات: المدير يقرأ الكل، والكاشير وردياته هو.
       match /shifts/{shiftId} {
-        allow get, list: if isAdmin(storeId) || (isStaff(storeId) && (resource == null || !(resource.data.get('openedById', '') is string) || resource.data.get('openedById', '').trim() == request.auth.uid || resource.data.get('openedById', '').trim() == ''));
-        allow create: if (isAdmin(storeId) && validShift(request.resource.data))
-          || (isStaff(storeId) && validShift(request.resource.data)
+        allow get, list: if isAdmin('main') || (isStaff('main') && (resource == null || !(resource.data.get('openedById', '') is string) || resource.data.get('openedById', '').trim() == request.auth.uid || resource.data.get('openedById', '').trim() == ''));
+        allow create: if (isAdmin('main') && validShift(request.resource.data))
+          || (isStaff('main') && validShift(request.resource.data)
           && request.resource.data.openedById == request.auth.uid
           && request.resource.data.get('status', '') == 'open'
           // ت-4: قائمة حقول إنشاء الوردية كما يكتبها openShift حرفيًا — لا حقول حرة إضافية بيد الكاشير.
@@ -1348,79 +1348,79 @@ service cloud.firestore {
           && (!('cardSales' in request.resource.data) || request.resource.data.cardSales == 0)
           && (!('walletSales' in request.resource.data) || request.resource.data.walletSales == 0)
           && (!('salesCount' in request.resource.data) || request.resource.data.salesCount == 0)
-          && existsAfter(docRef(storeId, 'invoiceCounters', 'shift'))
-          && ('nextShiftNo' in getAfter(docRef(storeId, 'invoiceCounters', 'shift')).data)
-          && getAfter(docRef(storeId, 'invoiceCounters', 'shift')).data.nextShiftNo
+          && existsAfter(docRef('main', 'invoiceCounters', 'shift'))
+          && ('nextShiftNo' in getAfter(docRef('main', 'invoiceCounters', 'shift')).data)
+          && getAfter(docRef('main', 'invoiceCounters', 'shift')).data.nextShiftNo
               == request.resource.data.shiftNo + 1
-          && ('lastShiftId' in getAfter(docRef(storeId, 'invoiceCounters', 'shift')).data)
-          && getAfter(docRef(storeId, 'invoiceCounters', 'shift')).data.lastShiftId == shiftId
-          && 'activeShiftId' in getAfter(docRef(storeId, 'users', request.auth.uid)).data
-          && getAfter(docRef(storeId, 'users', request.auth.uid)).data.activeShiftId == shiftId);
+          && ('lastShiftId' in getAfter(docRef('main', 'invoiceCounters', 'shift')).data)
+          && getAfter(docRef('main', 'invoiceCounters', 'shift')).data.lastShiftId == shiftId
+          && 'activeShiftId' in getAfter(docRef('main', 'users', request.auth.uid)).data
+          && getAfter(docRef('main', 'users', request.auth.uid)).data.activeShiftId == shiftId);
         allow update: if (validShiftUpdate(request.resource.data) && (
-          (isStaff(storeId)
+          (isStaff('main')
             && (!(resource.data.get('openedById', '') is string)
                 || resource.data.get('openedById', '').trim() == request.auth.uid
                 || resource.data.get('openedById', '').trim() == '')
             && (request.resource.data.get('openedById', '') == resource.data.get('openedById', '')
                 || request.resource.data.get('openedById', '') == request.auth.uid)
             && (!('deleted' in request.resource.data) || request.resource.data.deleted == false)
-            && (shiftCloseOk(storeId, shiftId) || shiftSaleTotalsOk(storeId, shiftId)))
+            && (shiftCloseOk('main', shiftId) || shiftSaleTotalsOk('main', shiftId)))
           // ق1: المدير بمعادلة إغلاق/بيع فقط أو حذف ناعم/شفاء هوية — لا مجاميع حرة؛ الاستعادة حذفٌ ثم إنشاء.
-          || (isAdmin(storeId) && (shiftCloseOk(storeId, shiftId) || shiftSaleTotalsOk(storeId, shiftId)
+          || (isAdmin('main') && (shiftCloseOk('main', shiftId) || shiftSaleTotalsOk('main', shiftId)
               || changedOnly(['deleted', 'updatedAt', 'openedById', 'openedAt', 'shiftNo', 'openingCash'])))
           ))
-          || (isAdmin(storeId)
+          || (isAdmin('main')
             && changedOnly(['deleted']) && request.resource.data.deleted is bool);
-        allow delete: if isAdmin(storeId);
+        allow delete: if isAdmin('main');
       }
 
       // المصروفات: المدير فقط.
       match /expenses/{expenseId} {
         // م-18: الكاشير يقرأ مصروف ورديته هو فقط (مربوط بـ shiftId ومالك الوردية هو) حتى يغلق بمتوقع يخصم مصروفاته؛ غير المربوط ومصروفات الغير للمدير وحده.
-        allow read: if isAdmin(storeId)
-          || (isStaff(storeId)
+        allow read: if isAdmin('main')
+          || (isStaff('main')
             && resource.data.get('shiftId', '') is string
             && resource.data.get('shiftId', '').size() > 0
-            && exists(docRef(storeId, 'shifts', resource.data.shiftId))
-            && (get(docRef(storeId, 'shifts', resource.data.shiftId)).data.get('openedById', '')
+            && exists(docRef('main', 'shifts', resource.data.shiftId))
+            && (get(docRef('main', 'shifts', resource.data.shiftId)).data.get('openedById', '')
                 == request.auth.uid
-              || get(docRef(storeId, 'shifts', resource.data.shiftId)).data.get('openedById', '') == ''
-              || !(get(docRef(storeId, 'shifts', resource.data.shiftId)).data.get('openedById', '')
+              || get(docRef('main', 'shifts', resource.data.shiftId)).data.get('openedById', '') == ''
+              || !(get(docRef('main', 'shifts', resource.data.shiftId)).data.get('openedById', '')
                 is string)));
-        allow create: if isAdmin(storeId)
+        allow create: if isAdmin('main')
           && ('amount' in request.resource.data) && request.resource.data.amount is number
           && request.resource.data.amount >= 0
           && ('deleted' in request.resource.data) && request.resource.data.deleted is bool;
-        allow update: if isAdmin(storeId)
+        allow update: if isAdmin('main')
           && ((changedOnly(['deleted']) && request.resource.data.deleted is bool)
             || (('amount' in request.resource.data) && request.resource.data.amount is number
               && request.resource.data.amount >= 0
               && ('deleted' in request.resource.data) && request.resource.data.deleted is bool));
-        allow delete: if isAdmin(storeId);
+        allow delete: if isAdmin('main');
       }
 
       // الطلبات المعلّقة: قراءة تشغيلية لكل موظف، والكتابة لصاحبها أو المدير.
       match /parkedOrders/{orderId} {
         // قراءة تشغيلية لكل موظف (طاولة بتنتظر الحساب بطلب زميل)؛ إنشاء/تعديل/حذف لصاحبها أو المدير فقط أسفل.
-        allow get, list: if isStaff(storeId);
+        allow get, list: if isStaff('main');
         // ت-1: سقف 200 صنف كما الفواتير — لا إغراق حصة بمعلّقة ضخمة.
-        allow create: if (isAdmin(storeId)
+        allow create: if (isAdmin('main')
             && request.resource.data.deleted is bool
             && request.resource.data.items is list
             && request.resource.data.items.size() <= 200)
-          || (isStaff(storeId)
+          || (isStaff('main')
           && request.resource.data.createdById == request.auth.uid
           && request.resource.data.deleted is bool
           && request.resource.data.items is list
           && request.resource.data.items.size() <= 200);
-        allow update: if (isAdmin(storeId)
-            || (isStaff(storeId)
+        allow update: if (isAdmin('main')
+            || (isStaff('main')
               && resource.data.createdById == request.auth.uid
               && request.resource.data.createdById == resource.data.createdById
               && request.resource.data.deleted is bool)
             // حرجة5: حجز/تحرير معلّقة زميل — حقول الحجز فقط،
             // والحجز باسم المحتجِز أو تحرير حجز النفس فقط.
-            || (isStaff(storeId)
+            || (isStaff('main')
               && changedOnly(['resumedById', 'resumedAtMs', 'resumedByName'])
               && (request.resource.data.get('resumedById', null) == request.auth.uid
                 || (request.resource.data.get('resumedById', null) == null
@@ -1428,8 +1428,8 @@ service cloud.firestore {
           && (!('items' in request.resource.data)
             || !(request.resource.data.items is list)
             || request.resource.data.items.size() <= 200);
-        allow delete: if isAdmin(storeId)
-          || (isStaff(storeId) && (resource.data.createdById == request.auth.uid
+        allow delete: if isAdmin('main')
+          || (isStaff('main') && (resource.data.createdById == request.auth.uid
             // حرجة5: المحتجِز يحذفها داخل معاملة بيعها.
             || resource.data.get('resumedById', '') == request.auth.uid));
       }
@@ -1437,11 +1437,11 @@ service cloud.firestore {
       // العملاء: قراءة للموظف، والقائمة للمدير.
       match /customers/{customerId} {
         // بحث بالتليفون = قراءة مستند واحد للموظف؛ القائمة والتصدير والحذف للمدير فقط، فلا قراءة جماعية مفتوحة للكاشير.
-        allow get: if isStaff(storeId);
-        allow list: if isAdmin(storeId);
+        allow get: if isStaff('main');
+        allow list: if isAdmin('main');
         allow create: if validCustomerCreate(request.resource.data, customerId)
           && (
-            (isStaff(storeId)
+            (isStaff('main')
               && request.resource.data.createdBy == request.auth.uid
               && request.resource.data.updatedBy == request.auth.uid
               && (!('points' in request.resource.data)
@@ -1449,12 +1449,12 @@ service cloud.firestore {
               && request.resource.data.ordersCount == 0
               && request.resource.data.totalSpent == 0
               && request.resource.data.lastSaleId == '')
-            || (isStaff(storeId)
+            || (isStaff('main')
               && request.resource.data.createdBy == request.auth.uid
               && request.resource.data.updatedBy == request.auth.uid
-              && customerCreatedBySale(storeId, customerId))
+              && customerCreatedBySale('main', customerId))
             // المدير: إضافة واستعادة نسخة (المنشئ الأصلي قد يختلف).
-            || isAdmin(storeId)
+            || isAdmin('main')
           );
         allow update: if validCustomerUpdate(request.resource.data, customerId)
           // ح-2: هاتف قديم بصيغة مختلفة عن المعرّف يُصحَّح إلى المعرّف نفسه (validCustomer يشترطه) لا يُقفل عليه.
@@ -1464,7 +1464,7 @@ service cloud.firestore {
             // تعديل ملف فقط: الاسم والعنوان، ونقاط تاريخية لا تُمس، وعدّادا الطلبات/المشتريات لا يتغيران إلا لتصحيح قيمة قديمة خاطئة النوع (كسري/نصي) إلى
             // الصواب — validCustomer يشترط الجديد int/مبلغًا صالحًا، فالتصحيح لا يمر إلا حين كان القديم غير صالح أصلًا؛ saveCustomer يصححهما في
             // customerBackfill، وبدون هذا الفرع كان حفظ عميل قديم بعدّاد كسري يُرفض كله للكاشير.
-            (isStaff(storeId)
+            (isStaff('main')
               && changedOnly(['name', 'phone', 'address', 'points', 'ordersCount',
                   'totalSpent', 'lastSaleId', 'createdAt', 'createdBy',
                   'updatedAt', 'updatedBy'])
@@ -1490,28 +1490,28 @@ service cloud.firestore {
                       <= (oldNum(resource.data, 'totalSpent') > 0
                         ? oldNum(resource.data, 'totalSpent') : 0) + 0.011)))
             // تحديث طلبات داخل معاملة بيع أو استرجاع مرتبطة.
-            || (isStaff(storeId)
+            || (isStaff('main')
               && changedOnly(['name', 'phone', 'address', 'points',
                   'ordersCount', 'totalSpent', 'lastOrderAt', 'lastSaleId',
                   'lastReturnSaleId', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'])
               && request.resource.data.updatedBy == request.auth.uid
               && customerOriginKept()
-              && customerUpdatedBySale(storeId, customerId))
+              && customerUpdatedBySale('main', customerId))
             // المدير: تعديل واستعادة (المنشئ الأصلي قد يختلف).
-            || isAdmin(storeId)
+            || isAdmin('main')
           );
-        allow delete: if isAdmin(storeId);
+        allow delete: if isAdmin('main');
       }
 
       match /ledgerMoves/{moveId} {
-        allow get, list: if isAdmin(storeId);
-        allow create: if isAdmin(storeId) && validLedgerMove(request.resource.data);
+        allow get, list: if isAdmin('main');
+        allow create: if isAdmin('main') && validLedgerMove(request.resource.data);
         allow update, delete: if false;
       }
 
       // سجل المراجعة: المدير يقرأ، والإنشاء بصاحب الحدث.
       match /auditLog/{entryId} {
-        allow read: if isAdmin(storeId);
+        allow read: if isAdmin('main');
         allow create: if request.resource.data.byUserId == request.auth.uid
           // details خريطة دائمًا: قيد نصي مشوه وآخر بلا details ظهرا حيًا من كتابتين مختلفتي البنية لنفس العملية.
           && ('details' in request.resource.data)
@@ -1520,12 +1520,12 @@ service cloud.firestore {
           && request.resource.data.action is string
           && request.resource.data.action.size() > 0
           && request.resource.data.action.size() <= 100
-          && (isAdmin(storeId)
-            || (isStaff(storeId)
+          && (isAdmin('main')
+            || (isStaff('main')
               // عيب 23: «تعديل حساب شخصي» فعل كاشير شرعي (الكاشير يغيّر اسمه/كلمته من الإعدادات) وكان مرفوضًا هنا فيُبتلع الفشل بصمت في logAudit؛ إضافته أأمن
               // من تخطّي التدقيق، إذ يبقي أثرًا قابلًا للمراجعة لتغيير بيانات الدخول.
               && request.resource.data.action in ['بيع فاتورة', 'استرجاع فاتورة', 'تسجيل دخول', 'تسجيل خروج', 'تسجيل خروج تلقائي (عدم نشاط)', 'تعديل حساب شخصي']
-              && auditSaleBound(storeId)));
+              && auditSaleBound('main')));
         // 2ب: سجل التدقيق إلحاقي فقط — لا تعديل ولا حذف لأحد، حتى
         // المدير؛ لا مسار عميل يحدّث/يحذف قيدًا (الكتابة إنشاء فقط)،
         // والمسح عند الحاجة من Firebase Console لا من القواعد.
@@ -1534,12 +1534,12 @@ service cloud.firestore {
 
       // النسخ الاحتياطية: المدير فقط.
       match /backups/{backupId} {
-        allow read, create, update, delete: if isAdmin(storeId);
+        allow read, create, update, delete: if isAdmin('main');
       }
 
       // أجزاء نسخة سحابية مُجزأة (المرحلة 3-6): مدير فقط.
       match /backups/{backupId}/parts/{partId} {
-        allow read, create, update, delete: if isAdmin(storeId);
+        allow read, create, update, delete: if isAdmin('main');
       }
 
       // أي مستند آخر: مرفوض كليًا.

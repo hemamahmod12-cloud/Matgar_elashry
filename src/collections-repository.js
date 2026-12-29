@@ -1,11 +1,10 @@
-/* واجهة العميل للهيكل الجديد؛ كل عنصر يُحفظ كمستند مستقل داخل stores/{storeId}. */
+/* واجهة العميل للهيكل الجديد؛ كل عنصر يُحفظ كمستند مستقل داخل stores/main. */
 (function (global) {
   'use strict';
 
-  const queryStore = global.location && typeof global.location.search === 'string'
-    ? new URLSearchParams(global.location.search).get('store')
-    : '';
-  const STORE_ID = String(global.__MATGAR_STORE_ID__ || queryStore || 'main').trim() || 'main';
+  // متجر واحد فقط (بند 7): ?store= وأي معرّف خارجي يُتجاهلان —
+  // القواعد تطابق stores/main حرفيًا فلا متجر آخر يُنشأ أو يُقرأ.
+  const STORE_ID = 'main';
   // نافذة التاريخ الافتراضية لقراءة المبيعات وحركات المخزون: آخر 90 يومًا
   // تغطي تشغيل المطعم اليومي وتقارير اليوم/الأسبوع/الشهر وربع سنة كامل
   // دون جلب إضافي، والأقدم يُجلب عند الطلب (تقرير «الكل» أو نسخة احتياطية

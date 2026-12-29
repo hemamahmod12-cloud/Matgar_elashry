@@ -23,7 +23,7 @@ test('10: إغلاق الوردية بمعادلة متوقع كاملة (افت
 });
 test('11: مسح/ضبط activeShiftId مربوط بحالة الوردية القديمة والجديدة', () => {
   assert.match(rules, /function activeShiftPointerOk\(storeId, userId\)/);
-  assert.match(rules, /activeShiftPointerOk\(storeId, userId\)/);
+  assert.match(rules, /activeShiftPointerOk\('main', userId\)/);
   const fn = rules.slice(rules.indexOf('function activeShiftPointerOk'), rules.indexOf('function changedOnly'));
   assert.match(fn, /oldShift\.get\('status', ''\) == 'closed'/);
   assert.match(fn, /newShift\.get\('status', ''\) == 'open'/);

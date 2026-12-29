@@ -508,9 +508,9 @@ test('8ج) قواعد Firestore: إعدادات ترفض ضريبة نصية/خ�
   assert.match(rules, /function validSettings\(data\)/);
   assert.match(rules, /data\.taxRate is number && data\.taxRate >= 0 && data\.taxRate <= 100/);
   assert.match(rules, /data\.deliveryFee is number && data\.deliveryFee >= 0/);
-  assert.match(rules, /allow update: if isAdmin\(storeId\) && docId == 'main'\s*\n\s*&& validSettings\(request\.resource\.data\)/,
+  assert.match(rules, /allow update: if isAdmin\('main'\) && docId == 'main'\s*\n\s*&& validSettings\(request\.resource\.data\)/,
     'تحديث الإعدادات يشترط validSettings');
-  assert.match(rules, /allow create: if \(isAdmin\(storeId\) && docId == 'main'\s*\n\s*&& validSettings\(request\.resource\.data\)\)/,
+  assert.match(rules, /allow create: if \(isAdmin\('main'\) && docId == 'main'\s*\n\s*&& validSettings\(request\.resource\.data\)\)/,
     'إنشاء الإعدادات يشترط validSettings');
 });
 

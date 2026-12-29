@@ -307,16 +307,16 @@ test('1: قواعد الرؤية التشغيلية — مفتوح فقط، بل
     'قراءة المبيعات لا تسمح بالطلب التشغيلي المفتوح لزميل');
   // التكلفة والتقارير تبقى مقفلة: productCosts للمدير، وقائمة
   // المبيعات الكاملة ليست لأي موظف.
-  assert.match(rules, /match \/productCosts\/\{productId\} \{\s*allow read: if isAdmin\(storeId\);/);
-  assert.doesNotMatch(rules, /match \/sales\/\{saleId\} \{[^}]*allow list: if isStaff\(storeId\);/s,
+  assert.match(rules, /match \/productCosts\/\{productId\} \{\s*allow read: if isAdmin\('main'\);/);
+  assert.doesNotMatch(rules, /match \/sales\/\{saleId\} \{[^}]*allow list: if isStaff\('main'\);/s,
     'قائمة مبيعات مفتوحة لأي موظف = تقارير مكشوفة');
   // المعلّقة تُقرأ تشغيليًا لكل موظف، وتُعدَّل لصاحبها/المدير فقط.
-  assert.match(rules, /match \/parkedOrders\/\{orderId\} \{[\s\S]*?allow get, list: if isStaff\(storeId\);/,
+  assert.match(rules, /match \/parkedOrders\/\{orderId\} \{[\s\S]*?allow get, list: if isStaff\('main'\);/,
     'المعلّقة لا تُقرأ تشغيليًا لكل موظف');
   // تقديم المطبخ/التوصيل لم يعد مقيدًا بصاحب الفاتورة وحده.
-  assert.doesNotMatch(rules, /changedOnly\(\['kitchenStatus', 'kitchenUpdatedAt', 'kitchenCreatedAt'\]\)\s*&& \(isAdmin\(storeId\) \|\| resource\.data\.cashierId == request\.auth\.uid\)/,
+  assert.doesNotMatch(rules, /changedOnly\(\['kitchenStatus', 'kitchenUpdatedAt', 'kitchenCreatedAt'\]\)\s*&& \(isAdmin\('main'\) \|\| resource\.data\.cashierId == request\.auth\.uid\)/,
     'تقديم مطبخ زميل ما زال مرفوضًا في القواعد');
-  assert.doesNotMatch(rules, /changedOnly\(\['deliveryStatus', 'deliveryUpdatedAt'\]\)\s*&& \(isAdmin\(storeId\) \|\| resource\.data\.cashierId == request\.auth\.uid\)/,
+  assert.doesNotMatch(rules, /changedOnly\(\['deliveryStatus', 'deliveryUpdatedAt'\]\)\s*&& \(isAdmin\('main'\) \|\| resource\.data\.cashierId == request\.auth\.uid\)/,
     'تقديم توصيل زميل ما زال مرفوضًا في القواعد');
 });
 

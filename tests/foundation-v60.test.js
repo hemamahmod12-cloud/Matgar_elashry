@@ -117,7 +117,7 @@ test('القواعد: طلب بيع جديد بخصم نقاط مرفوض', () =
 test('القواعد: فرع المدير في العدّاد لا يرجع للخلف', () => {
   assert.match(rules, /request\.resource\.data\.nextInvoiceNo >= resource\.data\.nextInvoiceNo/);
   assert.match(rules, /request\.resource\.data\.nextShiftNo >= resource\.data\.nextShiftNo/);
-  assert.doesNotMatch(rules, /\|\| isAdmin\(storeId\);\n        allow delete: if isAdmin\(storeId\);\n      \}\n\n      match \/shifts/,
+  assert.doesNotMatch(rules, /\|\| isAdmin\('main'\);\n        allow delete: if isAdmin\('main'\);\n      \}\n\n      match \/shifts/,
     'لا فرع مدير عارٍ بلا حارس في تحديث العدّاد');
 });
 

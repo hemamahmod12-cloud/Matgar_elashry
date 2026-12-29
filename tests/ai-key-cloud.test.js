@@ -222,10 +222,10 @@ test('القواعد: قراءة المفتاح لكل موظف، والكتاب
   const at = rules.indexOf('match /adminSecrets/{secretId}');
   assert.ok(at >= 0, 'لا يوجد مسار adminSecrets في القواعد');
   const block = rules.slice(at, rules.indexOf('}', rules.indexOf('allow delete', at)) + 1);
-  assert.match(block, /allow get: if isStaff\(storeId\) && secretId == 'aiKey'/);
-  assert.match(block, /allow create, update: if isAdmin\(storeId\) && secretId == 'aiKey'/);
+  assert.match(block, /allow get: if isStaff\('main'\) && secretId == 'aiKey'/);
+  assert.match(block, /allow create, update: if isAdmin\('main'\) && secretId == 'aiKey'/);
   assert.match(block, /request\.resource\.data\.key is string/);
-  assert.match(block, /allow delete: if isAdmin\(storeId\) && secretId == 'aiKey'/);
+  assert.match(block, /allow delete: if isAdmin\('main'\) && secretId == 'aiKey'/);
   assert.doesNotMatch(block, /allow list/);
 });
 

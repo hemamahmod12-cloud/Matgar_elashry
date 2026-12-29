@@ -348,9 +348,9 @@ test('11: نسخة قديمة بلا حقل القيود أو جزئية لا ت
 test('11: قواعد القيود تسمح بإنشاء المدير للاستعادة وتمنع الكاشير المنفرد', () => {
   const start = rules.indexOf('match /returnAdjustments');
   const block = rules.slice(start, rules.indexOf('\n      }', start));
-  assert.match(block, /allow create:[\s\S]*isAdmin\(storeId\)[\s\S]*validReturnAdjustmentRestore/,
+  assert.match(block, /allow create:[\s\S]*isAdmin\('main'\)[\s\S]*validReturnAdjustmentRestore/,
     'استعادة مدير لقيد غير موجود تُرفض بقيد معاملة الاسترجاع (14)');
-  assert.match(block, /validReturnAdjustment\(storeId, adjustmentId\)/,
+  assert.match(block, /validReturnAdjustment\('main', adjustmentId\)/,
     'مسار معاملة الاسترجاع للكاشير اختفى');
 });
 

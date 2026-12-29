@@ -341,7 +341,7 @@ test('م-8: نافذة إغلاق الوردية وطباعتها من shiftClos
 test('م-9: تسجيل المصروف للمدير موثّق صراحة والكاشير يقرأ ورديته للإغلاق', () => {
   assert.match(platformMap, /تسجيل المصروف للمدير فقط/,
     'القرار التصميمي موثّق في خريطة المنصة');
-  assert.match(rules, /match \/expenses\/\{expenseId\}[\s\S]{0,900}allow create: if isAdmin\(storeId\)/,
+  assert.match(rules, /match \/expenses\/\{expenseId\}[\s\S]{0,900}allow create: if isAdmin\('main'\)/,
     'القواعد كما هي: إنشاء المصروف للمدير');
 });
 
@@ -392,7 +392,7 @@ test('م-12: الإعداد الأول يحجز الاسم وحجوزات الق
   assert.equal(fake2.get('usernames', 'cashier1').uid, 'cashier1');
   assert.equal(fake2.get('usernames', 'tea').uid, 'someone-else', 'التعارض لا يُسرق');
   assert.ok(result.conflicts >= 1);
-  assert.match(rules, /match \/usernames\/\{username\}[\s\S]{0,900}bootstrapReady\(storeId\)/,
+  assert.match(rules, /match \/usernames\/\{username\}[\s\S]{0,900}bootstrapReady\('main'\)/,
     'قواعد الحجز تسمح بفرع الإعداد الأول الضيق');
 });
 

@@ -118,7 +118,7 @@ test('مبالغ طابور قديمة بأرقام عربية تُقرأ بقي
 
 test('قواعد: طلب استرجاع مربوط بفاتورة، أسماء للمدير، تصحيح عميل بلا تضخيم', () => {
   assert.match(rules, /طلب الاسترجاع مربوط بفاتورة موجودة/);
-  assert.match(rules, /exists\(docRef\(storeId, 'sales', request\.resource\.data\.saleId\)\)/);
+  assert.match(rules, /exists\(docRef\('main', 'sales', request\.resource\.data\.saleId\)\)/);
   assert.match(rules, /match \/usernames\/\{username\} \{[\s\S]{0,300}allow get: if isAdmin/);
   assert.match(rules, /تصحيح قديم فاسد لا يتجاوز قيمته/);
   assert.match(rules, /details\.keys\(\)\.size\(\) <= 30/);

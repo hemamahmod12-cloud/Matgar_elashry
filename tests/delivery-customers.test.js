@@ -458,10 +458,10 @@ test('تقرير الفترة: رسوم توصيل وخصم نقاط تاريخ�
 test('قواعد العملاء: قائمة وحذف للمدير، ونقاط تاريخية لا تُشترط ولا تتغير', () => {
   const rules = read('firestore.rules');
   assert.match(rules, /match \/customers\/\{customerId\}/);
-  assert.match(rules, /allow get: if isStaff\(storeId\);\s*\n\s*allow list: if isAdmin\(storeId\);/);
+  assert.match(rules, /allow get: if isStaff\('main'\);\s*\n\s*allow list: if isAdmin\('main'\);/);
   // المرحلة 4: match /ledgerMoves/ (دفتر الخزينة والآجل، مدير فقط) يجلس
   // بين العملاء وسجل التدقيق — الحذف ما زال للمدير فقط.
-  assert.match(rules, /allow delete: if isAdmin\(storeId\);\s*\n\s*\}\s*\n\s*match \/ledgerMoves\/\{moveId\}/);
+  assert.match(rules, /allow delete: if isAdmin\('main'\);\s*\n\s*\}\s*\n\s*match \/ledgerMoves\/\{moveId\}/);
   assert.match(rules, /match \/ledgerMoves\/\{moveId\}[\s\S]*?match \/auditLog/);
   assert.match(rules, /function customerUpdatedBySale\(storeId, customerId\)/);
   assert.match(rules, /function validCustomerCreate\(data, customerId\)/);

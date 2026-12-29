@@ -164,6 +164,13 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
         paymentMethod: 'نقدي', received: 10, change: 0, returned: false,
         kitchenStatus: 'new', createdAt: serverTimestamp()
       });
+      // خطوة 2 (بند 7): متجر آخر قديم بمديره ومنتجه — بعد التثبيت
+      // على main لا يُقرأ ولا يُكتب ولو كان مديره شرعيًا فيه.
+      await setDoc(doc(db, 'stores/evil/users', 'evil-admin-uid'),
+        { name: 'Evil', username: 'evil', role: 'admin', active: true });
+      await setDoc(doc(db, 'stores/evil/products', 'p1'),
+        { name: 'شاي', qty: 5, sellPrice: 10, deleted: false });
+      await setDoc(doc(db, 'stores/evil/settings', 'main'), { storeName: 'آخر' });
     });
 
     const ctx = id => testEnv.authenticatedContext(id).firestore();
@@ -181,6 +188,30 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
       assertFails(getDoc(doc(admin, 'storeData/products'))));
     await ok('legacy model root auditLog denied for admin',
       assertFails(getDoc(doc(admin, 'auditLog', 'x'))));
+
+    // خطوة 2 (بند 7): متجر واحد main — متجر آخر قديم بمديره لا
+    // يُقرأ، وحساب جديد لا ينشئ متجرًا ويصبح مديره (bootstrap)،
+    // وmain يعمل كما كان.
+    const evilAdmin = ctx('evil-admin-uid');
+    await ok('other store admin cannot read own product',
+      assertFails(getDoc(doc(evilAdmin, 'stores/evil/products/p1'))));
+    await ok('other store admin cannot read own user doc',
+      assertFails(getDoc(doc(evilAdmin, 'stores/evil/users/evil-admin-uid'))));
+    await ok('main admin cannot read other store',
+      assertFails(getDoc(doc(admin, 'stores/evil/products/p1'))));
+    await ok('new account cannot bootstrap another store', assertFails((async () => {
+      const newcomer = ctx('newcomer-uid');
+      const batch = writeBatch(newcomer);
+      batch.set(doc(newcomer, 'stores/fresh/users/newcomer-uid'),
+        { name: 'New', username: 'new', role: 'admin', active: true });
+      batch.set(doc(newcomer, 'stores/fresh/settings/bootstrap'),
+        { initialized: true, adminUid: 'newcomer-uid' });
+      batch.set(doc(newcomer, 'stores/fresh/settings/main'),
+        { storeName: 'جديد', taxRate: 0 });
+      await batch.commit();
+    })()));
+    await ok('main store still works for admin',
+      assertSucceeds(getDoc(doc(admin, P))));
 
     // بيانات قديمة: غياب deleted/active لا يقفل، غياب role يرفض بأمان.
     await ok('legacy admin (manager, no active/deleted) reads products',

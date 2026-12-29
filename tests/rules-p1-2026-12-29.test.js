@@ -42,11 +42,11 @@ test('ق1 بند5: لا فرع مدير حر للوردية — إغلاق/مج�
   assert.match(rules, /function shiftCloseOk\(storeId, shiftId\)/);
   assert.match(rules, /function shiftSaleTotalsOk\(storeId, shiftId\)/);
   // الدالتان مستخدمتان للمالك والمدير معًا.
-  assert.equal(rules.split('shiftCloseOk(storeId, shiftId)').length - 1, 3);
-  assert.equal(rules.split('shiftSaleTotalsOk(storeId, shiftId)').length - 1, 3);
+  assert.equal(rules.split("shiftCloseOk('main', shiftId)").length - 1, 2);
+  assert.equal(rules.split("shiftSaleTotalsOk('main', shiftId)").length - 1, 2);
   assert.match(rules, /changedOnly\(\['deleted', 'updatedAt', 'openedById', 'openedAt', 'shiftNo', 'openingCash'\]\)/);
   // الفرع الحر القديم (isAdmin وحده داخل validShiftUpdate) زال.
-  assert.doesNotMatch(rules, /\|\| isAdmin\(storeId\)\n\s*\)\)\n\s*\|\| \(isAdmin\(storeId\)\n\s*&& changedOnly\(\['deleted'\]\)/);
+  assert.doesNotMatch(rules, /\|\| isAdmin\('main'\)\n\s*\)\)\n\s*\|\| \(isAdmin\('main'\)\n\s*&& changedOnly\(\['deleted'\]\)/);
 });
 
 test('ق1: سقف أسطر القواعد والاستعادة حذفٌ ثم إنشاء بفحص مسبق', () => {

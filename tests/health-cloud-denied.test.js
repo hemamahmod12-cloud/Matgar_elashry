@@ -26,7 +26,7 @@ test('قواعد isStaff تحرس deleted وactive معًا فلا يقفل سج
 test('قواعد الوردية تحرس activeShiftId الغائب في الإنشاء والإغلاق', () => {
   const rules = read('firestore.rules');
   const shiftSection = rules.slice(rules.indexOf('match /shifts/{shiftId}'), rules.indexOf('match /expenses/{expenseId}'));
-  const guards = shiftSection.match(/'activeShiftId' in getAfter\(docRef\(storeId, 'users', request\.auth\.uid\)\)\.data/g) || [];
+  const guards = shiftSection.match(/'activeShiftId' in getAfter\(docRef\('main', 'users', request\.auth\.uid\)\)\.data/g) || [];
   // ق1: حارس إغلاق المؤشر صار في دالة shiftCloseOk المشتركة.
   const closeFn = rules.slice(rules.indexOf('function shiftCloseOk'), rules.indexOf('function shiftSaleTotalsOk'));
   const closeGuard = closeFn.match(/\.data\.get\('activeShiftId', null\) != shiftId/g) || [];
@@ -50,9 +50,9 @@ test('تنظيف دخول المدير يطبّع deleted المفقود ولا 
 test('الاشتراكات اللحظية للمدير بلا فلتر موارد: المنتجات والمبيعات خلف isStaff فقط', () => {
   const rules = read('firestore.rules');
   const products = rules.slice(rules.indexOf("match /products/{productId}"), rules.indexOf("match /categories/{categoryId}"));
-  assert.match(products, /allow read: if isStaff\(storeId\);/);
+  assert.match(products, /allow read: if isStaff\('main'\);/);
   const sales = rules.slice(rules.indexOf("match /sales/{saleId}"), rules.indexOf("match /stockMoves/{moveId}"));
-  assert.match(sales, /allow list: if isAdmin\(storeId\)/);
+  assert.match(sales, /allow list: if isAdmin\('main'\)/);
 });
 
 test('تحديث الكاش الاستباقي: تسجيل SW يستدعي update وإعادة تحميل مؤجلة للخمول عند تولي نسخة جديدة (م-14)؛ التفعيل بأمر من بانر «حدّث الآن» لا عند التثبيت (دفعة 4)', () => {
@@ -65,7 +65,7 @@ test('تحديث الكاش الاستباقي: تسجيل SW يستدعي updat
   assert.ok(!offline.includes('matgar-sw-controller-reload'), 'حارس المرة الواحدة أزيل');
   assert.ok(offline.includes('__matgarCartCount'), 'تأجيل الإعادة أثناء سلة مفتوحة');
   assert.ok(offline.includes('window.location.reload()'), 'إعادة تحميل لالتقاط النسخة الجديدة');
-  assert.match(read('sw.js'), /matgar-elashry-shell-v109/);
+  assert.match(read('sw.js'), /matgar-elashry-shell-v110/);
   // دفعة 4: SW الجديد لا يتولى عند التثبيت بل برسالة من زر «حدّث الآن».
   assert.ok(read('sw.js').includes("type === 'SKIP_WAITING'"), 'التفعيل برسالة من البانر');
   assert.ok(read('sw.js').includes('skipWaiting()'), 'skipWaiting موجود عبر الرسالة');

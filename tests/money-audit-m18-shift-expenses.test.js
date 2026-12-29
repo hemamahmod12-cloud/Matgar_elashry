@@ -157,7 +157,7 @@ test('م-18: القواعد تسمح للكاشير بقراءة مصروف ور
   const rules = read('firestore.rules');
   const block = rules.slice(rules.indexOf('match /expenses/{expenseId}'));
   const head = block.slice(0, block.indexOf('allow create'));
-  assert.match(head, /allow read: if isAdmin\(storeId\)/);
+  assert.match(head, /allow read: if isAdmin\('main'\)/);
   assert.match(head, /shiftId/);
   assert.match(head, /openedById', ''\)\s*== request\.auth\.uid/);
   // ح-3/ح-4: سقف السطور 1140 (كان 1100) — مجموعة returnAdjustments

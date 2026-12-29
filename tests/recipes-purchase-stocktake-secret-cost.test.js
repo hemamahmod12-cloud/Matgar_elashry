@@ -361,7 +361,7 @@ test('كاشير لا يقرأ التكلفة: قواعد المجموعات ا�
   const rules = read('firestore.rules');
   for (const collection of ['productCosts', 'purchaseOrders', 'stockCounts']) {
     const block = rules.split(`match /${collection}/`)[1].split('match /')[0];
-    assert.match(block, /allow read: if isAdmin\(storeId\)/);
+    assert.match(block, /allow read: if isAdmin\('main'\)/);
     assert.doesNotMatch(block, /isActiveUser/);
   }
   // المنتج لا يشترط تكلفة، والكاشير لا يكتبها في سلة أو فاتورة.

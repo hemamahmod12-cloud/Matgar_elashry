@@ -334,7 +334,7 @@ test('دفتر 4-12: قواعد ledgerMoves موجودة — إنشاء مدير
   const rules = read('firestore.rules');
   assert.match(rules, /match \/ledgerMoves\/\{moveId\}/);
   assert.match(rules, /function validLedgerMove/);
-  assert.match(rules, /allow create: if isAdmin\(storeId\) && validLedgerMove/);
+  assert.match(rules, /allow create: if isAdmin\('main'\) && validLedgerMove/);
   assert.match(rules, /ledgerMoves[\s\S]{0,400}allow update, delete: if false/);
 });
 
