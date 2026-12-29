@@ -1877,8 +1877,13 @@
       return { items: items.slice(0, capped), truncated: items.length > capped };
     } catch (err) {
       if (!isIndexError(err)) throw err;
+      // L1: البديل بلا orderBy كان يعيد أول 5000 بترتيب اعتباطي
+      // فتُحسب الأرصدة من الأقدم — تُرتَّب الأحدث أولًا محليًا
+      // (Timestamp/رقم/ISO/عربي).
       const snapshot = await collection('ledgerMoves').limit(capped + 1).get();
-      const items = read(snapshot.docs);
+      const items = read(snapshot.docs).sort((a, b) =>
+        (timestampMillis(b.createdAt) || parseArabicNumber(b.createdAt) || 0)
+        - (timestampMillis(a.createdAt) || parseArabicNumber(a.createdAt) || 0));
       return { items: items.slice(0, capped), truncated: items.length > capped };
     }
   }

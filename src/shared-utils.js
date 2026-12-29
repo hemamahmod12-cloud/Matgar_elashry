@@ -473,11 +473,12 @@
     };
   }
 
-  // طلب توصيل؟ نوع الطلب توصيل أو له حالة توصيل (فواتير قديمة
-  // بلا نوع طلب محفوظ).
+  // طلب توصيل؟ نوع الطلب توصيل أو حالة توصيل معروفة (فواتير
+  // قديمة بلا نوع طلب محفوظ). L5: أي نص صادق كان يُعدّ توصيلًا.
   function isDeliverySale(sale) {
     const s = sale || {};
-    return s.restaurantOrder?.orderType === 'delivery' || !!s.deliveryStatus;
+    return s.restaurantOrder?.orderType === 'delivery'
+      || ['new', 'on_way', 'delivered'].includes(s.deliveryStatus);
   }
 
   // م-24: طلبات التوصيل المفتوحة للوحة — لا خلود لطلب قديم بلا
@@ -2146,7 +2147,7 @@
       unassignedTotal: roundMoney(unassigned.reduce((sum, sale) => sum + (parseArabicNumber(sale.total) || 0), 0)),
       unassignedCash: roundMoney(unassigned.reduce((sum, sale) => sum + paymentCashAmount(sale), 0)),
       deliveryFees: roundMoney(ownSales.reduce((sum, sale) => sum + (parseArabicNumber(sale.deliveryFee) || 0), 0)),
-      deliveryCount: ownSales.filter(sale => sale.restaurantOrder?.orderType === 'delivery' || sale.deliveryStatus).length,
+      deliveryCount: ownSales.filter(sale => isDeliverySale(sale)).length,
       invalidAmounts
     };
   }
@@ -2228,9 +2229,23 @@
     const balances = { treasury: 0, suppliers: {}, customers: {}, totalSupplierDebt: 0, totalCustomerDebt: 0, supplierNames: {}, customerNames: {} };
     // دفعة 3 (23): هوية الطرف معرّفه لا اسمه الحر — اسمان
     // متماثلان لا يندمجان، وإعادة التسمية لا تقسم الطرف.
+    // #2 (دفعة 1): سداد يدوي بلا معرّف يطابق دينًا بالاسم إن كان
+    // الاسم لمعرّف وحيد؛ اسم بمعرّفين يبقى مفتاحًا بذاته.
+    const idByName = new Map();
+    const ambiguousNames = new Set();
+    (Array.isArray(moves) ? moves : []).forEach(move => {
+      const id = String((move && move.partyId) || '').trim();
+      const name = String((move && move.partyName) || '').trim();
+      if (!id || !name) return;
+      if (idByName.has(name) && idByName.get(name) !== id) ambiguousNames.add(name);
+      else idByName.set(name, id);
+    });
     const partyKey = move => {
       const id = String(move.partyId || '').trim();
-      return id || String(move.partyName || '').trim();
+      if (id) return id;
+      const name = String(move.partyName || '').trim();
+      if (name && idByName.has(name) && !ambiguousNames.has(name)) return idByName.get(name);
+      return name;
     };
     (Array.isArray(moves) ? moves : []).forEach(move => {
       if (!move || !LEDGER_KINDS.includes(move.kind)) return;
@@ -2694,12 +2709,51 @@
         }
       }
     }
+    // م-3: مجاميع وردية مغلقة مقابل إعادة حسابها من الفواتير —
+    // كشف تدقيق لا قواعد (حد الوصولات يمنع فرضها خادميًا).
+    // تُفحص وردية مغلقة فتحت داخل الفترة وبعد اكتمال النافذة
+    // فقط، فمبيعاتها كلها محمّلة؛ وردية قبل الاكتمال أو مفتوحة
+    // أو بلا مجاميع مخزنة لا يُحكم عليها (بلا إيجاب كاذب).
+    const shiftTotalMismatches = [];
+    const historyCompleteFromMs = Number(data.salesHistoryCompleteFromMs) || 0;
+    if (historyCompleteFromMs > 0 && Array.isArray(data.shifts)) {
+      const expensesCompleteFromMs = data.expensesHistoryCompleteFromMs;
+      const allSales = (Array.isArray(data.sales) ? data.sales : [])
+        .filter(sale => sale && !isDeletedFlag(sale.deleted) && !normalizeReturnedFlag(sale));
+      for (const shift of data.shifts) {
+        if (!shift || shift.status !== 'closed') continue;
+        const openedAt = shiftOpenedMs(shift);
+        if (!openedAt || openedAt < startMs || openedAt >= endMs || openedAt < historyCompleteFromMs) continue;
+        if (shift.cashSales == null && shift.totalSales == null && shift.salesCount == null && shift.expectedCash == null) continue;
+        const summary = shiftCloseSummary(shift, allSales, data.expenses, 0, endMs || Date.now(),
+          data.shifts, data.returnAdjustments, data.returnAdjustmentsTruncated);
+        const expensesComplete = expensesCompleteFromMs !== null && expensesCompleteFromMs !== undefined
+          && Number(expensesCompleteFromMs) <= openedAt;
+        const fieldChecks = [
+          ['cashSales', shift.cashSales, summary.cashSales],
+          ['totalSales', shift.totalSales, summary.salesTotal],
+          ['salesCount', shift.salesCount, summary.invoiceCount]
+        ];
+        if (expensesComplete) fieldChecks.push(['expectedCash', shift.expectedCash, summary.expectedCash]);
+        for (const [field, rawStored, computed] of fieldChecks) {
+          if (rawStored === undefined || rawStored === null || String(rawStored).trim() === '') continue;
+          const stored = roundMoney(legacyNum(rawStored));
+          if (Math.abs(stored - roundMoney(computed)) > 0.011) {
+            shiftTotalMismatches.push({
+              shiftNo: shift.shiftNo ?? shift.id ?? null, field,
+              stored, computed: roundMoney(computed)
+            });
+          }
+        }
+      }
+    }
     return {
       checkedSales: sales.length,
       priceDeviations, overTwelve, stockMismatches,
+      shiftTotalMismatches,
       skippedNoMenu, skippedUnpriceable,
       movesChecked: movesLoaded,
-      total: priceDeviations.length + overTwelve.length + stockMismatches.length
+      total: priceDeviations.length + overTwelve.length + stockMismatches.length + shiftTotalMismatches.length
     };
   }
 
@@ -2814,7 +2868,7 @@
           - (legacyNum(sale.loyaltyDiscount)) + (legacyNum(sale.deliveryFee));
         discountTotal += (legacyNum(sale.discount)) + itemsDiscount;
         deliveryFees += legacyNum(sale.deliveryFee);
-        if (sale.restaurantOrder?.orderType === 'delivery' || sale.deliveryStatus) deliveryCount += 1;
+        if (isDeliverySale(sale)) deliveryCount += 1;
         loyaltyDiscountTotal += legacyNum(sale.loyaltyDiscount);
       }
       let expensesTotal = 0;
@@ -3205,7 +3259,7 @@
         productId: product.id,
         name: String(product.name || ''),
         category: String(product.category || ''),
-        status: product.active === false ? 'hidden' : 'active'
+        status: !isActiveFlag(product.active) ? 'hidden' : 'active'
       });
     });
     activeSales.forEach(sale => {
@@ -3222,7 +3276,7 @@
           productId: item.productId ?? null,
           name: known ? String(known.product.name || snapshotName) : snapshotName,
           category: known ? String(known.product.category || '') : '',
-          status: known ? (known.deleted ? 'deleted' : (known.product.active === false ? 'hidden' : 'active')) : 'unknown'
+          status: known ? (known.deleted ? 'deleted' : (!isActiveFlag(known.product.active) ? 'hidden' : 'active')) : 'unknown'
         });
         const qty = legacyNum(item.qty);
         entry.qty += qty;
@@ -4033,7 +4087,7 @@
       ...(products.length ? products.map(product => [
         { v: product.name || '', style: 'label' }, { v: product.category || '', style: 'text' },
         { v: moneyVal(product.sellPrice), style: 'money' }, { v: num(product.qty), style: 'qty' },
-        { v: product.unit || '', style: 'center' }, { v: product.active === false ? 'لا' : 'نعم', style: 'center' }
+        { v: product.unit || '', style: 'center' }, { v: !isActiveFlag(product.active) ? 'لا' : 'نعم', style: 'center' }
       ]) : [emptyRow('لا توجد منتجات', 6)])
     ];
     const saleRows = [
@@ -4507,12 +4561,22 @@
     const add = (id, title, status, detail, action) =>
       checks.push({ id, title, status, detail: detail || '', action: action || '' });
 
+    // ج: «متصل» لا تثبتها قاعدة بيانات مهيأة — بل مزامنة ناجحة
+    // فعلية قريبة (أو زر «فحص الاتصال الآن»)، وإلا تحذير صريح.
+    const lastSyncAt = Number(data.lastSyncAt) || 0;
+    const syncFresh = lastSyncAt > 0 && (nowMs - lastSyncAt) <= 24 * 60 * 60 * 1000;
     if (!data.online) {
       add('connection', 'الاتصال بقاعدة البيانات', 'warn',
         'بدون إنترنت — العمل المحلي مستمر والمبيعات تُحفظ في طابور المزامنة',
         'تحقق من الشبكة؛ ستتم المزامنة تلقائيًا عند عودتها');
-    } else if (data.cloud) {
+    } else if (data.cloud && syncFresh) {
       add('connection', 'الاتصال بقاعدة البيانات', 'ok', 'متصل بقاعدة البيانات السحابية');
+    } else if (data.cloud) {
+      add('connection', 'الاتصال بقاعدة البيانات', 'warn',
+        lastSyncAt
+          ? `الاتصال غير مثبَت — آخر مزامنة ناجحة ${healthAgeLabel(lastSyncAt, nowMs)} رغم توفر الشبكة`
+          : 'الاتصال غير مثبَت — لم تُسجَّل مزامنة ناجحة بعد على هذا الجهاز',
+        'اضغط «فحص الاتصال الآن» للتأكد من الوصول للسحابة');
     } else if (data.storageMode === 'browser' || data.storageMode === 'claude') {
       add('connection', 'الاتصال بقاعدة البيانات', 'warn',
         'الحفظ محلي على هذا الجهاز فقط — البيانات لا تصل للأجهزة الأخرى',
@@ -4526,7 +4590,6 @@
     const latency = Number(data.lastSyncLatencyMs);
     const latencyText = Number.isFinite(latency) && latency >= 0 && data.lastSyncLatencyMs !== null && data.lastSyncLatencyMs !== undefined
       ? ` · زمن آخر فحص اتصال ${Math.round(latency)} مللي ثانية` : '';
-    const lastSyncAt = Number(data.lastSyncAt) || 0;
     if (!lastSyncAt) {
       add('lastSync', 'آخر مزامنة ناجحة', 'warn',
         `لم تُسجَّل مزامنة سحابية ناجحة على هذا الجهاز بعد${latencyText}`,
@@ -4547,8 +4610,13 @@
     const queueFailed = queueItems.filter(item => item.status === 'failed');
     const queueUnknown = queueItems.filter(item =>
       item.status && !['pending', 'syncing', 'failed'].includes(item.status));
+    // هـ: createdAt عربي/ISO/Timestamp يُقرأ بقيمته لا Number()
+    // (NaN كان يُسقط عمر أقدم عملية بصمت).
     const queueOldest = [...queuePending, ...queueFailed]
-      .reduce((oldest, item) => Math.min(oldest, Number(item.createdAt) || Infinity), Infinity);
+      .reduce((oldest, item) => {
+        const at = overviewTimestamp(item.createdAt);
+        return Math.min(oldest, at > 0 ? at : Infinity);
+      }, Infinity);
     const queueAge = Number.isFinite(queueOldest) ? `، أقدمها ${healthAgeLabel(queueOldest, nowMs)}` : '';
     if (data.queueReadFailed) {
       add('queue', 'عمليات دون اتصال', 'warn',
@@ -4572,11 +4640,39 @@
     }
 
     if (isAdmin && data.backup) {
-      const lastBackupAt = Number(data.backup.lastSuccessAt) || 0;
-      // التنزيل يدوي فقط بقرار صاحب المنصة — معلومة لا تحذير.
-      add('backup', 'النسخة الاحتياطية', 'info',
-        lastBackupAt ? `آخر نسخة ناجحة ${healthAgeLabel(lastBackupAt, nowMs)}` : 'لا توجد نسخة ناجحة بعد على هذا الجهاز',
-        'نزّل نسخة يدويًا من الإعدادات عند الحاجة');
+      // ب: فشل النسخة مرئي — آخر محاولة فاشلة أحدث من آخر ناجحة
+      // تحذير لا معلومة؛ والتنزيل اليدوي وحده يبقى معلومة.
+      const lastBackupAt = parseArabicNumber(data.backup.lastSuccessAt) || 0;
+      const lastBackupFail = parseArabicNumber(data.backup.lastFailureAt) || 0;
+      if (lastBackupFail > lastBackupAt) {
+        add('backup', 'النسخة الاحتياطية', 'warn',
+          lastBackupAt
+            ? `آخر محاولة نسخ فشلت ${healthAgeLabel(lastBackupFail, nowMs)} — آخر نسخة ناجحة ${healthAgeLabel(lastBackupAt, nowMs)}`
+            : `آخر محاولة نسخ فشلت ${healthAgeLabel(lastBackupFail, nowMs)} — لا توجد نسخة ناجحة بعد على هذا الجهاز`,
+          'أعد تنزيل النسخة من الإعدادات وراجع سجل الأخطاء بالأسفل');
+      } else {
+        add('backup', 'النسخة الاحتياطية', 'info',
+          lastBackupAt ? `آخر نسخة ناجحة ${healthAgeLabel(lastBackupAt, nowMs)}` : 'لا توجد نسخة ناجحة بعد على هذا الجهاز',
+          'نزّل نسخة يدويًا من الإعدادات عند الحاجة');
+      }
+    }
+
+    if (isAdmin && data.cloudBackup) {
+      // ب: النسخ السحابية فحص مستقل — نجاحها من الإعدادات
+      // السحابية (عبر الأجهزة) وفشلها من هذا الجهاز.
+      const lastCloudAt = parseArabicNumber(data.cloudBackup.lastSuccessAt) || 0;
+      const lastCloudFail = parseArabicNumber(data.cloudBackup.lastFailureAt) || 0;
+      if (lastCloudFail > lastCloudAt) {
+        add('cloudBackup', 'النسخة الاحتياطية السحابية', 'warn',
+          lastCloudAt
+            ? `آخر نسخة سحابية فشلت ${healthAgeLabel(lastCloudFail, nowMs)} — آخر ناجحة ${healthAgeLabel(lastCloudAt, nowMs)}`
+            : `آخر نسخة سحابية فشلت ${healthAgeLabel(lastCloudFail, nowMs)} — لا توجد نسخة سحابية ناجحة بعد`,
+          'أعد إنشاء النسخة السحابية من الإعدادات وراجع سجل الأخطاء بالأسفل');
+      } else {
+        add('cloudBackup', 'النسخة الاحتياطية السحابية', 'info',
+          lastCloudAt ? `آخر نسخة سحابية ناجحة ${healthAgeLabel(lastCloudAt, nowMs)}` : 'لا توجد نسخة سحابية بعد',
+          'أنشئ نسخة سحابية من الإعدادات عند الحاجة');
+      }
     }
 
     const openShifts = (Array.isArray(data.shifts) ? data.shifts : [])
@@ -4653,14 +4749,31 @@
 
     const productCount = (Array.isArray(data.products) ? data.products : [])
       .filter(product => product && !isDeletedFlag(product.deleted)).length;
+    // د: نافذة التحميل المقتطعة معلَنة — الورديات/المبيعات
+    // الأقدم غير المحمّلة لا تُخفى خلف «سليم».
+    const history = (data.history && typeof data.history === 'object') ? data.history : null;
+    const truncated = Array.isArray(history && history.truncated) ? history.truncated.filter(Boolean) : [];
+    const windowStartMs = Number(history && history.windowStartMs) || 0;
+    const windowNote = truncated.length
+      ? (windowStartMs > 0
+        ? ` · نافذة جزئية تبدأ من ${new Date(windowStartMs).toLocaleDateString('ar-EG')}: ${truncated.join('، ')} الأقدم غير محمّلة`
+        : ` · نافذة جزئية: ${truncated.join('، ')} الأقدم غير محمّلة`)
+      : '';
+    const windowAction = truncated.length
+      ? 'من شاشة التقارير اضغط «جلب باقي الفترة» لعرض التاريخ الكامل قبل الحكم على الأرقام القديمة'
+      : '';
     if (data.dataLoadFailed) {
       add('data', 'بيانات المحل', 'bad',
-        'فشل تحميل بيانات المحل — المعروض قد لا يكون كاملًا',
+        `فشل تحميل بيانات المحل — المعروض قد لا يكون كاملًا${windowNote}`,
         'حدّث الصفحة؛ إن استمرت المشكلة راجع سجل الأخطاء بالأسفل');
     } else if (!productCount) {
       add('data', 'بيانات المحل', 'warn',
-        'المنيو فارغ — لا أصناف محمّلة للبيع',
-        isAdmin ? 'استورد المنيو أو أضف أصنافًا من شاشة المنيو' : 'أخبر المدير أن المنيو فارغ');
+        `المنيو فارغ — لا أصناف محمّلة للبيع${windowNote}`,
+        windowAction || (isAdmin ? 'استورد المنيو أو أضف أصنافًا من شاشة المنيو' : 'أخبر المدير أن المنيو فارغ'));
+    } else if (truncated.length) {
+      add('data', 'بيانات المحل', 'warn',
+        `${productCount} صنف في المنيو · ${visibleSales.length} فاتورة محمّلة${windowNote}`,
+        windowAction);
     } else {
       add('data', 'بيانات المحل', 'ok',
         `${productCount} صنف في المنيو · ${visibleSales.length} فاتورة محمّلة`);

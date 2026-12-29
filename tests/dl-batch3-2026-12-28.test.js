@@ -754,6 +754,7 @@ test('25: النسخة الأسبوعية تنزّل JSON القابل للاس�
     downloadBackupJsonFile: (b) => { ctx._json = b; return 20; },
     recordWeeklyBackupSuccess: () => { ctx._recorded = true; },
     recordHealthError: () => {},
+    recordHealthSuccess: () => {},
     saveWeeklyBackupState: () => {}
   };
   vm.createContext(ctx);

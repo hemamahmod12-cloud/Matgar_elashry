@@ -59,7 +59,7 @@ function stubElement(id) {
 function createCashier(options = {}) {
   const elements = new Map();
   const calls = {
-    toasts: [], healthErrors: [], dispatched: [], timers: [],
+    toasts: [], healthErrors: [], healthSuccess: [], dispatched: [], timers: [],
     confirmSale: [], renders: 0, cloudSyncSuccess: 0, deletedParked: []
   };
   let timerSeq = 0;
@@ -155,6 +155,12 @@ function createCashier(options = {}) {
     function toast(msg) { globalThis.__calls.toasts.push(String(msg)); }
     function recordHealthError(where, error) {
       globalThis.__calls.healthErrors.push([where, String(error && error.message || error)]);
+    }
+    // دفعة 7 (v103): confirmSale/syncOfflineSales في src/cashier.js
+    // يسجّلان نجاحهما بـ recordHealthSuccess من src/app.js — بلا
+    // هذا الـ stub يرمي الاستخراج ReferenceError فيعلق الاختبار.
+    function recordHealthSuccess(source) {
+      globalThis.__calls.healthSuccess.push(String(source));
     }
     function setSaleInProgress(v) { saleInProgress = v; }
     function setOfflineSyncInProgress(v) { offlineSyncInProgress = v; }

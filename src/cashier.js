@@ -1,4 +1,4 @@
-import { state, save, currentUser, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, isOfflineSessionUser, revalidateOfflineSessionRole, dispatchOfflineQueueChanged, markCloudSyncSuccess, recordHealthError, updateShiftBadge, currentOpenShift, refreshOwnShifts, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, availableServingsFor, confirmInApp, promptInApp, setSaleInProgress, setOfflineSyncInProgress, setActiveOfflineOperationId, recordLocalSaleCostSnapshot } from './app.js';
+import { state, save, currentUser, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, isOfflineSessionUser, revalidateOfflineSessionRole, dispatchOfflineQueueChanged, markCloudSyncSuccess, recordHealthError, recordHealthSuccess, updateShiftBadge, currentOpenShift, refreshOwnShifts, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, availableServingsFor, confirmInApp, promptInApp, setSaleInProgress, setOfflineSyncInProgress, setActiveOfflineOperationId, recordLocalSaleCostSnapshot } from './app.js';
 /* ---------------- cart state (in-memory only) ---------------- */
 let cart = []; // {productId, name, price, qty, discount, size, factor, modifiers} — بلا أي تكلفة: سرية للمدير
 // ح-2 (بند 9): قفل تعديل السلة أثناء بيع حي أو مزامنة أوفلاين —
@@ -2280,6 +2280,7 @@ async function confirmSale(options = {}){
       if(!fromOfflineQueue) resumedParkedId = null;
       await deleteParkedAfterSale(completedParkedId);
     }
+    recordHealthSuccess('تأكيد البيع');
     return sale;
       }catch(e){
         // فشل البيع بسبب وردية (أُغلقت من جهاز آخر مثلًا) يعني أن
@@ -2589,7 +2590,7 @@ async function syncOfflineSales(manual = false){
     dispatchOfflineQueueChanged();
     scheduleOfflineRetry();
   }
-  if(synced){ markCloudSyncSuccess(); }
+  if(synced){ markCloudSyncSuccess(); recordHealthSuccess('مزامنة فاتورة دون اتصال'); }
   if(manual) toast(synced
     ? `تمت مزامنة ${synced} فاتورة بنجاح${skippedOtherUser ? ` — و${skippedOtherUser} فاتورة لمستخدم آخر بقيت لصاحبها أو للمدير` : ''}`
     : skippedOtherUser

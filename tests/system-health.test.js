@@ -87,15 +87,22 @@ assert.match(queueCheck.detail, /1 عملية فشلت/);
 assert.match(queueCheck.detail, /insufficient-stock/);
 assert.equal(queueHealth.overall, 'bad');
 
-// التنزيل يدوي فقط: حالة النسخة معلومة لا تحذير مهما تأخرت.
+// التنزيل يدوي فقط: حالة النسخة معلومة لا تحذير مهما تأخرت —
+// إلا أن تفشل آخر محاولة بعد آخر نجاح، فهي تحذير (دفعة 1).
 for (const backup of [
-  { autoEnabled: true, lastSuccessAt: now - 8 * DAY, lastFailureAt: now - 3600000 },
+  { lastSuccessAt: now - 8 * DAY, lastFailureAt: 0 },
   { lastSuccessAt: 0, lastFailureAt: 0 }
 ]) {
   const health = utils.systemHealthChecks({ ...healthyInput, backup });
   const check = health.checks.find(item => item.id === 'backup');
   assert.equal(check.status, 'info');
   assert.match(check.action, /يدويًا من الإعدادات/);
+}
+{
+  const health = utils.systemHealthChecks({
+    ...healthyInput, backup: { lastSuccessAt: now - 8 * DAY, lastFailureAt: now - 3600000 }
+  });
+  assert.equal(health.checks.find(item => item.id === 'backup').status, 'warn');
 }
 
 // وردية طويلة، مطبخ قديم، مخزون نافد، أخطاء مسجلة.
@@ -150,7 +157,7 @@ assert.match(cashier, /recordHealthError\('مزامنة فاتورة دون ات
 
 // آخر مزامنة تُحدَّث من التحميل والحفظ والاشتراك، لا من الأوفلاين فقط.
 assert.match(app, /storageMode = 'firebase';\s*\n\s*markCloudSyncSuccess\(\);/);
-assert.match(app, /markCloudSyncSuccess\(\); invalidateProductIndex\(\); rerender\(\);/);
+assert.match(app, /markCloudSyncSuccess\(\); recordHealthSuccess\('الاشتراك اللحظي \(المنتجات\)'\); invalidateProductIndex\(\); rerender\(\);/);
 
 // اللوحة: فحوص + سجل أخطاء للمدير + مسح للمدير + فحص اتصال بمستند واحد.
 assert.match(app, /systemHealthChecks\(\{/);
@@ -169,7 +176,7 @@ assert.match(css, /\.health-check\{/);
 assert.match(css, /\.health-gear-dot\{/);
 
 // كاش SW رُفع لأن ملفات مخزنة تغيّرت، وأقواس CSS متوازنة.
-assert.match(sw, /matgar-elashry-shell-v102/);
+assert.match(sw, /matgar-elashry-shell-v103/);
 assert.equal((css.match(/\{/g) || []).length, (css.match(/\}/g) || []).length);
 
 console.log('system-health: ok');

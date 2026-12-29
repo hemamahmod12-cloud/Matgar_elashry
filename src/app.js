@@ -91,6 +91,36 @@ function clearHealthErrorLog(){
   try{ localStorage.removeItem(HEALTH_ERRORS_KEY); }catch(_e){}
   if(healthBadgeReady) updateHealthBadge(true);
 }
+/* نجاح كل عملية بمصدرها (عيب أ): خريطة {مصدر الخطأ: آخر نجاح
+   له بالمللي ثانية} في localStorage، تُسجَّل عند نجاح العملية
+   نفسها لا عند مزامنة عامة — فخطأ مصدره غير الإعدادات يصبح
+   قديمًا حين تنجح عمليته بعده. سقف 50 مصدرًا، والأقدم يُسقَط؛
+   ومخنوقة 30 ثانية للمصدر نفسه حتى لا تكتب مع كل لقطة. */
+const HEALTH_SUCCESS_KEY = 'matgar-health-success-v1';
+const healthSuccessMarkedAt = {};
+function readHealthSuccessMap(){
+  try{
+    const parsed = JSON.parse(localStorage.getItem(HEALTH_SUCCESS_KEY) || '{}');
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  }catch(_e){ return {}; }
+}
+function recordHealthSuccess(source){
+  try{
+    const key = String(source || '').slice(0, 80);
+    if(!key) return;
+    const nowMs = Date.now();
+    if(nowMs - (healthSuccessMarkedAt[key] || 0) < 30000) return;
+    healthSuccessMarkedAt[key] = nowMs;
+    const map = readHealthSuccessMap();
+    map[key] = nowMs;
+    const keys = Object.keys(map);
+    if(keys.length > 50){
+      keys.sort((a, b) => (Number(map[a]) || 0) - (Number(map[b]) || 0));
+      keys.slice(0, keys.length - 50).forEach(k => delete map[k]);
+    }
+    localStorage.setItem(HEALTH_SUCCESS_KEY, JSON.stringify(map));
+  }catch(_e){ /* تسجيل النجاح لا يوقف النظام أبدًا */ }
+}
 function rebuildProductIndex(){
   const products = Array.isArray(state.products) ? state.products : [];
   if(productIndex.source === products) return;
@@ -774,6 +804,7 @@ async function loadAll(){
     if(!c) await save('categories');
     // لا نحاول إنشاء مستند إعدادات محمي بقواعد قديمة؛ الإعداد الافتراضي
     // المحلي يكفي ولا يجب أن يوقف مزامنة البيانات التشغيلية.
+    recordHealthSuccess('تحميل بيانات المحل');
   }catch(e){
     // ح-13: فشل متأخر من جلسة سابقة لا يصفّر حالة المستخدم
     // الحالي ولا يعلّم تحميله فاشلًا — الجلسة الجديدة تحكم.
@@ -975,8 +1006,9 @@ function save(which){
       }finally{ releaseChain(); }
       if(result === false){
         recordHealthError(`حفظ البيانات (${which})`, 'رفضت قاعدة البيانات الحفظ');
-      }else if(navigator.onLine && COLLECTIONS_BACKEND_ENABLED){
-        markCloudSyncSuccess();
+      }else{
+        recordHealthSuccess(`حفظ البيانات (${which})`);
+        if(navigator.onLine && COLLECTIONS_BACKEND_ENABLED) markCloudSyncSuccess();
       }
       resolvePromise(result !== false);
     }catch(e){
@@ -1051,27 +1083,28 @@ function startRealtimeSync(){
       const normalized = withNormalizedRole(record);
       const roleChanged = normalized.role !== currentUser.role;
       Object.assign(currentUser, normalized);
+      recordHealthSuccess('الاشتراك اللحظي (حسابي)');
       if(roleChanged){ applyRolePermissions(); scheduleRender(); }
     }, onSubscriptionError('حسابي')));
     realtimeUnsubs.push(MatgarCollections.subscribeProducts((items, deletedItems) => {
       state.products = items; state.deletedProducts = deletedItems || [];
       if(currentUser?.role !== 'admin') stripLegacyBuyPrice();
-      markCloudSyncSuccess(); invalidateProductIndex(); rerender();
+      markCloudSyncSuccess(); recordHealthSuccess('الاشتراك اللحظي (المنتجات)'); invalidateProductIndex(); rerender();
     }, onSubscriptionError('المنتجات')));
     if(currentUser.role === 'cashier'){
       realtimeUnsubs.push(MatgarCollections.subscribeOwnSales(currentUser.id, items => {
-        state.sales = mergeWindowedItems(state.sales, items); markCloudSyncSuccess(); rerender();
+        state.sales = mergeWindowedItems(state.sales, items); markCloudSyncSuccess(); recordHealthSuccess('الاشتراك اللحظي (مبيعاتي)'); rerender();
       }, onSubscriptionError('مبيعاتي'), historyWindowStartMs));
       // مطبخ/توصيل الزملاء المفتوح لحظيًا في قائمة تشغيلية
       // منفصلة — لا تدخل مبيعات التقارير/الوردية أبدًا.
       if(MatgarCollections.subscribeOperationalSales){
         realtimeUnsubs.push(MatgarCollections.subscribeOperationalSales(items => {
-          state.operationalSales = items; markCloudSyncSuccess(); rerender();
+          state.operationalSales = items; markCloudSyncSuccess(); recordHealthSuccess('الاشتراك اللحظي (طلبات التشغيل)'); rerender();
         }, onSubscriptionError('طلبات التشغيل')));
       }
     } else {
       realtimeUnsubs.push(MatgarCollections.subscribeWindowedCollection('sales', historyWindowStartMs, items => {
-        state.sales = mergeWindowedItems(state.sales, items); markCloudSyncSuccess(); rerender();
+        state.sales = mergeWindowedItems(state.sales, items); markCloudSyncSuccess(); recordHealthSuccess('الاشتراك اللحظي (المبيعات)'); rerender();
       }, onSubscriptionError('المبيعات')));
     }
     return;
@@ -1315,8 +1348,13 @@ async function createCloudBackup(){
             'انتهت مهلة رفع جزء من النسخة السحابية — تحقق من الاتصال وحاول مرة أخرى');
         }
       }catch(chunkError){
-        // جزء فشل: بيان بلا أجزاء كاملة نسخة ناقصة — يُحذف البيان
-        // كله بدل بقاء بيان يشير لأجزاء ناقصة.
+        // L2: حذف البيان وحده كان يُبقي أجزاءه يتيمة تستهلك الحصة
+        // بلا وصول (Firestore لا يحذف المجموعة الفرعية تبعيًا) —
+        // تُحذف الأجزاء المكتوبة أولًا ثم البيان.
+        try{
+          const partsSnap = await docRef.collection('parts').get();
+          await Promise.all(partsSnap.docs.map(d => d.ref.delete()));
+        }catch(_e){ /* بلا أجزاء مقروءة: يُحذف البيان نفسه أدناه */ }
         try{ await docRef.delete(); }catch(_e){}
         throw chunkError;
       }
@@ -1329,6 +1367,8 @@ async function createCloudBackup(){
       await MatgarUtils.withTimeout(pruneOldBackups(30), 30000,
         'انتهت مهلة تقليم النسخ القديمة').catch(() => {});
       saveWeeklyBackupState({ lastSuccessAt: Date.now(), lastSizeBytes: bytes, lastSalesCount: backup.sales.length });
+      saveCloudBackupState({ lastSuccessAt: Date.now(), lastSizeBytes: bytes, lastFailureAt: 0 });
+      recordHealthSuccess('النسخة الاحتياطية السحابية');
       logAudit('إنشاء نسخة احتياطية سحابية', 'backups', { sizeBytes: bytes, sales: backup.sales.length, chunked: true, chunkCount: chunks.length });
       toast(`تم إنشاء النسخة السحابية بنجاح ✅ (${sizeMb} ميجابايت، مُجزأة في ${chunks.length} أجزاء)`);
       return;
@@ -1350,11 +1390,14 @@ async function createCloudBackup(){
       'انتهت مهلة تقليم النسخ القديمة').catch(() => {});
     // النسخة السحابية نسخة ناجحة أيضًا — تُصفّر عدّاد الأسبوعية.
     saveWeeklyBackupState({ lastSuccessAt: Date.now(), lastSizeBytes: bytes, lastSalesCount: backup.sales.length });
+    saveCloudBackupState({ lastSuccessAt: Date.now(), lastSizeBytes: bytes, lastFailureAt: 0 });
+    recordHealthSuccess('النسخة الاحتياطية السحابية');
     logAudit('إنشاء نسخة احتياطية سحابية', 'backups', { sizeBytes: bytes, sales: backup.sales.length });
     toast(`تم إنشاء النسخة السحابية بنجاح ✅ (${sizeMb} ميجابايت)`);
   }catch(e){
     console.error('cloud backup failed', e);
     recordHealthError('النسخة الاحتياطية السحابية', e);
+    saveCloudBackupState({ lastFailureAt: Date.now() });
     toast('فشل إنشاء النسخة السحابية — تحقق من الاتصال وحاول مرة أخرى');
   }
 }
@@ -1464,6 +1507,19 @@ function saveWeeklyBackupState(patch){
     return true;
   }catch(_e){ return false; }
 }
+/* حالة النسخة السحابية على هذا الجهاز (ب): نجاحها يُسجَّل هنا
+   وفي settings.lastCloudBackupAt السحابية (عبر الأجهزة)، وفشلها
+   هنا فقط — فتفحصها اللوحة ولا تبقى غير مرئية. */
+const CLOUD_BACKUP_KEY = 'matgar-cloud-backup-v1';
+function readCloudBackupState(){
+  try{ return JSON.parse(localStorage.getItem(CLOUD_BACKUP_KEY) || '{}') || {}; }catch(_e){ return {}; }
+}
+function saveCloudBackupState(patch){
+  try{
+    localStorage.setItem(CLOUD_BACKUP_KEY, JSON.stringify({ ...readCloudBackupState(), ...patch }));
+    return true;
+  }catch(_e){ return false; }
+}
 function weeklyBackupStatusText(){
   const st = weeklyBackupState();
   const last = Number(st.lastSuccessAt) || 0;
@@ -1519,6 +1575,7 @@ async function runWeeklyBackupDownload(){
   }catch(e){
     console.error('weekly backup prepare failed', e);
     recordHealthError('تجهيز النسخة الاحتياطية الأسبوعية', e);
+    saveWeeklyBackupState({ lastFailureAt: Date.now() });
     return 'failed';
   }
   let downloadedBytes = 0;
@@ -1527,9 +1584,12 @@ async function runWeeklyBackupDownload(){
   try{ downloadedBytes = downloadBackupJsonFile(backup); }catch(e){
     console.error('weekly backup download failed', e);
     recordHealthError('تنزيل النسخة الاحتياطية الأسبوعية', e);
+    saveWeeklyBackupState({ lastFailureAt: Date.now() });
     return 'failed';
   }
   recordWeeklyBackupSuccess(backup, downloadedBytes);
+  recordHealthSuccess('تجهيز النسخة الاحتياطية الأسبوعية');
+  recordHealthSuccess('تنزيل النسخة الاحتياطية الأسبوعية');
   return 'ok';
 }
 async function downloadWeeklyBackupNow(){
@@ -3002,6 +3062,10 @@ function openPurchaseOrderForm(order){
     try{
       const payload = {
         id: editing ? order.id : undefined, supplierName,
+        // #2: معرّف المورّد بالمطابقة الاسمية الدقيقة حتى يحمل دين
+        // الاستلام partyId لا ''؛ وعند التعديل يُحفَظ معرّف الأمر.
+        supplierId: (state.suppliers || []).find(s => String(s.name || '').trim() === supplierName)?.id
+          || (editing && order.supplierName === supplierName ? (order.supplierId || '') : ''),
         items: lines, status: document.getElementById('po_status').value,
         note: document.getElementById('po_note').value.trim()
       };
@@ -3316,8 +3380,9 @@ function rangeStart(){
   const d = new Date();
   // دفعة 3 (18): «اليوم» بيوم القاهرة لا منتصف ليل الجهاز.
   if(currentRange === 'today'){ return MatgarUtils.cairoDayStartMs(Date.now()); }
-  if(currentRange === 'week'){ return Date.now() - 7*24*3600*1000; }
-  if(currentRange === 'month'){ return Date.now() - 30*24*3600*1000; }
+  // L4: «آخر 7/30 يومًا» أيام قاهرة كاملة لا طرح 24 ساعة متداول.
+  if(currentRange === 'week'){ return MatgarUtils.cairoDayStartMs(Date.now() - 6*24*3600*1000); }
+  if(currentRange === 'month'){ return MatgarUtils.cairoDayStartMs(Date.now() - 29*24*3600*1000); }
   return 0;
 }
 function reportRangeLabel(){
@@ -3741,7 +3806,8 @@ function renderPeriodReport() {
   const { report, range, partial, comparisonPartial, undatedPartial } = periodReportData(periodReportRange());
   // دفعة 5 (ح-1/ح-2/م-1): كشف تدقيق الأسعار والمخزون للمدير في
   // التقرير الدوري — بلا تغيير قواعد (حد Spark موثّق).
-  const salesAudit = MatgarUtils.buildSalesAudit({ sales: state.sales, products: state.products, moves: state.moves, movesLoaded, startMs: range.startMs, endMs: range.endMs });
+  // دفعة 1 (م-3): + مجاميع الورديات المغلقة مقابل إعادة حسابها.
+  const salesAudit = MatgarUtils.buildSalesAudit({ sales: state.sales, products: state.products, moves: state.moves, movesLoaded, startMs: range.startMs, endMs: range.endMs, shifts: state.shifts, expenses: state.expenses, returnAdjustments: state.returnAdjustments, returnAdjustmentsTruncated: state.returnAdjustmentsTruncated, salesHistoryCompleteFromMs, expensesHistoryCompleteFromMs });
   // بطاقة التقرير مطوية افتراضيًا في الصفحة: شارة «بلا تاريخ»/القصّ
   // داخلها كانت مدفونة لا يراها المدير حتى يفتحها — تُفتح تلقائيًا
   // عند وجود سجلات بلا تاريخ أو بيانات جزئية أو قيود مقصوصة.
@@ -3784,13 +3850,15 @@ function renderPeriodReport() {
     ${totals.unknownCostItems ? `<div class="period-note">⚠️ ${totals.unknownCostItems} سطر بيع بلا تكلفة معروفة — هامش الربح وصافي الربح تقديريان حتى تُدخل تكلفة هذه الأصناف.</div>` : ''}
     <div class="card period-panel" style="margin-top:12px;">
       <div class="h2">تدقيق الأسعار والمخزون ${salesAudit.total ? `<span class="pill pill-bad">${salesAudit.total} فرق</span>` : '<span class="pill pill-ok">لا فروق</span>'}</div>
-      <div class="muted" style="font-size:13px;margin-bottom:8px;">يقارن أسعار أسطر فواتير الفترة بسعر المنيو الحالي، ويعيد حساب مجموع سلة فوق 12 صنفًا، ويقارن حركات مخزون البيع بأسطر فواتيرها. فرق السعر قد يكون تغيّر سعر شرعي بعد البيع — راجع القائمة، لا تعني إدانة. فُحصت ${salesAudit.checkedSales} فاتورة${salesAudit.movesChecked ? '' : ' · حركات المخزون غير محمّلة — افتح شاشة المخزون لتفعيل مقارنتها'}${salesAudit.skippedNoMenu ? ` · ${salesAudit.skippedNoMenu} سطر بلا صنف في المنيو لم يُحكم عليه` : ''}.</div>
+      <div class="muted" style="font-size:13px;margin-bottom:8px;">يقارن أسعار أسطر فواتير الفترة بسعر المنيو الحالي، ويعيد حساب مجموع سلة فوق 12 صنفًا، ويقارن حركات مخزون البيع بأسطر فواتيرها، ويقارن مجاميع الورديات المغلقة بإعادة حسابها من الفواتير. فرق السعر قد يكون تغيّر سعر شرعي بعد البيع — راجع القائمة، لا تعني إدانة. فُحصت ${salesAudit.checkedSales} فاتورة${salesAudit.movesChecked ? '' : ' · حركات المخزون غير محمّلة — افتح شاشة المخزون لتفعيل مقارنتها'}${salesAudit.skippedNoMenu ? ` · ${salesAudit.skippedNoMenu} سطر بلا صنف في المنيو لم يُحكم عليه` : ''}.</div>
       ${salesAudit.priceDeviations.length ? `<div class="h2" style="font-size:14px;">أسعار دون المنيو (${salesAudit.priceDeviations.length})</div>` + salesAudit.priceDeviations.slice(0, 10).map(f => `
         <div class="period-list-row"><span>فاتورة #${esc(f.invoiceNo ?? '—')} · ${esc(f.name)}</span><span class="muted">سعر المنيو ${money(f.menuPrice)} · بيع ${money(f.linePrice)} × ${f.qty}</span><strong class="num">فرق ${money(f.menuPrice - f.linePrice)}</strong></div>`).join('') : ''}
       ${salesAudit.overTwelve.length ? `<div class="h2" style="font-size:14px;margin-top:10px;">سلال فوق 12 صنفًا بمجموع مخالف للفرعي (${salesAudit.overTwelve.length})</div>` + salesAudit.overTwelve.map(f => `
         <div class="period-list-row"><span>فاتورة #${esc(f.invoiceNo ?? '—')} · ${f.items} صنف</span><span class="muted">مجموع الأسطر ${money(f.itemsSum)}</span><strong class="num">الفرعي ${money(f.subtotal)}</strong></div>`).join('') : ''}
       ${salesAudit.stockMismatches.length ? `<div class="h2" style="font-size:14px;margin-top:10px;">حركات مخزون مخالفة لأسطر فواتيرها (${salesAudit.stockMismatches.length})</div>` + salesAudit.stockMismatches.slice(0, 10).map(f => `
         <div class="period-list-row"><span>فاتورة #${esc(f.invoiceNo ?? '—')} · ${esc(f.name || f.productId)}</span><span class="muted">المفروض خصمه ${f.expected}</span><strong class="num">المخصوم ${f.moved}</strong></div>`).join('') : ''}
+      ${salesAudit.shiftTotalMismatches.length ? `<div class="h2" style="font-size:14px;margin-top:10px;">مجاميع ورديات مغلقة مخالفة لإعادة حسابها (${salesAudit.shiftTotalMismatches.length})</div>` + salesAudit.shiftTotalMismatches.slice(0, 10).map(f => `
+        <div class="period-list-row"><span>وردية #${esc(f.shiftNo ?? '—')} · ${esc({ cashSales: 'النقدي', totalSales: 'الإجمالي', salesCount: 'عدد الفواتير', expectedCash: 'المتوقع' }[f.field] || f.field)}</span><span class="muted">المخزّن ${money(f.stored)}</span><strong class="num">المحسوب ${money(f.computed)}</strong></div>`).join('') : ''}
       ${(salesAudit.priceDeviations.length > 10 || salesAudit.stockMismatches.length > 10) ? '<div class="period-note">القائمة تعرض أول 10 من كل نوع.</div>' : ''}
     </div>
     <div class="period-compare">${comparisonPartial ? '⚠️ مقارنة جزئية: الفترة السابقة غير مكتملة التحميل.' : esc(formatChangePercent(report.comparison.revenueChangePercent)) + ` · الإيرادات السابقة ${money(report.comparison.previous.revenue)} · صافي الفترة السابقة ${money(report.comparison.previous.net)}`}</div>
@@ -4860,6 +4928,22 @@ async function loadLedgerMoves(force){
   })();
   return ledgerLoadPromise;
 }
+// #2: معرّف الطرف بالمطابقة الاسمية الدقيقة (مورّد/عميل) حتى
+// يحمل السداد اليدوي partyId فيطابق دين الاستلام لا الاسم وحده؛
+// بلا مطابقة يبقى '' وتتولى مطابقة الاسم في ledgerBalances.
+function resolveLedgerPartyId(kind, partyName){
+  const name = String(partyName || '').trim();
+  if(!name) return '';
+  if(String(kind || '').startsWith('supplier-')){
+    const supplier = (state.suppliers || []).find(s => String(s.name || '').trim() === name);
+    return supplier ? String(supplier.id || '') : '';
+  }
+  if(String(kind || '').startsWith('customer-')){
+    const customer = (customersCache || []).find(c => String(c.name || '').trim() === name);
+    return customer ? String(customer.id || customer.phone || '') : '';
+  }
+  return '';
+}
 async function renderLedgerCard(){
   const card = document.getElementById('ledgerCard');
   const wrap = document.getElementById('ledgerContent');
@@ -4905,6 +4989,7 @@ async function renderLedgerCard(){
     const problem = MatgarUtils.ledgerMoveProblem(input);
     if(problem){ if(errEl){ errEl.textContent = problem; errEl.style.display = 'block'; } return; }
     if(errEl) errEl.style.display = 'none';
+    input.partyId = resolveLedgerPartyId(input.kind, input.partyName);
     try{
       await MatgarCollections.createLedgerMove(input);
       ledgerLoadedAt = 0;
@@ -4969,6 +5054,7 @@ async function renderCustomers(){
     wrap.innerHTML = (filtered.length
       ? `<div class="card" style="padding:6px 14px;">${filtered.map(customerRowHtml).join('')}</div>`
       : '<div class="empty">لا يوجد عملاء مطابقون. أضف عميلًا أو ابحث برقم تليفون كامل.</div>') + archivedHtml;
+    recordHealthSuccess('تحميل العملاء');
   }catch(e){
     if(seq !== customersRenderSeq) return;
     wrap.innerHTML = '<div class="empty">تعذر تحميل العملاء — تحقق من الاتصال وحاول مرة أخرى.</div>';
@@ -5364,6 +5450,7 @@ async function maybeRefreshMoves(){
       lastMovesFetchAt = Date.now();
       movesLoaded = true;
       movesRefreshFailed = false;
+      recordHealthSuccess('moves-refresh');
       state.moves = mergeHistoryItems(state.moves, full.map(item => ({ ...item, date: Number(item.date || 0) || (item.createdAt?.toMillis ? item.createdAt.toMillis() : 0) })))
         .slice(0, MatgarCollections.MOVES_HISTORY_LIMIT || 6000);
       if(activeView() === 'stock') renderStockView();
@@ -5384,6 +5471,7 @@ async function maybeRefreshMoves(){
     const fresh = await MatgarCollections.fetchMovesWindow(sinceMs);
     lastMovesFetchAt = Date.now();
     movesRefreshFailed = false;
+    recordHealthSuccess('moves-refresh');
     state.moves = mergeHistoryItems(state.moves, fresh.map(item => ({ ...item, date: Number(item.date || 0) || (item.createdAt?.toMillis ? item.createdAt.toMillis() : 0) })))
       .slice(0, MatgarCollections.MOVES_HISTORY_LIMIT || 6000);
     if(activeView() === 'stock') renderStockView();
@@ -5991,6 +6079,7 @@ async function refreshOwnShifts(){
     if(!Array.isArray(fresh)) throw new Error('shifts-refresh-invalid');
     state.shifts = MatgarUtils.mergeOwnShifts(state.shifts, fresh, currentUser.id);
     shiftsRefreshFailed = false;
+    recordHealthSuccess('shifts-refresh');
     updateShiftBadge();
     return true;
   }catch(e){
@@ -6053,6 +6142,7 @@ async function refreshShiftSales(shift){
         return { ok: false, reason: 'bad-data', code: '' };
       }
       state.sales = MatgarUtils.mergeShiftSales(state.sales, fresh, shift.id);
+      recordHealthSuccess('تجديد مبيعات الوردية');
       return { ok: true };
     }catch(error){
       const code = String((error && error.code) || '');
@@ -6108,6 +6198,7 @@ async function refreshShiftSalesFallback(shift, refreshResult){
     recordHealthError('قراءة الوردية عند الإغلاق', `أرصدة مخزنة لا تطابق المحلي — ${detail}`);
     return { ok: false, message: prefix + '، وأرصدة الوردية المخزنة على الخادم لا تطابق البيانات المحلية (' + detail + ') — قد تكون فاتورة من جهاز آخر لم تصل هذا الجهاز؛ حدّث الصفحة وأعد المحاولة' };
   }
+  recordHealthSuccess('قراءة الوردية عند الإغلاق');
   return { ok: true, localFallback: true };
 }
 function currentOpenShift(){
@@ -6791,7 +6882,10 @@ async function getSystemHealthSnapshot(recordPerf = true){
   const isAdmin = currentUser && currentUser.role === 'admin';
   const queue = window.MatgarOfflineQueue;
   let queueReadFailed = false;
-  const queueItems = (queue) ? await queue.list().catch(error => {
+  const queueItems = (queue) ? await queue.list().then(items => {
+    recordHealthSuccess('قراءة طابور المزامنة');
+    return items;
+  }).catch(error => {
     recordHealthError('قراءة طابور المزامنة', error);
     queueReadFailed = true;
     return [];
@@ -6801,16 +6895,28 @@ async function getSystemHealthSnapshot(recordPerf = true){
   if(recordPerf) perfEnd('healthCheck');
   const perf = window.MatgarPerf?.snapshot ? window.MatgarPerf.snapshot() : { durations:{}, counts:{} };
   const errorLog = readHealthErrorLog();
-  // نجاح كل عملية على حدة لتصنيف أخطائها (عيب 21): آخر حفظ
-  // إعدادات موثَّق (writeState يقرأ بعد الكتابة) هو الدليل الوحيد
-  // المتاح لعملية بعينها — مزامنة عامة لا تكفي. لا فحص استباقي
-  // لكتابة العدّاد: التحقق يتطلب كتابة تستهلك رقم فاتورة وتخاطر
-  // بتكراره؛ دليله نجاح البيع نفسه وتقدّم أرقام الفواتير.
+  // أ: نجاح كل عملية على حدة لتصنيف أخطائها — خريطة نجاحات
+  // موثقة من العمليات نفسها لا من حفظ الإعدادات وحده؛ وحفظ
+  // الإعدادات القديم يُدمج لتوافق الأجهزة التي سجّلته قبلها.
+  // لا فحص استباقي لكتابة العدّاد: التحقق يتطلب كتابة تستهلك
+  // رقم فاتورة وتخاطر بتكراره؛ دليله نجاح البيع نفسه وتقدّم
+  // أرقام الفواتير.
   const lastSettingsSave = (isAdmin) ? readLastSettingsSave() : null;
-  const lastSuccessBySource = {};
+  const lastSuccessBySource = { ...readHealthSuccessMap() };
   if (lastSettingsSave && Number(lastSettingsSave.at)) {
-    lastSuccessBySource['حفظ البيانات (settings)'] = Number(lastSettingsSave.at);
+    lastSuccessBySource['حفظ البيانات (settings)'] = Math.max(
+      Number(lastSettingsSave.at), Number(lastSuccessBySource['حفظ البيانات (settings)']) || 0);
   }
+  // د: أعلام اقتطاع النافذة تُمرَّر للفحص — بلا نافذة (0) لا قصّ.
+  const historyTruncated = (historyWindowStartMs || 0) > 0 ? [
+    ...(shiftsHistoryTruncated ? ['الورديات'] : []),
+    ...((salesHistoryCompleteFromMs || 0) > (historyWindowStartMs || 0) ? ['المبيعات'] : []),
+    ...((expensesHistoryCompleteFromMs !== null && (expensesHistoryCompleteFromMs || 0) > (historyWindowStartMs || 0)) ? ['المصروفات'] : []),
+    ...(state.returnAdjustmentsTruncated ? ['قيود المردود'] : []),
+    ...(state.purchaseOrdersTruncated ? ['أوامر الشراء'] : []),
+    ...(state.stockCountsTruncated ? ['الجرد'] : []),
+    ...(state.parkedOrdersTruncated ? ['المعلّقة'] : [])
+  ] : [];
   const health = MatgarUtils.systemHealthChecks({
     nowMs: Date.now(),
     isAdmin,
@@ -6825,6 +6931,13 @@ async function getSystemHealthSnapshot(recordPerf = true){
     queueItems,
     queueReadFailed,
     backup: (isAdmin) ? weeklyBackupState() : null,
+    // ب: نجاح النسخة السحابية من الإعدادات السحابية (عبر
+    // الأجهزة) أو حالة هذا الجهاز؛ وفشلها من هذا الجهاز.
+    cloudBackup: (isAdmin) ? {
+      lastSuccessAt: Number(state.settings.lastCloudBackupAt) || Number(readCloudBackupState().lastSuccessAt) || 0,
+      lastFailureAt: Number(readCloudBackupState().lastFailureAt) || 0
+    } : null,
+    history: { windowStartMs: historyWindowStartMs || 0, truncated: historyTruncated },
     shifts: state.shifts,
     sales: state.sales,
     products: state.products,
@@ -6847,6 +6960,7 @@ async function pingCloudConnection(){
     }
     await MatgarCollections.collection('settings').doc('main').get();
     healthPingLatencyMs = Math.max(0, performance.now() - started);
+    recordHealthSuccess('فحص الاتصال بالسحابة');
     markCloudSyncSuccess();
     toast(`الاتصال بالسحابة يعمل — زمن الاستجابة ${Math.round(healthPingLatencyMs)} مللي ثانية`);
   }catch(e){
@@ -8972,4 +9086,4 @@ async function recordLocalSaleCostSnapshot(sale){
   await save('saleCosts');
 }
 
-export { state, save, currentUser, db, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemName, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, isOfflineSessionUser, revalidateOfflineSessionRole, dispatchOfflineQueueChanged, markCloudSyncSuccess, recordHealthError, updateShiftBadge, currentOpenShift, refreshOwnShifts, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, availableServingsFor, confirmInApp, promptInApp, recordLocalSaleCostSnapshot };
+export { state, save, currentUser, db, debounce, money, esc, fmtDateShort, safeLogoSrc, saleItemName, saleItemPrice, saleItemLabel, findProduct, activeProducts, searchProducts, scheduleRender, logAudit, uid, createClientOperationId, requireCloudForSensitiveWrite, isOfflineSessionUser, revalidateOfflineSessionRole, dispatchOfflineQueueChanged, markCloudSyncSuccess, recordHealthError, recordHealthSuccess, updateShiftBadge, currentOpenShift, refreshOwnShifts, COLLECTIONS_BACKEND_ENABLED, storageMode, saleInProgress, offlineSyncInProgress, activeOfflineOperationId, applyPlatformLanguage, availableServingsFor, confirmInApp, promptInApp, recordLocalSaleCostSnapshot };

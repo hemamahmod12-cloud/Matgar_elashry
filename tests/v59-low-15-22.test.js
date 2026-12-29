@@ -345,7 +345,10 @@ test('21: بلا خريطة نجاحات يبقى السلوك القديم (م�
 });
 
 test('21: الواجهة تمرر نجاح حفظ الإعدادات الموثّق وتوثّق غياب فحص العدّاد الاستباقي', () => {
-  assert.match(app, /lastSuccessBySource\['حفظ البيانات \(settings\)'\] = Number\(lastSettingsSave\.at\)/);
+  // دفعة 7 (v103): الخريطة تُبنى من نجاحات كل عملية (readHealthSuccessMap)
+  // وحفظ الإعدادات القديم يُدمج فيها بـ Math.max لا يستبدلها.
+  assert.match(app, /lastSuccessBySource = \{ \.\.\.readHealthSuccessMap\(\) \}/);
+  assert.match(app, /lastSuccessBySource\['حفظ البيانات \(settings\)'\] = Math\.max\(\s*Number\(lastSettingsSave\.at\)/);
   assert.match(app, /healthErrorFreshness\(h\.errorLog, h\.lastSyncAt, h\.lastSuccessBySource\)/);
   assert.match(sharedSrc, /لا فحص استباقي لكتابة العدّاد هنا/);
   assert.match(app, /لا فحص استباقي\s*\n?\s*\/\/ لكتابة العدّاد|لا فحص استباقي لكتابة العدّاد/);

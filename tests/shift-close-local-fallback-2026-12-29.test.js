@@ -32,7 +32,7 @@ function extractAppFunction(name) {
 }
 function runAppFunction(name, extra = {}) {
   const context = { window: {}, setTimeout, clearTimeout, console,
-    MatgarUtils: Utils, ...extra };
+    MatgarUtils: Utils, recordHealthSuccess: () => {}, ...extra };
   context.window = context;
   vm.createContext(context);
   vm.runInContext(extractAppFunction(name), context);
