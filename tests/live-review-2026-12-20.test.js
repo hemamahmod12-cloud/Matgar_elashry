@@ -175,7 +175,7 @@ test('ج: شارة المدير وقسم ورديات الغير داخل مدي
 
 test('د: إصدار موحد 2 لكل الفاتحين الأربعة وبترقية محروسة وإغلاق بعد القراءة', () => {
   const files = {
-    'index.html': read('index.html'),
+    'src/splash-logo.js': read('src/splash-logo.js'), // خطوة 7: كان مضمّنًا في index
     'src/app.js': read('src/app.js'),
     'src/offline-queue.js': read('src/offline-queue.js'),
     'src/offline-status.js': read('src/offline-status.js')
@@ -184,7 +184,7 @@ test('د: إصدار موحد 2 لكل الفاتحين الأربعة وبتر�
     assert.doesNotMatch(text, /indexedDB\.open\('storeSystemDB_v1', 1\)/, file);
     assert.match(text, /objectStoreNames\.contains/, file);
   }
-  assert.match(files['index.html'], /indexedDB\.open\('storeSystemDB_v1', 2\)/);
+  assert.match(files['src/splash-logo.js'], /indexedDB\.open\('storeSystemDB_v1', 2\)/);
   assert.match(files['src/app.js'], /indexedDB\.open\('storeSystemDB_v1', 2\)/);
   assert.match(files['src/offline-queue.js'], /DB_VERSION = 2/);
   assert.match(files['src/offline-status.js'], /DB_VERSION = 2/);
@@ -348,5 +348,5 @@ test('و: سطر التسوية ظاهر في شاشة التقارير', () => 
 });
 
 test('الكاش v61', () => {
-  assert.match(read('sw.js'), /matgar-elashry-shell-v113/);
+  assert.match(read('sw.js'), /matgar-elashry-shell-v114/);
 });

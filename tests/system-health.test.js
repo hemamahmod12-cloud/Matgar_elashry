@@ -137,12 +137,14 @@ assert.equal(cashierHealth.checks.some(check => check.id === 'stock'), false);
 assert.equal(cashierHealth.checks.find(check => check.id === 'shift').status, 'ok');
 assert.equal(cashierHealth.checks.find(check => check.id === 'kitchen').status, 'ok');
 
-// الالتقاط العام مثبّت مبكرًا في index.html قبل الوحدات، ويبقى بعد التحديث.
-assert.match(html, /installHealthErrorCapture/);
-assert.match(html, /matgar-health-errors-v1/);
-assert.match(html, /addEventListener\('error'/);
-assert.match(html, /addEventListener\('unhandledrejection'/);
-assert.ok(html.indexOf('installHealthErrorCapture') < html.indexOf('src/app.min.js'));
+// الالتقاط العام مثبّت مبكرًا في src/boot.js (خطوة 7: خارجي لحذف
+// unsafe-inline من CSP) ويُحمَّل في index قبل الوحدات، ويبقى بعد التحديث.
+const boot = read('src/boot.js');
+assert.match(boot, /installHealthErrorCapture/);
+assert.match(boot, /matgar-health-errors-v1/);
+assert.match(boot, /addEventListener\('error'/);
+assert.match(boot, /addEventListener\('unhandledrejection'/);
+assert.ok(html.indexOf('src/boot.min.js') < html.indexOf('src/app.min.js'));
 
 // مصادر الأخطاء موصولة صراحة: حفظ، اشتراكات، مزامنة، بيع، نسخ احتياطي.
 assert.match(app, /function recordHealthError\(source, error\)/);
@@ -176,7 +178,7 @@ assert.match(css, /\.health-check\{/);
 assert.match(css, /\.health-gear-dot\{/);
 
 // كاش SW رُفع لأن ملفات مخزنة تغيّرت، وأقواس CSS متوازنة.
-assert.match(sw, /matgar-elashry-shell-v113/);
+assert.match(sw, /matgar-elashry-shell-v114/);
 assert.equal((css.match(/\{/g) || []).length, (css.match(/\}/g) || []).length);
 
 console.log('system-health: ok');

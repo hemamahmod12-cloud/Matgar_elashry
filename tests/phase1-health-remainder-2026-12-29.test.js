@@ -400,5 +400,5 @@ test('ربط #2: نموذجا الدفتر وأمر الشراء يرسلان pa
   assert.match(appSrc, /partyId: [^,}]*resolveLedgerPartyId|resolveLedgerPartyId\(/);
 });
 test('ربط: النسخة v103', () => {
-  assert.match(fs.readFileSync(path.join(root, 'sw.js'), 'utf8'), /matgar-elashry-shell-v113/);
+  assert.match(fs.readFileSync(path.join(root, 'sw.js'), 'utf8'), /matgar-elashry-shell-v114/);
 });

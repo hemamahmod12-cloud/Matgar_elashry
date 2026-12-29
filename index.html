@@ -21,13 +21,15 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="مطعم وكافيه العشري">
 <meta name="mobile-web-app-capable" content="yes">
-<!-- د-تحسين: سياسة أمان محتوى (CSP) أساسية — تمنع تحميل سكربتات
-     من أي مصدر غير Firebase الرسمي والملفات المحلية.
-     حدود صريحة (دفعة D): 'unsafe-inline' باقٍ لأن الصفحة فيها
-     سكربتات وأنماط مضمّنة، وframe-ancestors لا يعمل في meta
-     أصلًا (يحتاج ترويسة خادم، وGitHub Pages لا يتيحها) فلا
-     حماية من التضمين الخارجي حاليًا — لا تدّعِ غير ذلك. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com https://www.google.com/recaptcha/ 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://hemamahmod12-cloud.github.io; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com wss://*.firebaseio.com https://www.google.com/recaptcha/; frame-src https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+<!-- سياسة أمان محتوى (CSP) — خطوة 7 (بند 17): السكربتات المضمّنة
+     نُقلت لملفات خارجية (src/boot.min.js وsrc/splash-logo.min.js)
+     ومستندات الطباعة بلا سكربت مضمّن، فحُذفت 'unsafe-inline' من
+     script-src: سكربت مضمّن محقون يُحجب. حدود صريحة باقية:
+     style-src بـ'unsafe-inline' لأن الواجهة كلها أنماط مضمّنة
+     (style=) ومستند الطباعة فيه <style>، وframe-ancestors لا يعمل في meta
+     أصلًا وnosniff/HSTS ترويسات خادم لا يتيحها GitHub Pages (نطاق خاص
+     + Cloudflare قرار أبو) — لا تدّعِ غير ذلك. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com https://www.google.com/recaptcha/; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://hemamahmod12-cloud.github.io; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com wss://*.firebaseio.com https://www.google.com/recaptcha/; frame-src https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
 <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
 <!-- defer: تنزيل Firebase بالتوازي مع تحليل الصفحة بدل حجب أول رسم.
      ترتيب التنفيذ محفوظ: السكربتات الكلاسيكية أسفل الصفحة لا تستخدم
@@ -39,79 +41,7 @@
 <script defer src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-check-compat.js" integrity="sha384-rxbD+YIVHadImwEcPc07/NNXIMwVf3RtXkQUgI0cE4GzDCFQ9IQ+kLvlefJ/Eb7E" crossorigin="anonymous"></script>
 <script defer src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js" integrity="sha384-nwX2Qpkhc2sv6L0ZPkLefLGguao67toSowvePuQvGF6cG+8MUphGI2uI94Ls3JF7" crossorigin="anonymous"></script>
 <script defer src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js" integrity="sha384-lI+CxEx/bCvWP1b0OK13j5HTrTZP7yf1xle8TVOFq2smz6KC1RChTarRV/RHP5PP" crossorigin="anonymous"></script>
-  <script>
-    // التقاط أخطاء النظام من أول لحظة — قبل أي وحدة — حتى لا يضيع أي خطأ
-    // ولو بسيطًا: يُسجَّل في سجل محلي محدود (آخر 50 نوعًا، التكرار بعدّاد)
-    // يبقى بعد التحديث ويظهر في «لوحة صحة النظام» للمدير. الرسائل تُنقّى
-    // من البريد وكلمات السر والرموز الطويلة قبل الحفظ. المنطق النقي نفسه
-    // في MatgarUtils.addHealthError؛ هذه نسخة مبكرة لأن shared-utils لم
-    // تُحمَّل بعد في هذه النقطة.
-    (function installHealthErrorCapture(){
-      var KEY = 'matgar-health-errors-v1';
-      var MAX = 50;
-      function sanitize(value){
-        var text = String(value === null || value === undefined ? '' : value);
-        text = text.replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '[بريد مخفي]');
-        text = text.replace(/(password|passwd|pwd|باسورد|كلمة المرور|كلمه المرور)\s*[:=]?\s*\S+/gi, '$1 [مخفي]');
-        text = text.replace(/\b[A-Za-z0-9_-]{32,}\b/g, '[رمز مخفي]');
-        return text.replace(/\s+/g, ' ').trim().slice(0, 300);
-      }
-      function readLog(){
-        try{
-          var parsed = JSON.parse(localStorage.getItem(KEY) || '[]');
-          return Array.isArray(parsed) ? parsed : [];
-        }catch(_e){ return []; }
-      }
-      function record(source, message){
-        try{
-          var src = sanitize(source).slice(0, 80) || 'النظام';
-          var msg = sanitize(message) || 'خطأ غير معروف';
-          if(msg.indexOf('ResizeObserver loop') === 0) return; // ضجيج متصفح حميد
-          var log = readLog().filter(function(item){ return item && item.source && item.message; });
-          var now = Date.now();
-          var found = null;
-          for(var i = 0; i < log.length; i++){
-            if(log[i].source === src && log[i].message === msg){ found = log.splice(i, 1)[0]; break; }
-          }
-          if(found){ found.count = (Number(found.count) || 1) + 1; found.lastAt = now; }
-          else found = { source: src, message: msg, at: now, lastAt: now, count: 1 };
-          log.unshift(found);
-          localStorage.setItem(KEY, JSON.stringify(log.slice(0, MAX)));
-          if(window.__matgarHealthBadgeRefresh) window.__matgarHealthBadgeRefresh();
-        }catch(_e){ /* سجل الأخطاء لا يجب أن يوقف النظام أبدًا */ }
-      }
-      window.__matgarRecordHealthError = record;
-      window.addEventListener('error', function(event){
-        var target = event && event.target;
-        if(target && target !== window && (target.tagName === 'SCRIPT' || target.tagName === 'LINK' || target.tagName === 'IMG')){
-          var url = String(target.src || target.href || '');
-          record('تحميل مورد', 'تعذر تحميل ' + (url.split('/').pop() || target.tagName).split('?')[0]);
-          return;
-        }
-        var message = (event && event.message) || (event && event.error && event.error.message) || 'خطأ JavaScript غير معروف';
-        record('خطأ في الواجهة', message);
-      }, true);
-      window.addEventListener('unhandledrejection', function(event){
-        var reason = event && event.reason;
-        var message = (reason && (reason.message || reason.code)) || String(reason || 'رفض وعد غير معالج');
-        record('عملية غير مكتملة', message);
-      });
-    })();
-  </script>
-  <script>
-    // تطبيق السمة المحفوظة قبل أول رسم؛ أي قيمة قديمة تهاجر للأخضر الفاتح.
-    (function applySavedTheme(){
-      var choices = ['light-mint','light-sky','light-lavender','emerald','navy','graphite'];
-      var metaColors = {'light-mint':'#d9efe3','light-sky':'#d8e9f6','light-lavender':'#e3d8f2',emerald:'#0f1f1a',navy:'#0e1728',graphite:'#1b1a17'};
-      var saved = null;
-      try{ saved = localStorage.getItem('matgar-theme-v1'); }catch(_e){}
-      var theme = choices.indexOf(saved) >= 0 ? saved : 'light-mint';
-      document.documentElement.dataset.theme = theme;
-      document.documentElement.dataset.themeMode = theme;
-      var meta = document.querySelector('meta[name="theme-color"]');
-      if(meta) meta.setAttribute('content', metaColors[theme]);
-    })();
-  </script>
+  <script src="src/boot.min.js"></script>
   <link rel="stylesheet" href="./style.min.css">
 </head>
 <body>
@@ -129,42 +59,7 @@
   <div class="spin"></div>
 </div>
 
-<script>
-  // نعرض آخر شعار محفوظ محليًا فورًا قبل تحميل Firebase، ثم تحدّثه updateBranding بعد القراءة السحابية.
-  (function showCachedSplashLogo(){
-    try{
-      const req = indexedDB.open('storeSystemDB_v1', 2);
-      req.onupgradeneeded = () => {
-        const db = req.result;
-        if(!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
-        if(!db.objectStoreNames.contains('outbox')){
-          const outbox = db.createObjectStore('outbox', { keyPath: 'clientOperationId' });
-          outbox.createIndex('status', 'status', { unique: false });
-          outbox.createIndex('createdAt', 'createdAt', { unique: false });
-        }
-      };
-      req.onsuccess = () => {
-        const db = req.result;
-        db.onversionchange = () => db.close();
-        if(!db.objectStoreNames.contains('kv')){ db.close(); return; }
-        const tx = db.transaction('kv', 'readonly');
-        const get = tx.objectStore('kv').get('settings');
-        get.onerror = () => db.close();
-        get.onsuccess = () => {
-          db.close();
-          try{
-            const settings = JSON.parse(get.result || '{}');
-            const src = String(settings.logoDataUrl || '');
-            if(/^data:image\/(png|jpeg|jpg|webp);base64,/i.test(src)){
-              const logo = document.getElementById('splashLogo');
-              if(logo) logo.innerHTML = '<img src="' + src.replace(/"/g, '&quot;') + '" alt="شعار مطعم وكافيه العشري">';
-            }
-          }catch(_e){}
-        };
-      };
-    }catch(_e){}
-  })();
-</script>
+<script src="src/splash-logo.min.js"></script>
 
 <div id="loginScreen" class="login-screen" style="display:none;">
  <div class="login-shell">
@@ -538,7 +433,6 @@
 <script defer src="src/collections-repository.min.js"></script>
 <script defer src="src/offline-queue.min.js"></script>
 <script defer src="src/offline-status.min.js"></script>
-<!-- AUTH_ALIASES_START --><script>window.__MATGAR_AUTH_ALIASES__={};</script><!-- AUTH_ALIASES_END -->
 <script type="module" src="src/app.min.js"></script>
 </body>
 </html>

@@ -16,8 +16,8 @@ test('لا بقايا للميت المحذوف ولا وثائق منتهية',
   assert.doesNotMatch(read('style.css'), /topbar-logo-fallback/);
   assert.doesNotMatch(read('src/cashier.js'), /saleItemName/);
   assert.deepEqual(fs.readdirSync(path.join(root, 'docs')).sort(),
-    ['DATA-SCHEMA.md', 'DESIGN.md', 'LEGACY-DATA-CLEANUP.md', 'OFFLINE-SYNC.md', 'PLATFORM-MAP.md', 'PRE-PUSH-GATE.md']);
-  assert.match(read('sw.js'), /matgar-elashry-shell-v113/);
+    ['DATA-SCHEMA.md', 'DESIGN.md', 'LEGACY-DATA-CLEANUP.md', 'OFFLINE-SYNC.md', 'PLATFORM-MAP.md', 'PRE-PUSH-GATE.md', 'SECURITY-LIMITS.md']);
+  assert.match(read('sw.js'), /matgar-elashry-shell-v114/);
 });
 
 test('التكرار الموحّد: مساعد واحد لكل نمط', () => {

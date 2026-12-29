@@ -63,8 +63,9 @@ test('عيب 24: صلاحية جلسة الهاش القديم 24 ساعة لا 
   assert.match(appSrc, /OFFLINE_SESSION_TTL_MS = 24 \* 60 \* 60 \* 1000/);
   assert.ok(appSrc.includes('Math.min(') && appSrc.includes('legacyCap'),
     'readOfflineSession يقصّر expiresAt المخزّن الأطول لليوم الواحد');
-  assert.match(appSrc, /simpleHash تجزئة 32-bit غير مشفّرة/,
-    'خطر simpleHash موثّق في موضعه');
+  // خطوة 7 (بند 22): simpleHash حُذفت نهائيًا — لا جلسة بهاش ضعيف.
+  assert.doesNotMatch(appSrc, /function simpleHash/,
+    'simpleHash محذوفة لا موثقة فقط');
 });
 
 /* ---------- العيب 25: تنقل SW ورد HTTP غير ناجح ---------- */

@@ -3,7 +3,7 @@
    - حمولة الجلسة موقّعة (HMAC بمفتاح مشتق من كلمة المرور
      نفسها — لا يُحفظ المفتاح)؛ أي تعديل للدور/المعرّف/الانتهاء
      يفشل التحقق فتُمسح الجلسة.
-   - جلسة قديمة بلا توقيع تُقبل مرة وتُرقّى عند أول دخول أونلاين.
+   - جلسة قديمة بلا توقيع كانت تُقبل مرة؛ من خطوة 7 تُرفض وتُمسح.
    - إعادة تحقق عند المزامنة: دور الخادم هو الحقيقة — رفع
      مزوَّر يُخفَّض للدور الحقيقي، وحساب موقوف/محذوف يوقف
      المزامنة.
@@ -50,7 +50,7 @@ test('بند 8: التوقيع يتحقق بكلمة المرور الصحيحة
   assert.equal(typeof utils.verifySessionSignature, 'function');
   const sig = await utils.createSessionSignature('secret-123', payload);
   assert.ok(sig && sig.algo === 'PBKDF2-HMAC-SHA256');
-  assert.ok(sig.tag && sig.salt && sig.iterations === 120000);
+  assert.ok(sig.tag && sig.salt && sig.iterations === 600000);
   assert.equal(await utils.verifySessionSignature('secret-123', payload, sig), true);
   assert.equal(await utils.verifySessionSignature('wrong-pass', payload, sig), false);
   assert.equal(await utils.verifySessionSignature('secret-123', payload, null), false);
@@ -87,8 +87,8 @@ test('بند 8: ربط الجلسة — توقيع عند الحفظ وتحقق 
     'readOfflineSession تتحقق من التوقيع');
   assert.match(appSrc, /reason:\s*'tampered'|reason === 'tampered/,
     'جلسة معدَّلة لها سبب صريح');
-  assert.match(appSrc, /needsUpgrade:\s*!session\.verifier \|\| !session\.sig/,
-    'جلسة بلا توقيع تُرقّى عند أول دخول أونلاين');
+  assert.match(appSrc, /!session\.verifier \|\| !session\.sig/,
+    'خطوة 7: جلسة بلا محقّق أو توقيع تُرفض وتُمسح لا تُقبل مرة');
   assert.match(appSrc, /بيانات الدخول المحفوظة على هذا الجهاز تبدو معدّلة/,
     'رسالة عربية واضحة للجلسة المعدَّلة');
 });

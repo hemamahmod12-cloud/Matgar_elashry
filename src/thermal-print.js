@@ -260,8 +260,10 @@
       + (extraCss || '')
       + '</style></head><body><div class="ticket" data-paper-width="' + paperWidth + '">'
       + bodyHtml
-      + '</div><script>window.onload=function(){window.print();'
-      + 'window.onafterprint=function(){window.close()}}<\/script></body></html>';
+      // خطوة 7 (بند 17): بلا سكربت مضمّن — مستند about:blank يرث
+      // CSP الصفحة الفاتحة وscript-src بلا unsafe-inline فيُحجب.
+      // الطباعة والإغلاق من النافذة الفاتحة (openPrintDocument).
+      + '</div></body></html>';
   }
 
   function line(label, value) {

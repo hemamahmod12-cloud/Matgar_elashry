@@ -50,9 +50,9 @@ function stampLastOnlineUse(){
 function lastOnlineUseMs(){
   try{ const v = Number(localStorage.getItem(LAST_ONLINE_USE_KEY) || 0); return Number.isFinite(v) ? v : 0; }catch(_e){ return 0; }
 }
-// جلسة أوفلاين بمحقّق PBKDF2 أو بديل simpleHash (عند غياب
-// WebCrypto فقط) صلاحيتها واحدة: 24 ساعة (OFFLINE_SESSION_TTL_MS)
-// وتُرقّى لـ PBKDF2 عند أول دخول أونلاين.
+// جلسة أوفلاين بمحقّق PBKDF2 موقّعة فقط (خطوة 7، بند 22):
+// بلا WebCrypto لا تُحفظ جلسة أصلًا، وغير الموقّعة/بهاش قديم
+// تُرفض وتُمسح. صلاحيتها 24 ساعة (OFFLINE_SESSION_TTL_MS).
 let authAliases = {};
 const storageReadCache = new Map();
 const pendingSaves = new Map();
@@ -370,26 +370,24 @@ function clearOfflineSession(username){
 async function cacheOfflineSession(username, password, user, savedAt = Date.now()){
   if(!isActiveUser(user)) return;
   try{
-    // محقّق PBKDF2 بملح بدل simpleHash الضعيف؛ الهاش القديم احتياطي
-    // فقط عند غياب WebCrypto (سياق غير آمن)، وبصلاحية مقصّرة 24 ساعة
-    // (عيب 24) — والتحذير هنا حتى يظهر السقوط للبديل الضعيف في السجلات.
+    // خطوة 7 (بند 22): محقّق PBKDF2 بملح فقط — بلا WebCrypto لا
+    // جلسة أوفلاين (المنصة HTTPS فـ WebCrypto متاح؛ سياق غير آمن
+    // يفقد الدخول الأوفلاين ولا يسقط لهاش ضعيف قابل للعكس).
     const verifier = await MatgarUtils.createPasswordVerifier(password).catch(() => null);
-    if(!verifier) console.warn('جلسة أوفلاين بهاش قديم ضعيف (WebCrypto غير متاح) — صلاحيتها 24 ساعة فقط');
+    if(!verifier){ console.warn('لا جلسة أوفلاين: WebCrypto غير متاح'); return; }
     const expiresAt = savedAt + OFFLINE_SESSION_TTL_MS;
     // بند 8 (إصلاح C): حمولة الجلسة (اسم/معرّف/دور/انتهاء)
     // موقّعة بمفتاح مشتق من كلمة المرور — تعديل الدور من
     // devtools يفشل التحقق عند القراءة. بلا WebCrypto لا توقيع
     // (جلسة 24 ساعة فقط كما أعلاه).
     const userSnapshot = { id:user.id, name:user.name, username:user.username, role:user.role, authEmail:user.authEmail || '', active:true, deleted:false };
-    const sig = verifier
-      ? await MatgarUtils.createSessionSignature(password, {
-        username: normalizeUsername(username), userId: user.id, role: user.role, expiresAt
-      }).catch(() => null)
-      : null;
+    const sig = await MatgarUtils.createSessionSignature(password, {
+      username: normalizeUsername(username), userId: user.id, role: user.role, expiresAt
+    }).catch(() => null);
+    if(!sig){ console.warn('لا جلسة أوفلاين: تعذّر توقيع الحمولة'); return; }
     localStorage.setItem(OFFLINE_SESSION_KEY, JSON.stringify({
       username: normalizeUsername(username),
-      ...(verifier ? { verifier } : { passwordHash: simpleHash(password) }),
-      ...(sig ? { sig } : {}),
+      verifier, sig,
       user: userSnapshot,
       savedAt,
       expiresAt
@@ -406,9 +404,15 @@ async function readOfflineSession(username, password){
     const session = raw ? JSON.parse(raw) : null;
     if(!session || session.username !== normalizeUsername(username)) return null;
     if(!session.user || !session.user.id) return null;
-    const verified = session.verifier
-      ? await MatgarUtils.verifyPasswordVerifier(password, session.verifier)
-      : session.passwordHash === simpleHash(password);
+    // خطوة 7 (بند 22): جلسة بلا محقّق PBKDF2 أو بلا توقيع
+    // (قديمة قبل التوقيع أو بهاش simpleHash) تُرفض وتُمسح —
+    // قبولها مرة واحدة انتهى؛ الدخول بالإنترنت مرة يجددها موقّعة.
+    // عمرها الأقصى 24 ساعة أصلًا فلا جلسة شرعية حية تنكسر.
+    if(!session.verifier || !session.sig){
+      clearOfflineSession(username);
+      return { user:null, reason:'tampered' };
+    }
+    const verified = await MatgarUtils.verifyPasswordVerifier(password, session.verifier);
     if(!verified) return null;
     const savedAt = Number(session.savedAt || 0);
     // جلسة قديمة بـ expiresAt أطول (قبل تقصير الصلاحية) تُقصّ
@@ -421,24 +425,24 @@ async function readOfflineSession(username, password){
       clearOfflineSession(username);
       return { user:null, reason:'expired' };
     }
-    // بند 8: توقيع موجود ولا يتحقق = حمولة معدَّلة (دور مرفوع
-    // أو انتهاء ممدَّد) — تُمسح الجلسة ولا تُقبل. بلا توقيع
-    // (جلسة قبل الإصلاح) تُقبل مرة وتُرقّى عند أول دخول أونلاين.
-    if(session.sig){
-      const sigOk = await MatgarUtils.verifySessionSignature(password, {
-        username: normalizeUsername(username), userId: session.user.id,
-        role: session.user.role, expiresAt
-      }, session.sig).catch(() => false);
-      if(!sigOk){
-        clearOfflineSession(username);
-        return { user:null, reason:'tampered' };
-      }
+    // بند 8: توقيع لا يتحقق = حمولة معدَّلة (دور مرفوع أو انتهاء
+    // ممدَّد) — تُمسح الجلسة ولا تُقبل.
+    const sigOk = await MatgarUtils.verifySessionSignature(password, {
+      username: normalizeUsername(username), userId: session.user.id,
+      role: session.user.role, expiresAt
+    }, session.sig).catch(() => false);
+    if(!sigOk){
+      clearOfflineSession(username);
+      return { user:null, reason:'tampered' };
     }
     if(!isActiveUser(session.user)){
       clearOfflineSession(username);
       return { user:null, reason:'inactive' };
     }
-    return { user:{ ...session.user, active:true }, reason:'', savedAt, needsUpgrade:!session.verifier || !session.sig };
+    // ترقية تكرارات PBKDF2 القديمة (120k) عند هذا الدخول دون تمديد المدة.
+    const needsUpgrade = Number(session.verifier.iterations) < 600000
+      || Number(session.sig.iterations) < 600000;
+    return { user:{ ...session.user, active:true }, reason:'', savedAt, needsUpgrade };
   }catch(_e){ return null; }
 }
 
@@ -972,17 +976,6 @@ async function ensureSalesHistoryForRange(startMs, label){
   });
 }
 
-// عيب 24 — تحذير أمني موثّق: simpleHash تجزئة 32-bit غير مشفّرة
-// (قابلة للعكس بالقوة الغاشمة في ثوانٍ) تُستخدم فقط احتياطيًا عند
-// غياب WebCrypto (سياق غير آمن)، ولا تُغيَّر خوارزميتها حتى لا تكسر
-// الهاشات المخزّنة ومقارنة ترحيل الحسابات القديمة؛ التخفيف هو قصر
-// صلاحية جلساتها على 24 ساعة وترقيتها
-// لـ PBKDF2 عند أول دخول أونلاين. لا تُستخدم أبدًا لحساب جديد.
-function simpleHash(str){
-  let h = 0;
-  for(let i=0;i<str.length;i++){ h = (h*31 + str.charCodeAt(i)) >>> 0; }
-  return h.toString(36);
-}
 
 /* آخر خطأ حفظ فعلي (من save) ليُعرض سببه الصريح عند فشل حذف صنف،
    بدل رسالة عامة بلا سبب — يُصفَّر مع كل محاولة حفظ جديدة. */
@@ -3885,7 +3878,7 @@ function renderPeriodReport() {
     ${totals.unknownCostItems ? `<div class="period-note">⚠️ ${totals.unknownCostItems} سطر بيع بلا تكلفة معروفة — هامش الربح وصافي الربح تقديريان حتى تُدخل تكلفة هذه الأصناف.</div>` : ''}
     <div class="card period-panel" style="margin-top:12px;">
       <div class="h2">تدقيق الأسعار والمخزون ${salesAudit.total ? `<span class="pill pill-bad">${salesAudit.total} فرق</span>` : '<span class="pill pill-ok">لا فروق</span>'}</div>
-      <div class="muted" style="font-size:13px;margin-bottom:8px;">يقارن أسعار أسطر فواتير الفترة بسعر المنيو الحالي، ويعيد حساب مجموع سلة فوق 12 صنفًا، ويقارن حركات مخزون البيع بأسطر فواتيرها، ويقارن مجاميع الورديات المغلقة بإعادة حسابها من الفواتير. فرق السعر قد يكون تغيّر سعر شرعي بعد البيع — راجع القائمة، لا تعني إدانة. فُحصت ${salesAudit.checkedSales} فاتورة${salesAudit.movesChecked ? '' : ' · حركات المخزون غير محمّلة — افتح شاشة المخزون لتفعيل مقارنتها'}${salesAudit.skippedNoMenu ? ` · ${salesAudit.skippedNoMenu} سطر بلا صنف في المنيو لم يُحكم عليه` : ''}${salesAudit.skippedUnpriceable ? ` · ${salesAudit.skippedUnpriceable} سطر بلا سعر قابل للحكم لم يُحكم عليه` : ''}.</div>
+      <div class="muted" style="font-size:13px;margin-bottom:8px;">يقارن أسعار أسطر فواتير الفترة بسعر المنيو الحالي، ويعيد حساب مجموع سلة فوق 12 صنفًا، ويقارن حركات مخزون البيع بأسطر فواتيرها، ويقارن مجاميع الورديات المغلقة بإعادة حسابها من الفواتير، ويعلّم حركات مخزون يتيمة أو شاذة وفواتير بلا وردية أو أصناف. فرق السعر قد يكون تغيّر سعر شرعي بعد البيع — راجع القائمة، لا تعني إدانة. فُحصت ${salesAudit.checkedSales} فاتورة${salesAudit.movesChecked ? '' : ' · حركات المخزون غير محمّلة — افتح شاشة المخزون لتفعيل مقارنتها'}${salesAudit.skippedNoMenu ? ` · ${salesAudit.skippedNoMenu} سطر بلا صنف في المنيو لم يُحكم عليه` : ''}${salesAudit.skippedUnpriceable ? ` · ${salesAudit.skippedUnpriceable} سطر بلا سعر قابل للحكم لم يُحكم عليه` : ''}.</div>
       ${salesAudit.priceDeviations.length ? `<div class="h2" style="font-size:14px;">أسعار دون المنيو (${salesAudit.priceDeviations.length})</div>` + salesAudit.priceDeviations.slice(0, 10).map(f => `
         <div class="period-list-row"><span>فاتورة #${esc(f.invoiceNo ?? '—')} · ${esc(f.name)}</span><span class="muted">سعر المنيو ${money(f.menuPrice)} · بيع ${money(f.linePrice)} × ${f.qty}</span><strong class="num">فرق ${money(f.menuPrice - f.linePrice)}</strong></div>`).join('') : ''}
       ${salesAudit.overTwelve.length ? `<div class="h2" style="font-size:14px;margin-top:10px;">سلال فوق 12 صنفًا بمجموع مخالف للفرعي (${salesAudit.overTwelve.length})</div>` + salesAudit.overTwelve.map(f => `
@@ -3894,7 +3887,11 @@ function renderPeriodReport() {
         <div class="period-list-row"><span>فاتورة #${esc(f.invoiceNo ?? '—')} · ${esc(f.name || f.productId)}</span><span class="muted">المفروض خصمه ${f.expected}</span><strong class="num">المخصوم ${f.moved}</strong></div>`).join('') : ''}
       ${salesAudit.shiftTotalMismatches.length ? `<div class="h2" style="font-size:14px;margin-top:10px;">مجاميع ورديات مغلقة مخالفة لإعادة حسابها (${salesAudit.shiftTotalMismatches.length})</div>` + salesAudit.shiftTotalMismatches.slice(0, 10).map(f => `
         <div class="period-list-row"><span>وردية #${esc(f.shiftNo ?? '—')} · ${esc({ cashSales: 'النقدي', totalSales: 'الإجمالي', salesCount: 'عدد الفواتير', expectedCash: 'المتوقع' }[f.field] || f.field)}</span><span class="muted">المخزّن ${money(f.stored)}</span><strong class="num">المحسوب ${money(f.computed)}</strong></div>`).join('') : ''}
-      ${(salesAudit.priceDeviations.length > 10 || salesAudit.stockMismatches.length > 10) ? '<div class="period-note">القائمة تعرض أول 10 من كل نوع.</div>' : ''}
+      ${salesAudit.orphanMoves.length ? `<div class="h2" style="font-size:14px;margin-top:10px;">حركات مخزون يتيمة أو شاذة (${salesAudit.orphanMoves.length})</div>` + salesAudit.orphanMoves.slice(0, 10).map(f => `
+        <div class="period-list-row"><span>${esc(f.name || f.productId)} · ${esc(f.reasons.join('، '))}</span><span class="muted">كمية ${esc(f.qty ?? '—')}</span><strong class="num">فاتورة ${esc(f.saleId || '—')}</strong></div>`).join('') : ''}
+      ${salesAudit.incompleteSales.length ? `<div class="h2" style="font-size:14px;margin-top:10px;">فواتير ناقصة المعاملة (${salesAudit.incompleteSales.length})</div>` + salesAudit.incompleteSales.slice(0, 10).map(f => `
+        <div class="period-list-row"><span>فاتورة #${esc(f.invoiceNo ?? '—')}</span><span class="muted">${esc(f.reasons.join('، '))} — قد تكون قديمة قبل نظام الورديات، راجعها</span><strong class="num">مراجعة</strong></div>`).join('') : ''}
+      ${(salesAudit.priceDeviations.length > 10 || salesAudit.stockMismatches.length > 10 || salesAudit.orphanMoves.length > 10 || salesAudit.incompleteSales.length > 10) ? '<div class="period-note">القائمة تعرض أول 10 من كل نوع.</div>' : ''}
     </div>
     <div class="period-compare">${comparisonPartial ? '⚠️ مقارنة جزئية: الفترة السابقة غير مكتملة التحميل.' : esc(formatChangePercent(report.comparison.revenueChangePercent)) + ` · الإيرادات السابقة ${money(report.comparison.previous.revenue)} · صافي الفترة السابقة ${money(report.comparison.previous.net)}`}</div>
     <div class="period-grid">
@@ -5861,12 +5858,14 @@ function logout(reason){
 }
 
 /* ---------------- حد محاولات تسجيل الدخول الفاشلة ----------------
-   بعد 5 محاولات فاشلة متتالية لنفس اسم المستخدم، بنقفل المحاولة 5 دقايق.
-   ده تخزين محلي في المتصفح نفسه (مش حماية سيرفر كاملة، لكنه يمنع أي
-   حد قاعد قدام الشاشة يجرب باسوردات بسرعة). Firebase نفسه كمان عنده
-   طبقة حماية تلقائية من جهته ضد المحاولات المكثفة. */
+   بعد 5 محاولات فاشلة متتالية لنفس اسم المستخدم يُقفل الدخول،
+   والمدة تتصاعد مع كل قفل متتالٍ: 5 ثم 10 ثم 20 دقيقة حتى ساعة
+   (خطوة 7، بند 14 — MatgarUtils.loginLockoutDurationMs). ده تخزين
+   محلي في المتصفح نفسه (مش حماية سيرفر: مسح localStorage يهزمه،
+   ولا خادم على Spark — حد موثق في docs/SECURITY-LIMITS.md)، لكنه
+   يمنع أي حد قاعد قدام الشاشة يجرب باسوردات بسرعة. الخنق الفعلي
+   من Firebase، وApp Check عند إنفاذه. النجاح يمسح العدّاد كله. */
 const LOGIN_ATTEMPT_LIMIT = 5;
-const LOGIN_LOCKOUT_MS = 5 * 60 * 1000;
 /* ---------------- محاولات الدخول والقفل المؤقت ---------------- */
 function attemptsKey(username){ return 'loginAttempts_' + username.toLowerCase().trim(); }
 function getAttemptInfo(username){
@@ -5875,8 +5874,12 @@ function getAttemptInfo(username){
 }
 function recordFailedAttempt(username){
   const info = getAttemptInfo(username);
-  info.count += 1;
-  if(info.count >= LOGIN_ATTEMPT_LIMIT){ info.lockUntil = Date.now() + LOGIN_LOCKOUT_MS; info.count = 0; }
+  info.count = (Number(info.count) || 0) + 1;
+  if(info.count >= LOGIN_ATTEMPT_LIMIT){
+    info.lockCount = (Number(info.lockCount) || 0) + 1;
+    info.lockUntil = Date.now() + MatgarUtils.loginLockoutDurationMs(info.lockCount);
+    info.count = 0;
+  }
   localStorage.setItem(attemptsKey(username), JSON.stringify(info));
 }
 function clearAttempts(username){ localStorage.removeItem(attemptsKey(username)); }
@@ -5957,7 +5960,7 @@ async function handleLoginSubmit(event){
       errEl.style.display = 'block';
       return;
     }
-    // جلسة قديمة بالهاش الضعيف تُرقّى إلى PBKDF2 دون تمديد مدتها.
+    // جلسة بتكرارات PBKDF2 قديمة تُرقّى دون تمديد مدتها.
     if(offlineSession.needsUpgrade) await cacheOfflineSession(username, password, currentUser, offlineSession.savedAt);
     recordLastLogin(currentUser);
     showApp();
@@ -6784,7 +6787,7 @@ function printShift(shift){
   // دفعة C م-8: الطباعة من shiftCloseSummary نفسه كالنافذة والتأكيد.
   const summary = MatgarUtils.shiftCloseSummary(shift, state.sales, state.expenses,
     MatgarUtils.parseArabicNumber(shift.closingCash) || 0, Date.now(), state.shifts, state.returnAdjustments, state.returnAdjustmentsTruncated);
-  popup.document.write(`<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>ملخص الوردية #${esc(shift.shiftNo)}</title><style>body{font-family:Arial;margin:18px;color:#111}.line{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:8px 0}h2{text-align:center}</style><h2>${esc(state.settings.storeName||'مطعم وكافيه العشري')}</h2><h3>ملخص الوردية #${esc(shift.shiftNo)}</h3><div class="line"><span data-i18n>الكاشير</span><b>${esc(shift.openedByName)}</b></div><div class="line"><span>عدد الفواتير</span><b>${summary.invoiceCount}</b></div><div class="line"><span>إجمالي المبيعات</span><b>${money(summary.salesTotal)}</b></div><div class="line"><span>نقدي (في الدرج)</span><b>${money(summary.cashSales)}</b></div><div class="line"><span>بطاقة</span><b>${money(summary.cardSales)}</b></div><div class="line"><span>محفظة</span><b>${money(summary.walletSales)}</b></div><div class="line"><span>رسوم توصيل (ضمن الإجمالي)</span><b>${money(summary.deliveryFees)}</b></div><div class="line"><span>الرصيد الافتتاحي</span><b>${money(summary.openingCash)}</b></div><div class="line"><span>مصروفات الوردية</span><b>-${money(summary.shiftExpenses)}</b></div><div class="line"><span>النقد المتوقع</span><b>${money(summary.expectedCash)}</b></div><div class="line"><span>النقد الفعلي</span><b>${money(shift.closingCash)}</b></div><div class="line"><span>الفارق</span><b>${money(shift.cashDifference)}</b></div>${shift.cashDifferenceNote ? `<div class="line"><span>سبب الفارق</span><b>${esc(shift.cashDifferenceNote)}</b></div>` : ''}<script>onload=()=>{print();onafterprint=()=>close()}<\/script>`); popup.document.close();
+  popup.document.write(`<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>ملخص الوردية #${esc(shift.shiftNo)}</title><style>body{font-family:Arial;margin:18px;color:#111}.line{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:8px 0}h2{text-align:center}</style><h2>${esc(state.settings.storeName||'مطعم وكافيه العشري')}</h2><h3>ملخص الوردية #${esc(shift.shiftNo)}</h3><div class="line"><span data-i18n>الكاشير</span><b>${esc(shift.openedByName)}</b></div><div class="line"><span>عدد الفواتير</span><b>${summary.invoiceCount}</b></div><div class="line"><span>إجمالي المبيعات</span><b>${money(summary.salesTotal)}</b></div><div class="line"><span>نقدي (في الدرج)</span><b>${money(summary.cashSales)}</b></div><div class="line"><span>بطاقة</span><b>${money(summary.cardSales)}</b></div><div class="line"><span>محفظة</span><b>${money(summary.walletSales)}</b></div><div class="line"><span>رسوم توصيل (ضمن الإجمالي)</span><b>${money(summary.deliveryFees)}</b></div><div class="line"><span>الرصيد الافتتاحي</span><b>${money(summary.openingCash)}</b></div><div class="line"><span>مصروفات الوردية</span><b>-${money(summary.shiftExpenses)}</b></div><div class="line"><span>النقد المتوقع</span><b>${money(summary.expectedCash)}</b></div><div class="line"><span>النقد الفعلي</span><b>${money(shift.closingCash)}</b></div><div class="line"><span>الفارق</span><b>${money(shift.cashDifference)}</b></div>${shift.cashDifferenceNote ? `<div class="line"><span>سبب الفارق</span><b>${esc(shift.cashDifferenceNote)}</b></div>` : ''}`); popup.onload = () => { popup.print(); }; popup.onafterprint = () => { popup.close(); }; popup.document.close();
 }
 document.getElementById('shiftBadge').addEventListener('click', openShiftManager);
 
@@ -7438,6 +7441,7 @@ async function openAiAssistant(){
     : 'المساعد محتاج مفتاح Gemini — اطلب من المدير يدخله مرة واحدة من الإعدادات، وبعدها يشتغل للكل.';
   openModal(`
     <div class="modal-title">🤖 المساعد الذكاء الاصطناعي</div>
+    <div class="muted" style="font-size:12px;margin-bottom:10px;line-height:1.7;">تنبيه: سؤالك وملخص أرقام محلك وأسماء الأصناف وأسعار بيعها تُرسل إلى Google (Gemini) مع كل سؤال — بلا بيانات عملاء، وتكاليف الشراء لا تُرسل إلا إن فعّلت إرسالها من الإعدادات. الخطة المجانية: Google قد تستخدم محتواها لتحسين منتجاتها، فلا تكتب بيانات شخصية في سؤالك.</div>
     ${alerts.length ? '<div class="card" style="margin-bottom:10px;line-height:1.8;">' + alerts.map(a => esc(a)).join('<br>') + '</div>' : ''}
     ${hasKey ? '' : '<div class="card" style="margin-bottom:10px;line-height:1.7;">' + noKeyNote + '</div>'}
     <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:8px;">
@@ -7739,7 +7743,7 @@ function openSettings(){
     <div class="field"><label for="s_address">العنوان (يظهر للزائر)</label><input id="s_address" value="${esc(state.settings.contactAddress||'')}" placeholder="اكتب عنوان المطعم أو الفرع"></div>
     <div class="muted" style="font-size:12px;margin:-3px 0 10px;line-height:1.6;">تظهر هذه البيانات في شاشة الترحيب فقط. التعديل محفوظ للمدير ولا يمكن تغييره قبل تسجيل الدخول.</div>
     <div class="field"><label for="s_ownerWhatsapp">واتساب صاحب المحل (لملخص اليوم)</label><input id="s_ownerWhatsapp" type="tel" inputmode="tel" value="${esc(state.settings.ownerWhatsapp||'')}" placeholder="مثال: 201000000000 أو 01000000000">
-      <div class="muted" style="font-size:12px;margin-top:4px;line-height:1.6;">رقم خاص بالمدير لا يظهر للزائر. زر «ملخص اليوم واتساب» في متابعة المحل والتقارير يفتح واتساب برسالة جاهزة على هذا الرقم، وأنت تضغط إرسال بنفسك — لا إرسال تلقائيًا صامتًا وبلا أي خدمة مدفوعة.</div>
+      <div class="muted" style="font-size:12px;margin-top:4px;line-height:1.6;">رقم خاص بالمدير لا يظهر للزائر. زر «ملخص اليوم واتساب» في متابعة المحل والتقارير يفتح واتساب برسالة جاهزة على هذا الرقم، وأنت تضغط إرسال بنفسك — لا إرسال تلقائيًا صامتًا وبلا أي خدمة مدفوعة. تنبيه: نص الملخص (أرقام مجمعة فقط، بلا بيانات عملاء) يسافر في رابط واتساب نفسه فيبقى في سجل متصفح الجهاز الذي فتحه.</div>
     </div>
     <div class="field-row">
       <div class="field"><label for="s_tax">نسبة الضريبة %</label><input id="s_tax" type="number" inputmode="decimal" min="0" max="100" value="${esc(state.settings.taxRate||0)}"></div>
@@ -7801,7 +7805,7 @@ function openSettings(){
     <div id="usersList"></div>
     <hr class="line">
     <div class="h2" style="margin:12px 0 8px;">النسخ الاحتياطي</div>
-    <div class="muted" style="margin-bottom:8px;">ثلاثة أزرار مختلفة — اختر حسب حاجتك: <b>ملف Excel</b> للقراءة والمراجعة فقط (يفتح مباشرة على ويندوز ولا يصلح للاستعادة)، و<b>ملف JSON</b> للاستعادة فقط (الاستيراد لا يقبل ملف Excel)، و<b>النسخة الأسبوعية</b> هي نفس ملف Excel تُنزَّل يدويًا متى احتجتها — لا تنزيل تلقائي أبدًا. النسخة كاملة فقط إن اكتمل تحميل التاريخ كله؛ إن ظهر وسم «جزئية» فالنسخة آخر 90 يومًا فقط وليست كاملة.</div>
+    <div class="muted" style="margin-bottom:8px;">ثلاثة أزرار مختلفة — اختر حسب حاجتك: <b>ملف Excel</b> للقراءة والمراجعة فقط (يفتح مباشرة على ويندوز ولا يصلح للاستعادة)، و<b>ملف JSON</b> للاستعادة فقط (الاستيراد لا يقبل ملف Excel)، و<b>النسخة الأسبوعية</b> هي نفس ملف Excel تُنزَّل يدويًا متى احتجتها — لا تنزيل تلقائي أبدًا. النسخة كاملة فقط إن اكتمل تحميل التاريخ كله؛ إن ظهر وسم «جزئية» فالنسخة آخر 90 يومًا فقط وليست كاملة. <b>تنبيه:</b> ملفات النسخ غير مشفّرة وتحتوي بيانات العملاء وهواتفهم وتكاليف الأصناف — احفظها في مكان آمن ولا ترسلها لأي حد.</div>
     <button class="btn btn-outline btn-block" id="exportBtn" style="margin-bottom:4px;">تنزيل نسخة احتياطية (Excel)</button>
     <div class="muted" style="font-size:12px;margin-bottom:8px;">للقراءة والمراجعة فقط — لا تُستعاد.</div>
     <button class="btn btn-ghost btn-block" id="exportBackupJsonBtn" style="margin-bottom:4px;">📥 تنزيل نسخة الاستعادة (JSON)</button>
@@ -8252,7 +8256,7 @@ function renderUsersList(){
   });
   wrap.querySelectorAll('[data-deluser]').forEach(btn => {
     btn.addEventListener('click', async () => {
-      if(!await confirmInApp('حذف مستخدم', 'حذف هذا المستخدم؟', 'حذف المستخدم')) return;
+      if(!await confirmInApp('حذف مستخدم', 'حذف سجل هذا المستخدم من المتجر؟ حساب الدخول (Auth) يبقى في Firebase Console ولا يُحذف من هنا — احذفه يدويًا من Console إن أردت إلغاءه نهائيًا. بدون سجل المتجر لا يستطيع الدخول للمنصة.', 'حذف المستخدم')) return;
       const targetId = btn.getAttribute('data-deluser');
       const u = MatgarUtils.findById(state.users, targetId);
       if(!u) return;

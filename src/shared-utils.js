@@ -829,8 +829,12 @@
       return 'أمر الحذف نجح لكن الصنف ما زال موجودًا على الخادم بعد إعادة القراءة — حدّث الصفحة وتحقق من سلة المحذوفات';
     if (message === 'delete-not-verified')
       return 'الحفظ نجح لكن الخادم ما زال يعرض الصنف غير محذوف بعد إعادة القراءة — حدّث الصفحة وحاول مرة أخرى';
-    if (code) return `خطأ من الخادم (${code})${message && message !== code ? ` — ${message}` : ''}`;
-    return message || 'سبب غير معروف — حاول مرة أخرى';
+    // خطوة 7 (بند 25): رسالة الخادم الخام (إنجليزية/روابط Console)
+    // لا تصل للمستخدم — الكود وحده للتشخيص. رسائل المنصة العربية
+    // الخاصة تبقى كما هي لأنها مكتوبة للمستخدم أصلًا.
+    if (/[\u0600-\u06FF]/.test(message)) return message;
+    if (code) return `خطأ من الخادم (${code}) — حاول مرة أخرى، وإن تكرر أبلغ المدير بالكود`;
+    return 'سبب غير معروف — حاول مرة أخرى';
   }
   // سطر نوع الطلب كما يظهر في المطبخ: بلا افتراض «طلب سفري» لكل ما
   // بلا مرجع — طلب الصالة بلا طاولة كان يظهر «سفري» خطأً.
@@ -2814,13 +2818,65 @@
         }
       }
     }
+    // خطوة 7 (بنود 3/4/13): كشف لا منع — القواعد لا تفرض اكتمال
+    // معاملة البيع (فاتورة بلا وردية/مخزون/تدقيق عبر API ممكنة،
+    // حد Spark موثق) فالتقرير الدوري يعلّم: حركة مخزون بيع/استرجاع
+    // يتيمة (فاتورتها غير موجودة في المحمّل) أو شاذة الاتجاه/الكمية،
+    // وفاتورة فترة بلا وردية أو بلا أصناف. قيود ضد الإيجاب الكاذب:
+    // اليتيمة تُحكم فقط إن اكتمل تاريخ مبيعات الفترة (وإلا غياب
+    // الفاتورة نقص تحميل)، والحركة خارج الفترة أو بلا تاريخ/مصدر
+    // صريح (قديمة) لا تُحكم، وفاتورة بلا وردية قد تكون قديمة قبل
+    // نظام الورديات — قائمة مراجعة لا إدانة. قيد التدقيق نفسه لا
+    // يُفحص هنا: سجل التدقيق غير محمّل في الحالة (قراءته عند الطلب
+    // فقط) ففحصه يحتاج تحميلًا صريحًا — موثق في docs/SECURITY-LIMITS.md.
+    const orphanMoves = [];
+    const incompleteSales = [];
+    for (const sale of sales) {
+      const reasons = [];
+      if (sale.shiftId === null || sale.shiftId === undefined
+        || String(sale.shiftId).trim() === '') reasons.push('بلا وردية');
+      if (!Array.isArray(sale.items) || sale.items.length === 0) reasons.push('بلا أصناف');
+      if (reasons.length) {
+        incompleteSales.push({ invoiceNo: sale.invoiceNo ?? sale.id ?? null, reasons });
+      }
+    }
+    const orphanChecked = movesLoaded && historyCompleteFromMs > 0
+      && (startMs === 0 || historyCompleteFromMs <= startMs);
+    if (movesLoaded) {
+      const allSaleIds = new Set((Array.isArray(data.sales) ? data.sales : [])
+        .filter(sale => sale && sale.id !== undefined && sale.id !== null)
+        .map(sale => String(sale.id)));
+      for (const move of (Array.isArray(data.moves) ? data.moves : [])) {
+        if (!move || (move.source !== 'sale' && move.source !== 'return')) continue;
+        const at = overviewTimestamp(move.createdAt || move.date);
+        if (at <= 0) continue;
+        if (startMs > 0 && at < startMs) continue;
+        if (endMs > 0 && at >= endMs) continue;
+        const qty = parseArabicNumber(move.qty);
+        const reasons = [];
+        if (qty === null || !(qty > 0)) reasons.push('كمية غير صالحة');
+        if (move.type && move.type !== (move.source === 'sale' ? 'out' : 'in')) {
+          reasons.push('اتجاه معاكس للمصدر');
+        }
+        if (!move.saleId) reasons.push('بلا فاتورة مربوطة');
+        else if (orphanChecked && !allSaleIds.has(String(move.saleId))) {
+          reasons.push('فاتورتها غير موجودة');
+        }
+        if (reasons.length) {
+          orphanMoves.push({ moveId: move.id ?? null, saleId: move.saleId || '',
+            productId: String(move.productId || ''),
+            name: String(move.productName || ''), qty, reasons });
+        }
+      }
+    }
     return {
       checkedSales: sales.length,
       priceDeviations, overTwelve, stockMismatches,
-      shiftTotalMismatches,
+      shiftTotalMismatches, orphanMoves, incompleteSales,
       skippedNoMenu, skippedUnpriceable,
-      movesChecked: movesLoaded,
-      total: priceDeviations.length + overTwelve.length + stockMismatches.length + shiftTotalMismatches.length
+      movesChecked: movesLoaded, orphanChecked,
+      total: priceDeviations.length + overTwelve.length + stockMismatches.length
+        + shiftTotalMismatches.length + orphanMoves.length + incompleteSales.length
     };
   }
 
@@ -4247,17 +4303,29 @@
     return global.crypto.subtle.deriveBits(
       { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' }, key, 256);
   }
+  // خطوة 7 (بند 22): 600k تكرار (توصية OWASP لـ PBKDF2-HMAC-SHA256)
+  // بدل 120k. التحقق يقرأ تكرارات الجلسة المخزنة فالقديمة 120k
+  // تتحقق كما هي وتُرقّى عند أول دخول أونلاين؛ وسقف التحقق يمنع
+  // عبث devtools بتكرارات ضخمة تعلّق الجهاز عند كل محاولة.
+  const PBKDF2_ITERATIONS = 600000;
+  const PBKDF2_MAX_VERIFY_ITERATIONS = 2000000;
+  function validPbkdf2Iterations(value) {
+    const n = Number(value);
+    return Number.isInteger(n) && n >= 1 && n <= PBKDF2_MAX_VERIFY_ITERATIONS ? n : 0;
+  }
   async function createPasswordVerifier(password) {
     if (!global.crypto || !global.crypto.subtle || typeof global.btoa !== 'function') return null;
-    const iterations = 120000;
+    const iterations = PBKDF2_ITERATIONS;
     const salt = global.crypto.getRandomValues(new Uint8Array(16));
     const bits = await derivePasswordBits(password, salt, iterations);
     return { algo: 'PBKDF2-SHA256', iterations, salt: bytesToBase64(salt), hash: bytesToBase64(new Uint8Array(bits)) };
   }
   async function verifyPasswordVerifier(password, verifier) {
     if (!verifier || verifier.algo !== 'PBKDF2-SHA256' || !global.crypto || !global.crypto.subtle) return false;
+    const iterations = validPbkdf2Iterations(verifier.iterations);
+    if (!iterations) return false;
     try {
-      const bits = await derivePasswordBits(password, base64ToBytes(verifier.salt), Number(verifier.iterations) || 120000);
+      const bits = await derivePasswordBits(password, base64ToBytes(verifier.salt), iterations);
       const actual = bytesToBase64(new Uint8Array(bits));
       const expected = String(verifier.hash || '');
       let diff = actual.length ^ expected.length;
@@ -4287,7 +4355,7 @@
   async function createSessionSignature(password, payload) {
     if (!global.crypto || !global.crypto.subtle || typeof global.btoa !== 'function') return null;
     try {
-      const iterations = 120000;
+      const iterations = PBKDF2_ITERATIONS;
       const salt = global.crypto.getRandomValues(new Uint8Array(16));
       const bits = await derivePasswordBits(SESSION_SIG_PURPOSE + ':' + String(password), salt, iterations);
       const key = await global.crypto.subtle.importKey(
@@ -4300,9 +4368,11 @@
   async function verifySessionSignature(password, payload, signature) {
     if (!signature || signature.algo !== 'PBKDF2-HMAC-SHA256'
       || !global.crypto || !global.crypto.subtle) return false;
+    const iterations = validPbkdf2Iterations(signature.iterations);
+    if (!iterations) return false;
     try {
       const bits = await derivePasswordBits(SESSION_SIG_PURPOSE + ':' + String(password),
-        base64ToBytes(signature.salt), Number(signature.iterations) || 120000);
+        base64ToBytes(signature.salt), iterations);
       const key = await global.crypto.subtle.importKey(
         'raw', bits, { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
       return await global.crypto.subtle.verify(
@@ -4539,6 +4609,11 @@
     text = text.replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '[بريد مخفي]');
     text = text.replace(/(password|passwd|pwd|باسورد|كلمة المرور|كلمه المرور)\s*[:=]?\s*\S+/gi, '$1 [مخفي]');
     text = text.replace(/\b[A-Za-z0-9_-]{32,}\b/g, '[رمز مخفي]');
+    // خطوة 7 (بند 25): هواتف العملاء لا تبقى في سجل صحة محلي —
+    // تسلسل 10 أرقام فأكثر (بفواصل/مسافات/+ اختياري) يُخفى،
+    // وأرقام الفواتير والمبالغ القصيرة تبقى للتشخيص.
+    text = text.replace(/\+?\d[\d\s-]{8,}\d/g, match =>
+      match.replace(/\D/g, '').length >= 10 ? '[هاتف مخفي]' : match);
     text = text.replace(/\s+/g, ' ').trim();
     return text.slice(0, 300);
   }
@@ -5802,6 +5877,16 @@
   }
 
 
+  // خطوة 7 (بند 14): قفل محاولات الدخول المحلي يتصاعد — أول قفل
+  // 5 دقائق ويتضاعف مع كل قفل متتالٍ حتى ساعة. العدّاد نفسه في
+  // localStorage (لا خادم على Spark فمسحه يهزم القفل — حد موثق،
+  // والخنق الفعلي من Firebase + App Check عند إنفاذه). النجاح
+  // يمسح العدّاد كله فيبدأ من جديد.
+  function loginLockoutDurationMs(lockCount) {
+    const n = Math.max(1, Math.floor(Number(lockCount) || 1));
+    return Math.min(60 * 60 * 1000, 5 * 60 * 1000 * Math.pow(2, n - 1));
+  }
+
   // المرحلة 4 — دخول: اتحاد كل البريدات المعروفة لا أول فائز.
   // قبلها كان `trusted || derived` يختار بريدًا واحدًا فقط، فبريد
   // محفوظ قديم خاطئ (ذاكرة جهاز/سجل) كان يحجب المشتق الصحيح،
@@ -5898,7 +5983,13 @@
     for (const email of candidates || []) {
       let cred;
       try { cred = await signIn(email); }
-      catch (e) { authErr = e; continue; }
+      catch (e) {
+        authErr = e;
+        // خطوة 7 (بند 22): خنق/شبكة/مهلة — تجربة باقي المرشحين
+        // تضاعف الخنق وتستهلك محاولات بلا فائدة؛ توقف فورًا.
+        if (isInfraLoginError(e)) break;
+        continue;
+      }
       let recordData;
       try { recordData = await fetchRecord(cred); }
       catch (e) {
@@ -6358,7 +6449,7 @@
     weeklyBackupDue, WEEKLY_BACKUP_INTERVAL_MS,
     sanitizeHealthMessage, addHealthError, healthErrorSummary, healthErrorFreshness, healthAgeLabel,
     systemHealthChecks, HEALTH_ERROR_LOG_MAX,
-    loginRecordDecision, attemptLoginCandidates, loginEmailCandidates, loginFailureMessage, isInfraLoginError,
+    loginRecordDecision, attemptLoginCandidates, loginLockoutDurationMs, loginEmailCandidates, loginFailureMessage, isInfraLoginError,
     ledgerBalances, ledgerMoveProblem, ledgerPartyMatches,
     PENDING_ONLINE_SALE_KEY, readPendingOnlineSaleOperation, writePendingOnlineSaleOperation, clearPendingOnlineSaleOperation,
     localKeysToClearOnLogout, localKeysToClearOnDeviceWipe, unsyncedQueueRecords, deviceWipeWarning,

@@ -7,7 +7,9 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  # خطوة 7 (بند 24): لا خطوة تلتزم للمستودع بعد حذف توليد
+  # خريطة الأسماء — القراءة تكفي، والنشر بصلاحيتي Pages أدناه.
+  contents: read
   pages: write
   id-token: write
 
@@ -24,14 +26,14 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       # دفعة 3 (2): خطوات توليد/تضمين/التزام خريطة الأسماء والبريد
       # حُذفت — خريطة أسماء/بريد المستخدمين كانت تُنشر في الصفحة
       # العامة؛ الدخول لا يعتمد عليها (مرشحات بريد السجل/ذاكرة
       # الجهاز/المشتق/admin2@)، وقراءة العميل بلا مصدر تصبح سلبية.
       - name: Configure GitHub Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
 
       # خطوة 4 (بند 18): قائمة سماح صريحة — يُنشر ما تحتاجه المنصة
       # حيًا فقط بمساراته الحالية نفسها. رفع المستودع كله (path: .)
@@ -48,10 +50,10 @@ jobs:
           cp assets/fonts/*.woff2 _site/assets/fonts/
 
       - name: Upload static site
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: _site
 
       - name: Deploy
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4

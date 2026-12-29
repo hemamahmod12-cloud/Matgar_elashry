@@ -12,7 +12,8 @@ service-account*.json
 
 # تبعيات المشروع
 node_modules/
-package-lock.json
+# خطوة 7 (بند 24): package-lock.json محفوظ في git — تبعيات
+# البناء مثبّتة ببصماتها لا تُحلّ من جديد عند كل تثبيت.
 yarn.lock
 pnpm-lock.yaml
 

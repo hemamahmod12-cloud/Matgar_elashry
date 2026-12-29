@@ -2800,6 +2800,11 @@ if(navigator.serviceWorker){
 function openPrintDocument(html, blockedMessage){
   const popup = window.open('', '_blank', 'width=420,height=720');
   if(!popup){ if(blockedMessage) toast(blockedMessage); return false; }
+  // خطوة 7 (بند 17): الطباعة من الفاتح لا سكربت مضمّن في المستند
+  // (يرث CSP بلا unsafe-inline فيُحجب). تُضبط قبل الكتابة حتى لا
+  // يفوت حدث التحميل.
+  popup.onload = () => { popup.print(); };
+  popup.onafterprint = () => { popup.close(); };
   popup.document.write(html);
   popup.document.close();
   return true;

@@ -112,9 +112,10 @@ test('الفتح البارد: لا وسوم script حرصة للملفين ال
   for (const file of ['src/thermal-print.min.js', 'src/ai-assistant.min.js']) {
     assert.doesNotMatch(indexSrc, new RegExp(`<script[^>]*src="${file.replace(/\//g, '\\/')}"`), `${file} ما زال يُحمَّل عند الفتح`);
   }
-  // 8 وسوم محلية مؤجلة + app.js كوحدة = 9 ملفات حرصة بدل 12.
+  // 8 وسوم محلية مؤجلة + app.js كوحدة + boot/splash-logo الحاجبان
+  // الصغيران (خطوة 7: كانا مضمّنين في index) = 11 ملفًا حرصًا.
   const localScripts = indexSrc.match(/<script[^>]*src="src\/[^"]+\.js"/g) || [];
-  assert.equal(localScripts.length, 9, `ملفات حرصة: ${localScripts.length} بدل 9`);
+  assert.equal(localScripts.length, 11, `ملفات حرصة: ${localScripts.length} بدل 11`);
 });
 
 test('الفتح البارد: الحجم الحريص أقل من قبل التخفيف (سقف لا رقم ثابت)', () => {
@@ -156,5 +157,5 @@ test('التوصيل: التخزين المسبق في SW ما زال يشمل �
   for (const file of ['./src/thermal-print.min.js', './src/ai-assistant.min.js']) {
     assert.ok(sw.includes(`'${file}'`), `${file} غائب من تخزين SW المسبق`);
   }
-  assert.match(sw, /matgar-elashry-shell-v113/);
+  assert.match(sw, /matgar-elashry-shell-v114/);
 });
