@@ -505,7 +505,7 @@ const nav = async view => {
   assert.equal($('view-' + view).classList.contains('active'), true, `شاشة ${view} لم تُفتح`);
 };
 
-test('جرد الأزرار: 209 قالب زر + 4 عناصر role=button، وكل زر ثابت مربوط فعليًا', () => {
+test('جرد الأزرار: 210 قالب زر + 4 عناصر role=button، وكل زر ثابت مربوط فعليًا', () => {
   const counts = {};
   for (const f of ['index.html', 'src/app.js', 'src/cashier.js', 'src/thermal-print.js']) {
     counts[f] = (read(f).match(/<button\b/g) || []).length;
@@ -528,7 +528,8 @@ test('جرد الأزرار: 209 قالب زر + 4 عناصر role=button، وك
     // د-3 2026-12-24: +2 زرّا «عرض المزيد» إضافيان في app.js (حركات المخزون + سجل الفواتير)
     // +2 زرّا المرحلة 4 2026-12-28 (تسجيل حركة الدفتر + استعادة عميل مؤرشف)
     // -1 زر بانر النسخة الأسبوعية 2026-12-28 (إلغاء التنزيل التلقائي بأمر أبو)
-    'index.html': 66, 'src/app.js': 113, 'src/cashier.js': 30,
+    // +1 زر «مسح بيانات الجهاز» في الإعدادات 2026-12-29 (بند 15)
+    'index.html': 66, 'src/app.js': 114, 'src/cashier.js': 30,
     'src/thermal-print.js': 0
   }, 'تغيّر جرد الأزرار — حدّث الجرد والاختبار معًا');
   const roleButtons = (read('src/app.js').match(/role="button"/g) || []).length;

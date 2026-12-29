@@ -5741,6 +5741,95 @@ function showApp(){
   // مزامنة الطابور عند فتح التطبيق/الدخول، لا انتظار حدث online فقط.
   window.dispatchEvent(new Event('matgar:sync-offline-queue'));
 }
+/* بند 15: محادثة المساعد ونيات الطباعة ومفتاح Gemini وآخر خطأ
+   بيع لا تبقى على جهاز مشترك بعد أي خروج (صريح أو عدم نشاط)،
+   ولكل المستخدمين. كاش Firestore وطابور الأوفلاين يبقيان عمدًا
+   لتشغيل الأوفلاين — مسحهما بزر «مسح بيانات الجهاز» الصريح. */
+function clearSensitiveLocalDataOnLogout(){
+  try{
+    MatgarUtils.localKeysToClearOnLogout(Object.keys(localStorage))
+      .forEach(key => { try{ localStorage.removeItem(key); }catch(_e){} });
+  }catch(_e){}
+}
+
+/* بند 15: مسح بيانات الجهاز الصريح من الإعدادات. يعدّ طابور
+   الأوفلاين أولًا: فشل القراءة يمنع المسح، ووجود عمليات غير
+   مزامنة يظهر بعددها في التأكيد فلا تضيع بصمت. المسح نفسه:
+   كاش Firestore (terminate ثم clearPersistence — بعدها التطبيق
+   لا يعمل إلا بإعادة تحميل)، ومخزنا kv/outbox المحليان، ومفاتيح
+   localStorage الحساسة، ثم خروج وإعادة تحميل لشاشة الدخول.
+   كاش قشرة SW يبقى (كود فقط بلا بيانات، ومسحه يكسر فتح
+   الأوفلاين). أي فشل جزئي يُعلن قبل إعادة التحميل لا يُخفى. */
+async function wipeDeviceData(){
+  if(saleInProgress || offlineSyncInProgress){
+    toast('بيع أو مزامنة جارية الآن — انتظر اكتمالها قبل مسح بيانات الجهاز');
+    return;
+  }
+  let records;
+  try{
+    records = window.MatgarOfflineQueue ? await window.MatgarOfflineQueue.list() : [];
+  }catch(e){
+    toast('تعذر قراءة طابور العمليات غير المزامنة — لم يُمسح شيء. أعد المحاولة بعد لحظات');
+    return;
+  }
+  const queueCount = MatgarUtils.unsyncedQueueRecords(records).length;
+  const warning = MatgarUtils.deviceWipeWarning(queueCount, navigator.onLine)
+    + (db ? '' : '\nتنبيه: لا اتصال سحابي على هذا الجهاز الآن — البيانات المحلية قد تكون النسخة الوحيدة.');
+  const confirmed = await confirmInApp('مسح بيانات الجهاز', warning,
+    queueCount ? 'امسح رغم فقد الطابور' : 'مسح بيانات الجهاز');
+  if(!confirmed) return;
+  // قيد المسح قبل إنهاء الجلسة (القواعد تشترط مستخدمًا مسجلًا)،
+  // بمهلة قصيرة حتى لا يعلّق المسح على شبكة بطيئة.
+  if(currentUser){
+    await Promise.race([
+      logAudit('مسح بيانات الجهاز', 'session', { username: currentUser.username, queueCount }),
+      new Promise(resolve => setTimeout(resolve, 2000))
+    ]).catch(()=>{});
+  }
+  stopIdleTimer();
+  stopRealtimeSync();
+  const failures = [];
+  if(db){
+    try{
+      await Promise.race([
+        db.terminate().then(() => db.clearPersistence()),
+        new Promise((_resolve, reject) => setTimeout(() => reject(new Error('wipe-timeout')), 10000))
+      ]);
+    }catch(e){ failures.push('كاش قاعدة البيانات'); }
+  }
+  try{
+    const localDb = await idbOpen();
+    await new Promise((resolve, reject) => {
+      const tx = localDb.transaction(['kv', 'outbox'], 'readwrite');
+      tx.objectStore('kv').clear();
+      tx.objectStore('outbox').clear();
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => reject(tx.error || new Error('indexeddb-clear-failed'));
+      tx.onabort = () => reject(tx.error || new Error('indexeddb-clear-aborted'));
+    });
+    localDb.close();
+  }catch(e){ failures.push('التخزين المحلي'); }
+  try{
+    MatgarUtils.localKeysToClearOnDeviceWipe(Object.keys(localStorage))
+      .forEach(key => { try{ localStorage.removeItem(key); }catch(_e){} });
+    try{ sessionStorage.removeItem(MatgarUtils.PENDING_ONLINE_SALE_KEY); }catch(_e){}
+  }catch(_e){}
+  clearOfflineSession();
+  customersCache = [];
+  customersLoadedAt = 0;
+  currentUser = null;
+  currentUserFromOfflineSession = false;
+  syncAiKeyCloudStore();
+  setCart([]);
+  if(auth){ try{ await auth.signOut(); }catch(_e){} }
+  if(failures.length){
+    await confirmInApp('لم يكتمل مسح الجهاز',
+      'تعذر مسح: ' + failures.join('، ') + ' — غالبًا تبويب آخر للمنصة مفتوح على هذا الجهاز. أغلق كل التبويبات ثم أعد المسح بعد إعادة التحميل.',
+      'إعادة التحميل الآن');
+  }
+  location.reload();
+}
+
 function logout(reason){
   const auditPromise = currentUser
     ? logAudit(reason === 'idle' ? 'تسجيل خروج تلقائي (عدم نشاط)' : 'تسجيل خروج', 'session', { username: currentUser.username })
@@ -5751,9 +5840,9 @@ function logout(reason){
   // أي تسجيل خروج (صريح أو تلقائي لعدم النشاط) يلغي الدخول دون إنترنت
   // على هذا الجهاز حتى الدخول التالي بالإنترنت.
   clearOfflineSession();
-  // النسخة المحلية من مفتاح Gemini لا تبقى على الجهاز بعد الخروج؛
-  // أي موظف يجلبها من السحابة عند دخوله التالي بلا إعادة إدخال.
-  try{ localStorage.removeItem('matgar-gemini-key-v1'); }catch(_e){}
+  // مفتاح Gemini ومحادثة المساعد ونيات الطباعة لا تبقى بعد الخروج
+  // (بند 15)؛ المفتاح يُجلب من السحابة عند الدخول التالي.
+  clearSensitiveLocalDataOnLogout();
   // ت-17: بيانات العملاء لا تبقى في ذاكرة الجهاز بعد الخروج.
   customersCache = [];
   customersLoadedAt = 0;
@@ -7627,6 +7716,11 @@ function openSettings(){
       <button class="btn btn-primary btn-block" id="syncOfflineDirectBtn" style="margin-bottom:8px;" data-i18n>مزامنة الآن</button>
       <button class="btn btn-outline btn-block" id="offlineSalesBtn" data-i18n>فتح مركز المزامنة</button>
     </div>
+    <div class="card" style="margin-bottom:14px;">
+      <div class="row between" style="margin-bottom:6px;"><b>بيانات هذا الجهاز</b></div>
+      <div class="muted" style="margin-bottom:8px;">كاش بيانات المحل والعملاء يبقى على الجهاز ليعمل دون إنترنت، ومحادثة المساعد ونيات الطباعة تُمسح تلقائيًا عند تسجيل الخروج. عند تسليم جهاز مشترك لشخص آخر، امسح بيانات الجهاز كلها من هنا — سيُطلب تأكيد، وإن وُجدت عمليات غير مزامنة سيظهر عددها قبل أي مسح.</div>
+      <button class="btn btn-danger btn-block" id="wipeDeviceDataBtn" type="button">مسح بيانات الجهاز</button>
+    </div>
     ${installCardHtml()}
     <button class="btn btn-ghost btn-block" id="systemHealthBtn" style="margin-bottom:14px;">لوحة صحة النظام <span class="health-entry-badge" id="systemHealthBadge" hidden></span></button>
     <div class="card" style="margin-bottom:14px;">
@@ -7766,6 +7860,7 @@ function openSettings(){
   });
   document.getElementById('syncOfflineDirectBtn')?.addEventListener('click', retryOfflineQueue);
   document.getElementById('offlineSalesBtn')?.addEventListener('click', openOfflineSalesViewer);
+  document.getElementById('wipeDeviceDataBtn')?.addEventListener('click', wipeDeviceData);
   document.getElementById('systemHealthBtn')?.addEventListener('click', openSystemHealth);
   document.getElementById('installAppBtn')?.addEventListener('click', async () => {
     if(!deferredInstallPrompt) return;

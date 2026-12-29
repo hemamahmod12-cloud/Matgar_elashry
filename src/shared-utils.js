@@ -5979,6 +5979,61 @@
     } catch (_e) {}
   }
 
+  /* ---------- مسح بيانات الجهاز (بند 15) ----------
+     جهاز مشترك: محادثة المساعد (قد تحمل أرقام مدير) ونيات
+     الطباعة (اسم/هاتف/عنوان عميل) ومفتاح Gemini لا تبقى بعد
+     أي خروج — صريح أو تلقائي لعدم النشاط — ولكل المستخدمين لا
+     الخارج وحده. مسح الجهاز الصريح أوسع: جلسة الأوفلاين والسلة
+     المحفوظة وسجل الصحة وآخر حفظ إعدادات وبصمة المفتاح والعملية
+     المعلقة القديمة. ما يبقى عمدًا في الحالين: السمة/اللغة، قفل
+     محاولات الدخول (مسحه يهزم القفل)، عدّاد استخدام المساعد
+     (مسحه يصفّر الحد اليومي)، ربط اسم المستخدم ببريده (مسحه قد
+     يعطّل دخول حساب مُعاد تسميته)، وحالة النسخ الاحتياطي. */
+  const LOGOUT_CLEAR_PREFIXES = ['matgar-ai-chat-v1-'];
+  const LOGOUT_CLEAR_KEYS = ['matgar-pending-print-v1', 'matgar-gemini-key-v1',
+    'matgar-last-sale-error'];
+  const DEVICE_WIPE_EXTRA_KEYS = ['matgar-gemini-key-meta-v1',
+    'matgar-offline-session-v2', 'matgar-stashed-cart-v1',
+    'matgar-health-errors-v1', 'matgar-health-success-v1',
+    'matgar-last-settings-save-v1', PENDING_ONLINE_SALE_KEY];
+  function localKeysToClearOnLogout(keys) {
+    return (Array.isArray(keys) ? keys : []).filter(key => typeof key === 'string'
+      && (LOGOUT_CLEAR_KEYS.includes(key)
+        || LOGOUT_CLEAR_PREFIXES.some(prefix => key.startsWith(prefix))));
+  }
+  function localKeysToClearOnDeviceWipe(keys) {
+    return (Array.isArray(keys) ? keys : []).filter(key => typeof key === 'string'
+      && (LOGOUT_CLEAR_KEYS.includes(key) || DEVICE_WIPE_EXTRA_KEYS.includes(key)
+        || LOGOUT_CLEAR_PREFIXES.some(prefix => key.startsWith(prefix))));
+  }
+  // غير المزامن من طابور الأوفلاين: كل ما ليس منتهيًا صراحة —
+  // القديم بلا حالة والفاشل والمجهول تُحسب، فلا يضيع شيء بصمت.
+  function unsyncedQueueRecords(records) {
+    return (Array.isArray(records) ? records : []).filter(record =>
+      record && typeof record === 'object'
+      && !['done', 'synced', 'completed'].includes(
+        String(record.status || '').trim().toLowerCase()));
+  }
+  function deviceWipeWarning(queueCount, online) {
+    const count = Math.max(0, Math.floor(Number(queueCount) || 0));
+    const lines = [
+      'سيُمسح من هذا الجهاز: كاش بيانات المحل والعملاء، محادثة المساعد، ' +
+      'نيات الطباعة المعلقة، مفتاح المساعد، وجلسة الدخول دون إنترنت — ' +
+      'وستسجّل خروجك وتحتاج إنترنت للدخول التالي. بيانات المحل على ' +
+      'السحابة لا تُمس. يبقى: السمة واللغة وقفل محاولات الدخول وربط ' +
+      'اسم المستخدم ببريده حتى لا يتعطل الدخول.'
+    ];
+    if (count > 0) {
+      lines.push('تحذير: توجد ' + count + ' عملية غير مزامنة في طابور ' +
+        'الأوفلاين — مسح الجهاز الآن سيفقدها نهائيًا ولن تصل للسحابة. ' +
+        'الأأمن: زامِن أولًا من «المزامنة المحلية» ثم امسح.');
+    }
+    if (!online) {
+      lines.push('أنت دون إنترنت الآن: أي تعديلات لم تصل للسحابة بعد ستُفقد مع المسح.');
+    }
+    return lines.join('\n');
+  }
+
   // مهلة لأي عملية قد تنتظر الشبكة بلا نهاية: معاملة Firestore
   // تنتظر وصول الخادم، فإن انقطع الاتصال أثناءها يبقى الوعد معلقًا
   // للأبد والزر معطلًا بلا أي رسالة — هذا ما علّق إغلاق الوردية.
@@ -6306,6 +6361,7 @@
     loginRecordDecision, attemptLoginCandidates, loginEmailCandidates, loginFailureMessage, isInfraLoginError,
     ledgerBalances, ledgerMoveProblem, ledgerPartyMatches,
     PENDING_ONLINE_SALE_KEY, readPendingOnlineSaleOperation, writePendingOnlineSaleOperation, clearPendingOnlineSaleOperation,
+    localKeysToClearOnLogout, localKeysToClearOnDeviceWipe, unsyncedQueueRecords, deviceWipeWarning,
     categoryForEditForm, categoryForSave, importQtyChanges,
     menuSectionTotals, filterMenuSectionSearch, customersBackTarget, shouldShowMore,
     kdsExplanation,

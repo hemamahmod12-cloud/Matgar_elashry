@@ -47,7 +47,11 @@ test('م-12: الخروج يمسح المفتاح المحلي حتى لو وح�
   const app = read('src/app.js');
   const logout = app.slice(app.indexOf('function logout(reason)'),
     app.indexOf('function logout(reason)') + 1600);
-  assert.match(logout, /localStorage\.removeItem\('matgar-gemini-key-v1'\)/);
+  // بند 15 (2026-12-29): المسح صار عبر clearSensitiveLocalDataOnLogout
+  // الموحدة (مفتاح + محادثة + طباعة) — اختيار المفاتيح سلوكيًا في
+  // tests/device-wipe-logout-2026-12-29.test.js، وهنا الربط فقط.
+  assert.match(logout, /clearSensitiveLocalDataOnLogout\(\)/);
+  assert.match(read('src/shared-utils.js'), /LOGOUT_CLEAR_KEYS = \[[^\]]*'matgar-gemini-key-v1'/);
   // المدير بعد الدخول يعتمد على السحابة: مخزنها يُحقن للمدير فقط.
   assert.match(app, /currentUser\.role === 'admin'[\s\S]{0,120}setCloudKeyStore/);
 });
