@@ -494,6 +494,10 @@ function addConfiguredLine(p, options){
     .reduce((sum, c) => sum + Number(c.qty || 0) * (Number(c.factor) > 0 ? Number(c.factor) : 1), 0);
   const available = availableServingsFor(p);
   if(already + factor > available){ toast('المتاح في المخزون: ' + available + (MatgarUtils.hasRecipe(p) ? ' حصة' : '')); return; }
+  // بند 2: القواعد تسقّف الفاتورة عند 12 سطرًا حتى يُفحص مجموعها
+  // كاملًا — سطر جديد فوقها يُرفض هنا برسالة واضحة، وزيادة كمية
+  // سطر موجود تمر.
+  if(!line && cart.length >= 12){ toast('الفاتورة 12 سطرًا كحد أقصى — قسّم الفاتورة على فاتورتين'); return; }
   if(line) line.qty += 1;
   else cart.push({ productId:p.id, lineKey, name: suffix ? `${p.name} · ${suffix}` : p.name, baseName:p.name, price, qty:1, discount:0, size:size?.name || '', factor, modifiers:modifiers.map(m => ({name:m.name, price:Number(m.price||0)})) });
   scheduleCartRender();
@@ -1949,6 +1953,13 @@ async function confirmSale(options = {}){
   const orderMeta = fromOfflineQueue ? Object.assign({orderType:'dine_in', reference:'', note:''}, options.payload?.restaurantOrder || {}) : readRestaurantOrder();
   restaurantOrder = orderMeta;
   if(cart.length === 0 || saleInProgress) return null;
+  // بند 2: سلة مسترجعة/معلّقة قديمة فوق 12 سطرًا لا تصل للقواعد
+  // فتُرفض رفضًا عامًا — رسالة تقسيم صريحة قبل أي حفظ. مزامنة
+  // الطابور مستثناة: فاتورة مدفوعة قديمة يحكمها رفض الخادم الصريح.
+  if(!fromOfflineQueue && cart.length > 12){
+    toast('الفاتورة فوق 12 سطرًا — قسّم الفاتورة على فاتورتين');
+    return null;
+  }
   if(currentUser?.role !== 'admin' && !saleShiftId){
     toast('افتح وردية أولًا قبل البيع');
     return null;

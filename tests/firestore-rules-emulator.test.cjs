@@ -1950,17 +1950,26 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
       assertFails(saleTieBatch('sale-2a-tie1', 20010, { subtotal: 11, tax: 0, total: 11 })));
     await ok('2a sale tax differing from its request is denied',
       assertFails(saleTieBatch('sale-2a-tie2', 20011, { subtotal: 10, tax: 5, total: 15 })));
-    // ح: 13 بندًا — فوق حد التفكيك 12: المجموع لا يُفحص.
+    // ح/ق1 بند2: 13 بندًا — سقف 12 في validRequest/validSale:
+    // المزيّف والصحيح حسابيًا كلاهما مرفوض (كانا يمران قبل ق1).
     const lines13 = [
       ...Array.from({ length: 7 }, () => ({ productId: 'p1', qty: 1, unitPrice: 10, lineDiscount: 0 })),
       ...Array.from({ length: 6 }, () => ({ productId: 'p2a', qty: 1, unitPrice: 25, lineDiscount: 0 }))
     ];
-    await ok('2a 13-line forged subtotal succeeds (documented >12 gap)',
-      assertSucceeds(sale2a('sale-2a-h1', 20007, lines13,
+    await ok('p1 13-line forged subtotal is denied (12 cap)',
+      assertFails(sale2a('sale-2a-h1', 20007, lines13,
         { subtotal: 100, total: 100, received: 100 })));
-    await ok('2a 13-line correct sale succeeds (no hard cart cap)',
-      assertSucceeds(sale2a('sale-2a-h2', 20008, lines13,
+    await ok('p1 13-line correct sale is denied (12 cap)',
+      assertFails(sale2a('sale-2a-h2', 20008, lines13,
         { subtotal: 220, total: 220, received: 220 })));
+    // ق1: بيع 12 صنفًا المرجعي يمرّ بمجموع مفحوص (7×10 + 5×25).
+    const lines12 = [
+      ...Array.from({ length: 7 }, () => ({ productId: 'p1', qty: 1, unitPrice: 10, lineDiscount: 0 })),
+      ...Array.from({ length: 5 }, () => ({ productId: 'p2a', qty: 1, unitPrice: 25, lineDiscount: 0 }))
+    ];
+    await ok('p1 12-line reference sale succeeds',
+      assertSucceeds(sale2a('sale-p1-12', 20012, lines12,
+        { subtotal: 195, total: 195, received: 195 })));
     // ط: المدير يعدّل إجمالي فاتورة قائمة — يفشل قبل الإصلاح.
     await ok('2a admin merge-edit of sale total is denied',
       assertFails(setDoc(doc(admin, 'stores/main/sales', 'sale-2a-f'),
@@ -2022,6 +2031,119 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     });
     await ok('2a admin delete of stockMove succeeds (documented restore residual)',
       assertSucceeds(deleteDoc(doc(admin, 'stores/main/stockMoves', 'move-del-2a'))));
+
+    // ===== ق1 (2026-12-29): تثبيت هوية الفاتورة ومجاميع الوردية على المدير =====
+    await seed('stores/main/sales/sale-pin', {
+      invoiceNo: 31000, cashierId: CASHIER_UID, shiftId: 'shift-phase2a',
+      items: [{ productId: 'p1', qty: 1, price: 10 }], subtotal: 10, discount: 0, tax: 0,
+      total: 10, paymentMethod: 'نقدي', returned: true, createdAt: serverTimestamp()
+    });
+    await ok('p1 admin un-returning a sale is denied',
+      assertFails(setDoc(doc(admin, 'stores/main/sales', 'sale-pin'),
+        { returned: false }, { merge: true })));
+    await ok('p1 admin renumbering a sale is denied',
+      assertFails(setDoc(doc(admin, 'stores/main/sales', 'sale-pin'),
+        { invoiceNo: 31001 }, { merge: true })));
+    await ok('p1 admin reassigning sale cashier is denied',
+      assertFails(setDoc(doc(admin, 'stores/main/sales', 'sale-pin'),
+        { cashierId: ADMIN_UID }, { merge: true })));
+    await ok('p1 admin moving sale to another shift is denied',
+      assertFails(setDoc(doc(admin, 'stores/main/sales', 'sale-pin'),
+        { shiftId: 'shift-other' }, { merge: true })));
+    await ok('p1 admin full-replace keeping identity succeeds',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/sales', 'sale-pin'), {
+        invoiceNo: 31000, cashierId: CASHIER_UID, shiftId: 'shift-phase2a',
+        items: [{ productId: 'p1', qty: 2, price: 10 }], subtotal: 20, discount: 0, tax: 0,
+        total: 20, paymentMethod: 'نقدي', returned: true, createdAt: serverTimestamp()
+      })));
+    // شفاء قديم: returned نصي ورقم نصي وكاشير فارغ وبلا وردية.
+    await seed('stores/main/sales/sale-pin-legacy', {
+      invoiceNo: '31002', cashierId: '',
+      items: [{ productId: 'p1', qty: 1, price: 10 }], subtotal: 10, discount: 0, tax: 0,
+      total: 10, paymentMethod: 'نقدي', returned: 'false', createdAt: serverTimestamp()
+    });
+    await ok('p1 admin healing legacy sale identity succeeds',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/sales', 'sale-pin-legacy'), {
+        invoiceNo: 31002, cashierId: ADMIN_UID, shiftId: 'shift-phase2a',
+        items: [{ productId: 'p1', qty: 1, price: 10 }], subtotal: 10, discount: 0, tax: 0,
+        total: 10, paymentMethod: 'نقدي', returned: false, createdAt: serverTimestamp()
+      })));
+    // استعادة قديم فوق 12: إنشاء مدير بشكل الاستعادة يمرّ (حتى 200).
+    await ok('p1 admin restore create of 13-line legacy sale succeeds',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/sales', 'sale-restore-13'), {
+        invoiceNo: 32000, cashierId: ADMIN_UID,
+        items: lines13.map(line => ({ productId: line.productId, qty: 1, price: line.unitPrice })),
+        subtotal: 220, discount: 0, tax: 0, total: 220,
+        paymentMethod: 'نقدي', returned: false, createdAt: serverTimestamp()
+      })));
+    // وردية: مجاميع حرة بيد المدير مرفوضة، والإغلاق بمعادلته يمرّ.
+    await seed('stores/main/shifts/shift-admin-pin', {
+      shiftNo: 97, status: 'open', openedAt: 1700000000000, openedById: CASHIER_UID,
+      openingCash: 0, deleted: false, totalSales: 100, cashSales: 100,
+      cardSales: 0, walletSales: 0, salesCount: 1, deliveryFees: 0
+    });
+    await ok('p1 admin free shift totalSales edit is denied',
+      assertFails(setDoc(doc(admin, 'stores/main/shifts', 'shift-admin-pin'),
+        { totalSales: 999 }, { merge: true })));
+    await ok('p1 admin free shift cashSales edit is denied',
+      assertFails(setDoc(doc(admin, 'stores/main/shifts', 'shift-admin-pin'),
+        { cashSales: 0 }, { merge: true })));
+    await ok('p1 admin closes cashier shift with equation succeeds',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/shifts', 'shift-admin-pin'), {
+        status: 'closed', closedAt: 1700003600000, closingCash: 100, expectedCash: 100,
+        expensesTotal: 0, cashReturnsOtherShift: 0, cashDifference: 0, deleted: false
+      }, { merge: true })));
+    await ok('p1 admin reopening a closed shift is denied',
+      assertFails(setDoc(doc(admin, 'stores/main/shifts', 'shift-admin-pin'),
+        { status: 'open' }, { merge: true })));
+    await seed('stores/main/shifts/shift-admin-del', {
+      shiftNo: 98, status: 'closed', openedAt: 1700000000000, openedById: CASHIER_UID,
+      openingCash: 0, deleted: false, totalSales: 0, cashSales: 0,
+      cardSales: 0, walletSales: 0, salesCount: 0
+    });
+    await ok('p1 admin soft-delete of shift succeeds',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/shifts', 'shift-admin-del'),
+        { deleted: true }, { merge: true })));
+    // مدير يبيع على وردية كاشير: مجاميع بفرق فاتورته تمرّ.
+    await seed('stores/main/shifts/shift-admin-sale', {
+      shiftNo: 99, status: 'open', openedAt: 1700000000000, openedById: CASHIER_UID,
+      openingCash: 0, deleted: false, totalSales: 0, cashSales: 0,
+      cardSales: 0, walletSales: 0, salesCount: 0, deliveryFees: 0
+    });
+    await seed('stores/main/invoiceCounters/main', { nextInvoiceNo: 33000 });
+    await ok('p1 admin creates pending request on cashier shift',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/saleRequests', 'sale-admin-other'), {
+        cashierId: ADMIN_UID, status: 'pending', shiftId: 'shift-admin-sale',
+        items: [{ productId: 'p1', qty: 1, price: 10 }], subtotal: 10, discount: 0, tax: 0,
+        total: 10, paymentMethod: 'نقدي'
+      })));
+    const adminSaleBatch = writeBatch(admin);
+    adminSaleBatch.set(doc(admin, 'stores/main/saleRequests', 'sale-admin-other'),
+      { status: 'completed', saleId: 'sale-admin-other', invoiceNo: 33000, completedAt: serverTimestamp() },
+      { merge: true });
+    adminSaleBatch.set(doc(admin, 'stores/main/sales', 'sale-admin-other'), {
+      invoiceNo: 33000, cashierId: ADMIN_UID, cashierName: 'Admin', saleRequestId: 'sale-admin-other',
+      items: [{ productId: 'p1', qty: 1, unitPrice: 10, lineDiscount: 0 }],
+      subtotal: 10, discount: 0, tax: 0, total: 10, paymentMethod: 'نقدي',
+      received: 10, change: 0, returned: false, shiftId: 'shift-admin-sale',
+      kitchenStatus: 'new', createdAt: serverTimestamp()
+    });
+    adminSaleBatch.set(doc(admin, 'stores/main/invoiceCounters', 'main'),
+      { nextInvoiceNo: 33001, lastSaleId: 'sale-admin-other', lastCashierId: ADMIN_UID }, { merge: true });
+    const p1QtyNow = (await getDoc(doc(admin, P))).data().qty;
+    adminSaleBatch.set(doc(admin, P),
+      { qty: p1QtyNow - 1, updatedAt: serverTimestamp(), updatedBy: ADMIN_UID,
+        lastStockMoveId: 'sale-admin-other_p1', lastSaleId: 'sale-admin-other' }, { merge: true });
+    adminSaleBatch.set(doc(admin, 'stores/main/stockMoves', 'sale-admin-other_p1'), {
+      productId: 'p1', productName: 'شاي', type: 'out', qty: 1, reason: 'بيع',
+      saleId: 'sale-admin-other', source: 'sale', byUserId: ADMIN_UID, createdAt: serverTimestamp()
+    });
+    adminSaleBatch.set(doc(admin, 'stores/main/shifts', 'shift-admin-sale'), {
+      totalSales: 10, cashSales: 10, cardSales: 0, walletSales: 0, salesCount: 1,
+      deliveryFees: 0, deleted: false, lastSaleId: 'sale-admin-other', updatedAt: serverTimestamp()
+    }, { merge: true });
+    await ok('p1 admin sale on cashier shift (totals by delta) succeeds',
+      assertSucceeds(adminSaleBatch.commit()));
 
     assert.ok(passed >= 40, `expected at least 40 checks, got ${passed}`);
     console.log(`firestore rules emulator tests: OK (${passed} checks)`);

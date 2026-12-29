@@ -27,7 +27,9 @@ test('قواعد الوردية تحرس activeShiftId الغائب في الإ�
   const rules = read('firestore.rules');
   const shiftSection = rules.slice(rules.indexOf('match /shifts/{shiftId}'), rules.indexOf('match /expenses/{expenseId}'));
   const guards = shiftSection.match(/'activeShiftId' in getAfter\(docRef\(storeId, 'users', request\.auth\.uid\)\)\.data/g) || [];
-  const closeGuard = shiftSection.match(/\.data\.get\('activeShiftId', null\) != shiftId/g) || [];
+  // ق1: حارس إغلاق المؤشر صار في دالة shiftCloseOk المشتركة.
+  const closeFn = rules.slice(rules.indexOf('function shiftCloseOk'), rules.indexOf('function shiftSaleTotalsOk'));
+  const closeGuard = closeFn.match(/\.data\.get\('activeShiftId', null\) != shiftId/g) || [];
   assert.equal(guards.length + closeGuard.length, 2, 'حارسا إنشاء وإغلاق وردية');
   assert.ok(!shiftSection.includes(").data.activeShiftId == shiftId;") || guards.length === 2);
 });
@@ -63,7 +65,7 @@ test('تحديث الكاش الاستباقي: تسجيل SW يستدعي updat
   assert.ok(!offline.includes('matgar-sw-controller-reload'), 'حارس المرة الواحدة أزيل');
   assert.ok(offline.includes('__matgarCartCount'), 'تأجيل الإعادة أثناء سلة مفتوحة');
   assert.ok(offline.includes('window.location.reload()'), 'إعادة تحميل لالتقاط النسخة الجديدة');
-  assert.match(read('sw.js'), /matgar-elashry-shell-v104/);
+  assert.match(read('sw.js'), /matgar-elashry-shell-v105/);
   // دفعة 4: SW الجديد لا يتولى عند التثبيت بل برسالة من زر «حدّث الآن».
   assert.ok(read('sw.js').includes("type === 'SKIP_WAITING'"), 'التفعيل برسالة من البانر');
   assert.ok(read('sw.js').includes('skipWaiting()'), 'skipWaiting موجود عبر الرسالة');

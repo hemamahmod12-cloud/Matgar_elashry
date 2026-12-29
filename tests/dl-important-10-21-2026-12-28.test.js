@@ -12,7 +12,8 @@ const repoSrc = read('src/collections-repository.js');
 
 /* ——— قواعد 10-13 (بنيوي؛ الحكم التنفيذي للمحاكي) ——— */
 test('10: إغلاق الوردية بمعادلة متوقع كاملة (افتتاحي + نقدي − مصروفات − مردود سابق)', () => {
-  const close = rules.slice(rules.indexOf('// إغلاق ورديته فقط'), rules.indexOf('// تحديث مجاميع بيع'));
+  // ق1: كود الإغلاق صار دالة shiftCloseOk مشتركة مالك/مدير.
+  const close = rules.slice(rules.indexOf('function shiftCloseOk'), rules.indexOf('function shiftSaleTotalsOk'));
   assert.match(close, /'expensesTotal', 'cashReturnsOtherShift'/);
   assert.match(close, /oldNum\(resource\.data, 'openingCash'\)/);
   assert.match(close, /oldNum\(resource\.data, 'cashSales'\)/);

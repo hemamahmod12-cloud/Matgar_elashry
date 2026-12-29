@@ -258,3 +258,53 @@ test('downloadBackupJsonFile يقبل اسم ملف صريحًا لنسخة ال
   assert.match(appSrc, /function downloadBackupJsonFile\(backup, fileName\)\{/);
   assert.match(appSrc, /a\.download = fileName \|\| \('نسخة-استعادة-' \+ \(backup\.partial \? 'جزئية-' : ''\) \+ new Date\(\)\.toISOString\(\)\.slice\(0,10\) \+ '\.json'\);/);
 });
+
+/* ---------- ق1: استعادة فوق حالة أحدث (مرتجعة/مجاميع) حذفٌ ثم إنشاء ---------- */
+test('ق1 الاستعادة: فاتورة مرتجعة بعد النسخة ووردية بمجاميع أحدث تُستبدلان بقيم النسخة', async () => {
+  const seed = restoreSeed();
+  seed['stores/main/sales/s1'] = {
+    invoiceNo: 1500, cashierId: 'admin1', items: [{ productId: 'p1', qty: 1, price: 15 }],
+    subtotal: 15, discount: 0, tax: 0, total: 15, paymentMethod: 'نقدي',
+    received: 15, returned: true, date: 10
+  };
+  seed['stores/main/shifts/shift1'].totalSales = 999;
+  seed['stores/main/shifts/shift1'].cashSales = 999;
+  const fake = makeFakeFirestore(seed);
+  fake.setUid('admin1');
+  const repo = loadRepository(fake);
+  const result = await repo.restoreBackup({
+    schemaVersion: 2, complete: true, shiftsComplete: true,
+    products: [{ id: 'p1', name: 'قهوة', qty: 10, sellPrice: 15, deleted: false, active: true }],
+    sales: [{ id: 's1', invoiceNo: 1500, cashierId: 'admin1', items: [{ productId: 'p1', qty: 1, price: 15 }], subtotal: 15, discount: 0, tax: 0, total: 15, paymentMethod: 'نقدي', received: 15, returned: false, date: 10 }],
+    moves: [], categories: [],
+    shifts: [{ id: 'shift1', shiftNo: 1, status: 'closed', openedAt: 1, openedById: 'cashier1', openingCash: 0, deleted: false, totalSales: 15, cashSales: 15, cardSales: 0, walletSales: 0, salesCount: 1 }],
+    settings: { storeName: 'مستعاد', taxRate: 0 }
+  }, { id: 'admin1', role: 'admin' });
+  assert.equal(result.counts.sales, 1);
+  assert.equal(fake.get('sales', 's1').returned, false, 'قيمة النسخة لا الحالة الأحدث');
+  assert.equal(fake.get('shifts', 'shift1').totalSales, 15);
+  assert.equal(fake.get('shifts', 'shift1').status, 'closed');
+});
+
+test('ق1 الاستعادة: فاتورة فوق 200 صنف تُرفض قبل أي حذف والموجودة تبقى', async () => {
+  const seed = restoreSeed();
+  seed['stores/main/sales/s1'] = {
+    invoiceNo: 1500, cashierId: 'admin1', items: [{ productId: 'p1', qty: 1, price: 15 }],
+    subtotal: 15, discount: 0, tax: 0, total: 15, paymentMethod: 'نقدي',
+    received: 15, returned: true, date: 10
+  };
+  const fake = makeFakeFirestore(seed);
+  fake.setUid('admin1');
+  const repo = loadRepository(fake);
+  await assert.rejects(
+    repo.restoreBackup({
+      schemaVersion: 2, complete: true,
+      products: [{ id: 'p1', name: 'قهوة', qty: 10, sellPrice: 15, deleted: false, active: true }],
+      sales: [{ id: 's1', invoiceNo: 1500, cashierId: 'admin1',
+        items: Array.from({ length: 201 }, () => ({ productId: 'p1', qty: 1, price: 0 })),
+        subtotal: 0, discount: 0, tax: 0, total: 0, paymentMethod: 'نقدي', received: 0, returned: false, date: 10 }],
+      moves: [], categories: [], settings: { storeName: 'مستعاد', taxRate: 0 }
+    }, { id: 'admin1', role: 'admin' }),
+    /خارج شكل الاستعادة/);
+  assert.equal(fake.get('sales', 's1').returned, true, 'لا حذف قبل فحص الشكل');
+});
