@@ -2199,6 +2199,160 @@ async function ok(name, promise) { await promise; passed++; console.log('OK  ', 
     await ok('p1 admin sale on cashier shift (totals by delta) succeeds',
       assertSucceeds(adminSaleBatch.commit()));
 
+    // ===== خطوة 6: بنود 10/11/20/21/23 =====
+    // 10: buyPrice لا تُكتب على منتج؛ القديمة تبقى بلا تغيير
+    // أثناء الترحيل وتُحذف، ولا تُستبدل بقيمة جديدة.
+    await ok('step6 admin cannot create product with buyPrice',
+      assertFails(setDoc(doc(admin, 'stores/main/products', 'p-step6-cost'), {
+        name: 'صنف', qty: 1, sellPrice: 10, buyPrice: 7, deleted: false
+      })));
+    await ok('step6 admin creates product without buyPrice',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/products', 'p-step6'), {
+        name: 'صنف', qty: 1, sellPrice: 10, deleted: false
+      })));
+    await seed('stores/main/products/p-step6-legacy',
+      { name: 'قديم', qty: 5, sellPrice: 10, buyPrice: 7, deleted: false });
+    await ok('step6 admin cannot change legacy buyPrice on product',
+      assertFails(setDoc(doc(admin, 'stores/main/products', 'p-step6-legacy'),
+        { buyPrice: 9 }, { merge: true })));
+    await ok('step6 admin updates legacy product keeping buyPrice unchanged',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/products', 'p-step6-legacy'),
+        { name: 'قديم محدث' }, { merge: true })));
+    await ok('step6 admin deletes legacy buyPrice (migration)',
+      assertSucceeds(updateDoc(doc(admin, 'stores/main/products', 'p-step6-legacy'),
+        { buyPrice: deleteField() })));
+    // 23: حدود منتج/فئة/مورّد/مصروف.
+    await ok('step6 product with 51 sizes is denied',
+      assertFails(setDoc(doc(admin, 'stores/main/products', 'p-step6-sizes'), {
+        name: 'صنف', qty: 1, sellPrice: 10, deleted: false,
+        sizes: Array.from({ length: 51 }, (_, i) => ({ name: 'حجم' + i, price: 10 }))
+      })));
+    await ok('step6 product with 101-char category is denied',
+      assertFails(setDoc(doc(admin, 'stores/main/products', 'p-step6-cat'), {
+        name: 'صنف', qty: 1, sellPrice: 10, deleted: false, category: 'ف'.repeat(101)
+      })));
+    await ok('step6 category with 201-char name is denied',
+      assertFails(setDoc(doc(admin, 'stores/main/categories', 'cat-step6'),
+        { name: 'ف'.repeat(201), deleted: false })));
+    await ok('step6 supplier with 201-char name is denied',
+      assertFails(setDoc(doc(admin, 'stores/main/suppliers', 'sup-step6'),
+        { name: 'م'.repeat(201), deleted: false })));
+    await ok('step6 expense above money cap is denied',
+      assertFails(setDoc(doc(admin, 'stores/main/expenses', 'exp-step6'),
+        { amount: 100000001, deleted: false })));
+    await ok('step6 expense at money cap succeeds',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/expenses', 'exp-step6'),
+        { amount: 100000000, deleted: false })));
+    // 11: سقف رسوم التوصيل في الإعدادات والطلب والفاتورة.
+    await ok('step6 settings deliveryFee above 100000 is denied',
+      assertFails(setDoc(doc(admin, 'stores/main/settings', 'main'),
+        { deliveryFee: 100001 }, { merge: true })));
+    await ok('step6 settings 31 delivery zones is denied',
+      assertFails(setDoc(doc(admin, 'stores/main/settings', 'main'), {
+        deliveryZones: Array.from({ length: 31 }, (_, i) => ({ name: 'منطقة' + i, fee: 10 }))
+      }, { merge: true })));
+    await ok('step6 settings deliveryFee at cap succeeds',
+      assertSucceeds(setDoc(doc(admin, 'stores/main/settings', 'main'),
+        { deliveryFee: 100000 }, { merge: true })));
+    await ok('step6 sale request deliveryFee above cap is denied',
+      assertFails(setDoc(doc(cashier, 'stores/main/saleRequests', 'req-step6-fee'), {
+        cashierId: CASHIER_UID, status: 'pending',
+        items: [{ productId: 'p1', qty: 1, price: 10 }], subtotal: 10, discount: 0, tax: 0,
+        deliveryFee: 100001, total: 100011, paymentMethod: 'نقدي'
+      })));
+    // بيع توصيل شرعي عند السقف، ثم محاولة تجاوزه في الفاتورة وحدها.
+    await seed('stores/main/invoiceCounters/main', { nextInvoiceNo: 50000 });
+    for (const [id, invoiceNo, subtotal, fee] of [
+      ['sale-step6-delivery', 50000, 10, 100000],
+      ['sale-step6-delivery-over', 50001, 9, 100001]
+    ]) {
+      await ok('step6 delivery request at fee cap ' + id,
+        assertSucceeds(setDoc(doc(cashier, 'stores/main/saleRequests', id), {
+          cashierId: CASHIER_UID, status: 'pending',
+          items: [{ productId: 'p1', qty: 1, price: 10 }], subtotal: 10, discount: 0, tax: 0,
+          deliveryFee: 100000, total: 100010, paymentMethod: 'نقدي',
+          restaurantOrder: { orderType: 'delivery', reference: '', note: '' },
+          customer: { name: 'عميل', phone: '01001234567', address: 'عنوان' }
+        })));
+      const b = writeBatch(cashier);
+      b.set(doc(cashier, 'stores/main/saleRequests', id),
+        { status: 'completed', saleId: id, invoiceNo, completedAt: serverTimestamp() }, { merge: true });
+      b.set(doc(cashier, 'stores/main/sales', id), {
+        invoiceNo, cashierId: CASHIER_UID, saleRequestId: id,
+        items: [{ productId: 'p1', qty: 1, unitPrice: subtotal, lineDiscount: 0 }],
+        subtotal, discount: 0, tax: 0, deliveryFee: fee, total: 100010,
+        paymentMethod: 'نقدي', received: 100010, change: 0, returned: false,
+        deliveryStatus: 'new', kitchenStatus: 'new',
+        customerId: '01001234567', customerName: 'عميل', customerAddress: 'عنوان',
+        restaurantOrder: { orderType: 'delivery', reference: '', note: '' },
+        createdAt: serverTimestamp()
+      });
+      b.set(doc(cashier, 'stores/main/invoiceCounters', 'main'),
+        { nextInvoiceNo: invoiceNo + 1, lastSaleId: id, lastCashierId: CASHIER_UID }, { merge: true });
+      await ok('step6 delivery sale fee ' + fee + (fee > 100000 ? ' denied' : ' succeeds'),
+        fee > 100000 ? assertFails(b.commit()) : assertSucceeds(b.commit()));
+    }
+    // 20: يتيمة مغلقة لا تُقرأ، والمفتوحة تُقرأ وتُدرج، ومصروفها كذلك.
+    await seed('stores/main/shifts/shift-orphan-closed', {
+      shiftNo: 500, status: 'closed', openedAt: 1700000000000, openedById: '',
+      openingCash: 0, deleted: false, totalSales: 0, cashSales: 0,
+      cardSales: 0, walletSales: 0, salesCount: 0
+    });
+    await seed('stores/main/shifts/shift-orphan-open', {
+      shiftNo: 501, status: 'open', openedAt: 1700000000000, openedById: '',
+      openingCash: 0, deleted: false, totalSales: 0, cashSales: 0,
+      cardSales: 0, walletSales: 0, salesCount: 0
+    });
+    await seed('stores/main/expenses/exp-orphan-closed',
+      { amount: 10, date: 1700000000000, shiftId: 'shift-orphan-closed', deleted: false });
+    await seed('stores/main/expenses/exp-orphan-open',
+      { amount: 10, date: 1700000000000, shiftId: 'shift-orphan-open', deleted: false });
+    await ok('step6 cashier cannot read closed orphan shift',
+      assertFails(getDoc(doc(cashier, 'stores/main/shifts', 'shift-orphan-closed'))));
+    await ok('step6 cashier reads open orphan shift',
+      assertSucceeds(getDoc(doc(cashier, 'stores/main/shifts', 'shift-orphan-open'))));
+    await ok('step6 cashier lists open orphan shifts',
+      assertSucceeds(getDocs(query(collection(cashier, 'stores/main/shifts'),
+        where('openedById', '==', ''), where('status', '==', 'open')))));
+    await ok('step6 cashier cannot read expense of closed orphan shift',
+      assertFails(getDoc(doc(cashier, 'stores/main/expenses', 'exp-orphan-closed'))));
+    await ok('step6 cashier reads expense of open orphan shift',
+      assertSucceeds(getDoc(doc(cashier, 'stores/main/expenses', 'exp-orphan-open'))));
+    // 21: قفزة صغيرة فوق العدّاد (كانت تمر حتى +10000) مرفوضة.
+    await seed('stores/main/invoiceCounters/main', { nextInvoiceNo: 40000 });
+    await ok('step6 pending request for small counter jump',
+      assertSucceeds(setDoc(doc(cashier, 'stores/main/saleRequests', 'sale-step6-jump'), {
+        cashierId: CASHIER_UID, status: 'pending',
+        items: [{ productId: 'p1', qty: 1, price: 10 }], subtotal: 10, discount: 0, tax: 0,
+        total: 10, paymentMethod: 'نقدي'
+      })));
+    const jump6 = writeBatch(cashier);
+    jump6.set(doc(cashier, 'stores/main/saleRequests', 'sale-step6-jump'),
+      { status: 'completed', saleId: 'sale-step6-jump', invoiceNo: 40005, completedAt: serverTimestamp() },
+      { merge: true });
+    jump6.set(doc(cashier, 'stores/main/sales', 'sale-step6-jump'), {
+      invoiceNo: 40005, cashierId: CASHIER_UID, saleRequestId: 'sale-step6-jump',
+      items: [{ productId: 'p1', qty: 1, unitPrice: 10, lineDiscount: 0 }],
+      subtotal: 10, discount: 0, tax: 0, total: 10,
+      paymentMethod: 'نقدي', received: 10, change: 0, returned: false,
+      createdAt: serverTimestamp()
+    });
+    jump6.set(doc(cashier, 'stores/main/invoiceCounters', 'main'),
+      { nextInvoiceNo: 40006, lastSaleId: 'sale-step6-jump', lastCashierId: CASHIER_UID }, { merge: true });
+    await ok('step6 small invoice jump above counter is denied',
+      assertFails(jump6.commit()));
+    // 23: طلب استرجاع لفاتورة مرتجعة بصيغة قديمة مرفوض من الإنشاء.
+    await seed('stores/main/sales/sale-step6-returned-legacy', {
+      invoiceNo: 700, cashierId: CASHIER_UID, items: [{ productId: 'p1', qty: 1 }],
+      subtotal: 10, discount: 0, tax: 0, total: 10, paymentMethod: 'نقدي',
+      received: 10, change: 0, status: 'returned', createdAt: serverTimestamp()
+    });
+    await ok('step6 return request for legacy-returned sale is denied',
+      assertFails(setDoc(doc(cashier, 'stores/main/returnRequests', 'ret-step6'), {
+        cashierId: CASHIER_UID, status: 'pending', saleId: 'sale-step6-returned-legacy',
+        items: [{ productId: 'p1', qty: 1 }]
+      })));
+
     assert.ok(passed >= 40, `expected at least 40 checks, got ${passed}`);
     console.log(`firestore rules emulator tests: OK (${passed} checks)`);
   } finally {

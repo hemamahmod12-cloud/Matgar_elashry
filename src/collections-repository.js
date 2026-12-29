@@ -3348,10 +3348,10 @@
         doc.name = String(doc.name).trim().slice(0, 200);
         doc.deleted = isDeletedFlag(doc.deleted);
         doc.active = isActiveFlag(doc.active);
-        doc.category = String(doc.category || '');
-        doc.barcode = String(doc.barcode || '');
-        doc.sizes = Array.isArray(doc.sizes) ? doc.sizes : [];
-        doc.modifiers = Array.isArray(doc.modifiers) ? doc.modifiers : [];
+        doc.category = String(doc.category || '').slice(0, 100);
+        doc.barcode = String(doc.barcode || '').slice(0, 64);
+        doc.sizes = Array.isArray(doc.sizes) ? doc.sizes.slice(0, 50) : [];
+        doc.modifiers = Array.isArray(doc.modifiers) ? doc.modifiers.slice(0, 50) : [];
         doc.qty = Math.min(1000000, Math.max(0, numberOrZero(doc.qty)));
         doc.minQty = Math.max(0, numberOrZero(doc.minQty));
         // buyPrice في نسخة قديمة تُستخرج للمجموعة السرية أسفل، ولا
@@ -3446,10 +3446,11 @@
       }),
       categories: (data.categories || []).map((name, index) => ({
         id: normalizeCategoryId(name, index),
-        data: { name: String(name || ''), deleted: false }
+        data: { name: String(name || '').slice(0, 200), deleted: false }
       })).filter(item => item.data.name),
       suppliers: prepare((data.suppliers || []).map(item => typeof item === 'string' ? { name: item } : item), 'suppliers', doc => {
         if (!String(doc.name || '').trim()) throw new Error('مورد بلا اسم في النسخة');
+        doc.name = String(doc.name).slice(0, 200);
         doc.deleted = isDeletedFlag(doc.deleted);
       }),
       parkedOrders: prepare(data.parked, 'parked', doc => {
@@ -3461,6 +3462,7 @@
       expenses: prepare(data.expenses, 'expenses', doc => {
         doc.deleted = isDeletedFlag(doc.deleted);
         doc.amount = Math.max(0, numberOrZero(doc.amount));
+        if (doc.amount > 100000000) throw new Error('مصروف خارج الحد المسموح في النسخة');
         // ح-8: تاريخ نصي ISO يُطبَّع رقمًا.
         doc.date = timestampMillis(doc.date) || timestampMillis(doc.createdAt) || 0;
       }),
@@ -3851,6 +3853,17 @@
     const settings = stripLoyaltySettings(data.settings || {});
     delete settings.invoiceCounter;
     settings.taxRate = Math.min(100, Math.max(0, numberOrZero(settings.taxRate)));
+    // خطوة 6: رسوم/مناطق قديمة فوق سقف القواعد تُقصّ لحد العميل
+    // نفسه (deliverySettings) بدل فشل دفعة الإعدادات بعد الكتابة.
+    if (settings.deliveryFee !== undefined) {
+      settings.deliveryFee = Math.min(100000, Math.max(0, numberOrZero(settings.deliveryFee)));
+    }
+    if (Array.isArray(settings.deliveryZones)) {
+      settings.deliveryZones = settings.deliveryZones.slice(0, 30).map(zone => ({
+        name: String(zone && zone.name || '').slice(0, 60),
+        fee: Math.min(100000, Math.max(0, numberOrZero(zone && zone.fee)))
+      }));
+    }
     const settingsBatch = db().batch();
     const settingsPatch = reviveBackupValue(settings);
     if (global.firebase && global.firebase.firestore

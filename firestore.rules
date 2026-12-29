@@ -5,7 +5,7 @@ rules_version = '2';
 // فاتورة/حركة/قيد مردود (مسار الاستعادة الكاملة حذفٌ ثم إنشاء)؛ الأسعار/الضريبة/الخصم تُحسب في معاملة العميل من مستندات المنتج والإعدادات، والقواعد تمنع المسارات
 // المباشرة والتلاعب بفاتورة/وردية الغير والقراءات المالية للكاشير. سلة البيع/الطلب سقفها 12 صنفًا فيُفحص مجموعها دائمًا (استعادة المدير وحدها حتى 200 لقديم مشروع)؛
 // سعر وحدة السطر لا يُقارَن بسعر المنتج (لا حلقات لمطابقة الحجم/الإضافات، وبيع أوفلاين بسعر قديم شرعي، و12 قراءة منتج تتجاوز حد الوصولات/التعبيرات) ففاتورة بأسعار
-// مخفّضة متسقة تمرّ ويكشفها تدقيق buildSalesAudit الدوري؛ هوية الفاتورة ومجاميع الوردية مثبّتة على المدير إلا بمعادلة إغلاق/بيع أو حذف-ثم-إنشاء استعادة. رسوم التوصيل حرة يربطها الإجمالي. التفصيل في CHANGELOG.md وLESSONS.md.
+// مخفّضة متسقة تمرّ ويكشفها تدقيق buildSalesAudit الدوري؛ هوية الفاتورة ومجاميع الوردية مثبّتة على المدير إلا بمعادلة إغلاق/بيع أو حذف-ثم-إنشاء استعادة. رسوم التوصيل بسقف العميل 100000 (انحراف المنطقة مسموح ومعلَّم في الفاتورة). حدود موثقة بقرار أبو لا إصلاح مدّعى: boardListSale تُدرج تاريخي صالة/توصيل لكل موظف (استعلام نوع الطلب وحده يصل لقديم بلا حالة، والقواعد ليست مرشحًا — تضييقها يحتاج شفاء بيانات/علامة مصانة)، وحفظ العميل من الكاشير وقراءة ملفه برقم هاتفه تشغيل شرعي في الواجهة (قصره على المدير يكسره — قرار أبو)، والمعلّقة مقروءة لكل موظف لحجز/استرجاع طلب زميل. التفصيل في CHANGELOG.md وLESSONS.md.
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() {
@@ -129,11 +129,15 @@ service cloud.firestore {
     // إعدادات: ضريبة رقم 0–100 ورسوم توصيل رقم >= 0 — قيمة نصية («١٤»/«14») أو خارج النطاق تُرفض هنا لا تُقصّ/تُصفَّر بصمت في العميل. الحقلان اختياريان (مستند
     // قديم بلاهما يمرّ). ملاحظة: سطور الوصفة (قائمة) لا تُفحص سطرًا سطرًا في القواعد لأن لغة القواعد بلا حلقات — تحققها validateRecipeLines في العميل
     // وnormalizeRecipeList في data-schema.
-    function validSettings(data) {
+    function validSettings(data, old) { // old قبل التحديث ({} إنشاءً): قديم فوق الحد بلا تغيير يمرّ، وأي تغيير داخل الحد
       return (!('taxRate' in data)
           || (data.taxRate is number && data.taxRate >= 0 && data.taxRate <= 100))
         && (!('deliveryFee' in data)
-          || (data.deliveryFee is number && data.deliveryFee >= 0));
+          || (data.deliveryFee is number && data.deliveryFee >= 0
+            && (data.deliveryFee <= 100000 || data.deliveryFee == old.get('deliveryFee', null))))
+        && (!('deliveryZones' in data)
+          || (data.deliveryZones is list
+            && (data.deliveryZones.size() <= 30 || data.deliveryZones == old.get('deliveryZones', null))));
     }
     function validUser(data, userId) {
       return data.keys().hasAll(['name', 'username', 'role', 'active'])
@@ -189,20 +193,21 @@ service cloud.firestore {
     function money(value) {
       return value is number && value >= 0 && value <= 100000000;
     }
-    // التكلفة ليست على مستند المنتج: buyPrice في productCosts للمدير فقط. وجودها هنا انتقالي فقط حتى يرحّلها المدير ويحذفها فعليًا، فلا ينكسر بيع الكاشير
-    // (تحديث كمية) أثناء نافذة الترحيل؛ العميل الجديد لا يكتبها أبدًا. الوصفة (مكونات وكميات بلا تكلفة) على المنتج لأن معاملة بيع الكاشير تخصم بها المكونات.
+    // التكلفة ليست على مستند المنتج: buyPrice في productCosts للمدير فقط، وإنشاؤها هنا ممنوع (خطوة 6 بند 10؛ العميل يحذفها من كل مسار كتابة والاستعادة
+    // تستخرجها للمجموعة السرية). وجودها قديمًا انتقالي فقط حتى يرحّلها المدير ويحذفها فعليًا، فلا ينكسر بيع الكاشير (تحديث كمية) أثناء نافذة الترحيل.
+    // الوصفة (مكونات وكميات بلا تكلفة) على المنتج لأن معاملة بيع الكاشير تخصم بها المكونات.
     function validProduct(data) {
       return data.keys().hasAll(['name', 'qty', 'sellPrice', 'deleted'])
         && data.name is string && data.name.size() > 0 && data.name.size() <= 200
         && data.qty is number && data.qty >= 0 && data.qty <= 1000000
-        && (!('buyPrice' in data) || money(data.buyPrice))
+        && !('buyPrice' in data)
         && money(data.sellPrice)
         && data.deleted is bool
         && (!('active' in data) || data.active is bool)
-        && (!('category' in data) || data.category is string)
-        && (!('barcode' in data) || data.barcode is string)
-        && (!('sizes' in data) || data.sizes is list)
-        && (!('modifiers' in data) || data.modifiers is list)
+        && (!('category' in data) || (data.category is string && data.category.size() <= 100))
+        && (!('barcode' in data) || (data.barcode is string && data.barcode.size() <= 64))
+        && (!('sizes' in data) || (data.sizes is list && data.sizes.size() <= 50))
+        && (!('modifiers' in data) || (data.modifiers is list && data.modifiers.size() <= 50))
         && (!('recipe' in data) || (data.recipe is list && data.recipe.size() <= 50));
     }
     // تحديث منتج موجود: مستند قديم بلا deleted يُعامل كغير محذوف (الحذف صريح فقط، كما في isStaff) — اشتراط الحقل في المستند بعد التحديث كان يرفض خصم مخزون بيع
@@ -215,8 +220,7 @@ service cloud.firestore {
       return (data.get('name', o.get('name', '')) == o.get('name', '')
             || (data.name is string && data.name.size() > 0 && data.name.size() <= 200))
         && (!('qty' in data) || (data.qty is number && data.qty >= 0))
-        && (data.get('buyPrice', o.get('buyPrice', 0)) == o.get('buyPrice', 0)
-            || money(data.buyPrice))
+        && data.get('buyPrice', o.get('buyPrice', 0)) == o.get('buyPrice', 0)
         // sellPrice كـbuyPrice: قيمة قديمة بلا تغيير تمرّ — مكون وصفة بسعر نصي/سالب لا يفحصه عميل البيع كان يرفض الفاتورة كلها.
         && (data.get('sellPrice', o.get('sellPrice', 0)) == o.get('sellPrice', 0)
             || money(data.sellPrice))
@@ -224,13 +228,13 @@ service cloud.firestore {
         && (data.get('active', o.get('active', true)) == o.get('active', true)
             || data.active is bool)
         && (data.get('category', o.get('category', '')) == o.get('category', '')
-            || data.category is string)
+            || (data.category is string && data.category.size() <= 100))
         && (data.get('barcode', o.get('barcode', '')) == o.get('barcode', '')
-            || data.barcode is string)
+            || (data.barcode is string && data.barcode.size() <= 64))
         && (data.get('sizes', o.get('sizes', [])) == o.get('sizes', [])
-            || data.sizes is list)
+            || (data.sizes is list && data.sizes.size() <= 50))
         && (data.get('modifiers', o.get('modifiers', [])) == o.get('modifiers', [])
-            || data.modifiers is list)
+            || (data.modifiers is list && data.modifiers.size() <= 50))
         && (data.get('recipe', o.get('recipe', [])) == o.get('recipe', [])
             || (data.recipe is list && data.recipe.size() <= 50));
     }
@@ -433,7 +437,7 @@ service cloud.firestore {
         && data.returned == false
         // توصيل/خصم نقاط تاريخي: إن وُجدا فحدودهما صارمة، ومعادلة الإجمالي دائمة: الفرعي − الخصم − النقاط + الضريبة + التوصيل. (حُذف فحص حقول كسب/رصيد النقاط
         // في v58: لا يكتبها بيع جديد، وفحصها كان يستهلك تعبيرات بلا حماية مالية.)
-        && (!('deliveryFee' in data) || money(data.deliveryFee))
+        && (!('deliveryFee' in data) || (money(data.deliveryFee) && data.deliveryFee <= 100000))
         // خصم نقاط مربوط بطلبه: نقاطه المستبدَلة كما في الطلب،
         // وصفر إن لم يستبدل الطلب نقاطًا — لا خصم نقاط حر من الفاتورة.
         && (!('loyaltyDiscount' in data)
@@ -590,7 +594,7 @@ service cloud.firestore {
         && (data.get('paymentParts', null) == null
             || (validPaymentParts(data)
                 && money(data.get('cashReceived', 0))))
-        && money(data.get('deliveryFee', 0))
+        && money(data.get('deliveryFee', 0)) && data.get('deliveryFee', 0) <= 100000
         // الخصم اليدوي للمدير فقط ومقيد بالفرعي، ومعادلة الإجمالي
         // الكاملة — طلب بضريبة مخفية أو خصم كاشير يُرفض من الإنشاء.
         && money(data.get('discount', 0))
@@ -899,10 +903,9 @@ service cloud.firestore {
         // م-2: القديم الكسري/النصي يُقرأ oldNum كما في العميل (ceil) — فاتورة أرضية تحت عدّاد 5000.7 مرفوضة، و5001 تمرّ.
         && (resource == null
             || sale.invoiceNo >= oldNext)
-        // م-3: سقف قفزة الرقم فوق عدّاد سليم (+10000 لفجوة عدّاد إعدادات قديم شرعية) — لا فاتورة برقم ضخم مصطنع يقفز بالعدّاد. عدّاد إعدادات قديم أعلى من ذلك
-        // بفارق أكبر: الرقم المشتق منه نفسه يمرّ (الإعدادات للمدير كتابةً، والعميل يأخذ ceil قيمتها حدًا أدنى) بدل موت بيع الكاشير كله.
-        && (resource == null || oldNext < 1000
-            || sale.invoiceNo <= oldNext + 10000
+        // خطوة 6 بند 21: سقف القفزة هو رقم العميل نفسه — max(1000، ceil العدّاد) — لا +10000. عدّاد إعدادات قديم أعلى: الرقم المشتق منه يمرّ
+        // (الإعدادات للمدير كتابةً، والعميل يأخذ ceil قيمتها حدًا أدنى) بدل موت بيع الكاشير كله. ضبط المدير للعدّاد في الاستعادة بلا سقف (موثق).
+        && (sale.invoiceNo <= (oldNext > 1000 ? math.ceil(oldNext) : 1000)
             || sale.invoiceNo
                 <= oldNum(get(docRef(storeId, 'settings', 'main')).data,
                     'invoiceCounter') + 1);
@@ -995,16 +998,16 @@ service cloud.firestore {
           || (isAdmin('main') && docId == 'bootstrap'); // ت-5: bootstrap للمدير فقط (العميل لا يقرأه أصلًا)
         allow list: if isAdmin('main');
         allow create: if (isAdmin('main') && docId == 'main'
-          && validSettings(request.resource.data))
+          && validSettings(request.resource.data, {}))
           || (docId == 'bootstrap' && bootstrapReady('main')
             && ('initialized' in request.resource.data)
             && request.resource.data.initialized == true
             && ('adminUid' in request.resource.data)
             && request.resource.data.adminUid == request.auth.uid)
           || (docId == 'main' && bootstrapReady('main')
-            && validSettings(request.resource.data));
+            && validSettings(request.resource.data, {}));
         allow update: if isAdmin('main') && docId == 'main'
-          && validSettings(request.resource.data);
+          && validSettings(request.resource.data, resource.data);
         allow delete: if false;
       }
       // الأصناف: قراءة للموظف، وإنشاء وتعديل للمدير بتحقق.
@@ -1035,12 +1038,13 @@ service cloud.firestore {
         allow read: if isStaff('main');
         allow create: if isAdmin('main')
           && ('name' in request.resource.data) && request.resource.data.name is string
-          && request.resource.data.name.size() > 0
+          && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 200
           && ('deleted' in request.resource.data) && request.resource.data.deleted is bool;
         allow update: if isAdmin('main')
           && ((changedOnly(['deleted']) && request.resource.data.deleted is bool)
             || (('name' in request.resource.data) && request.resource.data.name is string
               && request.resource.data.name.size() > 0
+              && (request.resource.data.name.size() <= 200 || request.resource.data.name == resource.data.get('name', ''))
               && ('deleted' in request.resource.data) && request.resource.data.deleted is bool));
         allow delete: if isAdmin('main');
       }
@@ -1099,12 +1103,13 @@ service cloud.firestore {
         allow read: if isAdmin('main');
         allow create: if isAdmin('main')
           && ('name' in request.resource.data) && request.resource.data.name is string
-          && request.resource.data.name.size() > 0
+          && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 200
           && ('deleted' in request.resource.data) && request.resource.data.deleted is bool;
         allow update: if isAdmin('main')
           && ((changedOnly(['deleted']) && request.resource.data.deleted is bool)
             || (('name' in request.resource.data) && request.resource.data.name is string
               && request.resource.data.name.size() > 0
+              && (request.resource.data.name.size() <= 200 || request.resource.data.name == resource.data.get('name', ''))
               && ('deleted' in request.resource.data) && request.resource.data.deleted is bool));
         allow delete: if isAdmin('main');
       }
@@ -1241,8 +1246,8 @@ service cloud.firestore {
           && request.resource.data.keys().hasOnly(
             ['cashierId', 'saleId', 'items', 'status', 'createdAt'])
           && exists(docRef('main', 'sales', request.resource.data.saleId))
-          && !flagOn(get(docRef('main', 'sales',
-              request.resource.data.saleId)).data.get('returned', false))
+          && !returnedLegacy(get(docRef('main', 'sales',
+              request.resource.data.saleId)).data)
           && (isAdmin('main')
             || get(docRef('main', 'sales',
                 request.resource.data.saleId)).data.get('cashierId', '')
@@ -1328,7 +1333,7 @@ service cloud.firestore {
 
       // الورديات: المدير يقرأ الكل، والكاشير وردياته هو.
       match /shifts/{shiftId} {
-        allow get, list: if isAdmin('main') || (isStaff('main') && (resource == null || !(resource.data.get('openedById', '') is string) || resource.data.get('openedById', '').trim() == request.auth.uid || resource.data.get('openedById', '').trim() == ''));
+        allow get, list: if isAdmin('main') || (isStaff('main') && (resource == null || (resource.data.get('openedById', '') is string && resource.data.get('openedById', '').trim() == request.auth.uid) || ((!(resource.data.get('openedById', '') is string) || resource.data.get('openedById', '').trim() == '') && resource.data.get('status', '') == 'open')));
         allow create: if (isAdmin('main') && validShift(request.resource.data))
           || (isStaff('main') && validShift(request.resource.data)
           && request.resource.data.openedById == request.auth.uid
@@ -1384,17 +1389,18 @@ service cloud.firestore {
             && exists(docRef('main', 'shifts', resource.data.shiftId))
             && (get(docRef('main', 'shifts', resource.data.shiftId)).data.get('openedById', '')
                 == request.auth.uid
-              || get(docRef('main', 'shifts', resource.data.shiftId)).data.get('openedById', '') == ''
-              || !(get(docRef('main', 'shifts', resource.data.shiftId)).data.get('openedById', '')
-                is string)));
+              || ((get(docRef('main', 'shifts', resource.data.shiftId)).data.get('openedById', '') == ''
+                  || !(get(docRef('main', 'shifts', resource.data.shiftId)).data.get('openedById', '')
+                    is string))
+                && get(docRef('main', 'shifts', resource.data.shiftId)).data.get('status', '') == 'open')));
         allow create: if isAdmin('main')
           && ('amount' in request.resource.data) && request.resource.data.amount is number
-          && request.resource.data.amount >= 0
+          && request.resource.data.amount >= 0 && request.resource.data.amount <= 100000000
           && ('deleted' in request.resource.data) && request.resource.data.deleted is bool;
         allow update: if isAdmin('main')
           && ((changedOnly(['deleted']) && request.resource.data.deleted is bool)
             || (('amount' in request.resource.data) && request.resource.data.amount is number
-              && request.resource.data.amount >= 0
+              && request.resource.data.amount >= 0 && request.resource.data.amount <= 100000000
               && ('deleted' in request.resource.data) && request.resource.data.deleted is bool));
         allow delete: if isAdmin('main');
       }

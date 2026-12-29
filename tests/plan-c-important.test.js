@@ -341,7 +341,7 @@ test('م-8: نافذة إغلاق الوردية وطباعتها من shiftClos
 test('م-9: تسجيل المصروف للمدير موثّق صراحة والكاشير يقرأ ورديته للإغلاق', () => {
   assert.match(platformMap, /تسجيل المصروف للمدير فقط/,
     'القرار التصميمي موثّق في خريطة المنصة');
-  assert.match(rules, /match \/expenses\/\{expenseId\}[\s\S]{0,900}allow create: if isAdmin\('main'\)/,
+  assert.match(rules, /match \/expenses\/\{expenseId\}[\s\S]{0,1200}allow create: if isAdmin\('main'\)/,
     'القواعد كما هي: إنشاء المصروف للمدير');
 });
 
