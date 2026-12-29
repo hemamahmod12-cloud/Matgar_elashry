@@ -258,11 +258,12 @@ let firestoreRepository = null;
 try{
   if(typeof firebase !== 'undefined'){
     firebase.initializeApp(firebaseConfig);
-    // App Check (مراقبة، بلا إنفاذ بعد): مفتاح موقع reCAPTCHA v3 علني.
+    // App Check (مراقبة، بلا إنفاذ بعد): مفتاح موقع reCAPTCHA Enterprise
+    // (Fraud Defense) علني — سجّله أبو في Console؛ Classic مقفولة deprecated.
     // فشله أو غياب SDK لا يكسر الدخول أبدًا — try/catch ويكمل auth.
     try{
       if(firebase.appCheck) firebase.appCheck().activate(
-        new firebase.appCheck.ReCaptchaV3Provider('6Ld2P1QuAAAAAEnAinWVFm_7qb8idpOTdZNd2aW6'), true);
+        new firebase.appCheck.ReCaptchaEnterpriseProvider('6Ld2P1QuAAAAAEnAinWVFm_7qb8idpOTdZNd2aW6'), true);
     }catch(e){ console.warn('App Check غير مفعّلة:', e && (e.code || e.message)); }
     // auth أولًا: فشل firestore لا يحجب الدخول.
     auth = firebase.auth();

@@ -102,5 +102,5 @@ assert.match(cashier, /aria-label="إنقاص الكمية"/);
 assert.match(cashier, /aria-label="حذف من السلة"/);
 assert.match(app, /aria-label="حذف المصروف"/);
 
-assert.match(sw, /matgar-elashry-shell-v106/);
+assert.match(sw, /matgar-elashry-shell-v107/);
 console.log(`buttons-audit: ${totalButtons} button tags inventoried, all bound`);

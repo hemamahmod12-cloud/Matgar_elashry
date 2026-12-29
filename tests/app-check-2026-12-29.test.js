@@ -1,4 +1,4 @@
-/* App Check (2026-12-29): تهيئة reCAPTCHA v3 بمفتاح الموقع العلني،
+/* App Check (2026-12-29): تهيئة reCAPTCHA Enterprise (Fraud Defense) بمفتاح الموقع العلني،
    وفشلها أو غياب SDK لا يكسر الدخول أبدًا (مرحلة مراقبة، بلا إنفاذ).
    اختبار سلوكي: يُستخرج كتلة التهيئة الحقيقية من src/app.js وتُشغَّل
    في vm مع firebase وهمي، ويليها سطر تهيئة auth كما في الكود. */
@@ -30,7 +30,7 @@ test('App Check يُهيأ بمفتاح الموقع وتجديد تلقائي،
   const firebase = {
     appCheck: Object.assign(
       () => ({ activate: (p, refresh) => calls.push([p, refresh]) }),
-      { ReCaptchaV3Provider: Provider }),
+      { ReCaptchaEnterpriseProvider: Provider }),
     auth: () => 'AUTH_OK'
   };
   const ctx = runInit(firebase);

@@ -1,5 +1,8 @@
 # سجل التغييرات — مطعم وكافيه العشري
 
+## App Check Enterprise — 2026-12-29 (v107)
+أبو سجّل App Check عبر Fraud Defense (reCAPTCHA Enterprise) بمفتاح الموقع نفسه — خانة reCAPTCHA Classic السرية مقفولة (deprecated). بُدّل المزوّد في src/app.js من ReCaptchaV3Provider إلى ReCaptchaEnterpriseProvider بنفس مفتاح الموقع العلني، وبنفس try/catch: فشل App Check أو غياب SDK لا يكسر الدخول. مرحلة مراقبة، الإنفاذ غير مفعّل بعد. اختبارات App Check حُدّثت (فشلت قبل ونجحت بعد). كاش v106→v107.
+
 ## App Check — 2026-12-29 (v106)
 تهيئة Firebase App Check بـ reCAPTCHA v3 (مفتاح موقع علني أنشأه أبو وسجّل مفتاحه السري في Console): تحميل firebase-app-check-compat 10.7.1 من gstatic بـ SRI محسوب من الملف الفعلي وcrossorigin، وتخزينه مسبقًا في SW، وactivate بعد initializeApp وقبل auth بتجديد رموز تلقائي. فشل App Check أو غياب SDK لا يكسر الدخول (try/catch ويكمل auth) — مرحلة مراقبة، الإنفاذ Enforcement غير مفعّل بعد. CSP: استثناءات reCAPTCHA الضيقة فقط (script/connect/frame على google.com/recaptcha وrecaptcha.google.com/recaptcha).
 اختبارات: tests/app-check-2026-12-29.test.js (4: فشلت قبل ونجحت بعد — تهيئة بالمفتاح، فشلها لا يمنع auth، غياب SDK لا يمنع auth، وسم SRI وCSP وتخزين SW). كاش v105→v106.
