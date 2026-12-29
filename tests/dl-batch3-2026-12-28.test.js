@@ -866,11 +866,8 @@ test('33: زر اللغة غير مخفي على الهاتف', () => {
 });
 
 /* ——— 2: خريطة أسماء/بريد المستخدمين تُنشر في الصفحة العامة ——— */
-// مُتخطَّى مؤقتًا: تغيير workflow لا يُدفع بتوكن OAuth بلا نطاق
-// workflow (رفض GitHub «without workflow scope») — يُطبَّق عبر
-// محرر الويب، ثم يُعاد test.skip إلى test. التغيير جاهز في
-// الالتزام اللاحق المحلي (البندان 2-3).
-test.skip('2: نشر الصفحات لا يولّد ولا يضمّن خريطة أسماء/بريد المستخدمين', () => {
+// طُبّق 2026-12-29 بعد تصريح أبو بصلاحية workflow للتوكن.
+test('2: نشر الصفحات لا يولّد ولا يضمّن خريطة أسماء/بريد المستخدمين', () => {
   const workflow = read('.github/workflows/deploy-pages.yml');
   assert.doesNotMatch(workflow, /generate-auth-aliases/);
   assert.doesNotMatch(workflow, /__MATGAR_AUTH_ALIASES__/);
@@ -879,8 +876,8 @@ test.skip('2: نشر الصفحات لا يولّد ولا يضمّن خريطة
 });
 
 /* ——— 3: نشر القواعد غير مربوط بنجاح المحاكي ——— */
-// مُتخطَّى مؤقتًا لنفس سبب البند 2 (توكن بلا نطاق workflow).
-test.skip('3: نشر القواعد ينتظر وظيفة محاكي خضراء', () => {
+// طُبّق 2026-12-29 بعد تصريح أبو بصلاحية workflow للتوكن.
+test('3: نشر القواعد ينتظر وظيفة محاكي خضراء', () => {
   const workflow = read('.github/workflows/deploy-firestore-rules.yml');
   assert.match(workflow, /needs:\s*\[?[^\n]*emulator/);
   assert.match(workflow, /firestore-rules-emulator|emulator/i);

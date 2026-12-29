@@ -14,8 +14,38 @@ permissions:
   contents: read
 
 jobs:
+  # دفعة 3 (3): المحاكي بوابة للنشر — قواعد بلا اختبار محاكي
+  # لا تُنشر؛ كان النشر يعمل بالتوازي مع المحاكي فينشر قواعد
+  # فاشلة قبل أن تُعلن نتيجة اختبارها.
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Java 25 for Firebase Emulator
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Install Emulator test dependencies
+        run: npm install --no-save --no-package-lock firebase@13.5.1 @firebase/rules-unit-testing@6.0.0 firebase-tools@16.0.1
+
+      - name: Run Firestore Rules Emulator tests
+        env:
+          FIRESTORE_TEST_PROJECT: demo-matgar-staging
+        run: npx firebase emulators:exec --only firestore --project demo-matgar-staging "node tests/firestore-rules-emulator.test.cjs"
+
   deploy-rules:
     runs-on: ubuntu-latest
+    needs: emulator
     environment: production
     steps:
       - name: Checkout
