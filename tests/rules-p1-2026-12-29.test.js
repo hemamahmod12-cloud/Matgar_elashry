@@ -44,7 +44,7 @@ test('ق1 بند5: لا فرع مدير حر للوردية — إغلاق/مج�
   // الدالتان مستخدمتان للمالك والمدير معًا.
   assert.equal(rules.split('shiftCloseOk(storeId, shiftId)').length - 1, 3);
   assert.equal(rules.split('shiftSaleTotalsOk(storeId, shiftId)').length - 1, 3);
-  assert.match(rules, /changedOnly\(\['deleted', 'updatedAt', 'openedById', 'openedAt'\]\)/);
+  assert.match(rules, /changedOnly\(\['deleted', 'updatedAt', 'openedById', 'openedAt', 'shiftNo', 'openingCash'\]\)/);
   // الفرع الحر القديم (isAdmin وحده داخل validShiftUpdate) زال.
   assert.doesNotMatch(rules, /\|\| isAdmin\(storeId\)\n\s*\)\)\n\s*\|\| \(isAdmin\(storeId\)\n\s*&& changedOnly\(\['deleted'\]\)/);
 });

@@ -1374,7 +1374,7 @@ service cloud.firestore {
             && (shiftCloseOk(storeId, shiftId) || shiftSaleTotalsOk(storeId, shiftId)))
           // ق1: المدير بمعادلة إغلاق/بيع فقط أو حذف ناعم/شفاء هوية — لا مجاميع حرة؛ الاستعادة حذفٌ ثم إنشاء.
           || (isAdmin(storeId) && (shiftCloseOk(storeId, shiftId) || shiftSaleTotalsOk(storeId, shiftId)
-              || changedOnly(['deleted', 'updatedAt', 'openedById', 'openedAt'])))
+              || changedOnly(['deleted', 'updatedAt', 'openedById', 'openedAt', 'shiftNo', 'openingCash'])))
           ))
           || (isAdmin(storeId)
             && changedOnly(['deleted']) && request.resource.data.deleted is bool);
