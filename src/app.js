@@ -6035,27 +6035,80 @@ async function refreshShiftExpenses(shift){
 // صادقة. البوابة الصارمة باقية: لا إغلاق على نسخة قديمة.
 async function refreshShiftSales(shift){
   if(!COLLECTIONS_BACKEND_ENABLED) return { ok: true }; // محلي فقط: النسخة المحلية هي الحقيقة
-  if(!shift || !navigator.onLine) return { ok: false, reason: 'offline' };
-  if(typeof MatgarCollections === 'undefined' || !MatgarCollections.readShiftSales) return { ok: false, reason: 'unavailable' };
+  if(!shift || !navigator.onLine){
+    // دفعة 6: كل فشل تجديد يُسجَّل في سجل الصحة بالسبب والكود.
+    recordHealthError('تجديد مبيعات الوردية', 'دون اتصال — لم تُقرأ مبيعات الوردية');
+    return { ok: false, reason: 'offline', code: '' };
+  }
+  if(typeof MatgarCollections === 'undefined' || !MatgarCollections.readShiftSales){
+    recordHealthError('تجديد مبيعات الوردية', 'مسار قراءة المبيعات غير متاح');
+    return { ok: false, reason: 'unavailable', code: '' };
+  }
   for(let attempt = 0; attempt < 2; attempt += 1){
     try{
       const fresh = await MatgarUtils.withTimeout(
         MatgarCollections.readShiftSales(shift.id), 10000, 'مهلة مبيعات الوردية');
-      if(!Array.isArray(fresh)) return { ok: false, reason: 'bad-data' };
+      if(!Array.isArray(fresh)){
+        recordHealthError('تجديد مبيعات الوردية', 'بيانات غير صالحة من الخادم');
+        return { ok: false, reason: 'bad-data', code: '' };
+      }
       state.sales = MatgarUtils.mergeShiftSales(state.sales, fresh, shift.id);
       return { ok: true };
     }catch(error){
       const code = String((error && error.code) || '');
       // رفض الصلاحية دائم لا عابر — لا إعادة بلا معنى، والسبب صريح.
-      if(code === 'permission-denied') return { ok: false, reason: 'permission-denied' };
+      if(code === 'permission-denied'){
+        recordHealthError('تجديد مبيعات الوردية', error);
+        return { ok: false, reason: 'permission-denied', code };
+      }
       if(attempt === 0){
         await new Promise(resolve => setTimeout(resolve, 1000));
         continue;
       }
-      if(!navigator.onLine) return { ok: false, reason: 'offline' };
-      return { ok: false, reason: code === 'operation-timeout' ? 'timeout' : 'error' };
+      recordHealthError('تجديد مبيعات الوردية', error);
+      if(!navigator.onLine) return { ok: false, reason: 'offline', code };
+      return { ok: false, reason: code === 'operation-timeout' ? 'timeout' : 'error', code };
     }
   }
+}
+// دفعة 6 (وردية #15): بديل الإغلاق على بيانات محلية عند فشل تجديد
+// المبيعات — الوردية نفسها ميزان حداثة: قراءة مستند واحد
+// (readShiftById، بلا استعلام ولا فهرس) ومقارنة أرصدتها المخزنة
+// (التي تحدثها معاملات البيع، وتشترط القواعد أن يساوي المتوقع
+// افتتاحيها + نقديها المخزن) بملخص state.sales المحلي. تطابق ≤ 0.01
+// يعني لا فاتورة فاتت هذا الجهاز، فيُكمل الإغلاق بالمحلي مع تنبيه
+// صريح؛ اختلاف أو تعذّر قراءة الوردية يمنع برسالة تحمل السبب الحقيقي
+// (سبب التجديد + الكود). الطابور مفحوص فارغًا قبل التجديد أصلًا
+// (queuedShiftCloseBlock)، فلا بيع معلّق يفوت المقارنة.
+async function refreshShiftSalesFallback(shift, refreshResult){
+  const failReason = refreshResult && refreshResult.reason ? refreshResult.reason : 'error';
+  const failCode = refreshResult && refreshResult.code ? ` (${refreshResult.code})` : '';
+  const failLabel = { offline: 'دون اتصال', timeout: 'انتهت المهلة بعد محاولتين', 'permission-denied': 'رفض صلاحية من الخادم', 'bad-data': 'بيانات غير صالحة من الخادم', unavailable: 'مسار القراءة غير متاح', error: 'خطأ من الخادم' }[failReason] || 'خطأ من الخادم';
+  const prefix = `تعذّر تجديد مبيعات الوردية — ${failLabel}${failCode}`;
+  if(!shift || !shift.id || typeof MatgarCollections === 'undefined' || !MatgarCollections.readShiftById){
+    recordHealthError('قراءة الوردية عند الإغلاق', 'مسار قراءة الوردية غير متاح');
+    return { ok: false, message: prefix + '، وتعذّرت قراءة الوردية نفسها — أعد المحاولة بعد تحديث الصفحة' };
+  }
+  let fresh;
+  try{
+    fresh = await MatgarUtils.withTimeout(
+      MatgarCollections.readShiftById(shift.id), 10000, 'مهلة قراءة الوردية');
+  }catch(error){
+    recordHealthError('قراءة الوردية عند الإغلاق', error);
+    return { ok: false, message: prefix + '، وتعذّرت قراءة الوردية نفسها: ' + MatgarUtils.describeFirestoreError(error) };
+  }
+  if(!fresh || fresh.status !== 'open'){
+    recordHealthError('قراءة الوردية عند الإغلاق', 'الوردية غير موجودة أو مغلقة بالفعل');
+    return { ok: false, message: prefix + '، والوردية غير موجودة أو أُغلقت بالفعل — أعد فتح إدارة الوردية للتحقق' };
+  }
+  const summary = MatgarUtils.shiftCloseSummary(shift, state.sales, state.expenses, 0, Date.now(), state.shifts, state.returnAdjustments, state.returnAdjustmentsTruncated);
+  const check = MatgarUtils.shiftStoredBalancesMatch(fresh, summary);
+  if(!check.match){
+    const detail = check.mismatches.map(m => `${m.field === 'cashSales' ? 'النقدي' : m.field === 'totalSales' ? 'الإجمالي' : 'عدد الفواتير'}: مخزّن ${m.stored} مقابل ${m.local} محليًا`).join('، ');
+    recordHealthError('قراءة الوردية عند الإغلاق', `أرصدة مخزنة لا تطابق المحلي — ${detail}`);
+    return { ok: false, message: prefix + '، وأرصدة الوردية المخزنة على الخادم لا تطابق البيانات المحلية (' + detail + ') — قد تكون فاتورة من جهاز آخر لم تصل هذا الجهاز؛ حدّث الصفحة وأعد المحاولة' };
+  }
+  return { ok: true, localFallback: true };
 }
 function currentOpenShift(){
   // 3: الأقدم المفتوحة من وردياتي/اليتيمة هي الحالية وتُغلق
@@ -6305,21 +6358,25 @@ async function openShiftManager(){
     // التجديد يوقف الإغلاق بدل متوقع قديم وفارق وهمي أو رفض قواعد.
     // دفعة 5 (وردية #15): السبب الحقيقي لا «تحقق من الاتصال» عامة —
     // رفض الصلاحية رسالته الخاصة، والمهلة بعد محاولتين رسالتها.
+    // دفعة 6: فشل التجديد لا يمنع الإغلاق فورًا — بديل البيانات
+    // المحلية المطابقة لأرصدة الوردية المخزنة (refreshShiftSalesFallback).
     const refreshed = COLLECTIONS_BACKEND_ENABLED ? await refreshShiftSales(shift) : { ok: true };
+    let usedLocalFallback = false;
     if(!refreshed.ok){
-      closeShiftBtn.disabled = false;
-      closeShiftBtn.textContent = originalText;
-      toast(refreshed.reason === 'permission-denied'
-        ? 'تعذّر قراءة مبيعات الوردية: رفض صلاحية من الخادم — تحقق من حساب المدير قبل إعادة المحاولة'
-        : refreshed.reason === 'timeout'
-        ? 'تعذّر تجديد مبيعات الوردية من الخادم (انتهت المهلة بعد محاولتين) — تحقق من الاتصال وحاول إغلاق الوردية مرة أخرى'
-        : 'تعذّر تجديد مبيعات الوردية من الخادم — تحقق من الاتصال وحاول إغلاق الوردية مرة أخرى');
-      return;
+      const fallback = await refreshShiftSalesFallback(shift, refreshed);
+      if(!fallback.ok){
+        closeShiftBtn.disabled = false;
+        closeShiftBtn.textContent = originalText;
+        toast(fallback.message);
+        return;
+      }
+      usedLocalFallback = true;
     }
+    const fallbackNote = usedLocalFallback ? '\n⚠️ تعذّر تجديد مبيعات الوردية — الإغلاق ببيانات محلية مطابقة لأرصدة الوردية المخزنة على الخادم' : '';
     const summary = MatgarUtils.shiftCloseSummary(shift, state.sales, state.expenses, closingCash, Date.now(), state.shifts, state.returnAdjustments, state.returnAdjustmentsTruncated);
     const freshExpectedCash = summary.expectedCash;
     const expectedChanged = freshExpectedCash !== expectedCash;
-    const summaryText = `عدد الفواتير: ${summary.invoiceCount}\nإجمالي المبيعات: ${money(summary.salesTotal)}\nنقدي: ${money(summary.cashSales)} · بطاقة: ${money(summary.cardSales)} · محفظة: ${money(summary.walletSales)}${summary.cashReturnsOtherShift ? `\nمردود نقدي من ورديات سابقة: -${money(summary.cashReturnsOtherShift)}` : ''}\nالنقد المتوقع في الدرج: ${money(summary.expectedCash)}\nالنقد الفعلي (عدّ الدرج): ${money(summary.actualCash)}\nالفارق: ${money(summary.cashDifference)}${summary.returnAdjustmentsTruncated ? '\n⚠️ قيود المردود مقصوصة عند 500 — المتوقع قد ينقصه مرتجع أقدم غير محمّل' : ''}`;
+    const summaryText = `عدد الفواتير: ${summary.invoiceCount}\nإجمالي المبيعات: ${money(summary.salesTotal)}\nنقدي: ${money(summary.cashSales)} · بطاقة: ${money(summary.cardSales)} · محفظة: ${money(summary.walletSales)}${summary.cashReturnsOtherShift ? `\nمردود نقدي من ورديات سابقة: -${money(summary.cashReturnsOtherShift)}` : ''}\nالنقد المتوقع في الدرج: ${money(summary.expectedCash)}\nالنقد الفعلي (عدّ الدرج): ${money(summary.actualCash)}\nالفارق: ${money(summary.cashDifference)}${summary.returnAdjustmentsTruncated ? '\n⚠️ قيود المردود مقصوصة عند 500 — المتوقع قد ينقصه مرتجع أقدم غير محمّل' : ''}${fallbackNote}`;
     let cashDifferenceNote = '';
     if(summary.hasDifference){
       const reason = await confirmOverlay('⚠️ فارق في الدرج — راجع قبل الإغلاق', summaryText + `\n\nيوجد فارق ${money(summary.cashDifference)} عن المتوقع. اكتب سببًا مختصرًا للفارق — لا يُغلق الفرق بصمت.`, 'إغلاق مع الفارق', true, 'سبب الفارق (مختصر، إجباري)');
@@ -6354,7 +6411,7 @@ async function openShiftManager(){
         }
         return shift;
       })(), MatgarUtils.OPERATION_TIMEOUT_MS, 'انتهت مهلة إغلاق الوردية');
-      closeModal(); updateShiftBadge(); printShift(closedShift); toast('تم إغلاق الوردية وحفظ ملخصها' + (closedShift.nextOpenShiftId ? ' — تبقى وردية مفتوحة أخرى باسمك، افتح إدارة الوردية لإغلاقها' : '') + (expectedChanged ? ` — أُعيد حساب النقد المتوقع لحظة الإغلاق (${money(freshExpectedCash)} بدل ${money(expectedCash)})` : ''));
+      closeModal(); updateShiftBadge(); printShift(closedShift); toast('تم إغلاق الوردية وحفظ ملخصها' + (closedShift.nextOpenShiftId ? ' — تبقى وردية مفتوحة أخرى باسمك، افتح إدارة الوردية لإغلاقها' : '') + (expectedChanged ? ` — أُعيد حساب النقد المتوقع لحظة الإغلاق (${money(freshExpectedCash)} بدل ${money(expectedCash)})` : '') + (usedLocalFallback ? ' — تعذّر تجديد مبيعات الوردية، فأُغلقت ببيانات محلية مطابقة لأرصدة الوردية المخزنة على الخادم' : ''));
       // قيد مراجعة للفارق عند المدير فقط: قواعد سجل المراجعة تسمح
       // للكاشير بأفعال محددة ليس منها إغلاق وردية، فكتابته منه مرفوضة.
       if(cashDifferenceNote && currentUser && currentUser.role === 'admin'){ logAudit('إغلاق وردية بفارق', 'shifts', { shiftNo: shift.shiftNo, cashDifference: summary.cashDifference, reason: cashDifferenceNote }); }
@@ -6385,20 +6442,22 @@ async function closeOtherCashierShift(shiftId, afterClose){
   // 6: مبيعات الخادم قبل حساب متوقع وردية الغير — نسخة قديمة
   // تغلقها بمتوقع ناقص فيُرفض الإغلاق أو يُسجَّل فارق وهمي.
   // دفعة 5 (وردية #15): السبب الحقيقي كما في إغلاق الوردية العادي.
+  // دفعة 6: نفس بديل البيانات المحلية المطابقة للأرصدة المخزنة.
   const refreshedOther = COLLECTIONS_BACKEND_ENABLED ? await refreshShiftSales(shift) : { ok: true };
+  let usedLocalFallbackOther = false;
   if(!refreshedOther.ok){
-    toast(refreshedOther.reason === 'permission-denied'
-      ? 'تعذّر قراءة مبيعات الوردية: رفض صلاحية من الخادم — تحقق من حساب المدير قبل إعادة المحاولة'
-      : refreshedOther.reason === 'timeout'
-      ? 'تعذّر تجديد مبيعات الوردية من الخادم (انتهت المهلة بعد محاولتين) — تحقق من الاتصال وحاول مرة أخرى'
-      : 'تعذّر تجديد مبيعات الوردية من الخادم — تحقق من الاتصال وحاول مرة أخرى');
-    if(typeof afterClose === 'function') afterClose(); else openSystemHealth();
-    return;
+    const fallbackOther = await refreshShiftSalesFallback(shift, refreshedOther);
+    if(!fallbackOther.ok){
+      toast(fallbackOther.message);
+      if(typeof afterClose === 'function') afterClose(); else openSystemHealth();
+      return;
+    }
+    usedLocalFallbackOther = true;
   }
   const expectedCash = MatgarUtils.shiftCashSummary(shift, state.sales, state.expenses, Date.now(), state.shifts, state.returnAdjustments, state.returnAdjustmentsTruncated).expectedCash;
   const otherSummary = MatgarUtils.shiftCloseSummary(shift, state.sales, state.expenses, expectedCash, Date.now(), state.shifts, state.returnAdjustments, state.returnAdjustmentsTruncated);
   // تأكيد داخل المنصة لا حوار متصفح أصلي (نفس سبب تسليم القديم).
-  if(!await confirmInApp('إغلاق وردية كاشير آخر', `إغلاق وردية #${shift.shiftNo} للكاشير ${shift.openedByName || ''}؟\nعدد الفواتير: ${otherSummary.invoiceCount} · إجمالي المبيعات: ${money(otherSummary.salesTotal)}\nنقدي: ${money(otherSummary.cashSales)} · بطاقة: ${money(otherSummary.cardSales)}\nسيُغلق بالنقد المتوقع ${money(expectedCash)} لأن الكاشير لم يعدّ الدرج.`, 'إغلاق الوردية')){ if(typeof afterClose === 'function') afterClose(); else openSystemHealth(); return; }
+  if(!await confirmInApp('إغلاق وردية كاشير آخر', `إغلاق وردية #${shift.shiftNo} للكاشير ${shift.openedByName || ''}؟\nعدد الفواتير: ${otherSummary.invoiceCount} · إجمالي المبيعات: ${money(otherSummary.salesTotal)}\nنقدي: ${money(otherSummary.cashSales)} · بطاقة: ${money(otherSummary.cardSales)}\nسيُغلق بالنقد المتوقع ${money(expectedCash)} لأن الكاشير لم يعدّ الدرج.${usedLocalFallbackOther ? '\n⚠️ تعذّر تجديد مبيعات الوردية — الإغلاق ببيانات محلية مطابقة لأرصدة الوردية المخزنة على الخادم' : ''}`, 'إغلاق الوردية')){ if(typeof afterClose === 'function') afterClose(); else openSystemHealth(); return; }
   if(COLLECTIONS_BACKEND_ENABLED && !navigator.onLine){
     toast(MatgarUtils.offlineShiftMessage('close'));
     return;
@@ -6423,7 +6482,7 @@ async function closeOtherCashierShift(shiftId, afterClose){
       return shift;
     })(), MatgarUtils.OPERATION_TIMEOUT_MS, 'انتهت مهلة إغلاق الوردية');
     updateShiftBadge();
-    toast(`تم إغلاق وردية #${closedShift.shiftNo ?? '—'} للكاشير ${closedShift.openedByName || ''}` + (closedShift.nextOpenShiftId ? ' — تبقى له وردية مفتوحة أخرى' : ''));
+    toast(`تم إغلاق وردية #${closedShift.shiftNo ?? '—'} للكاشير ${closedShift.openedByName || ''}` + (closedShift.nextOpenShiftId ? ' — تبقى له وردية مفتوحة أخرى' : '') + (usedLocalFallbackOther ? ' — تعذّر تجديد مبيعات الوردية، فأُغلقت ببيانات محلية مطابقة لأرصدة الوردية المخزنة على الخادم' : ''));
     if(typeof afterClose === 'function') afterClose(); else openSystemHealth();
   }catch(e){
     toast(e && e.code === 'operation-timeout'

@@ -401,10 +401,12 @@ test('L3: refreshAppVersion يرسل SKIP_WAITING للمنتظر وينتظر ا
 /* ——— إغلاق الوردية #15: إعادة عابرة + تشخيص صريح ——— */
 test('وردية #15: refreshShiftSales يعيد المحاولة مرة عند عطل عابر وينجح', async () => {
   let calls = 0;
+  const health = [];
   const ctx = runAppFunction('refreshShiftSales', {
     COLLECTIONS_BACKEND_ENABLED: true,
     navigator: { onLine: true },
     state: { sales: [] },
+    recordHealthError: (...args) => { health.push(args); },
     MatgarCollections: {
       readShiftSales: async () => {
         calls += 1;
@@ -417,28 +419,37 @@ test('وردية #15: refreshShiftSales يعيد المحاولة مرة عند 
   assert.equal(result.ok, true);
   assert.equal(calls, 2, 'محاولتان: فشل عابر ثم نجاح');
   assert.equal(ctx.state.sales.length, 1, 'مبيعات الوردية جُدّدت');
+  assert.equal(health.length, 0, 'العطل العابر الذي نجحت إعادته لا يُسجَّل فشلًا');
 });
 test('وردية #15: رفض الصلاحية بلا إعادة، وانقطاع الاتصال بلا قراءة', async () => {
   let calls = 0;
+  const deniedHealth = [];
   const deniedCtx = runAppFunction('refreshShiftSales', {
     COLLECTIONS_BACKEND_ENABLED: true,
     navigator: { onLine: true },
     state: { sales: [] },
+    recordHealthError: (...args) => { deniedHealth.push(args); },
     MatgarCollections: { readShiftSales: async () => { calls += 1; throw Object.assign(new Error('denied'), { code: 'permission-denied' }); } }
   });
   const denied = await vm.runInContext(`refreshShiftSales({ id: 'sh15' })`, deniedCtx);
   assert.equal(denied.ok, false);
   assert.equal(denied.reason, 'permission-denied');
+  assert.equal(denied.code, 'permission-denied');
   assert.equal(calls, 1, 'رفض دائم: بلا إعادة بلا معنى');
+  assert.equal(deniedHealth.length, 1, 'رفض الصلاحية يُسجَّل في سجل الصحة بالكود');
+  assert.equal(deniedHealth[0][1].code, 'permission-denied');
   let readCalled = false;
+  const offlineHealth = [];
   const offlineCtx = runAppFunction('refreshShiftSales', {
     COLLECTIONS_BACKEND_ENABLED: true,
     navigator: { onLine: false },
     state: { sales: [] },
+    recordHealthError: (...args) => { offlineHealth.push(args); },
     MatgarCollections: { readShiftSales: async () => { readCalled = true; return []; } }
   });
   const offline = await vm.runInContext(`refreshShiftSales({ id: 'sh15' })`, offlineCtx);
   assert.equal(offline.ok, false);
   assert.equal(offline.reason, 'offline');
   assert.equal(readCalled, false, 'بلا اتصال: لا قراءة أصلًا');
+  assert.equal(offlineHealth.length, 1, 'انقطاع الاتصال يُسجَّل أيضًا');
 });

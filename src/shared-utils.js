@@ -2192,6 +2192,31 @@
     };
   }
 
+  // دفعة 6 (وردية #15): مطابقة ملخص محلي بأرصدة وردية مخزنة —
+  // الوردية نفسها ميزان حداثة عند تعذّر تجديد مبيعاتها: معاملات البيع
+  // والاسترجاع تحدث الأرصدة الثلاثة نفسها التي يعيد الملخص حسابها من
+  // الفواتير (النقدي جزء النقدي فقط، والمرتجعة مستبعدة وتُنقص العدّاد)،
+  // فتطابقها ≤ 0.01 يعني لا فاتورة فاتت الحالة المحلية. قيمة مخزنة
+  // غائبة/غير مقروءة تُقرأ صفرًا (legacyNum) فتختلف عن ملخص فيه بيع
+  // فيُمنع الإغلاق؛ ووردية بلا بيع تطابق أصفارًا فتمر.
+  function shiftStoredBalancesMatch(storedShift, summary) {
+    const stored = {
+      cashSales: legacyNum(storedShift && storedShift.cashSales),
+      totalSales: legacyNum(storedShift && storedShift.totalSales),
+      salesCount: legacyNum(storedShift && storedShift.salesCount)
+    };
+    const local = {
+      cashSales: (summary && summary.cashSales) || 0,
+      totalSales: (summary && summary.salesTotal) || 0,
+      salesCount: (summary && summary.invoiceCount) || 0
+    };
+    const mismatches = [];
+    if (Math.abs(local.cashSales - stored.cashSales) > 0.01) mismatches.push({ field: 'cashSales', stored: stored.cashSales, local: local.cashSales });
+    if (Math.abs(local.totalSales - stored.totalSales) > 0.01) mismatches.push({ field: 'totalSales', stored: stored.totalSales, local: local.totalSales });
+    if (Math.abs(local.salesCount - stored.salesCount) > 0.01) mismatches.push({ field: 'salesCount', stored: stored.salesCount, local: local.salesCount });
+    return { match: mismatches.length === 0, stored, local, mismatches };
+  }
+
   // المرحلة 4 — دفتر الخزينة والآجل: مجموعة واحدة بسيطة
   // `ledgerMoves` بدل ثلاث مجموعات منفصلة. الأنواع الستة فقط؛
   // أي نوع آخر أو مبلغ غير موجب يُتجاهل في الأرصدة (لا يصفّرها
@@ -6068,7 +6093,7 @@
   global.MatgarUtils = Object.freeze({
     escapeHtml, isAdminRole, normalizeRole, internalEmailForUsername, usernameEmailProblem, isAdminUser, sameId, findById, mergeSettingsForm, validateSettingsForm, auditTimeMs, expensesInRange, isTrueFlag, isFalseFlag, isReturned, isDeletedFlag, isActiveFlag, isActiveSale, normalizeReturnedFlag, parseArabicNumber, expenseAmount, expenseCategory, normalizeExpenseRecord, normalizeBarcode, barcodeKey, roundMoney, sumMoneyField, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
     csvCells, mapCsvHeader, parseCSV, parseCSVWithMeta, prepareMenuImport, importNumber,
-    csvCell, findDuplicateProduct, shiftCashSummary, shiftCloseSummary, expenseBelongsToShift, expenseShiftIdFor, storeOverviewSummary, lowStockProducts, currentStockRows, isAlreadyReturnedError, validReturnAdjustment, expiryAlertProducts,
+    csvCell, findDuplicateProduct, shiftCashSummary, shiftCloseSummary, shiftStoredBalancesMatch, expenseBelongsToShift, expenseShiftIdFor, storeOverviewSummary, lowStockProducts, currentStockRows, isAlreadyReturnedError, validReturnAdjustment, expiryAlertProducts,
     PAYMENT_METHODS, paymentPartsOf, paymentPartsCorrupt, paymentAmountOf, paymentCashAmount, paymentLabel,
     normalizeWhatsappNumber, dailyWhatsappSummary, whatsappDailyLink, whatsappExcelSharePlan,
     normalizeCustomerPhone, createSearchRateLimiter, deliverySettings, deliveryFeeForZone, deliveryFeeCheck, isDeliverySale, openDeliveryOrders, staleDeliveryOrders, isKitchenBoardSale, deliveryCustomerSummary, ORDER_TYPES, orderTypeMeta,
