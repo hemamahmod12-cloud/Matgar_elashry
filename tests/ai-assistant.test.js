@@ -180,15 +180,15 @@ test('الواجهة: حقول المفتاح للمدير فقط، وزر ال�
   for (const id of ['aiSaveKeyBtn', 'aiClearKeyBtn', 'aiOpenAssistantBtn']) {
     assert.match(app, new RegExp(`getElementById\\('${id}'\\)\\?\\.addEventListener\\('click'`), `${id} بلا معالج`);
   }
-  // ربط زر الفتح خارج if(isAdmin): يقع بعد إغلاق بلوك المدير في openSettings
+  // ربط زر الفتح بعد بلوك المدير في openSettings؛ الحارس للمدير فقط
   const settingsBody = app.slice(app.indexOf('function openSettings(){'));
   const bindIdx = settingsBody.indexOf("getElementById('aiOpenAssistantBtn')");
-  const ifClose = settingsBody.indexOf('  // زر فتح المساعد مشترك');
+  const ifClose = settingsBody.indexOf('  // زر فتح المساعد —');
   const settingsBtnIdx = settingsBody.indexOf("document.getElementById('settingsBtn')");
   assert.ok(bindIdx > 0 && ifClose > 0 && bindIdx > ifClose, 'ربط زر الفتح ما زال داخل بلوك المدير');
   assert.ok(bindIdx < settingsBtnIdx, 'ربط زر الفتح خارج openSettings');
-  assert.match(app, /currentUser\.role === 'cashier'/);
-  assert.match(app, /buildCashierContext\(state, Date\.now\(\), window\.MatgarUtils\)/);
+  assert.match(app, /MatgarUtils\.assistantAllowed\(currentUser\)/);
+  assert.doesNotMatch(app, /buildCashierContext\(state/);
   assert.match(app, /buildStoreContext\(state, Date\.now\(\), window\.MatgarUtils, \{ pendingOffline: lastOfflinePendingCount \}\)/);
   // قيمة المفتاح لا تُعرض في الخانة أبدًا
   assert.doesNotMatch(app, /aiKeyInput[^>]*value=/);
@@ -201,7 +201,7 @@ test('الواجهة: حقول المفتاح للمدير فقط، وزر ال�
 
 test('زر الفقاعة العائم: في الصفحة داخل #app، وثابت فوق الأشرطة وتحت النوافذ، ويراعي RTL', () => {
   const html = read('index.html');
-  assert.match(html, /<button id="aiBubbleBtn" class="ai-bubble" type="button" aria-label="المساعد الذكاء الاصطناعي"/);
+  assert.match(html, /<button id="aiBubbleBtn" class="ai-bubble hidden" type="button" aria-label="المساعد الذكاء الاصطناعي"/);
   // داخل #app (يُخفى في شاشة الدخول)، وبعد شريط التنقل السفلي
   const appIdx = html.indexOf('<div id="app"');
   const tabbarIdx = html.indexOf('class="tabbar"');

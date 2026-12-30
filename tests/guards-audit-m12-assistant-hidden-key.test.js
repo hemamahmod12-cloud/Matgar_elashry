@@ -53,5 +53,5 @@ test('م-12: الخروج يمسح المفتاح المحلي حتى لو وح�
   assert.match(logout, /clearSensitiveLocalDataOnLogout\(\)/);
   assert.match(read('src/shared-utils.js'), /LOGOUT_CLEAR_KEYS = \[[^\]]*'matgar-gemini-key-v1'/);
   // المدير بعد الدخول يعتمد على السحابة: مخزنها يُحقن للمدير فقط.
-  assert.match(app, /currentUser\.role === 'admin'[\s\S]{0,120}setCloudKeyStore/);
+  assert.match(app, /assistantAllowed\(currentUser\)[\s\S]{0,300}setCloudKeyStore/);
 });

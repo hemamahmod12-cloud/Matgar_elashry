@@ -5656,6 +5656,7 @@ function applyRolePermissions(){
   document.querySelectorAll('nav.tabbar button[data-admin-only]').forEach(btn => {
     btn.classList.toggle('hidden', !isAdmin);
   });
+  document.getElementById('aiBubbleBtn')?.classList.toggle('hidden', !MatgarUtils.assistantAllowed(currentUser));
   if(!isAdmin){
     // الكاشير يبقى على أي شاشة مسموحة له (المتابعة/الكاشير/المطبخ/
     // الطاولات) أثناء التحديثات اللحظية؛ لا يُعاد للكاشير إلا إن كانت
@@ -7351,19 +7352,16 @@ function installCardHtml(){
 window.addEventListener('offline-queue-changed', () => updateHealthBadge(true));
 window.addEventListener('online', () => updateHealthBadge(true));
 window.addEventListener('offline', () => updateHealthBadge(true));
-/* ===== المساعد الذكاء الاصطناعي: للمدير والكاشير =====
-   حارس صلاحية داخل الدالة نفسها لا إخفاء زر فقط. المفتاح على
-   الجهاز (localStorage) ويدخّله المدير من الإعدادات؛ المدير
-   بسياقه الكامل (مبيعات ومخزون وأخطاء)، والكاشير بسياقه
-   المحدود (منيو وأسعار وتوفر وطريقة استخدام) بلا أي أرقام
-   مالية ولا أسعار شراء ولا بيانات مدير. السياق المرسل ملخص
+/* ===== المساعد الذكاء الاصطناعي: للمدير فقط =====
+   حارس صلاحية داخل الدالة نفسها لا إخفاء زر فقط (قرار أبو
+   2026-12-30): الكاشير لا يرى الفقاعة ولا المفتاح. المدير
+   بسياقه الكامل (مبيعات ومخزون وأخطاء). السياق المرسل ملخص
    من state بلا بيانات عملاء. */
 let lastOfflinePendingCount = null;
 // مخزن مفتاح Gemini السحابي: مستند stores/main/adminSecrets/aiKey
-// — المدير يكتبه مرة واحدة من الإعدادات، والقواعد تسمح بقراءته
-// لكل موظف مسجل (مدير/كاشير) ليعمل المساعد للكل بلا إعادة
-// إدخال (قرار المالك 2026-12-24)؛ الكتابة والحذف للمدير فقط.
-// يُحقن عند دخول أي موظف ويُسحب عند الخروج.
+// — المدير يكتبه مرة واحدة من الإعدادات، والقواعد للمدير فقط
+// قراءةً وكتابةً وحذفًا (قرار أبو 2026-12-30).
+// يُحقن عند دخول المدير ويُسحب عند الخروج أو دخول كاشير.
 // القيمة لا تُسجَّل في سجل المراجعة ولا في سجل الأخطاء أبدًا —
 // الدوال هنا تُرجع نجاحًا/فشلًا فقط، والمفتاح نفسه لا يمر إلا
 // إلى Firestore في حقل key.
@@ -7402,9 +7400,11 @@ const aiKeyCloudStore = {
   }
 };
 function syncAiKeyCloudStore(){
+  const allowed = MatgarUtils.assistantAllowed(currentUser);
+  // نسخة الجهاز لا تبقى لكاشير على جهاز مشترك؛ المدير يجلبها سحابيًا.
+  if(!allowed){ try{ localStorage.removeItem('matgar-gemini-key-v1'); }catch(_e){} }
   if(!window.MatgarAI || typeof window.MatgarAI.setCloudKeyStore !== 'function') return;
-  const staffOnline = currentUser && (currentUser.role === 'admin' || currentUser.role === 'cashier');
-  window.MatgarAI.setCloudKeyStore(staffOnline ? aiKeyCloudStore : null);
+  window.MatgarAI.setCloudKeyStore(allowed ? aiKeyCloudStore : null);
 }
 // قراءة المفتاح للسؤال بمهلة قصيرة: المحلي فوري؛ والسحابة (جهاز
 // جديد بلا نسخة محلية) تُنتظر 8 ثوانٍ فقط ثم يُعرض «لا مفتاح»
@@ -7417,9 +7417,8 @@ async function fetchAiKeyForAssistant(){
   }catch(_e){ return ''; }
 }
 async function openAiAssistant(){
-  const isAdmin = currentUser && currentUser.role === 'admin';
-  const isCashier = currentUser && currentUser.role === 'cashier';
-  if(!currentUser || (!isAdmin && !isCashier)){ toast('المساعد الذكاء الاصطناعي للمدير والكاشير فقط'); return; }
+  const isAdmin = MatgarUtils.assistantAllowed(currentUser);
+  if(!MatgarUtils.assistantAllowed(currentUser)){ toast('المساعد الذكاء الاصطناعي للمدير فقط'); return; }
   // الشات يفتح دائمًا: حتى لو فشل تحميل الوحدة أو غاب المفتاح،
   // تظهر نافذة برسالة واضحة بدل رفض الفتح بصمت.
   if(!(await ensureAiAssistant())){
@@ -7429,16 +7428,12 @@ async function openAiAssistant(){
   }
   syncAiKeyCloudStore();
   const hasKey = !!(await fetchAiKeyForAssistant());
-  const role = isAdmin ? 'admin' : 'cashier';
+  const role = 'admin';
   let messages = window.MatgarAI.loadChat(currentUser.id);
   const alerts = window.MatgarAI.buildAlerts(state, role, window.MatgarUtils, Date.now(),
     { pendingOffline: lastOfflinePendingCount });
-  const quick = isAdmin
-    ? ['مبيعات اليوم كام؟', 'إيه النواقص في المخزون؟', 'اقترح أصناف أضيفها للمنيو', 'اقترح أسعار للأصناف الضعيفة']
-    : ['إيه المتوفر في المنيو؟', 'إيه الأصناف اللي قربت تخلص؟', 'إزاي أعلّق فاتورة؟', 'ظهر لي خطأ في البيع، أعمل إيه؟'];
-  const noKeyNote = isAdmin
-    ? 'لسه ما دخلتش مفتاح Gemini — ادخله مرة واحدة من الإعدادات عشان المساعد يشتغل للكل. المفتاح مجاني من aistudio.google.com ومحفوظ في المنصة.'
-    : 'المساعد محتاج مفتاح Gemini — اطلب من المدير يدخله مرة واحدة من الإعدادات، وبعدها يشتغل للكل.';
+  const quick = ['مبيعات اليوم كام؟', 'إيه النواقص في المخزون؟', 'اقترح أصناف أضيفها للمنيو', 'اقترح أسعار للأصناف الضعيفة'];
+  const noKeyNote = 'لسه ما دخلتش مفتاح Gemini — ادخله مرة واحدة من الإعدادات عشان المساعد يشتغل. المفتاح مجاني من aistudio.google.com ومحفوظ في المنصة.';
   openModal(`
     <div class="modal-title">🤖 المساعد الذكاء الاصطناعي</div>
     <div class="muted" style="font-size:12px;margin-bottom:10px;line-height:1.7;">تنبيه: سؤالك وملخص أرقام محلك وأسماء الأصناف وأسعار بيعها تُرسل إلى Google (Gemini) مع كل سؤال — بلا بيانات عملاء، وتكاليف الشراء لا تُرسل إلا إن فعّلت إرسالها من الإعدادات. الخطة المجانية: Google قد تستخدم محتواها لتحسين منتجاتها، فلا تكتب بيانات شخصية في سؤالك.</div>
@@ -7520,9 +7515,7 @@ async function openAiAssistant(){
     pushMessage('user', question);
     document.getElementById('aiQuestionInput').value = '';
     try{
-      const contextText = (isAdmin
-        ? window.MatgarAI.buildStoreContext(state, Date.now(), window.MatgarUtils, { pendingOffline: lastOfflinePendingCount })
-        : window.MatgarAI.buildCashierContext(state, Date.now(), window.MatgarUtils)) + history;
+      const contextText = window.MatgarAI.buildStoreContext(state, Date.now(), window.MatgarUtils, { pendingOffline: lastOfflinePendingCount }) + history;
       const result = await window.MatgarAI.askGemini({
         key: await fetchAiKeyForAssistant(), question, role, contextText,
         userId: currentUser.id
@@ -7833,8 +7826,8 @@ function openSettings(){
     ` : ''}
     <hr class="line">
     <div class="h2" style="margin:12px 0 8px;">المساعد الذكاء الاصطناعي</div>
-    <div class="muted" style="margin-bottom:8px;line-height:1.7;">اسأله عن المبيعات والمخزون ويرد من بيانات محلك نفسها. بيشتغل بمفتاح Gemini المجاني: اعمله بنفسك من aistudio.google.com والصقه هنا — محفوظ في المنصة ويشتغل للمدير والكاشير على كل الأجهزة، عمره ما يتحط في الكود ولا يطلع لحد غير Google. الخطة المجانية محدودة الطلبات يوميًا (20 سؤالًا لكل مستخدم)، وGoogle قد تستخدم محتواها لتحسين منتجاتها، فاللي بيتبعت ملخص أرقام وأسماء أصناف وأسعار بيعها في سياق المدير، بلا بيانات عملاء؛ وسياق الكاشير بلا تكاليف ولا إجماليات مالية. تكاليف الشراء لا تُرسل إلى Google افتراضيًا أبدًا — فعّل الخيار أدناه فقط إن أردت أن يقترح المساعد أسعارًا على أساس التكلفة الحقيقية.</div>
-    <div class="field"><label for="aiKeyInput">مفتاح Gemini (يُدخل مرة واحدة ويشتغل للمدير والكاشير)</label><input id="aiKeyInput" type="password" autocomplete="off" placeholder="${esc(window.MatgarAI && window.MatgarAI.getKey() ? 'محفوظ في المنصة — الصق مفتاحًا جديدًا للتغيير' : 'الصق المفتاح هنا')}"></div>
+    <div class="muted" style="margin-bottom:8px;line-height:1.7;">اسأله عن المبيعات والمخزون ويرد من بيانات محلك نفسها. بيشتغل بمفتاح Gemini المجاني: اعمله بنفسك من aistudio.google.com والصقه هنا — محفوظ في المنصة ويشتغل للمدير فقط على كل أجهزته، عمره ما يتحط في الكود ولا يطلع لحد غير Google، والكاشير لا يراه. الخطة المجانية محدودة الطلبات يوميًا (20 سؤالًا)، وGoogle قد تستخدم محتواها لتحسين منتجاتها، فاللي بيتبعت ملخص أرقام وأسماء أصناف وأسعار بيعها، بلا بيانات عملاء. تكاليف الشراء لا تُرسل إلى Google افتراضيًا أبدًا — فعّل الخيار أدناه فقط إن أردت أن يقترح المساعد أسعارًا على أساس التكلفة الحقيقية.</div>
+    <div class="field"><label for="aiKeyInput">مفتاح Gemini (يُدخل مرة واحدة ويشتغل للمدير فقط)</label><input id="aiKeyInput" type="password" autocomplete="off" placeholder="${esc(window.MatgarAI && window.MatgarAI.getKey() ? 'محفوظ في المنصة — الصق مفتاحًا جديدًا للتغيير' : 'الصق المفتاح هنا')}"></div>
     <div class="field"><label for="s_assistantIncludeCosts">إرسال تكاليف الشراء للمساعد (Google)</label><select id="s_assistantIncludeCosts"><option value="0" ${state.settings.assistantIncludeCosts === true ? '' : 'selected'}>إيقاف (الافتراضي — لا تُرسل تكاليف)</option><option value="1" ${state.settings.assistantIncludeCosts === true ? 'selected' : ''}>تشغيل — أرسل التكاليف ليقترح أسعارًا أدق</option></select><div class="muted" style="font-size:12px;margin-top:4px;">التشغيل يرسل تكاليف أصنافك إلى Google مع كل سؤال للمساعد؛ الإيقاف يخفيها تمامًا من سياقه.</div></div>
     <div class="row" style="gap:8px;margin-bottom:8px;">
       <button class="btn btn-outline" id="aiSaveKeyBtn" type="button" style="flex:1;">حفظ المفتاح</button>
@@ -8147,7 +8140,7 @@ function openSettings(){
       }
       input.value = '';
       input.placeholder = 'محفوظ في المنصة — الصق مفتاحًا جديدًا للتغيير';
-      toast('محفوظ في المنصة — يشتغل للمدير والكاشير على كل الأجهزة ✅');
+      toast('محفوظ في المنصة — يشتغل للمدير فقط على كل أجهزته ✅');
     });
     document.getElementById('aiClearKeyBtn')?.addEventListener('click', async () => {
       if(!(await ensureAiAssistant())) return; // ح-11
@@ -8180,8 +8173,7 @@ function openSettings(){
       renderAll();
     });
   }
-  // زر فتح المساعد مشترك للمدير والكاشير — خارج بلوك المدير أعلاه،
-  // والحارس داخل openAiAssistant نفسها يحدد السياق حسب الدور.
+  // زر فتح المساعد — الحارس داخل openAiAssistant نفسها للمدير فقط.
   document.getElementById('aiOpenAssistantBtn')?.addEventListener('click', openAiAssistant);
 }
 document.getElementById('settingsBtn').addEventListener('click', openSettings);

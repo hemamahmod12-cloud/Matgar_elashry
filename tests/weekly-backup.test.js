@@ -49,4 +49,4 @@ assert.match(app, /النسخة السحابية نسخة ناجحة أيضًا 
 assert.doesNotMatch(app, /weeklyBackup[\s\S]{0,80}collection\('backups'\)\.add/);
 
 // الكاش رُفع لأن ملفات مخزنة تغيّرت.
-assert.match(sw, /matgar-elashry-shell-v114/);
+assert.match(sw, /matgar-elashry-shell-v115/);

@@ -83,7 +83,7 @@ test('دفعة 4: رسالة SKIP_WAITING وحدها تفعّل SW الجديد'
 });
 
 test('دفعة 4: اسم الكاش v100', () => {
-  assert.match(SW_SOURCE, /CACHE_NAME = 'matgar-elashry-shell-v114'/);
+  assert.match(SW_SOURCE, /CACHE_NAME = 'matgar-elashry-shell-v115'/);
 });
 
 /* ---------- الصفحة: طابور حقيقي + DOM ونافذة وهميان ---------- */

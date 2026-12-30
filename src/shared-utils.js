@@ -149,6 +149,9 @@
   function isAdminUser(user) {
     return !!user && typeof user === 'object' && normalizeRole(user.role) === 'admin';
   }
+  // المساعد للمدير فقط (قرار أبو 2026-12-30): الكاشير لا يرى
+  // الفقاعة ولا مفتاح Gemini — دور قديم نصي/عربي يُطبَّع هنا.
+  function assistantAllowed(user) { return isAdminUser(user); }
   // م-23: معرّف قديم رقمي في السجل ونصي من DOM — مقارنة
   // صارمة كانت تجعل الزر لا يفعل شيئًا. الفارغ لا يطابق شيئًا.
   function sameId(a, b) {
@@ -6419,7 +6422,7 @@
   }
 
   global.MatgarUtils = Object.freeze({
-    escapeHtml, isAdminRole, normalizeRole, internalEmailForUsername, usernameEmailProblem, isAdminUser, sameId, findById, mergeSettingsForm, validateSettingsForm, auditTimeMs, expensesInRange, isTrueFlag, isFalseFlag, isReturned, isDeletedFlag, isActiveFlag, isActiveSale, normalizeReturnedFlag, parseArabicNumber, expenseAmount, expenseCategory, normalizeExpenseRecord, normalizeBarcode, barcodeKey, roundMoney, sumMoneyField, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
+    escapeHtml, isAdminRole, normalizeRole, internalEmailForUsername, usernameEmailProblem, isAdminUser, assistantAllowed, sameId, findById, mergeSettingsForm, validateSettingsForm, auditTimeMs, expensesInRange, isTrueFlag, isFalseFlag, isReturned, isDeletedFlag, isActiveFlag, isActiveSale, normalizeReturnedFlag, parseArabicNumber, expenseAmount, expenseCategory, normalizeExpenseRecord, normalizeBarcode, barcodeKey, roundMoney, sumMoneyField, formatMoney, daysToExpiry, todayArabic, formatDateShort, safeImageDataUrl, settingsRemovedKeys,
     csvCells, mapCsvHeader, parseCSV, parseCSVWithMeta, prepareMenuImport, importNumber,
     IMPORT_MAX_ROWS, IMPORT_MAX_COLS, IMPORT_MAX_CELLS, IMPORT_MAX_CELL_CHARS, importLimitProblem, importTextLimitProblem,
     csvCell, findDuplicateProduct, shiftCashSummary, shiftCloseSummary, shiftStoredBalancesMatch, expenseBelongsToShift, expenseShiftIdFor, storeOverviewSummary, lowStockProducts, currentStockRows, isAlreadyReturnedError, validReturnAdjustment, expiryAlertProducts,
