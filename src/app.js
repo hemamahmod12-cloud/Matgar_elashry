@@ -5020,7 +5020,9 @@ async function renderLedgerCard(){
   `;
   document.getElementById('ledgerParty')?.addEventListener('input', updateLedgerPartyPick);
   document.getElementById('ledgerKind')?.addEventListener('change', updateLedgerPartyPick);
-  document.getElementById('ledgerAddBtn')?.addEventListener('click', async () => {
+  const ledgerAddBtn = document.getElementById('ledgerAddBtn');
+  ledgerAddBtn?.addEventListener('click', async () => {
+    if(ledgerAddBtn.disabled) return;
     const errEl = document.getElementById('ledgerError');
     const input = {
       kind: document.getElementById('ledgerKind')?.value || '',
@@ -5040,12 +5042,17 @@ async function renderLedgerCard(){
       return;
     }
     input.partyId = matches.length > 1 ? picked : resolveLedgerPartyId(input.kind, input.partyName);
+    // C1: قفل أثناء الحفظ — حركة الدفتر لا تُحذف، فضغطة مزدوجة
+    // كانت تعمل حركتين. عند النجاح تبقى البطاقة بزر جديد مفعّل،
+    // فلا إعادة تفعيل هنا إلا عند الفشل لإعادة المحاولة.
+    ledgerAddBtn.disabled = true;
     try{
       await MatgarCollections.createLedgerMove(input);
       ledgerLoadedAt = 0;
       toast('تم تسجيل الحركة في الدفتر');
       renderLedgerCard();
     }catch(e){
+      ledgerAddBtn.disabled = false;
       toast('تعذر تسجيل الحركة — ' + (e.message || 'حاول مرة أخرى'));
     }
   });
