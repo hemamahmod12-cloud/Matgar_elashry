@@ -464,7 +464,7 @@ function stockDeductionsForCart(cartLines){
 function cleanMenuOptions(value){
   return (Array.isArray(value) ? value : [])
     .filter(item => item && typeof item === 'object' && String(item.name || '').trim())
-    .map(item => ({ ...item, name: String(item.name), price: Math.max(0, Number(item.price) || 0) }));
+    .map(item => ({ ...item, name: String(item.name), price: Math.max(0, MatgarUtils.parseArabicNumber(item.price) || 0) }));
 }
 function addConfiguredLine(p, options){
   if(guardCartEdit()) return;
@@ -480,8 +480,8 @@ function addConfiguredLine(p, options){
   const livePrice = MatgarUtils.currentSaleLinePrice(
     { productId: p.id, size: size?.name || '', modifiers }, p);
   if(livePrice === null || livePrice <= 0){ toast('سعر الصنف غير محدد — حدد سعره من إدارة المنتجات أولًا'); return; }
-  const extra = modifiers.reduce((sum, item) => sum + Number(item.price || 0), 0);
-  const rawPrice = Number(size?.price ?? p.sellPrice ?? 0) + extra;
+  const extra = modifiers.reduce((sum, item) => sum + (MatgarUtils.parseArabicNumber(item.price) || 0), 0);
+  const rawPrice = (MatgarUtils.parseArabicNumber(size?.price ?? p.sellPrice ?? 0) ?? NaN) + extra;
   if(!Number.isFinite(rawPrice)){
     toast('سعر الصنف غير صالح — حدد سعره من إدارة المنتجات أولًا'); return;
   }
@@ -489,7 +489,7 @@ function addConfiguredLine(p, options){
   const suffix = [size?.name, modifiers.map(m => m.name).join(' + ')].filter(Boolean).join(' · ');
   const lineKey = `${p.id}::${size?.name || ''}::${modifiers.map(m => m.name).join('|')}`;
   const line = cart.find(c => cartLineKey(c) === lineKey);
-  const factor = Number(size?.factor) > 0 ? Number(size.factor) : 1;
+  const factor = MatgarUtils.parseArabicNumber(size?.factor) > 0 ? MatgarUtils.parseArabicNumber(size.factor) : 1;
   const already = cart.filter(c => String(c.productId) === String(p.id))
     .reduce((sum, c) => sum + Number(c.qty || 0) * (Number(c.factor) > 0 ? Number(c.factor) : 1), 0);
   const available = availableServingsFor(p);

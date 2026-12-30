@@ -1283,7 +1283,7 @@ async function migrateLegacyProductCosts(){
     // وضع محلي: انقلها لقائمة التكاليف المحلية واحفظ الطرفين.
     legacy.forEach(product => {
       if(!state.productCosts.some(cost => String(cost.id) === String(product.id))){
-        state.productCosts.push({ id: product.id, buyPrice: Math.max(0, Number(product.buyPrice) || 0) });
+        state.productCosts.push({ id: product.id, buyPrice: Math.max(0, MatgarUtils.legacyNum(product.buyPrice)) });
       }
     });
     stripLegacyBuyPrice();
@@ -1295,7 +1295,7 @@ async function migrateLegacyProductCosts(){
     const known = new Set(state.productCosts.map(cost => String(cost.id)));
     legacy.forEach(product => {
       if(!known.has(String(product.id))){
-        state.productCosts.push({ id: product.id, buyPrice: Math.max(0, Number(product.buyPrice) || 0) });
+        state.productCosts.push({ id: product.id, buyPrice: Math.max(0, MatgarUtils.legacyNum(product.buyPrice)) });
       }
     });
     stripLegacyBuyPrice();

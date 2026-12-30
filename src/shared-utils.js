@@ -465,8 +465,8 @@
   // اختلاف عن سعر المنطقة يُعلَّم انحرافًا مع سعر المنطقة
   // الأصلي حتى يراه المدير في الفاتورة.
   function deliveryFeeCheck(enteredFee, zoneFee) {
-    const raw = Number(enteredFee);
-    const zone = Number(zoneFee);
+    const raw = parseArabicNumber(enteredFee) ?? NaN;
+    const zone = parseArabicNumber(zoneFee) ?? NaN;
     const fee = Number.isFinite(raw) ? Math.round(raw * 100) / 100 : 0;
     return {
       fee,
@@ -737,7 +737,7 @@
       if (!sale || typeof sale !== 'object' || normalizeReturnedFlag(sale) || isDeletedFlag(sale.deleted)) return;
       (Array.isArray(sale.items) ? sale.items : []).forEach(item => {
         if (!item || typeof item !== 'object') return;
-        const qty = Math.max(0, Number(item.qty) || 0);
+        const qty = Math.max(0, legacyNum(item.qty));
         if (qty <= 0) return;
         const idKey = item.productId != null ? String(item.productId).trim() : '';
         const nameKey = String(item.name || item.nameSnapshot || '').trim();
@@ -1204,7 +1204,7 @@
       // بلا تسعير حي (حجم/إضافة حُذفت من المنيو): السعر المخزّن
       // في السطر هو الحكم — موجب يمرّ (فاتورة أوفلاين مدفوعة
       // بسعرها التاريخي لا تُقتل)، صفر/غائب يُرفض.
-      const stored = Number(line.price ?? line.unitPrice);
+      const stored = parseArabicNumber(line.price ?? line.unitPrice) ?? NaN;
       if (!Number.isFinite(stored) || stored <= 0) {
         bad.push({ productId: String(line.productId ?? ''), name, reason: 'zeroPrice' });
       }
@@ -2171,9 +2171,9 @@
     // فواتير قديمة بلا shiftId ضمن زمن الوردية: لا تُنسب لها، لكن
     // تُحسب وتُعرض كتحذير عند الإغلاق بدل إسقاطها بصمت من النقد
     // المتوقع (تظهر كفارق موجب في الدرج بلا تفسير).
-    const unassigned = (Array.isArray(sales) ? sales : [])
+    const unassigned = openedAt > 0 ? (Array.isArray(sales) ? sales : [])
       .filter(sale => sale && isActiveSale(sale) && (sale.shiftId == null || sale.shiftId === '')
-        && overviewTimestamp(sale.date) >= openedAt && overviewTimestamp(sale.date) <= closedAt);
+        && overviewTimestamp(sale.date) >= openedAt && overviewTimestamp(sale.date) <= closedAt) : [];
     return {
       cashSales: roundMoney(cashSales),
       shiftExpenses: roundMoney(shiftExpenses),
@@ -4541,7 +4541,7 @@
     } else {
       const extracted = (Array.isArray(backup.products) ? backup.products : [])
         .filter(item => item && item.id !== undefined && item.buyPrice !== undefined)
-        .map(item => ({ id: item.id, buyPrice: Math.max(0, Number(item.buyPrice) || 0) }));
+        .map(item => ({ id: item.id, buyPrice: Math.max(0, legacyNum(item.buyPrice)) }));
       productCosts = extracted.length
         ? mergeBy(cur.productCosts, extracted, byId)
         : (Array.isArray(cur.productCosts) ? cur.productCosts : []);
@@ -5633,7 +5633,7 @@
     const problems = [];
     (Array.isArray(lines) ? lines : []).forEach((line, index) => {
       const productId = String((line && line.productId) || '').trim();
-      const qty = Number(line && line.qty);
+      const qty = parseArabicNumber(line && line.qty) ?? NaN;
       const name = typeof nameOf === 'function'
         ? (nameOf(productId) || '') : String((line && line.name) || '');
       if (!productId) {
@@ -5651,9 +5651,9 @@
   function purchaseOrderTotals(order) {
     const lines = Array.isArray(order && order.items) ? order.items : [];
     const totals = lines.reduce((sum, line) => {
-      const qty = Math.max(0, Number(line && line.qty) || 0);
-      const receivedQty = Math.min(qty, Math.max(0, Number(line && line.receivedQty) || 0));
-      const unitCost = Math.max(0, Number(line && line.unitCost) || 0);
+      const qty = Math.max(0, legacyNum(line && line.qty));
+      const receivedQty = Math.min(qty, Math.max(0, legacyNum(line && line.receivedQty)));
+      const unitCost = Math.max(0, legacyNum(line && line.unitCost));
       sum.orderedQty += qty;
       sum.receivedQty += receivedQty;
       sum.remainingQty += qty - receivedQty;
@@ -5681,7 +5681,7 @@
       const own = lines.filter(item => String(item.productId) === String(productId));
       if (!own.length) throw new Error('صنف الاستلام غير موجود في أمر الشراء');
       const remaining = roundQty(own.reduce((sum, line) => sum
-        + Math.max(0, (Number(line.qty) || 0) - (Number(line.receivedQty) || 0)), 0));
+        + Math.max(0, legacyNum(line.qty) - legacyNum(line.receivedQty)), 0));
       if (qty > remaining) {
         throw new Error(`كمية الاستلام أكبر من المتبقي في الأمر للصنف: ${own[0].name || productId}`);
       }
